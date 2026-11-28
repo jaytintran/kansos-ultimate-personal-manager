@@ -1,30 +1,39 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDownUp,
   Brain,
+  Check,
   Code2,
+  Columns2,
   Download,
   ExternalLink,
+  FileText,
   FolderOpen,
   LayoutGrid,
   List,
   MessageSquareText,
+  MoreHorizontal,
   PanelLeftOpen,
   Plus,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { aiVaultDb, AI_VAULT_BODY_CHANGE_EVENT } from "../lib/db";
 import { emitSyncBodyDirty } from "../lib/bodyStore";
-import { buildSearchFieldsForChat } from "../lib/aiVaultParser";
+import {
+  buildNoteHtmlFromAiTurns,
+  buildSearchFieldsForChat,
+} from "../lib/aiVaultParser";
 import type {
   AiChatBodyRecord,
   AiChatFolder,
   AiChatRecord,
+  AiConversationTurn,
   AiPlatform,
   AiVaultJumpRequest,
 } from "../types/aiVault";
@@ -43,19 +52,22 @@ import {
   AiVaultImportModal,
   type ImportedAiChatPayload,
 } from "../components/ai-vault/AiVaultImportModal";
+import { AiTurnRenderer } from "../components/ai-vault/AiTurnRenderer";
 import type { AiOutlineMode } from "../components/ai-vault/AiVaultOutline";
+import type { AiInspectorTab } from "../components/ai-vault/AiVaultInspector";
 import type { AiConnectionMode } from "../components/ai-vault/AiVaultConnectionsPanel";
 import {
   AI_PLATFORM_LIST,
   AI_PLATFORM_META,
   formatAiChatDate,
+  getAiFolderBreadcrumb,
   getAiFolderDescendantIds,
 } from "../components/ai-vault/aiVaultUiUtils";
 import { NotePageIcon, SHARED_ICON_CATALOG } from "../components/IconLibrary";
 
 const AI_VAULT_PREFS_KEY = "kanso_ai_vault_prefs_v1";
 
-type AiVaultDisplayMode = "grid" | "table";
+type AiVaultDisplayMode = "grid" | "table" | "split";
 type AiVaultSortKey = "updated" | "chatDate" | "turns" | "title";
 type AiVaultSearchScope = "all" | "prompts" | "replies";
 
@@ -67,7 +79,8 @@ interface AiVaultPrefs {
   readerWidth: AiReaderWidth;
   readerFont: AiReaderFont;
   outlineMode: AiOutlineMode;
-  connOpenDesktop: boolean;
+  inspectorOpenDesktop: boolean;
+  inspectorTab: AiInspectorTab;
   connMode: AiConnectionMode;
   openTabIds: string[];
   activeTabId: string | null;
@@ -81,7 +94,8 @@ const DEFAULT_PREFS: AiVaultPrefs = {
   readerWidth: "normal",
   readerFont: "sans",
   outlineMode: "full",
-  connOpenDesktop: false,
+  inspectorOpenDesktop: false,
+  inspectorTab: "outline",
   connMode: "tree",
   openTabIds: [],
   activeTabId: null,
@@ -91,12 +105,83 @@ function loadPrefs(): AiVaultPrefs {
   try {
     const raw = localStorage.getItem(AI_VAULT_PREFS_KEY);
     if (!raw) return DEFAULT_PREFS;
-    const parsed = JSON.parse(raw) as Partial<AiVaultPrefs>;
-    return { ...DEFAULT_PREFS, ...parsed };
+    const parsed = JSON.parse(raw) as Partial<AiVaultPrefs> & {
+      connOpenDesktop?: boolean;
+    };
+    const merged: AiVaultPrefs = {
+      ...DEFAULT_PREFS,
+      ...parsed,
+      inspectorOpenDesktop:
+        typeof parsed.inspectorOpenDesktop === "boolean"
+          ? parsed.inspectorOpenDesktop
+          : typeof parsed.connOpenDesktop === "boolean"
+            ? parsed.connOpenDesktop
+            : DEFAULT_PREFS.inspectorOpenDesktop,
+    };
+    return merged;
   } catch {
     return DEFAULT_PREFS;
   }
 }
+
+function extractSearchSnippet(
+  body: AiChatBodyRecord | undefined,
+  query: string,
+  searchScope: AiVaultSearchScope,
+): string | null {
+  const q = query.trim().toLowerCase();
+  if (!q || !body) return null;
+
+  const sourceText =
+    searchScope === "prompts"
+      ? body.searchPromptText || ""
+      : searchScope === "replies"
+        ? body.searchReplyText || ""
+        : body.searchText || "";
+
+  if (!sourceText) return null;
+  const idx = sourceText.toLowerCase().indexOf(q);
+  if (idx === -1) return null;
+
+  const start = Math.max(0, idx - 42);
+  const end = Math.min(sourceText.length, idx + q.length + 78);
+  let slice = sourceText.slice(start, end).replace(/\s+/g, " ").trim();
+  if (start > 0) slice = `...${slice}`;
+  if (end < sourceText.length) slice = `${slice}...`;
+  return slice;
+}
+
+const HighlightedSnippet: React.FC<{ text: string; query: string }> = ({
+  text,
+  query,
+}) => {
+  const q = query.trim();
+  if (!q) return <>{text}</>;
+  const lower = text.toLowerCase();
+  const qLower = q.toLowerCase();
+  const idx = lower.indexOf(qLower);
+  if (idx === -1) return <>{text}</>;
+
+  const before = text.slice(0, idx);
+  const match = text.slice(idx, idx + q.length);
+  const after = text.slice(idx + q.length);
+
+  return (
+    <>
+      {before}
+      <mark
+        className="rounded px-0.5 font-medium"
+        style={{
+          backgroundColor: "var(--accent-soft)",
+          color: "var(--accent)",
+        }}
+      >
+        {match}
+      </mark>
+      {after}
+    </>
+  );
+};
 
 interface AiVaultViewProps {
   onJumpToNote?: (noteId: string) => void;
@@ -112,6 +197,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const {
     workspace,
     pushToast,
+    addNotePage,
     addAiChat,
     updateAiChat,
     deleteAiChat,
@@ -143,14 +229,33 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [platformFilter, setPlatformFilter] = useState<AiPlatform | "all">("all");
   const [onlyWithCode, setOnlyWithCode] = useState(false);
   const [onlyAnnotated, setOnlyAnnotated] = useState(false);
+  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+  const filterPopoverRef = useRef<HTMLDivElement | null>(null);
 
-  // Local IndexedDB bodies cache for full-text search across turns & code
+  // Local IndexedDB bodies cache for full-text search & split preview
   const [bodiesById, setBodiesById] = useState<Map<string, AiChatBodyRecord>>(
     () => new Map(),
   );
 
-  const [importModalOpen, setImportModalOpen] = useState(false);
+  // Split preview selection
+  const [previewChatId, setPreviewChatId] = useState<string | null>(null);
+  const [previewBody, setPreviewBody] = useState<AiChatBodyRecord | null>(null);
+
+  // Card action menu
+  const [cardMenuChatId, setCardMenuChatId] = useState<string | null>(null);
+  const cardMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Importer / Append / Reimport state
+  const [importModalState, setImportModalState] = useState<{
+    open: boolean;
+    mode?: "paste" | "file";
+    pasteText?: string;
+    files?: File[];
+  }>({ open: false });
   const [reimportChat, setReimportChat] = useState<AiChatRecord | null>(null);
+  const [appendChat, setAppendChat] = useState<AiChatRecord | null>(null);
+  const [homeFileDragActive, setHomeFileDragActive] = useState(false);
+
   const [folderModal, setFolderModal] = useState<{
     mode: "create" | "edit";
     parentId: string | null;
@@ -187,21 +292,57 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (searchQuery.trim()) {
+    if (searchQuery.trim() || prefs.displayMode === "split") {
       void refreshBodiesCache();
     }
-  }, [searchQuery, refreshBodiesCache]);
+  }, [searchQuery, prefs.displayMode, refreshBodiesCache]);
 
   useEffect(() => {
     const onBodyChange = () => {
-      if (searchQuery.trim()) {
+      if (searchQuery.trim() || prefs.displayMode === "split") {
         void refreshBodiesCache();
       }
     };
     window.addEventListener(AI_VAULT_BODY_CHANGE_EVENT, onBodyChange);
     return () =>
       window.removeEventListener(AI_VAULT_BODY_CHANGE_EVENT, onBodyChange);
-  }, [searchQuery, refreshBodiesCache]);
+  }, [searchQuery, prefs.displayMode, refreshBodiesCache]);
+
+  // Dismiss filter popover & card menu on outside click / Escape
+  useEffect(() => {
+    if (!filterPopoverOpen && !cardMenuChatId) return;
+    const onDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node;
+      if (
+        filterPopoverOpen &&
+        filterPopoverRef.current &&
+        !filterPopoverRef.current.contains(target)
+      ) {
+        setFilterPopoverOpen(false);
+      }
+      if (
+        cardMenuChatId &&
+        cardMenuRef.current &&
+        !cardMenuRef.current.contains(target)
+      ) {
+        setCardMenuChatId(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setFilterPopoverOpen(false);
+        setCardMenuChatId(null);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("touchstart", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("touchstart", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [filterPopoverOpen, cardMenuChatId]);
 
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats]);
   const openChats = useMemo(
@@ -234,6 +375,97 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       openChatTab(aiVaultJumpRequest.chatId);
     }
   }, [aiVaultJumpRequest, chatById, openChatTab]);
+
+  // Global Cmd/Ctrl+V clipboard paste on AI Vault Home -> open importer pre-populated
+  useEffect(() => {
+    if (activeChat || importModalState.open || folderModal || confirmDelete) {
+      return;
+    }
+    const handleGlobalPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const files = e.clipboardData?.files
+        ? (Array.from(e.clipboardData.files) as File[]).filter((f) =>
+            /\.(md|markdown|txt|json)$/i.test(f.name),
+          )
+        : [];
+      if (files.length > 0) {
+        e.preventDefault();
+        setReimportChat(null);
+        setAppendChat(null);
+        setImportModalState({ open: true, mode: "file", files });
+        return;
+      }
+      const text = e.clipboardData?.getData("text/plain")?.trim() || "";
+      if (text.length >= 4) {
+        e.preventDefault();
+        setReimportChat(null);
+        setAppendChat(null);
+        setImportModalState({ open: true, mode: "paste", pasteText: text });
+      }
+    };
+    window.addEventListener("paste", handleGlobalPaste);
+    return () => window.removeEventListener("paste", handleGlobalPaste);
+  }, [activeChat, importModalState.open, folderModal, confirmDelete]);
+
+  // Zero-friction blank draft thread creation
+  const handleCreateBlankChat = useCallback(async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const created = addAiChat({
+      title: "Untitled AI Chat",
+      platform: "chatgpt",
+      model: "",
+      topic: scope.kind === "topic" ? scope.topic : "",
+      folderId: scope.kind === "folder" ? scope.folderId : null,
+      tags: [],
+      favorite: scope.kind === "favorites",
+      sourceUrl: "",
+      chatDate: today,
+      turnCount: 0,
+      annotationCount: 0,
+      hasCode: false,
+      previewPrompt: "",
+      linkedNoteIds: [],
+      linkedBookIds: [],
+    });
+    await aiVaultDb.saveBody({
+      chatId: created.id,
+      turns: [],
+      annotations: [],
+      searchText: "",
+      searchPromptText: "",
+      searchReplyText: "",
+      updatedAt: created.updatedAt,
+    });
+    emitSyncBodyDirty("ai", created.id);
+    openChatTab(created.id);
+  }, [addAiChat, scope, openChatTab]);
+
+  const openImportModal = useCallback(
+    (opts?: {
+      mode?: "paste" | "file";
+      pasteText?: string;
+      files?: File[];
+    }) => {
+      setReimportChat(null);
+      setAppendChat(null);
+      setImportModalState({
+        open: true,
+        mode: opts?.mode ?? "paste",
+        pasteText: opts?.pasteText,
+        files: opts?.files,
+      });
+    },
+    [],
+  );
 
   const scopeTitle = useMemo(() => {
     switch (scope.kind) {
@@ -343,6 +575,36 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     prefs.sortKey,
   ]);
 
+  // Keep split preview selection synchronized
+  const effectivePreviewChat = useMemo(() => {
+    if (prefs.displayMode !== "split" || filteredChats.length === 0) return null;
+    if (previewChatId) {
+      const found = filteredChats.find((c) => c.id === previewChatId);
+      if (found) return found;
+    }
+    return filteredChats[0] ?? null;
+  }, [prefs.displayMode, filteredChats, previewChatId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!effectivePreviewChat) {
+      setPreviewBody(null);
+      return;
+    }
+    const cached = bodiesById.get(effectivePreviewChat.id);
+    if (cached) {
+      setPreviewBody(cached);
+    } else {
+      void aiVaultDb.getBody(effectivePreviewChat.id).then((loaded) => {
+        if (!active) return;
+        setPreviewBody(loaded || null);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [effectivePreviewChat, bodiesById]);
+
   const handleSaveImportedChats = async (items: ImportedAiChatPayload[]) => {
     if (reimportChat && items.length === 1) {
       const item = items[0];
@@ -374,7 +636,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       });
       setReimportChat(null);
       openChatTab(reimportChat.id);
-      pushToast("Transcript populated on this device", "success");
+      void refreshBodiesCache();
+      pushToast("Transcript updated", "success");
       return;
     }
 
@@ -411,6 +674,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       lastCreatedId = created.id;
     }
 
+    void refreshBodiesCache();
     if (items.length === 1 && lastCreatedId) {
       openChatTab(lastCreatedId);
       pushToast("Saved AI conversation", "success");
@@ -418,6 +682,79 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       pushToast(`Imported ${items.length} AI conversations`, "success");
     }
   };
+
+  const handleAppendTurns = useCallback(
+    async (chatId: string, newTurns: AiConversationTurn[]) => {
+      if (newTurns.length === 0) return;
+      const existing = await aiVaultDb.getBody(chatId);
+      const prevTurns = existing?.turns || [];
+      const prevAnnotations = existing?.annotations || [];
+      const mergedTurns = [...prevTurns, ...newTurns];
+      const stats = buildSearchFieldsForChat(mergedTurns, prevAnnotations);
+      const now = new Date().toISOString();
+
+      await aiVaultDb.saveBody({
+        chatId,
+        turns: mergedTurns,
+        annotations: prevAnnotations,
+        searchText: stats.searchText,
+        searchPromptText: stats.searchPromptText,
+        searchReplyText: stats.searchReplyText,
+        updatedAt: now,
+      });
+      emitSyncBodyDirty("ai", chatId);
+      updateAiChat(chatId, {
+        turnCount: mergedTurns.length,
+        annotationCount: prevAnnotations.length,
+        hasCode: stats.hasCode,
+        previewPrompt: stats.previewPrompt,
+      });
+      setAppendChat(null);
+      void refreshBodiesCache();
+      pushToast(
+        `Appended ${newTurns.length} turn${newTurns.length === 1 ? "" : "s"}`,
+        "success",
+      );
+    },
+    [updateAiChat, refreshBodiesCache, pushToast],
+  );
+
+  const handleSendToNote = useCallback(
+    (
+      chat: AiChatRecord,
+      turnsToExport: AiConversationTurn[],
+      customTitle?: string,
+      customHtml?: string,
+    ) => {
+      const noteTitle =
+        (customTitle || "").trim() ||
+        chat.title.trim() ||
+        "AI Conversation Note";
+      const html =
+        customHtml ?? buildNoteHtmlFromAiTurns(chat, turnsToExport);
+      const createdNote = addNotePage({
+        title: noteTitle,
+        content: html,
+        tags: chat.tags,
+      });
+      toggleAiChatNoteLink(chat.id, createdNote.id);
+      pushToast("Saved to Notes and linked", "success");
+    },
+    [addNotePage, toggleAiChatNoteLink, pushToast],
+  );
+
+  const handleSendChatToNoteFromHome = useCallback(
+    async (chat: AiChatRecord) => {
+      const body = bodiesById.get(chat.id) || (await aiVaultDb.getBody(chat.id));
+      const turns = body?.turns || [];
+      if (turns.length === 0) {
+        pushToast("No turns in this thread yet", "neutral");
+        return;
+      }
+      handleSendToNote(chat, turns);
+    },
+    [bodiesById, handleSendToNote, pushToast],
+  );
 
   const handleExportVaultBackup = async () => {
     const bodies = await aiVaultDb.getAllBodies();
@@ -460,6 +797,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     () => SHARED_ICON_CATALOG.slice(0, 14).map((i) => i.key),
     [],
   );
+
+  const activeFilterCount =
+    (platformFilter !== "all" ? 1 : 0) +
+    (onlyWithCode ? 1 : 0) +
+    (onlyAnnotated ? 1 : 0);
 
   return (
     <div
@@ -505,6 +847,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           updateAiChat(chatId, { folderId });
           pushToast("Moved conversation", "success");
         }}
+        onNewChat={() => void handleCreateBlankChat()}
+        onOpenImport={() => openImportModal({ mode: "paste" })}
       />
 
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
@@ -539,10 +883,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               return { ...prev, openTabIds: copy };
             });
           }}
-          onNewChat={() => {
-            setReimportChat(null);
-            setImportModalOpen(true);
-          }}
+          onNewChat={() => void handleCreateBlankChat()}
         />
 
         {activeChat ? (
@@ -553,7 +894,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             allNotes={allNotes}
             allBooks={allBooks}
             sidebarCollapsedDesktop={prefs.sidebarCollapsedDesktop}
-            connOpenDesktop={prefs.connOpenDesktop}
+            inspectorOpenDesktop={prefs.inspectorOpenDesktop}
+            inspectorTab={prefs.inspectorTab}
             connMode={prefs.connMode}
             outlineMode={prefs.outlineMode}
             readerWidth={prefs.readerWidth}
@@ -561,8 +903,14 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             onExpandDesktopSidebar={() =>
               updatePrefs({ sidebarCollapsedDesktop: false })
             }
-            onToggleConnDesktop={() =>
-              updatePrefs((p) => ({ ...p, connOpenDesktop: !p.connOpenDesktop }))
+            onToggleInspectorDesktop={() =>
+              updatePrefs((p) => ({
+                ...p,
+                inspectorOpenDesktop: !p.inspectorOpenDesktop,
+              }))
+            }
+            onInspectorTabChange={(inspectorTab) =>
+              updatePrefs({ inspectorTab, inspectorOpenDesktop: true })
             }
             onConnModeChange={(connMode) => updatePrefs({ connMode })}
             onToggleOutlineMode={() =>
@@ -580,19 +928,69 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             onToggleBookLink={(bookId) =>
               toggleAiChatBookLink(activeChat.id, bookId)
             }
+            onSendToNote={handleSendToNote}
             onDeleteChat={(c) => setConfirmDelete({ kind: "chat", chat: c })}
             onRequestRepopulate={(c) => {
+              setAppendChat(null);
               setReimportChat(c);
-              setImportModalOpen(true);
+              setImportModalState({ open: true, mode: "paste" });
+            }}
+            onRequestAppendModal={(c) => {
+              setReimportChat(null);
+              setAppendChat(c);
+              setImportModalState({ open: true, mode: "paste" });
             }}
             onJumpToNote={onJumpToNote}
             onJumpToBookLocation={onJumpToBookLocation}
             onNotify={pushToast}
           />
         ) : (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div
+            className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes("Files")) {
+                e.preventDefault();
+                setHomeFileDragActive(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setHomeFileDragActive(false);
+              }
+            }}
+            onDrop={(e) => {
+              setHomeFileDragActive(false);
+              const files = Array.from(e.dataTransfer.files || []).filter((f) =>
+                /\.(md|markdown|txt|json)$/i.test(f.name),
+              );
+              if (files.length > 0) {
+                e.preventDefault();
+                openImportModal({ mode: "file", files });
+              }
+            }}
+          >
+            {/* Global File Drop Overlay */}
+            {homeFileDragActive && (
+              <div
+                className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 pointer-events-none backdrop-blur-[2px]"
+                style={{
+                  backgroundColor: "color-mix(in srgb, var(--bg-canvas) 88%, transparent)",
+                  borderColor: "var(--accent)",
+                }}
+              >
+                <Upload className="w-8 h-8" style={{ color: "var(--accent)" }} />
+                <p className="text-sm font-semibold">
+                  Drop Markdown, Text, or JSON to import
+                </p>
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  Supports single files, batch `.md` notes, and ChatGPT/Claude JSON exports
+                </p>
+              </div>
+            )}
+
+            {/* Top Header & Streamlined Controls */}
             <div
-              className="shrink-0 px-4 sm:px-6 lg:px-8 pt-4 pb-3 border-b space-y-3"
+              className="shrink-0 px-4 sm:px-6 lg:px-8 pt-4 pb-3 border-b space-y-2.5"
               style={{
                 backgroundColor: "var(--bg-canvas)",
                 borderColor: "var(--border-subtle)",
@@ -652,7 +1050,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       type="button"
                       onClick={() => void handleExportVaultBackup()}
                       title="Export full AI Vault JSON backup"
-                      className="hidden sm:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className="hidden sm:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
@@ -666,11 +1064,22 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => {
-                      setReimportChat(null);
-                      setImportModalOpen(true);
+                    onClick={() => openImportModal({ mode: "paste" })}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
                     }}
-                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Import</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateBlankChat()}
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor: "var(--accent)",
                       color: "var(--accent-fg)",
@@ -682,10 +1091,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 </div>
               </header>
 
-              {/* Full-Text Search + Filter & Display Controls */}
+              {/* Streamlined Search Bar + Filter/Sort Popover + Display Switcher */}
               <div className="flex flex-wrap items-center gap-2">
                 <div
-                  className="flex-1 min-w-[210px] h-8 px-2.5 rounded-lg border flex items-center gap-2"
+                  className="flex-1 min-w-[220px] h-8 pl-2.5 pr-1 rounded-lg border flex items-center gap-2"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -699,7 +1108,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search conversations, code snippets, tags, topics..."
+                    placeholder="Search titles, prompts, replies, code, tags..."
                     className="flex-1 min-w-0 bg-transparent text-xs outline-none"
                   />
                   {searchQuery && (
@@ -707,131 +1116,197 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       type="button"
                       onClick={() => setSearchQuery("")}
                       aria-label="Clear search"
-                      className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                       style={{ color: "var(--text-muted)" }}
                     >
                       <X className="w-3 h-3" />
                     </button>
                   )}
-                </div>
-
-                <div
-                  className="inline-flex items-center p-0.5 rounded-lg border"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  {(["all", "prompts", "replies"] as AiVaultSearchScope[]).map(
-                    (sc) => (
-                      <button
-                        key={sc}
-                        type="button"
-                        onClick={() => setSearchScope(sc)}
-                        className="px-2 py-1 rounded-md text-[11px] font-medium capitalize cursor-pointer"
-                        style={{
-                          backgroundColor:
-                            searchScope === sc
-                              ? "var(--bg-surface)"
-                              : "transparent",
-                          color:
-                            searchScope === sc
-                              ? "var(--text-primary)"
-                              : "var(--text-muted)",
-                        }}
-                      >
-                        {sc}
-                      </button>
-                    ),
-                  )}
-                </div>
-
-                <select
-                  value={platformFilter}
-                  onChange={(e) =>
-                    setPlatformFilter(e.target.value as AiPlatform | "all")
-                  }
-                  aria-label="Filter by platform"
-                  className="h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <option value="all">All Platforms</option>
-                  {AI_PLATFORM_LIST.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => setOnlyWithCode((v) => !v)}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                  style={{
-                    backgroundColor: onlyWithCode
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: onlyWithCode
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: onlyWithCode
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <Code2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Code</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setOnlyAnnotated((v) => !v)}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                  style={{
-                    backgroundColor: onlyAnnotated
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: onlyAnnotated
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: onlyAnnotated
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <MessageSquareText className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Notes</span>
-                </button>
-
-                <div className="inline-flex items-center gap-1">
-                  <ArrowDownUp
-                    className="w-3.5 h-3.5 hidden sm:block"
-                    style={{ color: "var(--text-muted)" }}
+                  <div
+                    className="h-4 w-px shrink-0"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
                   />
                   <select
-                    value={prefs.sortKey}
+                    value={searchScope}
                     onChange={(e) =>
-                      updatePrefs({ sortKey: e.target.value as AiVaultSortKey })
+                      setSearchScope(e.target.value as AiVaultSearchScope)
                     }
-                    aria-label="Sort conversations"
-                    className="h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
+                    aria-label="Search scope"
+                    className="h-6 px-1.5 rounded text-[11px] font-medium bg-transparent outline-none cursor-pointer shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
                   >
-                    <option value="updated">Updated</option>
-                    <option value="chatDate">Chat Date</option>
-                    <option value="turns">Most Turns</option>
-                    <option value="title">Title</option>
+                    <option value="all">All text</option>
+                    <option value="prompts">Prompts</option>
+                    <option value="replies">Replies</option>
                   </select>
                 </div>
 
+                {/* Filter & Sort Popover */}
+                <div className="relative" ref={filterPopoverRef}>
+                  <button
+                    type="button"
+                    onClick={() => setFilterPopoverOpen((v) => !v)}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor:
+                        activeFilterCount > 0 || filterPopoverOpen
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                      borderColor:
+                        activeFilterCount > 0
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      color:
+                        activeFilterCount > 0
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                    }}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Filter &amp; Sort</span>
+                    {activeFilterCount > 0 && (
+                      <span className="text-[10.5px] font-mono tabular-nums">
+                        ({activeFilterCount})
+                      </span>
+                    )}
+                  </button>
+
+                  {filterPopoverOpen && (
+                    <div
+                      className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl border p-3 space-y-3"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      <div className="space-y-1">
+                        <label
+                          className="block text-[11px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Platform
+                        </label>
+                        <select
+                          value={platformFilter}
+                          onChange={(e) =>
+                            setPlatformFilter(e.target.value as AiPlatform | "all")
+                          }
+                          className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <option value="all">All Platforms</option>
+                          {AI_PLATFORM_LIST.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span
+                          className="block text-[11px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Content Filters
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setOnlyWithCode((v) => !v)}
+                          className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer"
+                          style={{
+                            backgroundColor: onlyWithCode
+                              ? "var(--accent-soft)"
+                              : "var(--bg-canvas)",
+                            borderColor: onlyWithCode
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: onlyWithCode
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <Code2 className="w-3.5 h-3.5" />
+                            <span>Contains code blocks</span>
+                          </span>
+                          {onlyWithCode && <Check className="w-3.5 h-3.5" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setOnlyAnnotated((v) => !v)}
+                          className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between cursor-pointer"
+                          style={{
+                            backgroundColor: onlyAnnotated
+                              ? "var(--accent-soft)"
+                              : "var(--bg-canvas)",
+                            borderColor: onlyAnnotated
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: onlyAnnotated
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <MessageSquareText className="w-3.5 h-3.5" />
+                            <span>Has highlights or notes</span>
+                          </span>
+                          {onlyAnnotated && <Check className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          className="block text-[11px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Sort By
+                        </label>
+                        <select
+                          value={prefs.sortKey}
+                          onChange={(e) =>
+                            updatePrefs({ sortKey: e.target.value as AiVaultSortKey })
+                          }
+                          className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <option value="updated">Recently Updated</option>
+                          <option value="chatDate">Chat Date</option>
+                          <option value="turns">Most Turns</option>
+                          <option value="title">Title (A–Z)</option>
+                        </select>
+                      </div>
+
+                      {activeFilterCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPlatformFilter("all");
+                            setOnlyWithCode(false);
+                            setOnlyAnnotated(false);
+                          }}
+                          className="w-full h-7 rounded-lg text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Reset filters
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Display Mode Toggle: Cards | List | Split Preview */}
                 <div
-                  className="inline-flex items-center p-0.5 rounded-lg border"
+                  className="inline-flex items-center p-0.5 rounded-lg border shrink-0"
                   style={{
                     backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
@@ -840,9 +1315,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   <button
                     type="button"
                     onClick={() => updatePrefs({ displayMode: "grid" })}
-                    aria-label="Grid cards view"
-                    title="Grid Cards"
-                    className="h-6 w-7 flex items-center justify-center rounded-md cursor-pointer"
+                    aria-label="Cards view"
+                    title="Cards"
+                    className="h-6 px-2 flex items-center gap-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor:
                         prefs.displayMode === "grid"
@@ -855,13 +1330,14 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     }}
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Cards</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => updatePrefs({ displayMode: "table" })}
-                    aria-label="Compact table view"
-                    title="Compact Table"
-                    className="h-6 w-7 flex items-center justify-center rounded-md cursor-pointer"
+                    aria-label="List view"
+                    title="List"
+                    className="h-6 px-2 flex items-center gap-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor:
                         prefs.displayMode === "table"
@@ -874,15 +1350,98 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     }}
                   >
                     <List className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">List</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updatePrefs({ displayMode: "split" })}
+                    aria-label="Split preview view"
+                    title="Split Preview"
+                    className="h-6 px-2 flex items-center gap-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor:
+                        prefs.displayMode === "split"
+                          ? "var(--bg-surface)"
+                          : "transparent",
+                      color:
+                        prefs.displayMode === "split"
+                          ? "var(--accent)"
+                          : "var(--text-muted)",
+                    }}
+                  >
+                    <Columns2 className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Split</span>
                   </button>
                 </div>
               </div>
+
+              {/* Active Filter Indicators (only shown when active) */}
+              {activeFilterCount > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span style={{ color: "var(--text-muted)" }}>Active:</span>
+                  {platformFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => setPlatformFilter("all")}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span>{AI_PLATFORM_META[platformFilter].label}</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {onlyWithCode && (
+                    <button
+                      type="button"
+                      onClick={() => setOnlyWithCode(false)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span>Code</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {onlyAnnotated && (
+                    <button
+                      type="button"
+                      onClick={() => setOnlyAnnotated(false)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span>Highlights</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlatformFilter("all");
+                      setOnlyWithCode(false);
+                      setOnlyAnnotated(false);
+                    }}
+                    className="text-[11px] hover:underline cursor-pointer"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Clear all
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5">
-              {filteredChats.length === 0 ? (
+            {/* Body: Split Preview vs Scrollable Cards/List */}
+            {filteredChats.length === 0 ? (
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-8">
                 <div
-                  className="max-w-md mx-auto my-12 rounded-2xl border p-7 text-center space-y-3"
+                  className="max-w-lg mx-auto my-8 rounded-2xl border p-8 text-center space-y-4"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -892,10 +1451,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     className="w-8 h-8 mx-auto opacity-75"
                     style={{ color: "var(--accent)" }}
                   />
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <h2 className="font-display text-base font-semibold">
                       {chats.length === 0
-                        ? "Archive your best AI conversations"
+                        ? "Capture and organize your AI threads"
                         : "No matching AI conversations"}
                     </h2>
                     <p
@@ -903,244 +1462,426 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       style={{ color: "var(--text-muted)" }}
                     >
                       {chats.length === 0
-                        ? "Paste multi-turn threads from ChatGPT, Claude, Gemini, or Perplexity, highlight key insights in the margin, and connect them to your Notes and Books."
+                        ? "Start a blank thread to write or paste turns directly, drop .md / .txt / .json files anywhere here, or press ⌘V / Ctrl+V on this page to import a Markdown transcript."
                         : "Try clearing a filter or broadening your search terms."}
                     </p>
                   </div>
                   {chats.length === 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setReimportChat(null);
-                        setImportModalOpen(true);
-                      }}
-                      className="h-8 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-fg)",
-                      }}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>New AI Chat</span>
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleCreateBlankChat()}
+                        className="h-8 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>New AI Chat</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openImportModal({ mode: "file" })}
+                        className="h-8 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>Import Markdown / JSON</span>
+                      </button>
+                    </div>
                   )}
                 </div>
-              ) : prefs.displayMode === "grid" ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 pb-12">
+              </div>
+            ) : prefs.displayMode === "split" ? (
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                {/* Left Thread List */}
+                <div
+                  className="w-full md:w-[320px] xl:w-[360px] shrink-0 border-r overflow-y-auto divide-y divide-[var(--border-subtle)]"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
                   {filteredChats.map((chat) => {
                     const pInfo =
                       AI_PLATFORM_META[chat.platform] || AI_PLATFORM_META.other;
-                    const folderName = chat.folderId
-                      ? folderById.get(chat.folderId)?.name
+                    const isSelected = effectivePreviewChat?.id === chat.id;
+                    const snippet = searchQuery.trim()
+                      ? extractSearchSnippet(
+                          bodiesById.get(chat.id),
+                          searchQuery,
+                          searchScope,
+                        )
                       : null;
 
                     return (
                       <div
                         key={chat.id}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData(
-                            "application/x-kanso-ai-chat-id",
-                            chat.id,
-                          );
-                          e.dataTransfer.effectAllowed = "move";
-                        }}
-                        onClick={() => openChatTab(chat.id)}
-                        className="group rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors hover:border-[var(--accent)] cursor-pointer"
+                        onClick={() => setPreviewChatId(chat.id)}
+                        onDoubleClick={() => openChatTab(chat.id)}
+                        className="px-4 py-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
                         style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
+                          backgroundColor: isSelected
+                            ? "var(--bg-surface)"
+                            : "transparent",
                         }}
                       >
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div
+                          className="flex items-center justify-between gap-2 text-[11px] mb-1"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <span className="inline-flex items-center gap-1.5 truncate">
                             <span
-                              className="inline-flex items-center gap-1.5 font-medium truncate"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: pInfo.dotColor }}
-                              />
-                              <span className="truncate">
-                                {chat.model || pInfo.label}
-                              </span>
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: pInfo.dotColor }}
+                            />
+                            <span className="truncate font-medium">
+                              {chat.model || pInfo.label}
                             </span>
+                          </span>
+                          <span className="font-mono tabular-nums shrink-0">
+                            {chat.turnCount} turns ·{" "}
+                            {formatAiChatDate(chat.chatDate || chat.createdAt)}
+                          </span>
+                        </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span
-                                className="font-mono tabular-nums"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                {chat.turnCount} turns
-                              </span>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  updateAiChat(chat.id, {
-                                    favorite: !chat.favorite,
-                                  });
-                                }}
-                                aria-label="Toggle favorite"
-                                className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              >
-                                <Star
-                                  className={`w-3.5 h-3.5 ${
-                                    chat.favorite
-                                      ? "fill-amber-400 text-amber-400"
-                                      : "opacity-40 group-hover:opacity-100"
-                                  }`}
-                                />
-                              </button>
-                            </div>
-                          </div>
-
-                          <h3 className="text-sm font-semibold leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3
+                            className="text-xs font-semibold leading-snug line-clamp-1"
+                            style={{
+                              color: isSelected
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                            }}
+                          >
                             {chat.title || "Untitled AI Chat"}
                           </h3>
-
-                          {chat.previewPrompt && (
-                            <p
-                              className="text-xs leading-relaxed line-clamp-3"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {chat.previewPrompt}
-                            </p>
-                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openChatTab(chat.id);
+                            }}
+                            title="Open in tab"
+                            className="md:hidden text-[11px] font-medium shrink-0"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            Open
+                          </button>
                         </div>
 
-                        <div
-                          className="pt-2 border-t flex items-center justify-between gap-2 text-[11px]"
-                          style={{
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          <span className="truncate font-mono">
-                            {[
-                              chat.topic,
-                              folderName,
-                              ...chat.tags.slice(0, 3).map((t) => `#${t}`),
-                            ]
-                              .filter(Boolean)
-                              .join(" · ") || pInfo.label}
-                          </span>
-
-                          <div className="flex items-center gap-1 shrink-0">
-                            {chat.chatDate && (
-                              <span className="font-mono tabular-nums">
-                                {formatAiChatDate(chat.chatDate)}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmDelete({ kind: "chat", chat });
-                              }}
-                              aria-label="Delete AI chat"
-                              className="h-5 w-5 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              style={{ color: "var(--danger)" }}
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        </div>
+                        {snippet ? (
+                          <p
+                            className="mt-1 text-[11.5px] leading-relaxed line-clamp-2"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <HighlightedSnippet text={snippet} query={searchQuery} />
+                          </p>
+                        ) : chat.previewPrompt ? (
+                          <p
+                            className="mt-1 text-[11.5px] leading-relaxed line-clamp-2"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            {chat.previewPrompt}
+                          </p>
+                        ) : null}
                       </div>
                     );
                   })}
                 </div>
-              ) : (
+
+                {/* Right Live Transcript Preview */}
+                {effectivePreviewChat && (
+                  <div
+                    className="hidden md:flex flex-1 min-w-0 flex-col overflow-hidden"
+                    style={{ backgroundColor: "var(--bg-canvas)" }}
+                  >
+                    <div
+                      className="shrink-0 px-6 py-3.5 border-b flex items-center justify-between gap-4"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <h2 className="font-display text-base font-semibold truncate">
+                          {effectivePreviewChat.title || "Untitled AI Chat"}
+                        </h2>
+                        <div
+                          className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <span>
+                            {effectivePreviewChat.model ||
+                              AI_PLATFORM_META[effectivePreviewChat.platform]
+                                .label}
+                          </span>
+                          <span>·</span>
+                          <span>{effectivePreviewChat.turnCount} turns</span>
+                          {effectivePreviewChat.chatDate && (
+                            <>
+                              <span>·</span>
+                              <span>
+                                {formatAiChatDate(effectivePreviewChat.chatDate)}
+                              </span>
+                            </>
+                          )}
+                          {effectivePreviewChat.folderId &&
+                            folderById.get(effectivePreviewChat.folderId) && (
+                              <>
+                                <span>·</span>
+                                <span>
+                                  {getAiFolderBreadcrumb(
+                                    folders,
+                                    effectivePreviewChat.folderId,
+                                  )
+                                    .map((f) => f.name)
+                                    .join(" / ")}
+                                </span>
+                              </>
+                            )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSendChatToNoteFromHome(
+                              effectivePreviewChat,
+                            )
+                          }
+                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Send to Note</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReimportChat(null);
+                            setAppendChat(effectivePreviewChat);
+                            setImportModalState({ open: true, mode: "paste" });
+                          }}
+                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Append</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openChatTab(effectivePreviewChat.id)}
+                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <span>Open in Tab</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+                      {!previewBody || previewBody.turns.length === 0 ? (
+                        <div className="max-w-md mx-auto my-12 text-center space-y-3">
+                          <p
+                            className="text-xs"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            This thread has no turns yet.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => openChatTab(effectivePreviewChat.id)}
+                            className="h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            Open Thread to Write or Paste
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="max-w-[740px] mx-auto space-y-5 pb-12">
+                          {previewBody.turns.map((turn, idx) => {
+                            const isUser = turn.role === "user";
+                            const isNote = turn.role === "note";
+                            return (
+                              <div
+                                key={turn.id}
+                                className={
+                                  isUser
+                                    ? "rounded-xl border px-4 py-3.5"
+                                    : isNote
+                                      ? "rounded-xl border px-4 py-3.5"
+                                      : "px-1 py-1"
+                                }
+                                style={{
+                                  backgroundColor: isUser
+                                    ? "var(--bg-surface-subtle)"
+                                    : isNote
+                                      ? "color-mix(in srgb, var(--accent-soft) 55%, var(--bg-surface))"
+                                      : "transparent",
+                                  borderColor: isUser
+                                    ? "var(--border-subtle)"
+                                    : isNote
+                                      ? "color-mix(in srgb, var(--accent) 30%, var(--border-subtle))"
+                                      : "transparent",
+                                }}
+                              >
+                                <div
+                                  className="text-[11px] font-medium mb-1.5 flex items-center gap-2 tabular-nums"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  <span
+                                    style={{
+                                      color: isUser
+                                        ? "var(--text-primary)"
+                                        : isNote
+                                          ? "var(--accent)"
+                                          : "var(--text-secondary)",
+                                    }}
+                                  >
+                                    {isUser
+                                      ? "You"
+                                      : isNote
+                                        ? "Personal Note"
+                                        : effectivePreviewChat.model ||
+                                          AI_PLATFORM_META[
+                                            effectivePreviewChat.platform
+                                          ].label}
+                                  </span>
+                                  <span>·</span>
+                                  <span>Turn {idx + 1}</span>
+                                </div>
+                                <AiTurnRenderer
+                                  turnId={turn.id}
+                                  html={turn.contentHtml}
+                                  activeAnnotationId={null}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
+                {/* Quick Drop / Paste Strip */}
                 <div
-                  className="rounded-xl border overflow-x-auto mb-12"
+                  className="rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                   style={{
-                    backgroundColor: "var(--bg-surface)",
+                    backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  <table className="w-full border-collapse text-xs">
-                    <thead>
-                      <tr
-                        className="border-b text-left text-[11px]"
-                        style={{
-                          backgroundColor: "var(--bg-surface-subtle)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-muted)",
-                        }}
-                      >
-                        <th className="py-2.5 px-3 font-semibold">Title</th>
-                        <th className="py-2.5 px-3 font-semibold">Model</th>
-                        <th className="py-2.5 px-3 font-semibold hidden md:table-cell">
-                          Topic & Tags
-                        </th>
-                        <th className="py-2.5 px-3 font-semibold text-right">
-                          Turns
-                        </th>
-                        <th className="py-2.5 px-3 font-semibold hidden sm:table-cell text-right">
-                          Date
-                        </th>
-                        <th className="py-2.5 px-2 w-16" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)]">
-                      {filteredChats.map((chat) => {
-                        const pInfo =
-                          AI_PLATFORM_META[chat.platform] ||
-                          AI_PLATFORM_META.other;
-                        return (
-                          <tr
-                            key={chat.id}
-                            onClick={() => openChatTab(chat.id)}
-                            className="group hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          >
-                            <td className="py-2.5 px-3 font-medium max-w-[300px]">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span className="truncate">
-                                  {chat.title || "Untitled AI Chat"}
-                                </span>
-                                {chat.sourceUrl && (
-                                  <ExternalLink
-                                    className="w-3 h-3 shrink-0 opacity-45"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1.5">
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    Drop <span className="font-mono">.md</span> /{" "}
+                    <span className="font-mono">.txt</span> /{" "}
+                    <span className="font-mono">.json</span> files anywhere or press{" "}
+                    <kbd className="px-1.5 py-0.5 rounded border text-[10px] font-mono bg-[var(--bg-surface)] border-[var(--border-subtle)]">
+                      ⌘V
+                    </kbd>{" "}
+                    to import a transcript
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openImportModal({ mode: "paste" })}
+                      className="text-[11px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      Paste Markdown
+                    </button>
+                    <span style={{ color: "var(--text-muted)" }}>·</span>
+                    <button
+                      type="button"
+                      onClick={() => openImportModal({ mode: "file" })}
+                      className="text-[11px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      Browse Files
+                    </button>
+                  </div>
+                </div>
+
+                {prefs.displayMode === "grid" ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 pb-12">
+                    {filteredChats.map((chat) => {
+                      const pInfo =
+                        AI_PLATFORM_META[chat.platform] || AI_PLATFORM_META.other;
+                      const folderName = chat.folderId
+                        ? folderById.get(chat.folderId)?.name
+                        : null;
+                      const snippet = searchQuery.trim()
+                        ? extractSearchSnippet(
+                            bodiesById.get(chat.id),
+                            searchQuery,
+                            searchScope,
+                          )
+                        : null;
+                      const menuOpen = cardMenuChatId === chat.id;
+
+                      return (
+                        <div
+                          key={chat.id}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(
+                              "application/x-kanso-ai-chat-id",
+                              chat.id,
+                            );
+                            e.dataTransfer.effectAllowed = "move";
+                          }}
+                          onClick={() => openChatTab(chat.id)}
+                          className="relative group rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors hover:border-[var(--accent)] cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <div className="space-y-2">
+                            {/* Unboxed Metadata Row */}
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span
+                                className="inline-flex items-center gap-1.5 font-medium truncate"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
                                 <span
                                   className="w-2 h-2 rounded-full shrink-0"
                                   style={{ backgroundColor: pInfo.dotColor }}
                                 />
-                                <span>{chat.model || pInfo.label}</span>
+                                <span className="truncate">
+                                  {chat.model || pInfo.label}
+                                </span>
+                                <span style={{ color: "var(--text-muted)" }}>·</span>
+                                <span
+                                  className="font-mono tabular-nums shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {chat.turnCount} turns
+                                </span>
                               </span>
-                            </td>
-                            <td
-                              className="py-2.5 px-3 hidden md:table-cell max-w-[240px] truncate font-mono text-[11px]"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {[
-                                chat.topic,
-                                ...chat.tags.slice(0, 3).map((t) => `#${t}`),
-                              ]
-                                .filter(Boolean)
-                                .join(" · ") || "—"}
-                            </td>
-                            <td
-                              className="py-2.5 px-3 text-right font-mono tabular-nums"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {chat.turnCount}
-                            </td>
-                            <td
-                              className="py-2.5 px-3 hidden sm:table-cell text-right font-mono tabular-nums"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {formatAiChatDate(chat.chatDate || chat.createdAt)}
-                            </td>
-                            <td className="py-2.5 px-2">
-                              <div className="flex items-center justify-end gap-1">
+
+                              <div className="flex items-center gap-0.5 shrink-0">
                                 <button
                                   type="button"
                                   onClick={(e) => {
@@ -1150,13 +1891,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                                     });
                                   }}
                                   aria-label="Toggle favorite"
-                                  className="h-6 w-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] cursor-pointer"
+                                  className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                                 >
                                   <Star
                                     className={`w-3.5 h-3.5 ${
                                       chat.favorite
                                         ? "fill-amber-400 text-amber-400"
-                                        : "opacity-45"
+                                        : "opacity-35 group-hover:opacity-100"
                                     }`}
                                   />
                                 </button>
@@ -1164,33 +1905,315 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setConfirmDelete({ kind: "chat", chat });
+                                    setCardMenuChatId((prev) =>
+                                      prev === chat.id ? null : chat.id,
+                                    );
                                   }}
-                                  aria-label="Delete AI chat"
-                                  className="h-6 w-6 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
-                                  style={{ color: "var(--danger)" }}
+                                  aria-label="Conversation actions"
+                                  className="h-6 w-6 flex items-center justify-center rounded-md opacity-60 group-hover:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                  style={{ color: "var(--text-muted)" }}
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <MoreHorizontal className="w-3.5 h-3.5" />
                                 </button>
                               </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+                            </div>
+
+                            <h3 className="font-display text-[15px] font-semibold leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors">
+                              {chat.title || "Untitled AI Chat"}
+                            </h3>
+
+                            {snippet ? (
+                              <p
+                                className="text-xs leading-relaxed line-clamp-3"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                <HighlightedSnippet text={snippet} query={searchQuery} />
+                              </p>
+                            ) : chat.previewPrompt ? (
+                              <p
+                                className="text-xs leading-relaxed line-clamp-3"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                {chat.previewPrompt}
+                              </p>
+                            ) : (
+                              <p
+                                className="text-xs italic"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                Blank draft — click to write or paste turns
+                              </p>
+                            )}
+                          </div>
+
+                          <div
+                            className="pt-2 border-t flex items-center justify-between gap-2 text-[11px]"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            <span className="truncate font-mono">
+                              {[
+                                chat.topic,
+                                folderName,
+                                ...chat.tags.slice(0, 3).map((t) => `#${t}`),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ") || pInfo.label}
+                            </span>
+
+                            <span className="font-mono tabular-nums shrink-0">
+                              {formatAiChatDate(chat.chatDate || chat.createdAt)}
+                            </span>
+                          </div>
+
+                          {menuOpen && (
+                            <div
+                              ref={cardMenuRef}
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute right-3 top-10 z-30 w-44 rounded-xl border p-1 space-y-0.5"
+                              style={{
+                                backgroundColor: "var(--bg-elevated)",
+                                borderColor: "var(--border-strong)",
+                                boxShadow: "var(--shadow-popover)",
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCardMenuChatId(null);
+                                  openChatTab(chat.id);
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                                <span>Open in Tab</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCardMenuChatId(null);
+                                  setReimportChat(null);
+                                  setAppendChat(chat);
+                                  setImportModalState({
+                                    open: true,
+                                    mode: "paste",
+                                  });
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5 opacity-75" />
+                                <span>Append Markdown</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCardMenuChatId(null);
+                                  void handleSendChatToNoteFromHome(chat);
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5 opacity-75" />
+                                <span>Send to Note</span>
+                              </button>
+                              <div
+                                className="my-1 h-px"
+                                style={{ backgroundColor: "var(--border-subtle)" }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCardMenuChatId(null);
+                                  setConfirmDelete({ kind: "chat", chat });
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                style={{ color: "var(--danger)" }}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    className="rounded-xl border overflow-x-auto mb-12"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr
+                          className="border-b text-left text-[11px]"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          <th className="py-2.5 px-3 font-semibold">Title</th>
+                          <th className="py-2.5 px-3 font-semibold">Model</th>
+                          <th className="py-2.5 px-3 font-semibold hidden md:table-cell">
+                            Topic &amp; Tags
+                          </th>
+                          <th className="py-2.5 px-3 font-semibold text-right">
+                            Turns
+                          </th>
+                          <th className="py-2.5 px-3 font-semibold hidden sm:table-cell text-right">
+                            Date
+                          </th>
+                          <th className="py-2.5 px-2 w-24" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {filteredChats.map((chat) => {
+                          const pInfo =
+                            AI_PLATFORM_META[chat.platform] ||
+                            AI_PLATFORM_META.other;
+                          const snippet = searchQuery.trim()
+                            ? extractSearchSnippet(
+                                bodiesById.get(chat.id),
+                                searchQuery,
+                                searchScope,
+                              )
+                            : null;
+                          return (
+                            <tr
+                              key={chat.id}
+                              onClick={() => openChatTab(chat.id)}
+                              className="group hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            >
+                              <td className="py-2.5 px-3 max-w-[340px]">
+                                <div className="flex items-center gap-2 min-w-0 font-medium">
+                                  <span className="truncate">
+                                    {chat.title || "Untitled AI Chat"}
+                                  </span>
+                                  {chat.sourceUrl && (
+                                    <ExternalLink
+                                      className="w-3 h-3 shrink-0 opacity-45"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </div>
+                                {snippet && (
+                                  <div
+                                    className="text-[11px] truncate mt-0.5"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    <HighlightedSnippet
+                                      text={snippet}
+                                      query={searchQuery}
+                                    />
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: pInfo.dotColor }}
+                                  />
+                                  <span>{chat.model || pInfo.label}</span>
+                                </span>
+                              </td>
+                              <td
+                                className="py-2.5 px-3 hidden md:table-cell max-w-[240px] truncate font-mono text-[11px]"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {[
+                                  chat.topic,
+                                  ...chat.tags.slice(0, 3).map((t) => `#${t}`),
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ") || "—"}
+                              </td>
+                              <td
+                                className="py-2.5 px-3 text-right font-mono tabular-nums"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                {chat.turnCount}
+                              </td>
+                              <td
+                                className="py-2.5 px-3 hidden sm:table-cell text-right font-mono tabular-nums"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {formatAiChatDate(chat.chatDate || chat.createdAt)}
+                              </td>
+                              <td className="py-2.5 px-2">
+                                <div className="flex items-center justify-end gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleSendChatToNoteFromHome(chat);
+                                    }}
+                                    title="Send to Note"
+                                    aria-label="Send to Note"
+                                    className="h-6 w-6 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
+                                    style={{ color: "var(--text-secondary)" }}
+                                  >
+                                    <FileText className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      updateAiChat(chat.id, {
+                                        favorite: !chat.favorite,
+                                      });
+                                    }}
+                                    aria-label="Toggle favorite"
+                                    className="h-6 w-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] cursor-pointer"
+                                  >
+                                    <Star
+                                      className={`w-3.5 h-3.5 ${
+                                        chat.favorite
+                                          ? "fill-amber-400 text-amber-400"
+                                          : "opacity-45"
+                                      }`}
+                                    />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setConfirmDelete({ kind: "chat", chat });
+                                    }}
+                                    aria-label="Delete AI chat"
+                                    className="h-6 w-6 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
+                                    style={{ color: "var(--danger)" }}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {importModalOpen && (
+      {importModalState.open && (
         <AiVaultImportModal
-          open={importModalOpen}
+          open={importModalState.open}
           folders={folders}
           defaultFolderId={scope.kind === "folder" ? scope.folderId : null}
+          initialMode={importModalState.mode}
+          initialPasteText={importModalState.pasteText}
+          initialFiles={importModalState.files}
           reimportTarget={
             reimportChat
               ? {
@@ -1206,11 +2229,23 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 }
               : null
           }
+          appendTarget={
+            appendChat
+              ? {
+                  id: appendChat.id,
+                  title: appendChat.title,
+                }
+              : null
+          }
           onClose={() => {
-            setImportModalOpen(false);
+            setImportModalState({ open: false });
             setReimportChat(null);
+            setAppendChat(null);
           }}
           onSaveConversations={(items) => void handleSaveImportedChats(items)}
+          onAppendTurns={(chatId, newTurns) =>
+            void handleAppendTurns(chatId, newTurns)
+          }
         />
       )}
 
@@ -1378,7 +2413,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               style={{ color: "var(--text-secondary)" }}
             >
               {confirmDelete.kind === "chat"
-                ? `"${confirmDelete.chat.title || "Untitled AI Chat"}" and its local transcript will be removed.`
+                ? `"${confirmDelete.chat.title || "Untitled AI Chat"}" and its transcript will be permanently removed.`
                 : `Folder "${confirmDelete.folder.name}" will be removed. Conversations inside it will become Unfiled.`}
             </p>
             <div className="flex justify-end gap-2">
@@ -1395,7 +2430,20 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 onClick={() => {
                   if (confirmDelete.kind === "chat") {
                     deleteAiChat(confirmDelete.chat.id);
-                    pushToast("AI conversation deleted");
+                    updatePrefs((prev) => {
+                      const remaining = prev.openTabIds.filter(
+                        (id) => id !== confirmDelete.chat.id,
+                      );
+                      const nextActive =
+                        prev.activeTabId === confirmDelete.chat.id
+                          ? remaining[remaining.length - 1] ?? null
+                          : prev.activeTabId;
+                      return {
+                        ...prev,
+                        openTabIds: remaining,
+                        activeTabId: nextActive,
+                      };
+                    });
                   } else {
                     deleteAiChatFolder(confirmDelete.folder.id);
                     if (

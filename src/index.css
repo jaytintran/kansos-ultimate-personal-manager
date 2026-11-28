@@ -1872,8 +1872,52 @@
   margin: 1rem 0;
 }
 
+.kanso-ai-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-subtle);
+  margin: 0.75rem 0;
+}
+
 .kanso-ai-prose table {
   font-size: 0.82rem;
+}
+
+.kanso-math-inline {
+  font-family: var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 0.85em;
+  padding: 0.1em 0.35em;
+  border-radius: 0.25rem;
+  background-color: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.kanso-callout {
+  background-color: color-mix(in srgb, var(--accent) 5%, var(--bg-surface-subtle));
+  border: 1px solid var(--border-subtle) !important;
+  border-left: 1px solid var(--border-subtle) !important;
+  border-radius: 0.625rem;
+  padding: 0.7rem 0.9rem !important;
+  margin: 0.75rem 0;
+}
+
+.kanso-prompt-fade {
+  position: relative;
+  max-height: 6.2rem;
+  overflow: hidden;
+}
+
+.kanso-prompt-fade::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.25rem;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent 0%, var(--bg-surface-subtle) 92%);
 }
 
 .kanso-code-block-shell {
@@ -1884,8 +1928,8 @@
 .kanso-code-block-shell pre {
   font-family: var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, monospace);
   font-size: 0.8125rem;
-  line-height: 1.55;
-  padding: 0.7rem 0.9rem;
+  line-height: 1.58;
+  padding: 0.75rem 0.95rem;
   background-color: var(--bg-surface-subtle);
   color: var(--text-primary);
 }
@@ -1895,6 +1939,23 @@
   padding: 0 !important;
   border: 0 !important;
   font-size: inherit;
+}
+
+.kanso-code-fade {
+  position: relative;
+  max-height: 24rem;
+  overflow: hidden;
+}
+
+.kanso-code-fade::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3rem;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent 0%, var(--bg-surface-subtle) 94%);
 }
 
 mark[data-annotation-id] {

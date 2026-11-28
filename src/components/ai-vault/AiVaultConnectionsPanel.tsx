@@ -23,6 +23,7 @@ interface AiVaultConnectionsPanelProps {
   allBooks: BookRecord[];
   isOpenDesktop: boolean;
   isOpenMobile: boolean;
+  embedded?: boolean;
   mode: AiConnectionMode;
   onModeChange: (mode: AiConnectionMode) => void;
   onToggleNoteLink: (noteId: string) => void;
@@ -39,6 +40,7 @@ export const AiVaultConnectionsPanel: React.FC<AiVaultConnectionsPanelProps> = (
   allBooks,
   isOpenDesktop,
   isOpenMobile,
+  embedded = false,
   mode,
   onModeChange,
   onToggleNoteLink,
@@ -150,19 +152,73 @@ export const AiVaultConnectionsPanel: React.FC<AiVaultConnectionsPanelProps> = (
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
       {/* Header */}
-      <div
-        className="h-12 px-3 flex items-center justify-between gap-2 border-b shrink-0"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <Network className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
-          <span className="text-xs font-semibold truncate">Connections</span>
-        </div>
+      {!embedded ? (
+        <div
+          className="h-12 px-3 flex items-center justify-between gap-2 border-b shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Network className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+            <span className="text-xs font-semibold truncate">Connections</span>
+          </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div
+              className="inline-flex items-center p-0.5 rounded-lg border"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => onModeChange("tree")}
+                className="px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: mode === "tree" ? "var(--bg-surface)" : "transparent",
+                  color: mode === "tree" ? "var(--text-primary)" : "var(--text-muted)",
+                }}
+              >
+                Tree
+              </button>
+              <button
+                type="button"
+                onClick={() => onModeChange("graph")}
+                className="px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+                style={{
+                  backgroundColor: mode === "graph" ? "var(--bg-surface)" : "transparent",
+                  color: mode === "graph" ? "var(--text-primary)" : "var(--text-muted)",
+                }}
+              >
+                Graph
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={isMobile ? onCloseMobile : onCloseDesktop}
+              aria-label="Close connections"
+              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <span className="text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+            View layout
+          </span>
           <div
             className="inline-flex items-center p-0.5 rounded-lg border"
             style={{
@@ -173,7 +229,7 @@ export const AiVaultConnectionsPanel: React.FC<AiVaultConnectionsPanelProps> = (
             <button
               type="button"
               onClick={() => onModeChange("tree")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+              className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer"
               style={{
                 backgroundColor: mode === "tree" ? "var(--bg-surface)" : "transparent",
                 color: mode === "tree" ? "var(--text-primary)" : "var(--text-muted)",
@@ -184,7 +240,7 @@ export const AiVaultConnectionsPanel: React.FC<AiVaultConnectionsPanelProps> = (
             <button
               type="button"
               onClick={() => onModeChange("graph")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+              className="px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer"
               style={{
                 backgroundColor: mode === "graph" ? "var(--bg-surface)" : "transparent",
                 color: mode === "graph" ? "var(--text-primary)" : "var(--text-muted)",
@@ -193,18 +249,8 @@ export const AiVaultConnectionsPanel: React.FC<AiVaultConnectionsPanelProps> = (
               Graph
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={isMobile ? onCloseMobile : onCloseDesktop}
-            aria-label="Close connections"
-            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
-      </div>
+      )}
 
       {/* Link Pickers */}
       <div
@@ -642,6 +688,10 @@ export const AiVaultConnectionsPanel: React.FC<AiVaultConnectionsPanelProps> = (
       )}
     </div>
   );
+
+  if (embedded) {
+    return panelBody(false);
+  }
 
   return (
     <>

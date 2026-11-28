@@ -244,12 +244,13 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
           <button
             type="button"
             onClick={onNewChat}
-            title="New AI Chat"
-            aria-label="New AI Chat"
-            className="h-7 w-7 mb-1 ml-0.5 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-            style={{ color: "var(--text-muted)" }}
+            title="New blank AI thread"
+            aria-label="New AI thread"
+            className="h-7 px-2 mb-1 ml-0.5 rounded-md inline-flex items-center gap-1 text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
+            style={{ color: "var(--text-secondary)" }}
           >
             <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">New</span>
           </button>
         </div>
       </div>

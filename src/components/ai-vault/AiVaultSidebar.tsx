@@ -13,6 +13,7 @@ import {
   Plus,
   Star,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import type { AiChatFolder, AiChatRecord, AiPlatform } from "../../types/aiVault";
@@ -68,6 +69,8 @@ interface AiVaultSidebarProps {
     position: "before" | "after" | "inside",
   ) => void;
   onMoveChatToFolder: (chatId: string, folderId: string | null) => void;
+  onNewChat?: () => void;
+  onOpenImport?: () => void;
 }
 
 const FOLDER_DRAG_MIME = "application/x-kanso-ai-folder-id";
@@ -89,6 +92,8 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   onDeleteFolder,
   onReorderFolder,
   onMoveChatToFolder,
+  onNewChat,
+  onOpenImport,
 }) => {
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [sectionsCollapsed, setSectionsCollapsed] = useState<{
@@ -430,34 +435,67 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
     >
       {/* Header */}
       <div
-        className="h-12 px-3.5 flex items-center justify-between gap-2 border-b shrink-0"
+        className="h-12 px-3 flex items-center justify-between gap-1.5 border-b shrink-0"
         style={{ borderColor: "var(--border-subtle)" }}
       >
-        <span className="text-xs font-semibold tracking-tight truncate">
+        <span className="text-xs font-semibold tracking-tight truncate pl-0.5">
           AI Vault
         </span>
-        {isMobile ? (
-          <button
-            type="button"
-            onClick={onCloseMobileDrawer}
-            aria-label="Close AI Vault drawer"
-            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)]"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onCollapseDesktop}
-            title="Collapse sidebar"
-            aria-label="Collapse AI Vault sidebar"
-            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <PanelLeftClose className="w-3.5 h-3.5" />
-          </button>
-        )}
+        <div className="flex items-center gap-0.5 shrink-0">
+          {onOpenImport && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenImport();
+                if (isMobile) onCloseMobileDrawer();
+              }}
+              title="Import Markdown / JSON transcript"
+              aria-label="Import transcript"
+              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Upload className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onNewChat && (
+            <button
+              type="button"
+              onClick={() => {
+                onNewChat();
+                if (isMobile) onCloseMobileDrawer();
+              }}
+              title="New blank AI thread"
+              aria-label="New AI thread"
+              className="h-7 px-1.5 flex items-center gap-1 rounded-md text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+              style={{ color: "var(--accent)" }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New</span>
+            </button>
+          )}
+          {isMobile ? (
+            <button
+              type="button"
+              onClick={onCloseMobileDrawer}
+              aria-label="Close AI Vault drawer"
+              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onCollapseDesktop}
+              title="Collapse sidebar"
+              aria-label="Collapse AI Vault sidebar"
+              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <PanelLeftClose className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Scrollable Sections */}

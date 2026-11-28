@@ -28,6 +28,8 @@ export const AI_PLATFORM_DEFAULT_MODELS: Record<AiPlatform, string[]> = {
   other: ["Local LLM", "Custom Model"],
 };
 
+export type TranscriptSplitMode = "auto" | "headings" | "divider" | "custom" | "single";
+
 function makeUid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -49,6 +51,20 @@ function unescapeHtml(raw: string): string {
     .replace(/&amp;/g, "&");
 }
 
+function isSafeImageSrc(url: string): boolean {
+  const trimmed = url.trim().toLowerCase();
+  if (!trimmed) return false;
+  if (/^(javascript|vbscript):/i.test(trimmed)) return false;
+  return (
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("data:image/") ||
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("kanso-idb-image://") ||
+    trimmed.startsWith("/")
+  );
+}
+
 function renderInlineMarkdown(raw: string): string {
   // Preserve inline code spans first so asterisks/underscores inside code aren't italicized
   const codePlaceholders: string[] = [];
@@ -56,6 +72,25 @@ function renderInlineMarkdown(raw: string): string {
     const idx = codePlaceholders.length;
     codePlaceholders.push(`<code>${escapeHtml(code)}</code>`);
     return `\u0000CODE_${idx}\u0000`;
+  });
+
+  // Preserve inline LaTeX math `$...$` (not empty, not starting/ending with space when single-char ambiguous)
+  const mathPlaceholders: string[] = [];
+  text = text.replace(/\$(?!\s)([^$\n]+?)(?<!\s)\$/g, (_m, expr) => {
+    const idx = mathPlaceholders.length;
+    mathPlaceholders.push(`<code class="kanso-math-inline" data-math="inline">${escapeHtml(expr)}</code>`);
+    return `\u0000MATH_${idx}\u0000`;
+  });
+
+  // Markdown images ![alt](url)
+  const imgPlaceholders: string[] = [];
+  text = text.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_m, alt, url) => {
+    if (!isSafeImageSrc(url)) return _m;
+    const idx = imgPlaceholders.length;
+    imgPlaceholders.push(
+      `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" loading="lazy" />`,
+    );
+    return `\u0000IMG_${idx}\u0000`;
   });
 
   // Markdown links [label](url)
@@ -66,6 +101,14 @@ function renderInlineMarkdown(raw: string): string {
       `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`,
     );
     return `\u0000LINK_${idx}\u0000`;
+  });
+
+  // Footnote references [^1] or [^label]
+  const footnotePlaceholders: string[] = [];
+  text = text.replace(/\[\^([a-zA-Z0-9_-]+)\]/g, (_m, label) => {
+    const idx = footnotePlaceholders.length;
+    footnotePlaceholders.push(`<sup class="kanso-footnote-ref">[${escapeHtml(label)}]</sup>`);
+    return `\u0000FN_${idx}\u0000`;
   });
 
   text = escapeHtml(text);
@@ -83,7 +126,10 @@ function renderInlineMarkdown(raw: string): string {
   text = text.replace(/(^|[^\w*])\*([^*\n]+)\*(?=[^\w*]|$)/g, "$1<em>$2</em>");
   text = text.replace(/(^|[^\w_])_([^_\n]+)_(?=[^\w_]|$)/g, "$1<em>$2</em>");
 
+  text = text.replace(/\u0000FN_(\d+)\u0000/g, (_m, i) => footnotePlaceholders[Number(i)] || "");
   text = text.replace(/\u0000LINK_(\d+)\u0000/g, (_m, i) => linkPlaceholders[Number(i)] || "");
+  text = text.replace(/\u0000IMG_(\d+)\u0000/g, (_m, i) => imgPlaceholders[Number(i)] || "");
+  text = text.replace(/\u0000MATH_(\d+)\u0000/g, (_m, i) => mathPlaceholders[Number(i)] || "");
   text = text.replace(/\u0000CODE_(\d+)\u0000/g, (_m, i) => codePlaceholders[Number(i)] || "");
 
   return text;
@@ -120,17 +166,24 @@ function normalizeLanguageTag(raw: string): string {
 
 /**
  * Converts Markdown into clean Tiptap-compatible HTML:
- * supports fenced code blocks, GFM tables, nested checklists, nested bullet/ordered lists,
- * headings (H1-H3), blockquotes, horizontal rules, and inline formatting.
+ * supports fenced code blocks (including unclosed EOF fences), display/inline math,
+ * Markdown images, Obsidian callouts, multi-paragraph blockquotes, GFM tables,
+ * multi-level nested checklists/bullet/ordered lists, footnotes, headings, and inline styles.
  */
 export function markdownToRichHtml(markdown: string): string {
-  const normalized = (markdown || "").replace(/\r\n?/g, "\n").trim();
+  let normalized = (markdown || "").replace(/\r\n?/g, "\n").trim();
   if (!normalized) return "<p></p>";
 
-  // Extract fenced code blocks into placeholders first
+  // Close an odd number of trailing ``` fences so truncated AI code blocks still render cleanly
+  const fenceMatches = normalized.match(/^```/gm);
+  if (fenceMatches && fenceMatches.length % 2 === 1) {
+    normalized = `${normalized}\n\`\`\``;
+  }
+
+  // Extract fenced code blocks first
   const fencePlaceholders: string[] = [];
-  const withoutFences = normalized.replace(
-    /```([a-zA-Z0-9_+#.-]*)\n([\s\S]*?)```/g,
+  let withoutFences = normalized.replace(
+    /```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)```/g,
     (_m, lang, code) => {
       const safeLang = normalizeLanguageTag(lang || "plaintext");
       const trimmedCode = code.replace(/\n$/, "");
@@ -141,20 +194,36 @@ export function markdownToRichHtml(markdown: string): string {
     },
   );
 
+  // Extract display math blocks $$ ... $$
+  const mathBlockPlaceholders: string[] = [];
+  withoutFences = withoutFences.replace(
+    /\$\$\s*\n?([\s\S]*?)\n?\s*\$\$/g,
+    (_m, expr) => {
+      const idx = mathBlockPlaceholders.length;
+      mathBlockPlaceholders.push(
+        `<pre class="kanso-math-block" data-language="math"><code class="language-math">${escapeHtml(String(expr).trim())}</code></pre>`,
+      );
+      return `\n\u0000MATHBLK_${idx}\u0000\n`;
+    },
+  );
+
   const lines = withoutFences.split("\n");
   const blocks: string[] = [];
+  const footnoteDefs: Array<{ id: string; text: string }> = [];
   let idx = 0;
 
   const isBlockStart = (line: string, nextLine?: string): boolean => {
     const t = line.trim();
     if (!t) return true;
-    if (/^\u0000FENCE_\d+\u0000$/.test(t)) return true;
+    if (/^\u0000(?:FENCE|MATHBLK)_\d+\u0000$/.test(t)) return true;
     if (/^#{1,6}\s+/.test(t)) return true;
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) return true;
     if (/^>\s?/.test(t)) return true;
+    if (/^\[\^([a-zA-Z0-9_-]+)\]:\s+/.test(t)) return true;
     if (/^\s*([-*+])\s+\[[ xX]\]\s+/.test(line)) return true;
     if (/^\s*[-*+]\s+/.test(line)) return true;
     if (/^\s*\d+[.)]\s+/.test(line)) return true;
+    if (/^!\[[^\]]*\]\([^)]+\)\s*$/.test(t)) return true;
     if (line.includes("|") && nextLine && isTableSeparatorLine(nextLine)) return true;
     return false;
   };
@@ -175,6 +244,21 @@ export function markdownToRichHtml(markdown: string): string {
       continue;
     }
 
+    const mathBlkMatch = trimmed.match(/^\u0000MATHBLK_(\d+)\u0000$/);
+    if (mathBlkMatch) {
+      blocks.push(mathBlockPlaceholders[Number(mathBlkMatch[1])] || "");
+      idx++;
+      continue;
+    }
+
+    // Footnote definition line [^1]: ...
+    const fnDefMatch = trimmed.match(/^\[\^([a-zA-Z0-9_-]+)\]:\s+(.+)$/);
+    if (fnDefMatch) {
+      footnoteDefs.push({ id: fnDefMatch[1], text: fnDefMatch[2] });
+      idx++;
+      continue;
+    }
+
     // Horizontal rule
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       blocks.push("<hr>");
@@ -187,6 +271,16 @@ export function markdownToRichHtml(markdown: string): string {
     if (hMatch) {
       const level = Math.min(3, Math.max(1, hMatch[1].length));
       blocks.push(`<h${level}>${renderInlineMarkdown(hMatch[2].trim())}</h${level}>`);
+      idx++;
+      continue;
+    }
+
+    // Standalone Markdown image line
+    const imgLineMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)\s*$/);
+    if (imgLineMatch && isSafeImageSrc(imgLineMatch[2])) {
+      blocks.push(
+        `<p><img src="${escapeHtml(imgLineMatch[2])}" alt="${escapeHtml(imgLineMatch[1])}" loading="lazy" /></p>`,
+      );
       idx++;
       continue;
     }
@@ -233,23 +327,34 @@ export function markdownToRichHtml(markdown: string): string {
       continue;
     }
 
-    // Blockquote
+    // Blockquote & Obsidian callout (> [!note] Title)
     if (/^>\s?/.test(trimmed)) {
       const quoteLines: string[] = [];
       while (idx < lines.length && /^>\s?/.test(lines[idx].trim())) {
         quoteLines.push(lines[idx].trim().replace(/^>\s?/, ""));
         idx++;
       }
-      blocks.push(
-        `<blockquote><p>${quoteLines.map(renderInlineMarkdown).join("<br>")}</p></blockquote>`,
-      );
+      const calloutHeader = quoteLines[0]?.match(/^\[!([a-zA-Z0-9_-]+)\][+-]?\s*(.*)$/);
+      if (calloutHeader) {
+        const calloutType = calloutHeader[1].toLowerCase();
+        const calloutTitle = calloutHeader[2]?.trim() || calloutHeader[1];
+        const innerMd = quoteLines.slice(1).join("\n").trim();
+        const innerHtml = innerMd ? markdownToRichHtml(innerMd) : "";
+        blocks.push(
+          `<blockquote class="kanso-callout" data-callout="${escapeHtml(calloutType)}"><p><strong>${escapeHtml(calloutTitle)}</strong></p>${innerHtml}</blockquote>`,
+        );
+      } else {
+        // Multi-paragraph inside blockquote
+        const innerHtml = markdownToRichHtml(quoteLines.join("\n"));
+        blocks.push(`<blockquote>${innerHtml}</blockquote>`);
+      }
       continue;
     }
 
-    // Task list / Bullet list / Ordered list (supports 2-level nesting cleanly)
+    // Unlimited multi-level nested lists (ul / ol / taskList)
     const parseListBlock = (startIdx: number): { html: string; nextIdx: number } => {
       const first = lines[startIdx];
-      const baseIndent = first.match(/^(\s*)/)?.[1].length ?? 0;
+      const baseIndent = first.match(/^(\s*)/)?.[1].replace(/\t/g, "  ").length ?? 0;
       const isTask = /^\s*[-*+]\s+\[[ xX]\]\s+/.test(first);
       const isOrdered = /^\s*\d+[.)]\s+/.test(first);
       const tag = isOrdered ? "ol" : "ul";
@@ -258,20 +363,46 @@ export function markdownToRichHtml(markdown: string): string {
 
       while (cur < lines.length) {
         const currentLine = lines[cur];
-        if (!currentLine.trim()) break;
-        const indent = currentLine.match(/^(\s*)/)?.[1].length ?? 0;
+        if (!currentLine.trim()) {
+          // Allow blank line between items if next line is an indented continuation or same-list item
+          const peek = lines[cur + 1];
+          if (peek && /^\s*([-*+]|\d+[.)])\s+/.test(peek)) {
+            const peekIndent = peek.match(/^(\s*)/)?.[1].replace(/\t/g, "  ").length ?? 0;
+            if (peekIndent >= baseIndent) {
+              cur++;
+              continue;
+            }
+          }
+          break;
+        }
+        const indent = currentLine.match(/^(\s*)/)?.[1].replace(/\t/g, "  ").length ?? 0;
         if (indent < baseIndent) break;
 
         if (indent > baseIndent) {
-          // Nested sub-list attaches to previous <li>
           if (
             /^\s*([-*+]|\d+[.)])\s+/.test(currentLine) &&
             itemsHtml.length > 0
           ) {
             const sub = parseListBlock(cur);
             const last = itemsHtml.pop()!;
-            itemsHtml.push(last.replace(/<\/li>$/, `${sub.html}</li>`));
+            if (isTask) {
+              itemsHtml.push(last.replace(/<\/div><\/li>$/, `${sub.html}</div></li>`));
+            } else {
+              itemsHtml.push(last.replace(/<\/li>$/, `${sub.html}</li>`));
+            }
             cur = sub.nextIdx;
+            continue;
+          }
+          // Continuation paragraph inside previous list item
+          if (itemsHtml.length > 0 && !isBlockStart(currentLine, lines[cur + 1])) {
+            const last = itemsHtml.pop()!;
+            const cont = `<p>${renderInlineMarkdown(currentLine.trim())}</p>`;
+            if (isTask) {
+              itemsHtml.push(last.replace(/<\/div><\/li>$/, `${cont}</div></li>`));
+            } else {
+              itemsHtml.push(last.replace(/<\/li>$/, `${cont}</li>`));
+            }
+            cur++;
             continue;
           }
           break;
@@ -330,6 +461,16 @@ export function markdownToRichHtml(markdown: string): string {
     }
   }
 
+  if (footnoteDefs.length > 0) {
+    const fnHtml = footnoteDefs
+      .map(
+        (f) =>
+          `<li><p><span class="font-mono text-[11px]">[^${escapeHtml(f.id)}]</span> ${renderInlineMarkdown(f.text)}</p></li>`,
+      )
+      .join("");
+    blocks.push(`<hr><ul>${fnHtml}</ul>`);
+  }
+
   return blocks.join("") || "<p></p>";
 }
 
@@ -354,7 +495,7 @@ export function richHtmlHasCode(html: string): boolean {
 }
 
 /**
- * Converts stored Tiptap HTML back into clean portable Markdown for export.
+ * Converts stored Tiptap HTML back into clean portable Markdown for export & clipboard copy.
  */
 export function richHtmlToMarkdown(html: string): string {
   if (!html || !html.trim()) return "";
@@ -374,7 +515,15 @@ export function richHtmlToMarkdown(html: string): string {
     if (tag === "em" || tag === "i") return `*${inner}*`;
     if (tag === "s" || tag === "del" || tag === "strike") return `~~${inner}~~`;
     if (tag === "code" && node.parentElement?.tagName.toLowerCase() !== "pre") {
+      if (node.getAttribute("data-math") === "inline") {
+        return `$${node.textContent || ""}$`;
+      }
       return `\`${node.textContent || ""}\``;
+    }
+    if (tag === "img") {
+      const src = node.getAttribute("src") || "";
+      const alt = node.getAttribute("alt") || "";
+      return src ? `![${alt}](${src})` : "";
     }
     if (tag === "a") {
       const href = node.getAttribute("href") || "";
@@ -399,6 +548,9 @@ export function richHtmlToMarkdown(html: string): string {
         el.getAttribute("data-language") ||
         el.querySelector("code")?.className.replace(/^.*language-/, "") ||
         "";
+      if (lang === "math") {
+        return `$$\n${(el.textContent || "").trim()}\n$$\n`;
+      }
       const cleanLang = lang === "plaintext" ? "" : lang;
       const code = (el.textContent || "").replace(/\n$/, "");
       return `\`\`\`${cleanLang}\n${code}\n\`\`\`\n`;
@@ -487,8 +639,195 @@ export function richHtmlToMarkdown(html: string): string {
     .trim();
 }
 
+export interface ParsedFrontmatterMeta {
+  title?: string;
+  platform?: AiPlatform;
+  model?: string;
+  topic?: string;
+  chatDate?: string | null;
+  tags?: string[];
+  sourceUrl?: string;
+}
+
+function normalizePlatformString(raw: string): AiPlatform | undefined {
+  const s = raw.trim().toLowerCase();
+  if (!s) return undefined;
+  if (s.includes("chatgpt") || s.includes("openai") || s === "gpt") return "chatgpt";
+  if (s.includes("claude") || s.includes("anthropic")) return "claude";
+  if (s.includes("gemini") || s.includes("google") || s.includes("bard")) return "gemini";
+  if (s.includes("perplexity")) return "perplexity";
+  if (s.includes("deepseek")) return "deepseek";
+  if (s.includes("grok") || s.includes("xai")) return "grok";
+  if (s === "other") return "other";
+  return undefined;
+}
+
+function normalizeDateString(raw: string): string | null {
+  const cleaned = raw.trim().replace(/^["']|["']$/g, "");
+  const isoMatch = cleaned.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const dt = new Date(cleaned);
+  if (!Number.isNaN(dt.getTime())) {
+    return dt.toISOString().slice(0, 10);
+  }
+  return null;
+}
+
 /**
- * Extracts <thinking> / <think> / "Thought for Xs" blocks and trailing Sources/Citations lists.
+ * Extracts YAML frontmatter (`--- ... ---`) AND optional leading Kanso/Obsidian metadata header bullets
+ * (e.g. `# Title\n- **Platform**: Claude\n- **Model**: ...`) without polluting Turn 1.
+ */
+export function extractYamlFrontmatter(rawInput: string): {
+  meta: ParsedFrontmatterMeta;
+  body: string;
+} {
+  let working = (rawInput || "").replace(/\r\n?/g, "\n");
+  const meta: ParsedFrontmatterMeta = {};
+
+  // 1) YAML frontmatter
+  const fmMatch = working.match(/^---\s*\n([\s\S]*?)\n---\s*(?:\n|$)/);
+  if (fmMatch) {
+    const fmBody = fmMatch[1];
+    working = working.slice(fmMatch[0].length);
+    const lines = fmBody.split("\n");
+    let activeArrayKey: string | null = null;
+    const arrayValues: string[] = [];
+
+    const flushArray = () => {
+      if (activeArrayKey === "tags" && arrayValues.length > 0) {
+        meta.tags = Array.from(
+          new Set([
+            ...(meta.tags || []),
+            ...arrayValues.map((v) => v.replace(/^#/, "").trim()).filter(Boolean),
+          ]),
+        );
+      }
+      activeArrayKey = null;
+      arrayValues.length = 0;
+    };
+
+    for (const line of lines) {
+      const listItem = line.match(/^\s*-\s+(.+)$/);
+      if (listItem && activeArrayKey) {
+        arrayValues.push(listItem[1].replace(/^["']|["']$/g, "").trim());
+        continue;
+      }
+      flushArray();
+
+      const kv = line.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
+      if (!kv) continue;
+      const key = kv[1].toLowerCase();
+      let val = kv[2].trim();
+
+      if (!val && (key === "tags" || key === "tag")) {
+        activeArrayKey = "tags";
+        continue;
+      }
+
+      if (val.startsWith("[") && val.endsWith("]")) {
+        const items = val
+          .slice(1, -1)
+          .split(",")
+          .map((s) => s.trim().replace(/^["'#]|["']$/g, ""))
+          .filter(Boolean);
+        if (key === "tags" || key === "tag") {
+          meta.tags = Array.from(new Set([...(meta.tags || []), ...items]));
+        }
+        continue;
+      }
+
+      val = val.replace(/^["']|["']$/g, "").trim();
+      if (!val) continue;
+
+      if (key === "title") meta.title = val;
+      else if (key === "platform" || key === "provider" || key === "source_app") {
+        const p = normalizePlatformString(val);
+        if (p) meta.platform = p;
+      } else if (key === "model") meta.model = val;
+      else if (key === "topic" || key === "category" || key === "subject") meta.topic = val;
+      else if (key === "date" || key === "created" || key === "chatdate" || key === "chat_date") {
+        const dt = normalizeDateString(val);
+        if (dt) meta.chatDate = dt;
+      } else if (key === "url" || key === "source" || key === "sourceurl" || key === "source_url") {
+        if (/^https?:\/\//i.test(val)) meta.sourceUrl = val;
+      } else if (key === "tags" || key === "tag") {
+        meta.tags = val
+          .split(",")
+          .map((s) => s.trim().replace(/^#/, ""))
+          .filter(Boolean);
+      }
+    }
+    flushArray();
+  }
+
+  // 2) Optional Kanso/Obsidian markdown header metadata block (`# Title` + `- **Platform**: ...` + `---`)
+  const leadingTrimmed = working.replace(/^\s*\n/, "");
+  const headerLines = leadingTrimmed.split("\n");
+  let cursor = 0;
+  let consumedMetaBlock = false;
+  let candidateTitle: string | undefined;
+
+  if (/^#\s+[^\n]+$/.test(headerLines[0]?.trim() || "")) {
+    const h1Text = headerLines[0].trim().replace(/^#\s+/, "").trim();
+    // Only strip leading `# Title` if followed directly by metadata bullets (`- **Platform**:` etc.)
+    let scan = 1;
+    while (scan < headerLines.length && !headerLines[scan].trim()) scan++;
+    if (
+      scan < headerLines.length &&
+      /^[-*]\s+\*{0,2}(Platform|Model|Topic|Date|Source|Tags)\*{0,2}:/i.test(
+        headerLines[scan].trim(),
+      )
+    ) {
+      candidateTitle = h1Text;
+      cursor = scan;
+      consumedMetaBlock = true;
+    }
+  }
+
+  if (consumedMetaBlock || /^[-*]\s+\*{0,2}(Platform|Model|Topic|Date|Source|Tags)\*{0,2}:/i.test(headerLines[0]?.trim() || "")) {
+    while (cursor < headerLines.length) {
+      const t = headerLines[cursor].trim();
+      if (!t) {
+        cursor++;
+        continue;
+      }
+      if (/^---+$/.test(t)) {
+        cursor++;
+        consumedMetaBlock = true;
+        break;
+      }
+      const bMatch = t.match(/^[-*]\s+\*{0,2}(Platform|Model|Topic|Date|Source|Tags)\*{0,2}:\s*(.+)$/i);
+      if (!bMatch) break;
+      consumedMetaBlock = true;
+      const k = bMatch[1].toLowerCase();
+      const v = bMatch[2].trim();
+      if (k === "platform") meta.platform = meta.platform || normalizePlatformString(v);
+      else if (k === "model") meta.model = meta.model || v;
+      else if (k === "topic") meta.topic = meta.topic || v;
+      else if (k === "date") meta.chatDate = meta.chatDate || normalizeDateString(v);
+      else if (k === "source" && /^https?:\/\//i.test(v)) meta.sourceUrl = meta.sourceUrl || v;
+      else if (k === "tags") {
+        meta.tags = Array.from(
+          new Set([
+            ...(meta.tags || []),
+            ...v.split(",").map((s) => s.trim().replace(/^#/, "")).filter(Boolean),
+          ]),
+        );
+      }
+      cursor++;
+    }
+    if (consumedMetaBlock) {
+      if (candidateTitle && !meta.title) meta.title = candidateTitle;
+      working = headerLines.slice(cursor).join("\n");
+    }
+  }
+
+  return { meta, body: working.trim() };
+}
+
+/**
+ * Extracts `<thinking>` / `<think>`, Obsidian `> [!thinking]` / `> [!reasoning]` callouts,
+ * "Thought for Xs" blocks, and trailing Sources/Citations lists.
  */
 export function extractThinkingAndSources(rawText: string): {
   cleanedText: string;
@@ -508,7 +847,23 @@ export function extractThinkingAndSources(rawText: string): {
     },
   );
 
-  // Leading "Thought for X seconds" / "Thinking Process:" block separated by double newline or divider
+  // Obsidian > [!thinking] / > [!reasoning] callouts
+  working = working.replace(
+    /(?:^|\n)((?:>\s*\[!(?:thinking|reasoning|thought)\][^\n]*\n)(?:>\s*[^\n]*(?:\n|$))*)/gi,
+    (_m, block) => {
+      const lines = String(block)
+        .trim()
+        .split("\n")
+        .slice(1)
+        .map((l) => l.replace(/^>\s?/, ""))
+        .join("\n")
+        .trim();
+      if (lines) thinkingParts.push(lines);
+      return "\n";
+    },
+  );
+
+  // Leading "Thought for X seconds" / "Thinking Process:" block
   const thoughtLeadMatch = working.match(
     /^(?:Thought for [^\n]+|Thinking Process:?|Show thinking)\n+([\s\S]*?)(?:\n{2,}|^---\s*$)/im,
   );
@@ -565,7 +920,7 @@ export function extractThinkingAndSources(rawText: string): {
   }
 
   return {
-    cleanedText: working,
+    cleanedText: working.trim(),
     thinkingText: thinkingParts.length > 0 ? thinkingParts.join("\n\n") : undefined,
     sources,
   };
@@ -585,6 +940,9 @@ export interface ParsedTranscriptResult {
   detectedPlatform: AiPlatform;
   suggestedModel: string;
   suggestedTitle: string;
+  suggestedTopic: string;
+  suggestedDate: string | null;
+  suggestedTags: string[];
   sourceUrl: string;
   turns: ParsedDraftTurn[];
 }
@@ -615,10 +973,11 @@ function detectPlatformFromMarkers(raw: string): {
   return { platform: "other", model: "" };
 }
 
-function buildParsedTurn(
+export function rebuildParsedTurnFromRaw(
   role: AiTurnRole,
   rawBody: string,
-  autoCollapseLongPrompts: boolean,
+  autoCollapseLongPrompts = false,
+  existing?: Partial<ParsedDraftTurn>,
 ): ParsedDraftTurn {
   const { cleanedText, thinkingText, sources } =
     role === "assistant"
@@ -626,50 +985,96 @@ function buildParsedTurn(
       : { cleanedText: rawBody.trim(), thinkingText: undefined, sources: [] };
   const lineCount = cleanedText.split("\n").length;
   return {
-    id: makeUid("turn"),
+    id: existing?.id || makeUid("turn"),
     role,
     rawText: cleanedText,
     contentHtml: markdownToRichHtml(cleanedText),
-    thinkingText,
-    sources,
-    collapsed: autoCollapseLongPrompts && role === "user" && lineCount > 8,
+    thinkingText: thinkingText ?? existing?.thinkingText,
+    sources: sources.length > 0 ? sources : (existing?.sources || []),
+    collapsed:
+      typeof existing?.collapsed === "boolean"
+        ? existing.collapsed
+        : autoCollapseLongPrompts && role === "user" && lineCount > 8,
   };
 }
 
+function buildParsedTurn(
+  role: AiTurnRole,
+  rawBody: string,
+  autoCollapseLongPrompts: boolean,
+): ParsedDraftTurn {
+  return rebuildParsedTurnFromRaw(role, rawBody, autoCollapseLongPrompts);
+}
+
 /**
- * Multi-format transcript parser supporting pasted web chats from ChatGPT, Claude, Gemini,
- * Perplexity, DeepSeek, Grok, Markdown role headings, and optional custom delimiter splitting.
+ * Multi-format transcript parser supporting:
+ * - YAML frontmatter & Kanso/Obsidian header extraction
+ * - Obsidian callouts (> [!thinking], > [!prompt], > [!note])
+ * - ChatGPT, Claude, Gemini, Perplexity, DeepSeek, Grok web copy-paste
+ * - Markdown speaker headings (`## 1. User`, `### Prompt`, `> **You**`, `**Assistant:**`)
+ * - Split modes (`auto`, `headings`, `divider`, `custom`, `single`)
  */
 export function parseConversationTranscript(
   rawInput: string,
   options?: {
+    splitMode?: TranscriptSplitMode;
     customDelimiter?: string;
     autoCollapseLongPrompts?: boolean;
   },
 ): ParsedTranscriptResult {
-  const normalized = (rawInput || "").replace(/\r\n?/g, "\n").trim();
+  const normalizedRaw = (rawInput || "").replace(/\r\n?/g, "\n").trim();
+  const { meta, body: normalized } = extractYamlFrontmatter(normalizedRaw);
   const autoCollapse = Boolean(options?.autoCollapseLongPrompts);
-  const { platform: detectedPlatform, model: suggestedModel } =
-    detectPlatformFromMarkers(normalized);
+  const detectedFromMarkers = detectPlatformFromMarkers(normalizedRaw);
+  const detectedPlatform = meta.platform || detectedFromMarkers.platform;
+  const suggestedModel = meta.model || detectedFromMarkers.model;
 
-  const urlMatch = normalized.match(
+  const urlMatch = normalizedRaw.match(
     /https?:\/\/(?:chatgpt\.com|chat\.openai\.com|claude\.ai|gemini\.google\.com|perplexity\.ai|chat\.deepseek\.com|grok\.com)[^\s)]+/i,
   );
-  const sourceUrl = urlMatch?.[0] || "";
+  const sourceUrl = meta.sourceUrl || urlMatch?.[0] || "";
 
   if (!normalized) {
     return {
       detectedPlatform,
       suggestedModel,
-      suggestedTitle: "",
+      suggestedTitle: meta.title || "",
+      suggestedTopic: meta.topic || "",
+      suggestedDate: meta.chatDate ?? null,
+      suggestedTags: meta.tags || [],
       sourceUrl,
       turns: [],
     };
   }
 
-  // 1) Custom delimiter mode if user provided one
+  const splitMode: TranscriptSplitMode = options?.splitMode
+    ? options.splitMode
+    : options?.customDelimiter?.trim()
+      ? "custom"
+      : "auto";
+
+  // 1) Single turn mode
+  if (splitMode === "single") {
+    const looksLikeReply =
+      normalized.includes("```") ||
+      /^#{1,3}\s+/m.test(normalized) ||
+      normalized.length > 420;
+    const single = buildParsedTurn(looksLikeReply ? "assistant" : "user", normalized, autoCollapse);
+    return {
+      detectedPlatform,
+      suggestedModel,
+      suggestedTitle: meta.title || suggestTitleFromText(single.rawText),
+      suggestedTopic: meta.topic || "",
+      suggestedDate: meta.chatDate ?? null,
+      suggestedTags: meta.tags || [],
+      sourceUrl,
+      turns: [single],
+    };
+  }
+
+  // 2) Custom delimiter mode
   const customDelimiter = options?.customDelimiter?.trim();
-  if (customDelimiter) {
+  if (splitMode === "custom" && customDelimiter) {
     const escaped = customDelimiter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const splitter = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*(?:\\n|$)`, "g");
     const chunks = normalized
@@ -683,16 +1088,101 @@ export function parseConversationTranscript(
     return {
       detectedPlatform,
       suggestedModel,
-      suggestedTitle: suggestTitleFromText(firstUser?.rawText || turns[0]?.rawText || ""),
+      suggestedTitle: meta.title || suggestTitleFromText(firstUser?.rawText || turns[0]?.rawText || ""),
+      suggestedTopic: meta.topic || "",
+      suggestedDate: meta.chatDate ?? null,
+      suggestedTags: meta.tags || [],
       sourceUrl,
       turns,
     };
   }
 
-  // 2) Standard web-chat & markdown role marker detection (ignoring fenced code blocks)
+  // 3) Divider (`---`) split mode
+  if (splitMode === "divider") {
+    const chunks = normalized
+      .split(/\n\s*---+\s*\n/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const turns = (chunks.length > 0 ? chunks : [normalized]).map((chunk, idx) =>
+      buildParsedTurn(idx % 2 === 0 ? "user" : "assistant", chunk, autoCollapse),
+    );
+    const firstUser = turns.find((t) => t.role === "user");
+    return {
+      detectedPlatform,
+      suggestedModel,
+      suggestedTitle: meta.title || suggestTitleFromText(firstUser?.rawText || turns[0]?.rawText || ""),
+      suggestedTopic: meta.topic || "",
+      suggestedDate: meta.chatDate ?? null,
+      suggestedTags: meta.tags || [],
+      sourceUrl,
+      turns,
+    };
+  }
+
+  // 4) Headings (`##` or `#`) split mode
+  if (splitMode === "headings") {
+    const lines = normalized.split("\n");
+    const chunks: Array<{ heading: string; lines: string[] }> = [];
+    let inFence = false;
+    let cur: { heading: string; lines: string[] } = { heading: "", lines: [] };
+    for (const line of lines) {
+      if (/^\s*```/.test(line)) inFence = !inFence;
+      if (!inFence && /^#{1,2}\s+(.+)$/.test(line.trim())) {
+        if (cur.lines.some((l) => l.trim()) || cur.heading) {
+          chunks.push(cur);
+        }
+        cur = { heading: line.trim(), lines: [] };
+      } else {
+        cur.lines.push(line);
+      }
+    }
+    if (cur.lines.some((l) => l.trim()) || cur.heading) chunks.push(cur);
+
+    const turns = chunks
+      .map((c, idx) => {
+        const headText = c.heading.replace(/^#+\s*(?:\d+\.\s*)?/, "").trim();
+        let role: AiTurnRole = idx % 2 === 0 ? "user" : "assistant";
+        let body = c.lines.join("\n").trim();
+        if (/^(?:you|user|human|prompt|question)\b/i.test(headText)) {
+          role = "user";
+        } else if (/^(?:personal note|note|my note)\b/i.test(headText)) {
+          role = "note";
+        } else if (
+          /^(?:assistant|ai|chatgpt|claude|gemini|perplexity|deepseek|grok|response|answer|reply|gpt-)/i.test(
+            headText,
+          )
+        ) {
+          role = "assistant";
+        } else if (headText) {
+          body = `${c.heading}\n${body}`.trim();
+        }
+        return buildParsedTurn(role, body, autoCollapse);
+      })
+      .filter((t) => t.rawText.length > 0 || Boolean(t.thinkingText) || t.sources.length > 0);
+
+    const firstUser = turns.find((t) => t.role === "user");
+    return {
+      detectedPlatform,
+      suggestedModel,
+      suggestedTitle: meta.title || suggestTitleFromText(firstUser?.rawText || turns[0]?.rawText || ""),
+      suggestedTopic: meta.topic || "",
+      suggestedDate: meta.chatDate ?? null,
+      suggestedTags: meta.tags || [],
+      sourceUrl,
+      turns,
+    };
+  }
+
+  // 5) Auto-detect speaker headers (ignoring fenced code blocks & indented quotes)
   const lines = normalized.split("\n");
   const segments: { role: AiTurnRole; lines: string[] }[] = [];
   let inFence = false;
+
+  const USER_LABELS =
+    "(?:You said|You|User|Human|Me|Prompt|Question|🧑‍💻\\s*User|👤\\s*User|👤\\s*You)";
+  const ASSISTANT_LABELS =
+    "(?:ChatGPT said|ChatGPT|Claude said|Claude|Gemini said|Gemini|Assistant|Model|DeepSeek said|DeepSeek|Grok said|Grok|Perplexity said|Perplexity|Response|Answer|AI Reply|AI|🤖\\s*Assistant|🤖\\s*AI|✨\\s*Gemini)";
+  const NOTE_LABELS = "(?:Personal Note|Note|My Note|Annotation)";
 
   const matchRoleHeader = (
     line: string,
@@ -700,37 +1190,47 @@ export function parseConversationTranscript(
     const t = line.trim();
     if (!t) return null;
 
-    // Exact standalone role lines commonly copied from ChatGPT / Claude / Gemini web UIs
-    if (
-      /^(?:You said|You|User|Human|Me|Prompt)\s*:?\s*$/i.test(t) ||
-      /^(?:#{1,4}\s*|\*{2}|>\s*)(?:You said|You|User|Human|Me|Prompt)\*{0,2}:?\s*$/i.test(t)
-    ) {
+    // Standalone or heading/bold role headers (supports optional `## 1. User` numbering)
+    const userStandalone = new RegExp(
+      `^(?:#{1,4}\\s*(?:\\d+[.)]\\s*)?|\\*{2}|>\\s*(?:\\*{2})?)?${USER_LABELS}\\*{0,2}:?\\s*$`,
+      "i",
+    );
+    if (userStandalone.test(t)) {
       return { role: "user", remainder: "" };
     }
-    if (
-      /^(?:ChatGPT said|ChatGPT|Claude said|Claude|Gemini said|Gemini|Assistant|Model|DeepSeek|Grok|Perplexity|AI)\s*:?\s*$/i.test(
-        t,
-      ) ||
-      /^(?:#{1,4}\s*|\*{2}|>\s*)(?:ChatGPT said|ChatGPT|Claude said|Claude|Gemini said|Gemini|Assistant|Model|DeepSeek|Grok|Perplexity|AI)\*{0,2}:?\s*$/i.test(
-        t,
-      )
-    ) {
+
+    const assistantStandalone = new RegExp(
+      `^(?:#{1,4}\\s*(?:\\d+[.)]\\s*)?|\\*{2}|>\\s*(?:\\*{2})?)?${ASSISTANT_LABELS}\\*{0,2}:?\\s*$`,
+      "i",
+    );
+    if (assistantStandalone.test(t)) {
       return { role: "assistant", remainder: "" };
     }
-    if (/^(?:#{1,4}\s*|\*{2})?(?:Personal Note|Note|My Note)\*{0,2}:\s*(.*)$/i.test(t)) {
-      const m = t.match(/^(?:#{1,4}\s*|\*{2})?(?:Personal Note|Note|My Note)\*{0,2}:\s*(.*)$/i);
-      return { role: "note", remainder: m?.[1] || "" };
+
+    // Also accept numbered Kanso export headings like "## 2. Claude 3.7 Sonnet" or "## 2. GPT-4o"
+    const modelHeading = t.match(
+      /^#{2,4}\s+\d+[.)]\s+(?:GPT-[\w.-]+|o[134]-?[\w.-]*|Claude[\w\s.-]+|Gemini[\w\s.-]+|Sonar[\w\s.-]+|DeepSeek[\w\s.-]+|Grok[\w\s.-]+)\s*$/i,
+    );
+    if (modelHeading) {
+      return { role: "assistant", remainder: "" };
     }
 
-    // Inline prefix "User: ..." or "**Assistant:** ..."
+    const noteHeader = t.match(
+      new RegExp(`^(?:#{1,4}\\s*(?:\\d+[.)]\\s*)?|\\*{2})?${NOTE_LABELS}\\*{0,2}:\\s*(.*)$`, "i"),
+    );
+    if (noteHeader) {
+      return { role: "note", remainder: noteHeader[1] || "" };
+    }
+
+    // Inline prefix "User: ..." or "**Assistant:** ..." or "> **You:** ..."
     const inlineUser = t.match(
-      /^(?:\*{2})?(?:You said|User|Human|Prompt)(?:\*{2})?:\s+(.+)$/i,
+      new RegExp(`^(?:>\\s*)?(?:\\*{2})?${USER_LABELS}(?:\\*{2})?:\\s+(.+)$`, "i"),
     );
     if (inlineUser) {
       return { role: "user", remainder: inlineUser[1] };
     }
     const inlineAssistant = t.match(
-      /^(?:\*{2})?(?:ChatGPT said|ChatGPT|Claude said|Claude|Gemini said|Gemini|Assistant|Model|DeepSeek|Grok|Perplexity)(?:\*{2})?:\s+(.+)$/i,
+      new RegExp(`^(?:>\\s*)?(?:\\*{2})?${ASSISTANT_LABELS}(?:\\*{2})?:\\s+(.+)$`, "i"),
     );
     if (inlineAssistant) {
       return { role: "assistant", remainder: inlineAssistant[1] };
@@ -748,6 +1248,23 @@ export function parseConversationTranscript(
     }
 
     if (!inFence) {
+      // Check Obsidian > [!prompt] / > [!note] blocks
+      const calloutRole = line.trim().match(/^>\s*\[!(prompt|question|user|note)\][+-]?\s*(.*)$/i);
+      if (calloutRole) {
+        const tag = calloutRole[1].toLowerCase();
+        const role: AiTurnRole = tag === "note" ? "note" : "user";
+        if (current) segments.push(current);
+        else if (preambleLines.some((l) => l.trim().length > 0)) {
+          segments.push({ role: "user", lines: [...preambleLines] });
+          preambleLines.length = 0;
+        }
+        current = {
+          role,
+          lines: calloutRole[2]?.trim() ? [calloutRole[2].trim()] : [],
+        };
+        continue;
+      }
+
       const detected = matchRoleHeader(line);
       if (detected) {
         if (current) {
@@ -782,7 +1299,7 @@ export function parseConversationTranscript(
       .map((seg) => buildParsedTurn(seg.role, seg.lines.join("\n"), autoCollapse))
       .filter((t) => t.rawText.length > 0 || Boolean(t.thinkingText) || t.sources.length > 0);
   } else {
-    // 3) Fallback: check if horizontal rules `---` cleanly split multi-block pastes
+    // Fallback: check if horizontal rules `---` cleanly split multi-block pastes
     const hrChunks = normalized
       .split(/\n\s*---+\s*\n/)
       .map((c) => c.trim())
@@ -809,7 +1326,10 @@ export function parseConversationTranscript(
   return {
     detectedPlatform,
     suggestedModel,
-    suggestedTitle: suggestTitleFromText(titleSource),
+    suggestedTitle: meta.title || suggestTitleFromText(titleSource),
+    suggestedTopic: meta.topic || "",
+    suggestedDate: meta.chatDate ?? null,
+    suggestedTags: meta.tags || [],
     sourceUrl,
     turns,
   };
@@ -829,6 +1349,7 @@ function suggestTitleFromText(raw: string): string {
 
 export interface ImportedVendorConversation {
   tempId: string;
+  fileName?: string;
   title: string;
   platform: AiPlatform;
   model: string;
@@ -872,7 +1393,7 @@ export function parseVendorJsonExport(jsonText: string): ImportedVendorConversat
       turns: (item.body?.turns || []).map((t) => ({
         id: t.id || makeUid("turn"),
         role: t.role,
-        rawText: stripHtmlToPlainText(t.contentHtml),
+        rawText: richHtmlToMarkdown(t.contentHtml) || stripHtmlToPlainText(t.contentHtml),
         contentHtml: t.contentHtml,
         thinkingText: t.thinkingText,
         sources: t.sources || [],
@@ -940,14 +1461,13 @@ export function parseVendorJsonExport(jsonText: string): ImportedVendorConversat
         }
         chain.push(...reversed.reverse());
       } else {
-        // Fallback DFS traversal in child order
         Object.values(mapping).forEach((node) => {
           const msg = node.message;
           const authorRole = msg?.author?.role;
           if (authorRole === "user" || authorRole === "assistant") {
             const parts = Array.isArray(msg?.content?.parts)
               ? msg.content!.parts
-                  .filter((p): p is string => typeof p === "string")
+                  .filter((p: unknown): p is string => typeof p === "string")
                   .join("\n")
               : "";
             if (parts.trim()) {
@@ -1230,4 +1750,37 @@ export function exportAiChatToMarkdown(
   });
 
   return lines.join("\n").trim() + "\n";
+}
+
+export function buildNoteHtmlFromAiTurns(
+  chat: AiChatRecord,
+  turns: AiConversationTurn[],
+): string {
+  const parts: string[] = [];
+  const metaBits = [
+    chat.model || AI_PLATFORM_LABELS[chat.platform],
+    chat.chatDate || null,
+    chat.topic || null,
+  ].filter(Boolean);
+  if (metaBits.length > 0) {
+    parts.push(`<p><em>Source AI Chat: ${escapeHtml(chat.title || "Untitled AI Chat")} (${escapeHtml(metaBits.join(" · "))})</em></p>`);
+  }
+  if (chat.sourceUrl) {
+    parts.push(`<p><a href="${escapeHtml(chat.sourceUrl)}">${escapeHtml(chat.sourceUrl)}</a></p>`);
+  }
+
+  for (const turn of turns) {
+    if (turns.length > 1) {
+      const label =
+        turn.role === "user"
+          ? "Prompt"
+          : turn.role === "note"
+            ? "Personal Note"
+            : chat.model || AI_PLATFORM_LABELS[chat.platform] || "AI Reply";
+      parts.push(`<h3>${escapeHtml(label)}</h3>`);
+    }
+    parts.push(turn.contentHtml || "<p></p>");
+  }
+
+  return parts.join("\n");
 }
