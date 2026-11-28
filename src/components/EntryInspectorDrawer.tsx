@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, Link2, MapPin, Pin, Plus, Trash2, X } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useEntryContent, useListItemContent } from '../lib/bodyStore';
 import { Entry, EntryType, ListItem, ListItemStatus } from '../types';
 import {
   combineLocalDateAndTime,
@@ -49,6 +50,11 @@ export const EntryInspectorDrawer: React.FC<EntryInspectorDrawerProps> = ({
   const listItem: ListItem | undefined = listItemId
     ? workspace.listItems.find((i) => i.id === listItemId)
     : undefined;
+
+  const { content: resolvedEntryContent, isLoading: isEntryBodyLoading } =
+    useEntryContent(entry);
+  const { content: resolvedListContent, isLoading: isListBodyLoading } =
+    useListItemContent(listItem);
 
   if (!entry && !listItem) return null;
 
@@ -346,8 +352,12 @@ export const EntryInspectorDrawer: React.FC<EntryInspectorDrawerProps> = ({
                 </label>
                 <TiptapEditor
                   docId={entry.id}
-                  content={entry.content}
-                  onChange={(html) => updateEntry(entry.id, { content: html })}
+                  content={resolvedEntryContent}
+                  onChange={(html) => {
+                    if (!isEntryBodyLoading) {
+                      updateEntry(entry.id, { content: html });
+                    }
+                  }}
                   minHeight={240}
                 />
               </div>
@@ -498,8 +508,12 @@ export const EntryInspectorDrawer: React.FC<EntryInspectorDrawerProps> = ({
                 </label>
                 <TiptapEditor
                   docId={listItem.id}
-                  content={listItem.content}
-                  onChange={(html) => updateListItem(listItem.id, { content: html })}
+                  content={resolvedListContent}
+                  onChange={(html) => {
+                    if (!isListBodyLoading) {
+                      updateListItem(listItem.id, { content: html });
+                    }
+                  }}
                   minHeight={240}
                 />
               </div>

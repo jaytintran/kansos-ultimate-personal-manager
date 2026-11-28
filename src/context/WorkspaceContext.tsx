@@ -17,6 +17,7 @@ import {
   DEFAULT_STREAMER_STATE,
 } from "../data/seedData";
 import {
+  AiChatBodyRecord,
   AiChatFolder,
   AiChatRecord,
   AudioEqPreset,
@@ -58,8 +59,10 @@ import {
   ListCollection,
   ListCollectionType,
   ListItem,
+  ListItemBodyRecord,
   ListItemNoteLink,
   ListItemStatus,
+  NoteBodyRecord,
   NoteNotebook,
   NoteStatus,
   ScratchpadCard,
@@ -74,7 +77,36 @@ import {
 } from "../types";
 import { pruneBookVoicePreferences, pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
 import { getContactDisplayName, getDeterministicAvatarColor, getNextOccurrenceInfo } from "../lib/contactUtils";
-import { aiVaultDb, audioDb, contactPhotoDb, libraryDb, listCoverDb } from "../lib/db";
+import {
+  aiVaultDb,
+  audioDb,
+  contactPhotoDb,
+  libraryDb,
+  listCoverDb,
+  listItemBodiesDb,
+  noteBodiesDb,
+  noteImageDb,
+  type StoredNoteImage,
+} from "../lib/db";
+import {
+  applyPulledAiBodies,
+  applyPulledListItemBodies,
+  applyPulledNoteBodies,
+  applyPulledNoteImages,
+  clearAllBodyCaches,
+  computeEntryDerivedFields,
+  computeListItemDerivedFields,
+  deleteCachedListItemBody,
+  deleteCachedNoteBody,
+  migrateInlineBodiesToIndexedDb,
+  resolveEntryContent,
+  saveListItemBody,
+  saveNoteBody,
+  shouldExternalizeEntryBody,
+  shouldExternalizeListItemBody,
+  SYNC_BODY_DIRTY_EVENT,
+  type SyncDirtyKind,
+} from "../lib/bodyStore";
 import { advanceSubscriptionDueDate } from "../lib/financeUtils";
 import { compressCoverDataUrl } from "../lib/formatters";
 import { applySm2Review, createInitialSrsState } from "../lib/languageUtils";
@@ -97,7 +129,6 @@ import {
 import { releaseAndroidUri } from "../utils/androidSaf";
 import {
   fetchRemoteGistUpdatedAt,
-  isBookLinkedNote,
   pullWorkspaceFromGist,
   pushWorkspaceToGist,
 } from "../utils/gist";
@@ -146,7 +177,58 @@ const DEFAULT_GIST_CONFIG: GistSyncConfig = {
   autoPullCooldownSeconds: 15,
   autoPullIndicatorEnabled: true,
   autoPullIndicatorStyle: "pull-button",
+  syncNoteBodies: true,
+  syncAiChats: false,
 };
+
+function prepareEntryForState(entry: Entry, markDirty = true): Entry {
+  if (!shouldExternalizeEntryBody(entry.type, entry.content)) {
+    return entry;
+  }
+  const html = entry.content || "";
+  if (html.length > 0) {
+    const derived = computeEntryDerivedFields(html);
+    void saveNoteBody(
+      entry.id,
+      html,
+      entry.updatedAt || entry.createdAt,
+      markDirty,
+    );
+    return {
+      ...entry,
+      content: "",
+      bodyExternalized: true,
+      contentPreview: derived.contentPreview,
+      wordCount: derived.wordCount,
+      wikilinkIds: derived.wikilinkIds,
+      wikilinkTitles: derived.wikilinkTitles,
+    };
+  }
+  if (!entry.bodyExternalized) {
+    return {
+      ...entry,
+      content: "",
+      bodyExternalized: true,
+      contentPreview: entry.contentPreview ?? "",
+      wordCount: entry.wordCount ?? 0,
+      wikilinkIds: entry.wikilinkIds ?? [],
+      wikilinkTitles: entry.wikilinkTitles ?? [],
+    };
+  }
+  return entry;
+}
+
+export interface PulledBodiesPayload {
+  noteBodies?: NoteBodyRecord[];
+  listItemBodies?: ListItemBodyRecord[];
+  noteImages?: StoredNoteImage[];
+  aiBodies?: AiChatBodyRecord[];
+  syncedKinds?: {
+    noteBodies: boolean;
+    aiChats: boolean;
+  };
+  isLegacyV1?: boolean;
+}
 
 function loadInitialGistDirtyFlag(): boolean {
   try {
@@ -180,11 +262,9 @@ export function clampAutoPullCooldownSeconds(seconds?: number): number {
 
 function hasSyncableEntriesChanged(prevEntries: Entry[], nextEntries: Entry[]): boolean {
   if (prevEntries === nextEntries) return false;
-  const prevSyncable = prevEntries.filter((e) => !isBookLinkedNote(e));
-  const nextSyncable = nextEntries.filter((e) => !isBookLinkedNote(e));
-  if (prevSyncable.length !== nextSyncable.length) return true;
-  for (let i = 0; i < prevSyncable.length; i++) {
-    if (prevSyncable[i] !== nextSyncable[i]) return true;
+  if (prevEntries.length !== nextEntries.length) return true;
+  for (let i = 0; i < prevEntries.length; i++) {
+    if (prevEntries[i] !== nextEntries[i]) return true;
   }
   return false;
 }
@@ -1149,12 +1229,16 @@ interface WorkspaceContextValue {
   // Settings, Sync & Reset
   quickPushGist: () => Promise<boolean>;
   quickPullGist: () => Promise<boolean>;
+  rebuildAndCompactGistShards: () => Promise<boolean>;
   updateSettings: (patch: Partial<WorkspaceSettings>) => void;
   updateGistConfig: (patch: Partial<GistSyncConfig>) => void;
   replaceWorkspace: (
     next: KansoWorkspace,
     toastMessage?: string,
-    options?: { preserveLocalLibrary?: boolean },
+    options?: {
+      preserveLocalLibrary?: boolean;
+      pulledBodies?: PulledBodiesPayload;
+    },
   ) => void;
   purgeWorkspaceSection: (
     toastMessage: string,
@@ -1614,6 +1698,45 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     scheduleAutoPushCountdown();
   }, [workspace, scheduleAutoPushCountdown]);
 
+  // Listen to body edits (Note/ListItem bodies, pasted Note Images, AI Vault transcripts) for Auto-Push
+  useEffect(() => {
+    const handleSyncBodyDirty = (e: Event) => {
+      if (suppressAutoPushDirtyRef.current) return;
+      const detail = (
+        e as CustomEvent<{ kind?: SyncDirtyKind; id?: string }>
+      ).detail;
+      const cfg = latestGistConfigRef.current;
+      if (detail?.kind === "ai" && !cfg.syncAiChats) return;
+      if (
+        (detail?.kind === "note" ||
+          detail?.kind === "listItem" ||
+          detail?.kind === "image") &&
+        cfg.syncNoteBodies === false
+      ) {
+        return;
+      }
+
+      hasUserMutatedRef.current = true;
+      autoPushDirtyRef.current = true;
+      persistGistDirtyFlag(true);
+      if (!cfg.autoPushEnabled || !cfg.token.trim() || !cfg.gistId.trim()) {
+        return;
+      }
+      if (autoPushConflictRef.current) {
+        setAutoPushStatus((prev) => ({
+          ...prev,
+          hasPendingChanges: true,
+        }));
+        return;
+      }
+      scheduleAutoPushCountdown();
+    };
+
+    window.addEventListener(SYNC_BODY_DIRTY_EVENT, handleSyncBodyDirty);
+    return () =>
+      window.removeEventListener(SYNC_BODY_DIRTY_EVENT, handleSyncBodyDirty);
+  }, [scheduleAutoPushCountdown]);
+
   // React to Auto-Push config toggles / delay updates & online/offline changes
   useEffect(() => {
     const isActive =
@@ -1722,7 +1845,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (
       next: KansoWorkspace,
       toastMessage?: string,
-      options?: { preserveLocalLibrary?: boolean },
+      options?: {
+        preserveLocalLibrary?: boolean;
+        pulledBodies?: PulledBodiesPayload;
+      },
     ) => void
   >(() => {});
 
@@ -1873,6 +1999,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
         replaceWorkspaceRef.current(preview.workspace, undefined, {
           preserveLocalLibrary: true,
+          pulledBodies: {
+            noteBodies: preview.noteBodies,
+            listItemBodies: preview.listItemBodies,
+            noteImages: preview.noteImages,
+            aiBodies: preview.aiBodies,
+            syncedKinds: preview.syncedKinds,
+            isLegacyV1: preview.isLegacyV1,
+          },
         });
 
         setGistConfig((prev) => ({
@@ -2137,6 +2271,24 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         if (dbHighlights.length === 0 && wsHighlights.length > 0) {
           for (const hl of wsHighlights) await libraryDb.saveHighlight(hl);
+        }
+
+        // One-time / idempotent local migration: externalize Note, long Entry, and ListItem bodies into IndexedDB
+        const migrated = await migrateInlineBodiesToIndexedDb({
+          entries: effectiveWorkspace.entries,
+          listItems: effectiveWorkspace.listItems,
+        });
+        if (!cancelled && migrated.changed) {
+          suppressAutoPushDirtyRef.current = true;
+          const nextSlim: KansoWorkspace = {
+            ...effectiveWorkspace,
+            entries: migrated.entries,
+            listItems: migrated.listItems,
+          };
+          effectiveWorkspace = nextSlim;
+          setWorkspace(nextSlim);
+          persistWorkspaceToLocalStorage(nextSlim);
+          void enqueueIdbWorkspaceSave(nextSlim);
         }
       } catch {
         // IndexedDB may be unavailable in restricted contexts
@@ -2532,7 +2684,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (draft: Partial<Entry>): Entry => {
       const nowIso = new Date().toISOString();
       const type: EntryType = draft.type || "note";
-      const entry: Entry = {
+      const rawEntry: Entry = {
         id: uid("ent"),
         type,
         title:
@@ -2563,6 +2715,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           draft.syncToTimeline ?? (type === "note" ? false : undefined),
         ...draft,
       };
+      const entry = prepareEntryForState(rawEntry, true);
       mutateWorkspace((prev) => ({
         ...prev,
         entries: [entry, ...prev.entries],
@@ -2623,15 +2776,51 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const nowIso = new Date().toISOString();
       mutateWorkspace((prev) => ({
         ...prev,
-        entries: prev.entries.map((entry) =>
-          entry.id === id
-            ? {
-                ...entry,
-                ...patch,
-                updatedAt: patch.updatedAt ?? nowIso,
-              }
-            : entry,
-        ),
+        entries: prev.entries.map((entry) => {
+          if (entry.id !== id) return entry;
+          const updatedAt = patch.updatedAt ?? nowIso;
+          if (patch.content === undefined) {
+            return {
+              ...entry,
+              ...patch,
+              updatedAt,
+            };
+          }
+
+          const nextType = patch.type ?? entry.type;
+          const incomingHtml = patch.content ?? "";
+          if (shouldExternalizeEntryBody(nextType, incomingHtml)) {
+            const derived = computeEntryDerivedFields(incomingHtml);
+            void saveNoteBody(id, incomingHtml, updatedAt, true);
+            return {
+              ...entry,
+              ...patch,
+              content: "",
+              bodyExternalized: true,
+              contentPreview: derived.contentPreview,
+              wordCount: derived.wordCount,
+              wikilinkIds: derived.wikilinkIds,
+              wikilinkTitles: derived.wikilinkTitles,
+              updatedAt,
+            };
+          }
+
+          if (entry.bodyExternalized) {
+            void noteBodiesDb.deleteBody(id);
+            deleteCachedNoteBody(id);
+          }
+          return {
+            ...entry,
+            ...patch,
+            content: incomingHtml,
+            bodyExternalized: false,
+            contentPreview: undefined,
+            wordCount: undefined,
+            wikilinkIds: undefined,
+            wikilinkTitles: undefined,
+            updatedAt,
+          };
+        }),
       }));
     },
     [mutateWorkspace],
@@ -2766,6 +2955,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const deleteEntry = useCallback(
     (id: string) => {
       const nowIso = new Date().toISOString();
+      const deletedIds: string[] = [];
       mutateWorkspace((prev) => {
         // Cascade to child sub-notes (parentId hierarchy)
         const doomedIds = new Set<string>([id]);
@@ -2779,6 +2969,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             }
           }
         }
+        deletedIds.push(...Array.from(doomedIds));
 
         // Cascade to linked HabitLog records and habit.completions[dateKey]
         const deletedHabitPairs = new Map<string, Set<string>>();
@@ -2834,6 +3025,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           habits: nextHabits,
         };
       });
+      queueMicrotask(() => {
+        for (const doomedId of deletedIds) deleteCachedNoteBody(doomedId);
+        void noteBodiesDb.deleteBodies(deletedIds);
+      });
     },
     [mutateWorkspace],
   );
@@ -2858,6 +3053,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         ...prev,
         entries: [copy, ...prev.entries],
       }));
+      if (original.bodyExternalized) {
+        void resolveEntryContent(original).then((html) => {
+          if (html) void saveNoteBody(copy.id, html, nowIso, true);
+        });
+      }
       pushToast("Entry duplicated");
       return copy;
     },
@@ -2992,23 +3192,26 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         )
         .join("");
       const nowIso = new Date().toISOString();
-      const noteEntry: Entry = {
-        id: uid("ent"),
-        type: "note",
-        title,
-        content: htmlContent,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        scheduledAt: null,
-        completedAt: null,
-        endAt: null,
-        completed: false,
-        focusBucket: null,
-        source: "timeline",
-        syncToTimeline: true,
-        tags: ["scratchpad"],
-        listIds: [],
-      };
+      const noteEntry = prepareEntryForState(
+        {
+          id: uid("ent"),
+          type: "note",
+          title,
+          content: htmlContent,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          scheduledAt: null,
+          completedAt: null,
+          endAt: null,
+          completed: false,
+          focusBucket: null,
+          source: "timeline",
+          syncToTimeline: true,
+          tags: ["scratchpad"],
+          listIds: [],
+        },
+        true,
+      );
       mutateWorkspace((prev) => ({
         ...prev,
         entries: [noteEntry, ...prev.entries],
@@ -3067,22 +3270,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         )
         .join("");
       const nowIso = new Date().toISOString();
-      const xEntry: Entry = {
-        id: uid("ent"),
-        type: "task",
-        title: parsed.cleanTitle || firstLine,
-        content: htmlContent,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        scheduledAt: parsed.scheduledAt,
-        completedAt: null,
-        endAt: parsed.endAt,
-        completed: false,
-        focusBucket: "x-active",
-        source: "focus-active",
-        tags: parsed.tags,
-        listIds: [],
-      };
+      const xEntry = prepareEntryForState(
+        {
+          id: uid("ent"),
+          type: "task",
+          title: parsed.cleanTitle || firstLine,
+          content: htmlContent,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          scheduledAt: parsed.scheduledAt,
+          completedAt: null,
+          endAt: parsed.endAt,
+          completed: false,
+          focusBucket: "x-active",
+          source: "focus-active",
+          tags: parsed.tags,
+          listIds: [],
+        },
+        true,
+      );
 
       mutateWorkspace((prev) => ({
         ...prev,
@@ -3149,11 +3355,23 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const deleteCustomTab = useCallback(
     (id: string) => {
-      mutateWorkspace((prev) => ({
-        ...prev,
-        customTabs: (prev.customTabs ?? []).filter((t) => t.id !== id),
-        entries: prev.entries.filter((e) => e.tabId !== id),
-      }));
+      const doomedIds: string[] = [];
+      mutateWorkspace((prev) => {
+        for (const e of prev.entries) {
+          if (e.tabId === id) doomedIds.push(e.id);
+        }
+        return {
+          ...prev,
+          customTabs: (prev.customTabs ?? []).filter((t) => t.id !== id),
+          entries: prev.entries.filter((e) => e.tabId !== id),
+        };
+      });
+      if (doomedIds.length > 0) {
+        queueMicrotask(() => {
+          for (const did of doomedIds) deleteCachedNoteBody(did);
+          void noteBodiesDb.deleteBodies(doomedIds);
+        });
+      }
       pushToast("Custom tab and its tasks deleted");
     },
     [mutateWorkspace, pushToast],
@@ -3177,36 +3395,39 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       listItemLinks?: ListItemNoteLink[];
     }): Entry => {
       const nowIso = new Date().toISOString();
-      const note: Entry = {
-        id: uid("ent"),
-        type: "note",
-        title: options?.title ?? "Untitled Note",
-        content: options?.content ?? "",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        scheduledAt: options?.scheduledAt ?? null,
-        completedAt: null,
-        endAt: null,
-        completed: false,
-        focusBucket: null,
-        tags: options?.tags ?? [],
-        pinned: false,
-        parentId: options?.parentId ?? null,
-        notebookId: options?.notebookId ?? null,
-        icon: options?.icon ?? "📝",
-        coverPreset: options?.coverPreset ?? null,
-        noteStatus: options?.noteStatus ?? "draft",
-        favorite: options?.favorite ?? false,
-        archived: false,
-        syncToTimeline:
-          options?.syncToTimeline ?? Boolean(options?.scheduledAt),
-        editorWidth: "normal",
-        editorFont: "sans",
-        bookLink: options?.bookLink ?? null,
-        listItemLinks: options?.listItemLinks
-          ? normalizeListItemNoteLinks(options.listItemLinks)
-          : undefined,
-      };
+      const note = prepareEntryForState(
+        {
+          id: uid("ent"),
+          type: "note",
+          title: options?.title ?? "Untitled Note",
+          content: options?.content ?? "",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          scheduledAt: options?.scheduledAt ?? null,
+          completedAt: null,
+          endAt: null,
+          completed: false,
+          focusBucket: null,
+          tags: options?.tags ?? [],
+          pinned: false,
+          parentId: options?.parentId ?? null,
+          notebookId: options?.notebookId ?? null,
+          icon: options?.icon ?? "📝",
+          coverPreset: options?.coverPreset ?? null,
+          noteStatus: options?.noteStatus ?? "draft",
+          favorite: options?.favorite ?? false,
+          archived: false,
+          syncToTimeline:
+            options?.syncToTimeline ?? Boolean(options?.scheduledAt),
+          editorWidth: "normal",
+          editorFont: "sans",
+          bookLink: options?.bookLink ?? null,
+          listItemLinks: options?.listItemLinks
+            ? normalizeListItemNoteLinks(options.listItemLinks)
+            : undefined,
+        },
+        true,
+      );
       mutateWorkspace((prev) => ({
         ...prev,
         entries: [note, ...prev.entries],
@@ -3234,6 +3455,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         ...prev,
         entries: [copy, ...prev.entries],
       }));
+      if (orig.bodyExternalized) {
+        void resolveEntryContent(orig).then((html) => {
+          if (html) void saveNoteBody(copy.id, html, nowIso, true);
+        });
+      }
       pushToast("Note duplicated", "success");
       return copy;
     },
@@ -3262,6 +3488,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ),
         };
       });
+      deleteCachedNoteBody(id);
+      void noteBodiesDb.deleteBody(id);
       pushToast("Note deleted · Sub-pages promoted up", "success");
     },
     [deleteEntry, mutateWorkspace, pushToast],
@@ -4120,7 +4348,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       });
       if (deletedIds.length > 0) {
-        queueMicrotask(() => removeListItemBookLinks(deletedIds));
+        queueMicrotask(() => {
+          removeListItemBookLinks(deletedIds);
+          for (const did of deletedIds) deleteCachedListItemBody(did);
+          void listItemBodiesDb.deleteBodies(deletedIds);
+        });
       }
       pushToast(
         movedItems
@@ -4189,7 +4421,38 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           } else if (patch.status && patch.status !== "done") {
             completedAt = null;
           }
-          return { ...item, ...patch, completedAt, updatedAt: nowIso };
+          if (patch.content === undefined) {
+            return { ...item, ...patch, completedAt, updatedAt: nowIso };
+          }
+          const incomingHtml = patch.content ?? "";
+          if (shouldExternalizeListItemBody(incomingHtml)) {
+            const derived = computeListItemDerivedFields(incomingHtml);
+            void saveListItemBody(id, incomingHtml, nowIso, true);
+            return {
+              ...item,
+              ...patch,
+              content: "",
+              bodyExternalized: true,
+              contentPreview: derived.contentPreview,
+              wordCount: derived.wordCount,
+              completedAt,
+              updatedAt: nowIso,
+            };
+          }
+          if (item.bodyExternalized) {
+            void listItemBodiesDb.deleteBody(id);
+            deleteCachedListItemBody(id);
+          }
+          return {
+            ...item,
+            ...patch,
+            content: "",
+            bodyExternalized: false,
+            contentPreview: "",
+            wordCount: 0,
+            completedAt,
+            updatedAt: nowIso,
+          };
         }),
       }));
     },
@@ -4313,16 +4576,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const nowIso = new Date().toISOString();
       removeListItemBookLinks(uniqueIds);
       void listCoverDb.deleteCovers(uniqueIds);
-      mutateWorkspace((prev) => ({
-        ...prev,
-        listItems: prev.listItems.filter((item) => !deleteSet.has(item.id)),
-        entries: applyListItemDeletionToEntries(
+      for (const id of uniqueIds) deleteCachedListItemBody(id);
+      void listItemBodiesDb.deleteBodies(uniqueIds);
+      const deletedNoteIds: string[] = [];
+      mutateWorkspace((prev) => {
+        const nextEntries = applyListItemDeletionToEntries(
           prev.entries,
           deleteSet,
           linkedNotesBehavior,
           nowIso,
-        ),
-      }));
+        );
+        if (linkedNotesBehavior === "delete") {
+          const nextEntrySet = new Set(nextEntries.map((e) => e.id));
+          for (const e of prev.entries) {
+            if (!nextEntrySet.has(e.id)) deletedNoteIds.push(e.id);
+          }
+        }
+        return {
+          ...prev,
+          listItems: prev.listItems.filter((item) => !deleteSet.has(item.id)),
+          entries: nextEntries,
+        };
+      });
+      if (deletedNoteIds.length > 0) {
+        queueMicrotask(() => {
+          for (const nid of deletedNoteIds) deleteCachedNoteBody(nid);
+          void noteBodiesDb.deleteBodies(deletedNoteIds);
+        });
+      }
     },
     [mutateWorkspace, applyListItemDeletionToEntries],
   );
@@ -4476,6 +4757,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       await libraryDb.deleteBooksData(uniqueIds);
       pruneBookVoicePreferences(uniqueIds);
       const nowIso = new Date().toISOString();
+      const deletedLinkedNoteIds: string[] = [];
       mutateWorkspace((prev) => {
         const directDeletedNoteIds = new Set<string>();
         if (linkedNotesBehavior === "delete") {
@@ -4487,11 +4769,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         }
         const nextEntries =
           linkedNotesBehavior === "delete"
-            ? prev.entries.filter(
-                (e) =>
-                  !directDeletedNoteIds.has(e.id) &&
-                  !(e.parentId && directDeletedNoteIds.has(e.parentId)),
-              )
+            ? prev.entries.filter((e) => {
+                const doomed =
+                  directDeletedNoteIds.has(e.id) ||
+                  Boolean(e.parentId && directDeletedNoteIds.has(e.parentId));
+                if (doomed) deletedLinkedNoteIds.push(e.id);
+                return !doomed;
+              })
             : prev.entries.map((e) => {
                 if (e.bookLink?.bookId && deleteSet.has(e.bookLink.bookId)) {
                   return {
@@ -4535,6 +4819,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           entries: nextEntries,
         };
       });
+      if (deletedLinkedNoteIds.length > 0) {
+        queueMicrotask(() => {
+          for (const nid of deletedLinkedNoteIds) deleteCachedNoteBody(nid);
+          void noteBodiesDb.deleteBodies(deletedLinkedNoteIds);
+        });
+      }
       pushToast(
         uniqueIds.length === 1
           ? "Book removed from Library"
@@ -4635,28 +4925,31 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             bookRemoved: false,
           }
         : null;
-      const noteEntry: Entry = {
-        id: uid("ent"),
-        type: "note",
-        title: `Excerpt — ${bookTitle}`,
-        icon: "📖",
-        noteStatus: "inbox",
-        syncToTimeline: false,
-        content: `<blockquote><p>${safeExcerpt}</p></blockquote><p>${
-          resolvedLocation
-            ? `<em>Source: ${bookTitle} (${resolvedLocation})</em>`
-            : `<em>Source: ${bookTitle}</em>`
-        }</p>`,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        scheduledAt: null,
-        completedAt: null,
-        endAt: null,
-        completed: false,
-        focusBucket: null,
-        tags: ["reading", ...(slugTag ? [slugTag] : [])],
-        bookLink,
-      };
+      const noteEntry = prepareEntryForState(
+        {
+          id: uid("ent"),
+          type: "note",
+          title: `Excerpt — ${bookTitle}`,
+          icon: "📖",
+          noteStatus: "inbox",
+          syncToTimeline: false,
+          content: `<blockquote><p>${safeExcerpt}</p></blockquote><p>${
+            resolvedLocation
+              ? `<em>Source: ${bookTitle} (${resolvedLocation})</em>`
+              : `<em>Source: ${bookTitle}</em>`
+          }</p>`,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          scheduledAt: null,
+          completedAt: null,
+          endAt: null,
+          completed: false,
+          focusBucket: null,
+          tags: ["reading", ...(slugTag ? [slugTag] : [])],
+          bookLink,
+        },
+        true,
+      );
       mutateWorkspace((prev) => ({
         ...prev,
         entries: [noteEntry, ...prev.entries],
@@ -7382,7 +7675,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (
       next: KansoWorkspace,
       toastMessage?: string,
-      options?: { preserveLocalLibrary?: boolean },
+      options?: {
+        preserveLocalLibrary?: boolean;
+        pulledBodies?: PulledBodiesPayload;
+      },
     ) => {
       const preserveLocalLibrary = options?.preserveLocalLibrary ?? false;
       if (preserveLocalLibrary) {
@@ -7428,12 +7724,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         let finalBookHighlights: BookHighlight[];
 
         if (preserveLocalLibrary) {
-          // Leave the local device's Library and book-linked notes completely untouched
-          const localBookNotes = prev.entries.filter(isBookLinkedNote);
-          const remoteNonBookEntries = nextEntriesRaw.filter(
-            (e) => !isBookLinkedNote(e),
-          );
-          finalEntries = [...localBookNotes, ...remoteNonBookEntries];
+          // Book-linked notes sync across devices; Library books, folders & annotations stay local.
+          finalEntries = nextEntriesRaw;
           finalBooks = prev.books;
           finalLibraryFolders = prev.libraryFolders ?? [];
           finalLibraryCategories = prev.libraryCategories ?? [];
@@ -7627,6 +7919,29 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       // Apply synced view preferences to localStorage and notify active views
       applySyncedViewPreferences(incomingViewPrefs);
 
+      // Apply decoupled IndexedDB bodies from pulled Gist shards or JSON backup
+      if (options?.pulledBodies) {
+        const pb = options.pulledBodies;
+        const syncNotes = pb.syncedKinds?.noteBodies ?? true;
+        const syncAi = Boolean(pb.syncedKinds?.aiChats);
+        void (async () => {
+          try {
+            if (syncNotes) {
+              await applyPulledNoteBodies(pb.noteBodies ?? [], "replace");
+              await applyPulledListItemBodies(pb.listItemBodies ?? [], "replace");
+              if (!pb.isLegacyV1 || (pb.noteImages && pb.noteImages.length > 0)) {
+                await applyPulledNoteImages(pb.noteImages ?? [], "replace");
+              }
+            }
+            if (syncAi) {
+              await applyPulledAiBodies(pb.aiBodies ?? [], "replace");
+            }
+          } catch {
+            // Ignore transient IDB errors
+          }
+        })();
+      }
+
       if (!preserveLocalLibrary && normalizedLib) {
         const validBookIds = new Set(normalizedLib.books.map((b) => b.id));
         const validAudioIds = new Set(
@@ -7663,7 +7978,38 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       toastMessage: string,
       updater: (prev: KansoWorkspace) => KansoWorkspace,
     ) => {
-      mutateWorkspace(updater);
+      const removedNoteIds: string[] = [];
+      const removedListItemIds: string[] = [];
+      const removedAiChatIds: string[] = [];
+      mutateWorkspace((prev) => {
+        const next = updater(prev);
+        const nextEntrySet = new Set(next.entries.map((e) => e.id));
+        for (const e of prev.entries) {
+          if (!nextEntrySet.has(e.id)) removedNoteIds.push(e.id);
+        }
+        const nextListItemSet = new Set(next.listItems.map((i) => i.id));
+        for (const i of prev.listItems) {
+          if (!nextListItemSet.has(i.id)) removedListItemIds.push(i.id);
+        }
+        const nextAiSet = new Set((next.aiChats ?? []).map((c) => c.id));
+        for (const c of prev.aiChats ?? []) {
+          if (!nextAiSet.has(c.id)) removedAiChatIds.push(c.id);
+        }
+        return next;
+      });
+      queueMicrotask(() => {
+        if (removedNoteIds.length > 0) {
+          for (const id of removedNoteIds) deleteCachedNoteBody(id);
+          void noteBodiesDb.deleteBodies(removedNoteIds);
+        }
+        if (removedListItemIds.length > 0) {
+          for (const id of removedListItemIds) deleteCachedListItemBody(id);
+          void listItemBodiesDb.deleteBodies(removedListItemIds);
+        }
+        if (removedAiChatIds.length > 0) {
+          for (const id of removedAiChatIds) void aiVaultDb.deleteBody(id);
+        }
+      });
       if (toastMessage) pushToast(toastMessage, "success");
     },
     [mutateWorkspace, pushToast],
@@ -7712,6 +8058,48 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [clearAutoPushTimers, updateGistConfig, pushToast]);
 
+  const rebuildAndCompactGistShards = useCallback(async (): Promise<boolean> => {
+    if (latestGistSyncBusyRef.current !== null) return false;
+    clearAutoPushTimers();
+    latestGistSyncBusyRef.current = "push";
+    setGistSyncBusy("push");
+    try {
+      const snapshot = latestWorkspaceRef.current;
+      const result = await pushWorkspaceToGist(
+        snapshot,
+        latestGistConfigRef.current,
+        { forceCompact: true },
+      );
+      autoPushDirtyRef.current = false;
+      persistGistDirtyFlag(false);
+      autoPushConflictRef.current = false;
+      autoPushConflictToastShownRef.current = false;
+      lastAutoPullConflictRemoteRef.current = null;
+      updateGistConfig({
+        gistId: result.gistId,
+        lastSyncedAt: result.updatedAt,
+        lastRemoteUpdatedAt: result.updatedAt,
+        lastDirection: "push",
+      });
+      pushToast(
+        result.deletedShardCount > 0
+          ? `Rebuilt & compacted shards (removed ${result.deletedShardCount} obsolete)`
+          : "Rebuilt & compacted Gist shards",
+        "success",
+      );
+      return true;
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : "Failed to compact Gist shards.",
+        "error",
+      );
+      return false;
+    } finally {
+      latestGistSyncBusyRef.current = null;
+      setGistSyncBusy(null);
+    }
+  }, [clearAutoPushTimers, updateGistConfig, pushToast]);
+
   const quickPullGist = useCallback(async (): Promise<boolean> => {
     if (latestGistSyncBusyRef.current !== null) return false;
     clearAutoPushTimers();
@@ -7727,8 +8115,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       lastAutoPullConflictRemoteRef.current = null;
       replaceWorkspace(
         preview.workspace,
-        "Pulled workspace from GitHub Gist",
-        { preserveLocalLibrary: true },
+        preview.warnings.length > 0
+          ? `Pulled Gist (${preview.warnings.length} shard warning)`
+          : "Pulled workspace from GitHub Gist",
+        {
+          preserveLocalLibrary: true,
+          pulledBodies: {
+            noteBodies: preview.noteBodies,
+            listItemBodies: preview.listItemBodies,
+            noteImages: preview.noteImages,
+            aiBodies: preview.aiBodies,
+            syncedKinds: preview.syncedKinds,
+            isLegacyV1: preview.isLegacyV1,
+          },
+        },
       );
       updateGistConfig({
         lastSyncedAt: preview.remoteUpdatedAt,
@@ -7750,6 +8150,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearWorkspaceData = useCallback(() => {
     hasUserMutatedRef.current = true;
+    clearAllBodyCaches();
     void libraryDb.clearAllData();
     if (typeof localStorage !== "undefined") {
       for (const key of VIEW_PREFERENCE_STORAGE_KEYS) {
@@ -7770,6 +8171,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const restoreSampleData = useCallback(() => {
     hasUserMutatedRef.current = true;
+    clearAllBodyCaches();
     const seeded = createSeedWorkspace();
     const validBookIds = new Set(seeded.books.map((b) => b.id));
     pruneMissingBookVoicePreferences(validBookIds);
@@ -7778,13 +8180,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       settings: prev.settings,
       updatedAt: new Date().toISOString(),
     }));
-    void Promise.all([
-      libraryDb.replaceAllAnnotations(
-        seeded.bookBookmarks ?? [],
-        seeded.bookHighlights ?? [],
-      ),
-      libraryDb.pruneBookFiles(validBookIds),
-    ]);
+    void (async () => {
+      try {
+        await Promise.all([
+          libraryDb.replaceAllAnnotations(
+            seeded.bookBookmarks ?? [],
+            seeded.bookHighlights ?? [],
+          ),
+          libraryDb.pruneBookFiles(validBookIds),
+          noteBodiesDb.clearAllBodies(),
+          listItemBodiesDb.clearAllBodies(),
+          noteImageDb.replaceAllImages([]),
+          aiVaultDb.replaceAllBodies([]),
+        ]);
+        const migrated = await migrateInlineBodiesToIndexedDb({
+          entries: seeded.entries,
+          listItems: seeded.listItems,
+        });
+        if (migrated.changed) {
+          setWorkspace((prev) => ({
+            ...prev,
+            entries: migrated.entries,
+            listItems: migrated.listItems,
+          }));
+        }
+      } catch {
+        // Ignore transient IDB errors
+      }
+    })();
     pushToast("Sample workspace data restored", "success");
   }, [pushToast]);
 
@@ -7983,6 +8406,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       importLanguageItems,
       quickPushGist,
       quickPullGist,
+      rebuildAndCompactGistShards,
       updateSettings,
       updateGistConfig,
       replaceWorkspace,
@@ -8160,6 +8584,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       importLanguageItems,
       quickPushGist,
       quickPullGist,
+      rebuildAndCompactGistShards,
       updateSettings,
       updateGistConfig,
       replaceWorkspace,

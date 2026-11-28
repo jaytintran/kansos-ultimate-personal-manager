@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useEntryContent, useListItemContent } from "../../lib/bodyStore";
 import type { DetailSheetTarget, Entry, ListItem } from "../../types";
 import {
   combineLocalDateAndTime,
@@ -79,13 +80,24 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
     pushToast,
   } = useWorkspace();
 
+  const { content: resolvedEntryContent, isLoading: isEntryBodyLoading } =
+    useEntryContent(target.kind === "entry" ? target.entry : null);
+  const { content: resolvedListContent, isLoading: isListBodyLoading } =
+    useListItemContent(target.kind === "list_item" ? target.item : null);
+  const isBodyLoading =
+    target.kind === "entry" ? isEntryBodyLoading : isListBodyLoading;
+  const resolvedBodyContent =
+    target.kind === "entry" ? resolvedEntryContent : resolvedListContent;
+  const isBodyLoadingRef = useRef(isBodyLoading);
+  isBodyLoadingRef.current = isBodyLoading;
+  const wasBodyLoadingRef = useRef(isBodyLoading);
+
   const initialRecordId =
     target.kind === "entry" ? `ent-${target.entry.id}` : `li-${target.item.id}`;
 
   const initialTitle =
     target.kind === "entry" ? target.entry.title : target.item.title;
-  const initialContent =
-    target.kind === "entry" ? target.entry.content : target.item.content;
+  const initialContent = resolvedBodyContent;
   const initialTags =
     target.kind === "entry" ? target.entry.tags || [] : target.item.tags || [];
   const initialAchievedIso =
@@ -117,8 +129,15 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
     }),
   );
 
-  // Sync local state if external updates change the same record
+  // Sync local state if external updates or async IDB hydration complete
   useEffect(() => {
+    if (isBodyLoading) {
+      wasBodyLoadingRef.current = true;
+      return;
+    }
+    const justFinishedHydrating = wasBodyLoadingRef.current;
+    wasBodyLoadingRef.current = false;
+
     const nextIso =
       target.kind === "entry"
         ? target.entry.completedAt ||
@@ -129,8 +148,7 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
           target.item.createdAt;
     const nextTitle =
       target.kind === "entry" ? target.entry.title : target.item.title;
-    const nextContent =
-      target.kind === "entry" ? target.entry.content : target.item.content;
+    const nextContent = resolvedBodyContent;
     const nextTags =
       target.kind === "entry"
         ? target.entry.tags || []
@@ -146,14 +164,14 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
       timeStr: nextTimeStr,
     });
 
-    if (incomingSnap === lastSavedRef.current) return;
+    if (incomingSnap === lastSavedRef.current && !justFinishedHydrating) return;
     lastSavedRef.current = incomingSnap;
     setTitle(nextTitle);
     setContent(nextContent);
     setTags(nextTags);
     setAchievedDateKey(nextDateKey);
     setAchievedTimeStr(nextTimeStr);
-  }, [target]);
+  }, [target, resolvedBodyContent, isBodyLoading]);
 
   const flushChanges = useCallback(
     (draft: {
@@ -163,6 +181,7 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
       dateKey: string;
       timeStr: string;
     }) => {
+      if (isBodyLoadingRef.current) return;
       const snap = JSON.stringify(draft);
       if (snap === lastSavedRef.current) return;
 
@@ -199,6 +218,7 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
 
   // Debounced auto-save
   useEffect(() => {
+    if (isBodyLoading) return;
     const draft = {
       title,
       content,
@@ -207,10 +227,11 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
       timeStr: achievedTimeStr,
     };
     const timer = window.setTimeout(() => {
-      flushChanges(draft);
+      if (!isBodyLoadingRef.current) flushChanges(draft);
     }, 260);
     return () => window.clearTimeout(timer);
   }, [
+    isBodyLoading,
     title,
     content,
     tags,

@@ -18,6 +18,10 @@ import {
   X,
 } from "lucide-react";
 import { Entry, NoteNotebook, NoteStatus } from "../../types";
+import {
+  getEffectiveEntryContent,
+  useNoteBodiesSearchCache,
+} from "../../lib/bodyStore";
 import { formatShortDate } from "../../utils/date";
 import {
   computeNoteBacklinks,
@@ -116,6 +120,9 @@ export const NotesDatabaseHome: React.FC<NotesDatabaseHomeProps> = ({
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
   }, [scopedNotes]);
 
+  const searchActive = Boolean(search.trim());
+  const noteBodiesMap = useNoteBodiesSearchCache(searchActive);
+
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = scopedNotes.filter((n) => {
@@ -123,9 +130,13 @@ export const NotesDatabaseHome: React.FC<NotesDatabaseHomeProps> = ({
         return false;
       if (tagFilter && !n.tags.includes(tagFilter)) return false;
       if (!q) return true;
+      const bodyRec = noteBodiesMap.get(n.id);
+      const bodySearchText =
+        bodyRec?.searchText ??
+        (n.content ? stripHtmlToText(n.content) : n.contentPreview || "");
       return (
         n.title.toLowerCase().includes(q) ||
-        stripHtmlToText(n.content).toLowerCase().includes(q) ||
+        bodySearchText.toLowerCase().includes(q) ||
         n.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
@@ -150,6 +161,7 @@ export const NotesDatabaseHome: React.FC<NotesDatabaseHomeProps> = ({
     statusFilter,
     tagFilter,
     search,
+    noteBodiesMap,
     sortField,
     sortDir,
     backlinkCounts,
@@ -502,7 +514,10 @@ export const NotesDatabaseHome: React.FC<NotesDatabaseHomeProps> = ({
           /* 1. Gallery Cards View */
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredNotes.map((note) => {
-              const excerpt = stripHtmlToText(note.content);
+              const effectiveHtml = getEffectiveEntryContent(note);
+              const excerpt = effectiveHtml
+                ? stripHtmlToText(effectiveHtml)
+                : note.contentPreview || "";
               const coverStyle = resolveCoverStyle(note.coverPreset);
               const nb = note.notebookId
                 ? notebookMap.get(note.notebookId)
@@ -880,7 +895,10 @@ export const NotesDatabaseHome: React.FC<NotesDatabaseHomeProps> = ({
                 ? notebookMap.get(note.notebookId)
                 : null;
               const statusMeta = getNoteStatusMeta(note.noteStatus);
-              const excerpt = stripHtmlToText(note.content);
+              const effectiveHtml = getEffectiveEntryContent(note);
+              const excerpt = effectiveHtml
+                ? stripHtmlToText(effectiveHtml)
+                : note.contentPreview || "";
               return (
                 <div
                   key={note.id}

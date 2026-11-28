@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import { Entry, NoteEditorFont } from "../../types";
 import { noteImageDb } from "../../lib/db";
+import { emitSyncBodyDirty } from "../../lib/bodyStore";
 import {
   BookmarkNode,
   CalloutNode,
@@ -118,6 +119,7 @@ interface NotionBlockEditorProps {
   allNotes: Entry[];
   onOpenNote: (noteId: string, title?: string) => void;
   onCreateLinkedNote: (title: string) => Entry;
+  isLoading?: boolean;
 }
 
 interface SlashCommandItem {
@@ -269,6 +271,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
   allNotes,
   onOpenNote,
   onCreateLinkedNote,
+  isLoading = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -335,6 +338,10 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
   onChangeRef.current = onChange;
   const docIdRef = useRef(docId);
   docIdRef.current = docId;
+  const prevDocIdRef = useRef(docId);
+  const lastEmittedHtmlRef = useRef(content || "");
+  const isLoadingRef = useRef(isLoading);
+  isLoadingRef.current = isLoading;
   const pendingHtmlRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const slashRef = useRef(slashState);
@@ -349,9 +356,14 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
+    if (isLoadingRef.current) {
+      pendingHtmlRef.current = null;
+      return;
+    }
     if (pendingHtmlRef.current !== null) {
       const next = pendingHtmlRef.current;
       pendingHtmlRef.current = null;
+      lastEmittedHtmlRef.current = next;
       onChangeRef.current(next);
     }
   }, []);
@@ -430,6 +442,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       }
     },
     onUpdate: ({ editor: ed }) => {
+      if (isLoadingRef.current) return;
       const html = ed.getHTML();
       const normalized = html === "<p></p>" ? "" : html;
       pendingHtmlRef.current = normalized;
@@ -438,9 +451,14 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       }
       debounceTimerRef.current = window.setTimeout(() => {
         debounceTimerRef.current = null;
+        if (isLoadingRef.current) {
+          pendingHtmlRef.current = null;
+          return;
+        }
         if (pendingHtmlRef.current !== null) {
           const toCommit = pendingHtmlRef.current;
           pendingHtmlRef.current = null;
+          lastEmittedHtmlRef.current = toCommit;
           onChangeRef.current(toCommit);
         }
       }, 350);
@@ -464,6 +482,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
               await compressUploadedNoteImage(imageFile);
             const id = makeNoteImageId();
             const uri = await noteImageDb.saveImage(id, dataUrl, mimeType);
+            emitSyncBodyDirty("image", id);
             editorRef.current
               ?.chain()
               .focus()
@@ -606,24 +625,35 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
     };
   }, [flushPendingChange]);
 
-  // Sync document content only when switching docId (flush prior docId draft first)
+  // Sync document content when switching docId or when async externalized content hydrates
   useEffect(() => {
     if (!editor) return;
-    flushPendingChange();
+    const docChanged = prevDocIdRef.current !== docId;
+    prevDocIdRef.current = docId;
+
+    if (docChanged) {
+      flushPendingChange();
+      pendingHtmlRef.current = null;
+      setSlashState((prev) => ({ ...prev, open: false }));
+      setWikiState((prev) => ({ ...prev, open: false }));
+      setBubbleState((prev) => ({ ...prev, open: false, linkInputOpen: false }));
+      setHoveredBlock(null);
+      setBlockMenuBlock(null);
+    }
+
+    const normalizedNext = content || "";
+    if (!docChanged && (normalizedNext === lastEmittedHtmlRef.current || pendingHtmlRef.current !== null)) {
+      return;
+    }
+
     const currentHtml = editor.getHTML();
     const normalizedCurrent = currentHtml === "<p></p>" ? "" : currentHtml;
-    const normalizedNext = content || "";
     if (normalizedCurrent !== normalizedNext) {
       editor.commands.setContent(normalizedNext, { emitUpdate: false });
     }
-    pendingHtmlRef.current = null;
-    setSlashState((prev) => ({ ...prev, open: false }));
-    setWikiState((prev) => ({ ...prev, open: false }));
-    setBubbleState((prev) => ({ ...prev, open: false, linkInputOpen: false }));
-    setHoveredBlock(null);
-    setBlockMenuBlock(null);
+    lastEmittedHtmlRef.current = normalizedNext;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docId, editor]);
+  }, [docId, editor, content]);
 
   // Helper to apply a Slash Command
   const executeSlashCommand = useCallback(
@@ -1124,6 +1154,7 @@ export const NotionBlockEditor: React.FC<NotionBlockEditorProps> = ({
       const { dataUrl, mimeType } = await compressUploadedNoteImage(file);
       const id = makeNoteImageId();
       const uri = await noteImageDb.saveImage(id, dataUrl, mimeType);
+      emitSyncBodyDirty("image", id);
       setImageModal((prev) => ({
         ...prev,
         url: uri,

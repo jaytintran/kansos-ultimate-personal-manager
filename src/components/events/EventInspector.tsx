@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useEntryContent } from "../../lib/bodyStore";
 import type {
   Entry,
   EventAttendance,
@@ -96,13 +97,15 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
 }) => {
   const { updateEntry, setEventAttendance, deleteEntry, pushToast } =
     useWorkspace();
+  const { content: resolvedContent, isLoading: isBodyLoading } =
+    useEntryContent(event);
 
   const todayKey = getTodayKey();
 
   const [title, setTitle] = useState(() => event.title ?? "");
   const [icon, setIcon] = useState(() => event.icon ?? "");
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
-  const [content, setContent] = useState(() => event.content ?? "");
+  const [content, setContent] = useState(() => resolvedContent);
   const [tags, setTags] = useState<string[]>(() => event.tags ?? []);
   const [tagInput, setTagInput] = useState("");
   const [location, setLocation] = useState(() => event.location ?? "");
@@ -127,12 +130,15 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
   const editorRef = useRef<Editor | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
+  const isBodyLoadingRef = useRef(isBodyLoading);
+  isBodyLoadingRef.current = isBodyLoading;
+  const wasBodyLoadingRef = useRef(isBodyLoading);
 
   const lastSavedSnapRef = useRef<string>(
     buildSnapshot({
       title: event.title ?? "",
       icon: event.icon ?? "",
-      content: event.content ?? "",
+      content: resolvedContent,
       tags: event.tags ?? [],
       location: event.location ?? "",
       eventCategory: event.eventCategory ?? "personal",
@@ -185,12 +191,19 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
     el.style.height = `${el.scrollHeight}px`;
   }, [title, event.id]);
 
-  // Sync external mutations (e.g., cycling attendance on card/calendar pill or editing via modal)
+  // Sync external mutations & async IndexedDB body hydration
   useEffect(() => {
+    if (isBodyLoading) {
+      wasBodyLoadingRef.current = true;
+      return;
+    }
+    const justFinishedHydrating = wasBodyLoadingRef.current;
+    wasBodyLoadingRef.current = false;
+
     const incomingSnap = buildSnapshot({
       title: event.title ?? "",
       icon: event.icon ?? "",
-      content: event.content ?? "",
+      content: resolvedContent,
       tags: event.tags ?? [],
       location: event.location ?? "",
       eventCategory: event.eventCategory ?? "personal",
@@ -200,6 +213,15 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
       scheduledAt: event.scheduledAt ?? null,
       endAt: event.endAt ?? null,
     });
+
+    if (justFinishedHydrating) {
+      setContent(resolvedContent);
+      lastSavedSnapRef.current = incomingSnap;
+      if (latestDraftRef.current.content === "") {
+        latestDraftRef.current.content = resolvedContent;
+      }
+    }
+
     if (incomingSnap === lastSavedSnapRef.current) return;
 
     const cur = latestDraftRef.current;
@@ -217,10 +239,10 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
       endAt: cur.endAt,
     });
 
-    if (localSnap === lastSavedSnapRef.current) {
+    if (localSnap === lastSavedSnapRef.current || justFinishedHydrating) {
       setTitle(event.title ?? "");
       setIcon(event.icon ?? "");
-      setContent(event.content ?? "");
+      setContent(resolvedContent);
       setTags(event.tags ?? []);
       setLocation(event.location ?? "");
       setEventCategory(event.eventCategory ?? "personal");
@@ -235,7 +257,8 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
     event.id,
     event.title,
     event.icon,
-    event.content,
+    resolvedContent,
+    isBodyLoading,
     event.tags,
     event.location,
     event.eventCategory,
@@ -247,6 +270,7 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
   ]);
 
   const flushSave = useCallback(() => {
+    if (isBodyLoadingRef.current) return;
     const draft = latestDraftRef.current;
     const ed = editorRef.current;
     const liveHtml = ed && !ed.isDestroyed ? ed.getHTML() : null;
@@ -293,6 +317,7 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
   }, [updateEntry]);
 
   useEffect(() => {
+    if (isBodyLoading) return;
     const currentSnap = buildSnapshot({
       title,
       icon,
@@ -315,7 +340,7 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
       window.clearTimeout(debounceTimerRef.current);
     }
     debounceTimerRef.current = window.setTimeout(() => {
-      if (!isComposingRef.current) {
+      if (!isComposingRef.current && !isBodyLoadingRef.current) {
         flushSave();
       }
     }, 320);
@@ -326,6 +351,7 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
       }
     };
   }, [
+    isBodyLoading,
     title,
     icon,
     content,

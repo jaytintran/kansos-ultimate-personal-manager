@@ -26,6 +26,10 @@ import { NewEventComposer } from "../components/events/NewEventComposer";
 import { BottomSheet } from "../components/ui/BottomSheet";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
+  getEffectiveEntryContent,
+  useNoteBodiesSearchCache,
+} from "../lib/bodyStore";
+import {
   EventComposerPreferences,
   loadEventComposerPrefs,
   saveEventComposerPrefs,
@@ -209,6 +213,8 @@ export const EventsView: React.FC<EventsViewProps> = ({
     return Array.from(set).sort();
   }, [allEvents]);
 
+  const noteBodiesMap = useNoteBodiesSearchCache(search.trim().length > 0);
+
   const filteredEvents = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allEvents
@@ -236,9 +242,13 @@ export const EventsView: React.FC<EventsViewProps> = ({
         const matchesList = (ev.listIds || []).some((id) =>
           (listMap.get(id)?.title || "").toLowerCase().includes(q),
         );
+        const bodyRec = noteBodiesMap.get(ev.id);
+        const bodyHay =
+          bodyRec?.searchText ??
+          (ev.content ? ev.content : ev.contentPreview || "");
         return (
           ev.title.toLowerCase().includes(q) ||
-          ev.content.toLowerCase().includes(q) ||
+          bodyHay.toLowerCase().includes(q) ||
           (ev.location || "").toLowerCase().includes(q) ||
           ev.tags.some((t) => t.toLowerCase().includes(q)) ||
           matchesList
@@ -250,7 +260,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
         const tb = new Date(b.scheduledAt || b.createdAt).getTime();
         return filters.sort === "date-asc" ? ta - tb : tb - ta;
       });
-  }, [allEvents, search, filters, todayKey, listMap]);
+  }, [allEvents, search, noteBodiesMap, filters, todayKey, listMap]);
 
   const selectedEvent = useMemo(
     () =>
@@ -1064,12 +1074,28 @@ export const EventsView: React.FC<EventsViewProps> = ({
                     </div>
 
                     {/* 4-Line RichContent Preview (truncated with ellipsis, no fade) */}
-                    {ev.content && (
-                      <RichContent
-                        html={ev.content}
-                        className="line-clamp-4 text-xs"
-                      />
-                    )}
+                    {(() => {
+                      const cachedHtml = getEffectiveEntryContent(ev);
+                      if (cachedHtml) {
+                        return (
+                          <RichContent
+                            html={cachedHtml}
+                            className="line-clamp-4 text-xs"
+                          />
+                        );
+                      }
+                      if (ev.contentPreview) {
+                        return (
+                          <p
+                            className="line-clamp-4 text-xs leading-relaxed"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            {ev.contentPreview}
+                          </p>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
 
                   <div className="space-y-2 min-w-0">

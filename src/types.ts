@@ -124,6 +124,11 @@ export interface Entry {
   editorFont?: NoteEditorFont;
   bookLink?: BookNoteLink | null;
   listItemLinks?: ListItemNoteLink[];
+  bodyExternalized?: boolean;
+  contentPreview?: string;
+  wordCount?: number;
+  wikilinkIds?: string[];
+  wikilinkTitles?: string[];
   updatedAt?: string;
 }
 
@@ -203,7 +208,10 @@ export interface ListItem {
   subtitle?: string;
   status: ListItemStatus;
   tags?: string[];
-  content: string; // Tiptap rich markdown content
+  content: string; // Tiptap rich markdown content (empty when externalized to list_item_bodies)
+  bodyExternalized?: boolean;
+  contentPreview?: string;
+  wordCount?: number;
   url?: string;
   coverUrl?: string;
   scheduledAt: string | null;
@@ -507,6 +515,63 @@ export interface GistSyncConfig {
   autoPullCooldownSeconds?: number;
   autoPullIndicatorEnabled?: boolean;
   autoPullIndicatorStyle?: AutoPullIndicatorStyle;
+  syncNoteBodies?: boolean;
+  syncAiChats?: boolean;
+}
+
+export interface NoteBodyRecord {
+  noteId: string;
+  content: string;
+  searchText: string;
+  updatedAt: string;
+}
+
+export interface ListItemBodyRecord {
+  itemId: string;
+  content: string;
+  searchText: string;
+  updatedAt: string;
+}
+
+export type GistShardKind = "notes" | "images" | "ai";
+
+export interface GistShardManifestEntry {
+  filename: string;
+  kind: GistShardKind;
+  sha256: string;
+  itemIds: string[];
+  uncompressedBytes: number;
+  compressedBytes: number;
+  updatedAt: string;
+}
+
+export interface GistSyncManifest {
+  version: 2;
+  filenamePrefix: string;
+  syncedKinds: {
+    noteBodies: boolean;
+    aiChats: boolean;
+  };
+  shards: Record<string, GistShardManifestEntry>;
+}
+
+export interface GistShardBreakdown {
+  shardCount: number;
+  uncompressedBytes: number;
+  compressedBytes: number;
+  itemCount: number;
+}
+
+export interface GistPayloadDiagnostics {
+  workspaceUncompressedBytes: number;
+  workspaceCompressedBytes: number;
+  notes: GistShardBreakdown;
+  images: GistShardBreakdown;
+  ai: GistShardBreakdown;
+  totalUncompressedBytes: number;
+  totalCompressedBytes: number;
+  savingsPercent: number;
+  computedAt: string;
 }
 
 // ==========================================================================

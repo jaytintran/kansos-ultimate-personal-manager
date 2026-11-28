@@ -83,24 +83,57 @@ export interface BacklinkMatch {
 export function computeNoteBacklinks(
   target: Entry,
   allNotes: Entry[],
+  bodyMap?: Map<string, string>,
 ): BacklinkMatch[] {
   const targetTitleLower = target.title.trim().toLowerCase();
   const matches: BacklinkMatch[] = [];
 
   for (const candidate of allNotes) {
     if (candidate.id === target.id) continue;
-    const refs = extractWikiLinks(candidate.content);
-    const hit = refs.find(
-      (ref) =>
-        ref.targetId === target.id ||
-        (targetTitleLower.length > 0 &&
-          ref.title.trim().toLowerCase() === targetTitleLower),
-    );
-    if (!hit) continue;
+    const rawBody = bodyMap?.get(candidate.id) ?? candidate.content ?? "";
 
-    const plain = stripHtmlToText(candidate.content);
+    let hitTitle = target.title;
+    let matched = false;
+
+    if (
+      candidate.wikilinkIds !== undefined ||
+      candidate.wikilinkTitles !== undefined
+    ) {
+      if (candidate.wikilinkIds?.includes(target.id)) {
+        matched = true;
+      } else if (
+        targetTitleLower.length > 0 &&
+        candidate.wikilinkTitles?.some(
+          (t) => t.trim().toLowerCase() === targetTitleLower,
+        )
+      ) {
+        matched = true;
+        hitTitle =
+          candidate.wikilinkTitles.find(
+            (t) => t.trim().toLowerCase() === targetTitleLower,
+          ) || target.title;
+      }
+    } else if (rawBody) {
+      const refs = extractWikiLinks(rawBody);
+      const hit = refs.find(
+        (ref) =>
+          ref.targetId === target.id ||
+          (targetTitleLower.length > 0 &&
+            ref.title.trim().toLowerCase() === targetTitleLower),
+      );
+      if (hit) {
+        matched = true;
+        hitTitle = hit.title;
+      }
+    }
+
+    if (!matched) continue;
+
+    const plain = rawBody
+      ? stripHtmlToText(rawBody)
+      : candidate.contentPreview || "";
     let snippet = plain.slice(0, 150);
-    const searchNeedle = `[[${hit.title}]]`;
+    const searchNeedle = `[[${hitTitle}]]`;
     const idx = plain.toLowerCase().indexOf(searchNeedle.toLowerCase());
     if (idx >= 0) {
       const start = Math.max(0, idx - 48);
@@ -108,7 +141,7 @@ export function computeNoteBacklinks(
       snippet = `${start > 0 ? "…" : ""}${plain.slice(start, end).trim()}${
         end < plain.length ? "…" : ""
       }`;
-    } else if (plain.length > 150) {
+    } else if (plain.length > 150 && !plain.endsWith("…")) {
       snippet = `${plain.slice(0, 150)}…`;
     }
 
@@ -376,7 +409,11 @@ function serializeNodeToMarkdown(node: globalThis.Node): string {
 
 export function noteToMarkdown(
   note: Entry,
-  options?: { includeFrontmatter?: boolean; notebookName?: string },
+  options?: {
+    includeFrontmatter?: boolean;
+    notebookName?: string;
+    contentOverride?: string;
+  },
 ): string {
   const includeFrontmatter = options?.includeFrontmatter ?? true;
   const parts: string[] = [];
@@ -408,14 +445,15 @@ export function noteToMarkdown(
 
   parts.push(`# ${note.title || "Untitled Note"}`, "");
 
-  if (note.content && typeof DOMParser !== "undefined") {
-    const doc = new DOMParser().parseFromString(note.content, "text/html");
+  const htmlContent = options?.contentOverride ?? note.content ?? "";
+  if (htmlContent && typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(htmlContent, "text/html");
     const bodyMd = serializeInlineChildren(doc.body)
       .replace(/\n{3,}/g, "\n\n")
       .trim();
     if (bodyMd) parts.push(bodyMd);
-  } else if (note.content) {
-    parts.push(stripHtmlToText(note.content));
+  } else if (htmlContent) {
+    parts.push(stripHtmlToText(htmlContent));
   }
 
   return `${parts.join("\n").trim()}\n`;
@@ -424,10 +462,12 @@ export function noteToMarkdown(
 export function downloadNoteAsMarkdown(
   note: Entry,
   notebookName?: string,
+  contentOverride?: string,
 ): void {
   const markdown = noteToMarkdown(note, {
     includeFrontmatter: true,
     notebookName,
+    contentOverride,
   });
   const slug =
     (note.title || "untitled-note")

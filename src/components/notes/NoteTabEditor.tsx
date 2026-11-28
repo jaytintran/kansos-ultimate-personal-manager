@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useEntryContent } from "../../lib/bodyStore";
 import {
   getNoteAncestorChain,
   getNoteDescendantIds,
@@ -174,6 +175,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onRestoreNote,
 }) => {
   const { workspace, updateEntry, addNotePage, pushToast } = useWorkspace();
+  const { content: resolvedContent, isLoading: isBodyLoading } =
+    useEntryContent(note);
 
   const [title, setTitle] = useState(() => note.title ?? "");
   const [icon, setIcon] = useState<string>(() => note.icon ?? "");
@@ -181,7 +184,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const [subPageIconPickerId, setSubPageIconPickerId] = useState<string | null>(
     null,
   );
-  const [content, setContent] = useState(() => note.content ?? "");
+  const [content, setContent] = useState(() => resolvedContent);
   const [tags, setTags] = useState<string[]>(() => note.tags ?? []);
   const [tagInput, setTagInput] = useState("");
   const [pinned, setPinned] = useState(() => Boolean(note.pinned));
@@ -229,12 +232,15 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     null,
   );
   const isComposingRef = useRef(false);
+  const isBodyLoadingRef = useRef(isBodyLoading);
+  isBodyLoadingRef.current = isBodyLoading;
+  const wasBodyLoadingRef = useRef(isBodyLoading);
 
   const lastSavedSnapRef = useRef<string>(
     buildNoteSnapshot({
       title: note.title ?? "",
       icon: note.icon ?? "",
-      content: note.content ?? "",
+      content: resolvedContent,
       tags: note.tags ?? [],
       pinned: Boolean(note.pinned),
       listIds: note.listIds ?? [],
@@ -331,13 +337,20 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     el.style.height = `${el.scrollHeight}px`;
   }, [title, note.id]);
 
-  // Sync external mutations (sidebar move, context menu pin, connection map link, modal edit)
+  // Sync external mutations & async IndexedDB body hydration
   useEffect(() => {
+    if (isBodyLoading) {
+      wasBodyLoadingRef.current = true;
+      return;
+    }
+    const justFinishedHydrating = wasBodyLoadingRef.current;
+    wasBodyLoadingRef.current = false;
+
     const incomingListItemLinks = normalizeListItemNoteLinks(note.listItemLinks);
     const incomingSnap = buildNoteSnapshot({
       title: note.title ?? "",
       icon: note.icon ?? "",
-      content: note.content ?? "",
+      content: resolvedContent,
       tags: note.tags ?? [],
       pinned: Boolean(note.pinned),
       listIds: note.listIds ?? [],
@@ -347,6 +360,15 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       bookLink: note.bookLink ?? null,
       listItemLinks: incomingListItemLinks,
     });
+
+    if (justFinishedHydrating) {
+      setContent(resolvedContent);
+      lastSavedSnapRef.current = incomingSnap;
+      if (latestDraftRef.current.content === "") {
+        latestDraftRef.current.content = resolvedContent;
+      }
+    }
+
     if (incomingSnap === lastSavedSnapRef.current) return;
 
     const currentLocalSnap = buildNoteSnapshot({
@@ -363,11 +385,10 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       listItemLinks: latestDraftRef.current.listItemLinks,
     });
 
-    if (currentLocalSnap === lastSavedSnapRef.current) {
-      // Local draft isn't dirty: sync cleanly to incoming note
+    if (currentLocalSnap === lastSavedSnapRef.current || justFinishedHydrating) {
       setTitle(note.title ?? "");
       setIcon(note.icon ?? "");
-      setContent(note.content ?? "");
+      setContent(resolvedContent);
       setTags(note.tags ?? []);
       setPinned(Boolean(note.pinned));
       setListIds(note.listIds ?? []);
@@ -382,7 +403,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     note.id,
     note.title,
     note.icon,
-    note.content,
+    resolvedContent,
+    isBodyLoading,
     note.tags,
     note.pinned,
     note.listIds,
@@ -394,6 +416,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   ]);
 
   const flushSave = useCallback(() => {
+    if (isBodyLoadingRef.current) return;
     const draft = latestDraftRef.current;
     const ed = editorRef.current;
     const liveHtml = ed && !ed.isDestroyed ? ed.getHTML() : null;
@@ -438,6 +461,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
 
   // Debounced autosave
   useEffect(() => {
+    if (isBodyLoading) return;
     const currentSnap = buildNoteSnapshot({
       title,
       icon,
@@ -456,7 +480,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     setSaveState("saving");
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
-      if (!isComposingRef.current) flushSave();
+      if (!isComposingRef.current && !isBodyLoadingRef.current) flushSave();
     }, 350);
 
     return () => {
@@ -465,6 +489,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       }
     };
   }, [
+    isBodyLoading,
     title,
     icon,
     content,
@@ -567,7 +592,13 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
 
   const activeLists = workspace.lists || [];
   const timeFormat = workspace.settings.timeFormat;
-  const wordCount = useMemo(() => countWordsFromHtml(content), [content]);
+  const wordCount = useMemo(
+    () =>
+      isBodyLoading && typeof note.wordCount === "number"
+        ? note.wordCount
+        : countWordsFromHtml(content),
+    [content, isBodyLoading, note.wordCount],
+  );
 
   const tocHeadings = useMemo<TocHeadingItem[]>(() => {
     const raw: Array<{

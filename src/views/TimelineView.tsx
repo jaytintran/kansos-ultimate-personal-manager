@@ -29,6 +29,10 @@ import { RichContent } from "../components/RichContent";
 import { TimestampFieldFocus } from "../components/TimestampsModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
+  getEffectiveEntryContent,
+  useNoteBodiesSearchCache,
+} from "../lib/bodyStore";
+import {
   ContextMenuRecord,
   DetailSheetTarget,
   Entry,
@@ -300,13 +304,18 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   // Full-text search across all days
   const trimmedSearch = searchQuery.trim().toLowerCase();
+  const noteBodiesMap = useNoteBodiesSearchCache(Boolean(trimmedSearch));
   const searchGroups = useMemo(() => {
     if (!trimmedSearch) return null;
     const matches = visibleEntries.filter((entry) => {
       if (!matchesTypeFilter(entry)) return false;
-      const hay = `${entry.title} ${stripHtmlToText(entry.content)} ${(
-        entry.tags || []
-      ).join(" ")}`.toLowerCase();
+      const bodyRec = noteBodiesMap.get(entry.id);
+      const bodyText =
+        bodyRec?.searchText ??
+        (entry.content
+          ? stripHtmlToText(entry.content)
+          : entry.contentPreview || "");
+      const hay = `${entry.title} ${bodyText} ${(entry.tags || []).join(" ")}`.toLowerCase();
       return hay.includes(trimmedSearch);
     });
     const byDay = new Map<string, Entry[]>();
@@ -328,7 +337,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         })),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trimmedSearch, visibleEntries, typeFilter]);
+  }, [trimmedSearch, noteBodiesMap, visibleEntries, typeFilter]);
 
   // All-Dates Spine grouped newest-first, skipping days with no records
   // (future dates with records are included; empty future/past days are skipped)
@@ -339,9 +348,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     for (const entry of visibleEntries) {
       if (!matchesTypeFilter(entry)) continue;
       if (trimmedSearch) {
-        const hay = `${entry.title} ${stripHtmlToText(entry.content)} ${(
-          entry.tags || []
-        ).join(" ")}`.toLowerCase();
+        const bodyRec = noteBodiesMap.get(entry.id);
+        const bodyText =
+          bodyRec?.searchText ??
+          (entry.content
+            ? stripHtmlToText(entry.content)
+            : entry.contentPreview || "");
+        const hay = `${entry.title} ${bodyText} ${(entry.tags || []).join(" ")}`.toLowerCase();
         if (!hay.includes(trimmedSearch)) continue;
       }
       const dayKey = getEntryDayKey(entry);
@@ -367,7 +380,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
     return { total, days };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleEntries, typeFilter, trimmedSearch]);
+  }, [visibleEntries, typeFilter, trimmedSearch, noteBodiesMap]);
 
   // Day entries for selectedDateKey
   const dayEntries = useMemo(() => {
@@ -562,9 +575,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     const displayTitle = isHabit ? getCleanTitle(entry) : entry.title;
     const isCompletedTask = entry.type === "task" && entry.completed;
     const allowInline = displayMode !== "compact" && !isHabit;
+    const cachedHtml = getEffectiveEntryContent(entry);
+    const hasRichHtml = Boolean(cachedHtml && stripHtmlToText(cachedHtml));
+    const hasPlainPreview = Boolean(entry.contentPreview?.trim());
     const hasRichPreview =
-      displayMode === "default" &&
-      Boolean(entry.content && stripHtmlToText(entry.content));
+      displayMode === "default" && (hasRichHtml || hasPlainPreview);
 
     const dateLabel = formatDaySlashMonth(getEntryDayKey(entry));
     const createdLabel = formatTime(entry.createdAt, timeFormat);
@@ -730,10 +745,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               {/* Restored Smooth Alpha-Faded Rich Details Preview */}
               {hasRichPreview && (
                 <div className="mt-1.5">
-                  <RichContent
-                    html={entry.content}
-                    className="kanso-timeline-preview kanso-timeline-preview-faded"
-                  />
+                  {hasRichHtml ? (
+                    <RichContent
+                      html={cachedHtml}
+                      className="kanso-timeline-preview kanso-timeline-preview-faded"
+                    />
+                  ) : (
+                    <p
+                      className="text-xs leading-relaxed line-clamp-3"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {entry.contentPreview}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

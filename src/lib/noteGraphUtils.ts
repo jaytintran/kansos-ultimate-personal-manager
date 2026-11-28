@@ -1,5 +1,6 @@
 import type { Entry, NoteNotebook } from "../types";
 import { extractWikiLinks } from "../utils/noteMarkdown";
+import { getEffectiveEntryContent } from "./bodyStore";
 
 export type NoteConnectionKind = "wikilink" | "hierarchy" | "tag";
 
@@ -148,12 +149,8 @@ export function extractAllNoteEdges(
   // 2. [[Wikilinks]] edges (directed: source mentions target)
   if (enabledKinds.wikilink) {
     for (const n of notes) {
-      const refs = extractWikiLinks(n.content || "");
-      for (const ref of refs) {
-        const target =
-          (ref.targetId ? byId.get(ref.targetId) : undefined) ??
-          byTitleLower.get(ref.title.trim().toLowerCase());
-        if (!target || target.id === n.id) continue;
+      const addTargetEdge = (target: Entry | undefined) => {
+        if (!target || target.id === n.id) return;
         const key = `w:${n.id}->${target.id}`;
         if (!edgeKeys.has(key)) {
           edgeKeys.add(key);
@@ -163,6 +160,23 @@ export function extractAllNoteEdges(
             target: target.id,
             kind: "wikilink",
           });
+        }
+      };
+
+      if (n.wikilinkIds !== undefined || n.wikilinkTitles !== undefined) {
+        for (const targetId of n.wikilinkIds || []) {
+          addTargetEdge(byId.get(targetId));
+        }
+        for (const title of n.wikilinkTitles || []) {
+          addTargetEdge(byTitleLower.get(title.trim().toLowerCase()));
+        }
+      } else {
+        const refs = extractWikiLinks(getEffectiveEntryContent(n));
+        for (const ref of refs) {
+          const target =
+            (ref.targetId ? byId.get(ref.targetId) : undefined) ??
+            byTitleLower.get(ref.title.trim().toLowerCase());
+          addTargetEdge(target);
         }
       }
     }

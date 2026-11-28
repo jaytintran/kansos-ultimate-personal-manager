@@ -41,6 +41,10 @@ import {
 import { IconPicker } from "../components/IconPicker";
 import { ListsCaptureBar } from "../components/lists/ListsCaptureBar";
 import { RichContent } from "../components/RichContent";
+import {
+  getEffectiveEntryContent,
+  useListItemBodiesSearchCache,
+} from "../lib/bodyStore";
 import { ListItemInspector } from "../components/lists/ListItemInspector";
 import { ListItemTabEditor } from "../components/lists/ListItemTabEditor";
 import { ListsTabStrip } from "../components/lists/ListsTabStrip";
@@ -1141,6 +1145,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     );
   }, []);
 
+  const listItemBodiesMap = useListItemBodiesSearchCache(
+    Boolean(search.trim()),
+  );
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopeItemsAll
@@ -1160,10 +1168,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }
         if (!q) return true;
         const listTitle = listById.get(item.listId)?.title.toLowerCase() || "";
+        const bodyHay =
+          listItemBodiesMap.get(item.id)?.searchText ??
+          (item.content ? item.content : item.contentPreview || "");
         return (
           item.title.toLowerCase().includes(q) ||
           (item.subtitle || "").toLowerCase().includes(q) ||
           (item.url || "").toLowerCase().includes(q) ||
+          bodyHay.toLowerCase().includes(q) ||
           listTitle.includes(q) ||
           (item.tags || []).some((t) => t.toLowerCase().includes(q))
         );
@@ -1188,6 +1200,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     localState.statusFilter,
     localState.tagFilter,
     search,
+    listItemBodiesMap,
     listById,
     activeLayout.sortBy,
     customListItemCompare,
@@ -3114,13 +3127,29 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 </button>
               </div>
             </div>
-            {note.content && (
-              <RichContent
-                html={note.content}
-                className="kanso-timeline-preview kanso-timeline-preview-faded line-clamp-3 text-xs"
-                fade
-              />
-            )}
+            {(() => {
+              const cachedHtml = getEffectiveEntryContent(note);
+              if (cachedHtml) {
+                return (
+                  <RichContent
+                    html={cachedHtml}
+                    className="kanso-timeline-preview kanso-timeline-preview-faded line-clamp-3 text-xs"
+                    fade
+                  />
+                );
+              }
+              if (note.contentPreview) {
+                return (
+                  <p
+                    className="line-clamp-3 text-xs leading-relaxed"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {note.contentPreview}
+                  </p>
+                );
+              }
+              return null;
+            })()}
           </article>
         ))}
       </div>

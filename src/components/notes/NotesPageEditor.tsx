@@ -48,6 +48,7 @@ import {
 } from "../../utils/noteTemplates";
 import { EntryScheduleEditor } from "../EntryScheduleEditor";
 import { NotionBlockEditor } from "./NotionBlockEditor";
+import { useEntryContent } from "../../lib/bodyStore";
 
 interface NotesPageEditorProps {
   note: Entry;
@@ -97,6 +98,8 @@ export const NotesPageEditor: React.FC<NotesPageEditorProps> = ({
   const [copiedMd, setCopiedMd] = useState(false);
 
   const activeNotes = allNotes;
+  const { content: resolvedContent, isLoading: isBodyLoading } =
+    useEntryContent(note);
 
   const noteMap = useMemo(
     () => new Map(activeNotes.map((n) => [n.id, n])),
@@ -157,7 +160,13 @@ export const NotesPageEditor: React.FC<NotesPageEditorProps> = ({
     [note, activeNotes],
   );
 
-  const wordCount = useMemo(() => countWords(note.content), [note.content]);
+  const wordCount = useMemo(
+    () =>
+      isBodyLoading && typeof note.wordCount === "number"
+        ? note.wordCount
+        : countWords(resolvedContent),
+    [isBodyLoading, note.wordCount, resolvedContent],
+  );
   const coverStyle = resolveCoverStyle(note.coverPreset);
   const editorWidth: NoteEditorWidth = note.editorWidth || "normal";
   const editorFont: NoteEditorFont = note.editorFont || "sans";
@@ -171,6 +180,7 @@ export const NotesPageEditor: React.FC<NotesPageEditorProps> = ({
       const md = noteToMarkdown(note, {
         includeFrontmatter: true,
         notebookName: notebook?.name,
+        contentOverride: resolvedContent,
       });
       await navigator.clipboard.writeText(md);
       setCopiedMd(true);
@@ -182,7 +192,7 @@ export const NotesPageEditor: React.FC<NotesPageEditorProps> = ({
   };
 
   const handleExportMarkdown = () => {
-    downloadNoteAsMarkdown(note, notebook?.name);
+    downloadNoteAsMarkdown(note, notebook?.name, resolvedContent);
     onNotify("Exported Markdown file (.md)", "success");
   };
 
@@ -1175,8 +1185,13 @@ export const NotesPageEditor: React.FC<NotesPageEditorProps> = ({
         <div className="min-h-[380px] pb-4">
           <NotionBlockEditor
             docId={note.id}
-            content={note.content}
-            onChange={(html) => onUpdateNote(note.id, { content: html })}
+            content={resolvedContent}
+            isLoading={isBodyLoading}
+            onChange={(html) => {
+              if (!isBodyLoading) {
+                onUpdateNote(note.id, { content: html });
+              }
+            }}
             fontMode={editorFont}
             allNotes={activeNotes}
             onOpenNote={onOpenNote}

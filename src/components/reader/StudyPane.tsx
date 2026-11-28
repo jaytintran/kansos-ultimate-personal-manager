@@ -19,6 +19,7 @@ import type {
   HighlightRecord,
 } from "../../types/library";
 import { stripHtmlToText } from "../../utils/noteMarkdown";
+import { getEffectiveEntryContent } from "../../lib/bodyStore";
 import { RichContent } from "../RichContent";
 import { TiptapEditor } from "../TiptapEditor";
 
@@ -457,26 +458,36 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
                       </button>
 
                       {/* Rich Markdown Content Preview */}
-                      {note.content && (
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => onExpandNoteToDetail(note.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              onExpandNoteToDetail(note.id);
-                            }
-                          }}
-                          className="cursor-pointer rounded-md p-2 -mx-2 hover:bg-[var(--bg-surface-hover)]/65 transition-colors"
-                        >
-                          <RichContent
-                            html={note.content}
-                            className="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-5"
-                            fade
-                          />
-                        </div>
-                      )}
+                      {(() => {
+                        const cachedHtml = getEffectiveEntryContent(note);
+                        if (!cachedHtml && !note.contentPreview) return null;
+                        return (
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => onExpandNoteToDetail(note.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                onExpandNoteToDetail(note.id);
+                              }
+                            }}
+                            className="cursor-pointer rounded-md p-2 -mx-2 hover:bg-[var(--bg-surface-hover)]/65 transition-colors"
+                          >
+                            {cachedHtml ? (
+                              <RichContent
+                                html={cachedHtml}
+                                className="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-5"
+                                fade
+                              />
+                            ) : (
+                              <p className="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-5">
+                                {note.contentPreview}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </article>
                   );
                 })}

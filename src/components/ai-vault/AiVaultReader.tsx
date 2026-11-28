@@ -27,6 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import { aiVaultDb, AI_VAULT_BODY_CHANGE_EVENT } from "../../lib/db";
+import { emitSyncBodyDirty } from "../../lib/bodyStore";
 import {
   buildSearchFieldsForChat,
   exportAiChatToMarkdown,
@@ -225,6 +226,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       };
       setBody(nextBody);
       void aiVaultDb.saveBody(nextBody);
+      emitSyncBodyDirty("ai", chat.id);
       if (syncMeta) {
         onUpdateChatMeta(chat.id, {
           turnCount: nextTurns.length,

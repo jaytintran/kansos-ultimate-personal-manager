@@ -70,6 +70,10 @@ import {
   toLocalDateKey,
 } from "../utils/date";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
+import {
+  getEffectiveEntryContent,
+  useNoteBodiesSearchCache,
+} from "../lib/bodyStore";
 
 type NoteSort = "custom" | "pinned" | "updated" | "created" | "title";
 type NotesViewMode = "grid" | "list";
@@ -621,6 +625,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const isCustomSort = sortBy === "custom";
   const hasActiveSearchOrTag = Boolean(search.trim()) || selectedTag !== "all";
+  const noteBodiesMap = useNoteBodiesSearchCache(Boolean(search.trim()));
 
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -649,9 +654,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
               Boolean(l.quote?.toLowerCase().includes(q))
             );
           });
+          const bodyRec = noteBodiesMap.get(note.id);
+          const bodyHay =
+            bodyRec?.searchText ??
+            (note.content ? note.content : note.contentPreview || "");
           return (
             note.title.toLowerCase().includes(q) ||
-            note.content.toLowerCase().includes(q) ||
+            bodyHay.toLowerCase().includes(q) ||
             (note.tags || []).some((t) => t.toLowerCase().includes(q)) ||
             Boolean(note.bookLink?.bookTitle.toLowerCase().includes(q)) ||
             Boolean(note.bookLink?.bookAuthor?.toLowerCase().includes(q)) ||
@@ -701,6 +710,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [
     notesInScope,
     search,
+    noteBodiesMap,
     selectedTag,
     hasActiveSearchOrTag,
     scope.kind,
@@ -1979,7 +1989,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
               _compactBookLocationOnly = false,
               listGroupContext?: { itemId?: string; quote?: string },
             ) => {
-              const words = countWordsFromHtml(note.content);
+              const cachedHtml = getEffectiveEntryContent(note);
+              const words =
+                typeof note.wordCount === "number"
+                  ? note.wordCount
+                  : countWordsFromHtml(cachedHtml);
               const updatedDay = formatCompactDayHeading(
                 toLocalDateKey(note.updatedAt || note.createdAt),
               );
@@ -2395,11 +2409,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         )}
                       </div>
 
-                      {note.content ? (
+                      {cachedHtml ? (
                         <RichContent
-                          html={note.content}
+                          html={cachedHtml}
                           className="line-clamp-6 text-xs"
                         />
+                      ) : note.contentPreview ? (
+                        <p
+                          className="line-clamp-6 text-xs leading-relaxed"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {note.contentPreview}
+                        </p>
                       ) : (
                         <p
                           className="text-xs italic"
@@ -2452,7 +2473,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
               compactBookLocationOnly = false,
               listGroupContext?: { itemId?: string; quote?: string },
             ) => {
-              const words = countWordsFromHtml(note.content);
+              const cachedHtml = getEffectiveEntryContent(note);
+              const words =
+                typeof note.wordCount === "number"
+                  ? note.wordCount
+                  : countWordsFromHtml(cachedHtml);
               const updatedDay = formatCompactDayHeading(
                 toLocalDateKey(note.updatedAt || note.createdAt),
               );
@@ -2460,9 +2485,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 ? notebookMap.get(note.notebookId)
                 : null;
               const subCount = directChildCounts.get(note.id) || 0;
-              const plainSnippet = note.content
-                ? stripHtmlPreview(note.content)
-                : "";
+              const plainSnippet = cachedHtml
+                ? stripHtmlPreview(cachedHtml)
+                : note.contentPreview || "";
               const isBeingDragged = draggingNoteId === note.id;
               const isDropTarget = noteDropTarget?.noteId === note.id;
               const link = note.bookLink ?? null;

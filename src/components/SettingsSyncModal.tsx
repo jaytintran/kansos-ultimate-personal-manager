@@ -49,6 +49,7 @@ import {
   AutoPushIndicatorStyle,
   ColorMode,
   EntryType,
+  GistPayloadDiagnostics,
   ThemeId,
   TimelineDisplayMode,
   ViewId,
@@ -64,7 +65,9 @@ import {
   type AndroidImportStorageMode,
 } from "../utils/androidSaf";
 import {
+  computeGistPayloadDiagnostics,
   downloadWorkspaceJson,
+  extractImportedBackupBodies,
   GistPullPreview,
   pullWorkspaceFromGist,
   pushWorkspaceToGist,
@@ -223,6 +226,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     gistConfig,
     quickPushGist,
     quickPullGist,
+    rebuildAndCompactGistShards,
     updateSettings,
     updateGistConfig,
     replaceWorkspace,
@@ -250,6 +254,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   );
   const [syncError, setSyncError] = useState<string | null>(null);
   const [pullPreview, setPullPreview] = useState<GistPullPreview | null>(null);
+  const [syncDiagnostics, setSyncDiagnostics] =
+    useState<GistPayloadDiagnostics | null>(null);
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [compactingShards, setCompactingShards] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [orphanedMissingBookIds, setOrphanedMissingBookIds] = useState<
     string[]
@@ -364,11 +372,26 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     }
   }, [open, initialTab, isAndroidApp]);
 
+  const refreshSyncDiagnostics = useCallback(async () => {
+    setDiagnosticsLoading(true);
+    try {
+      const diag = await computeGistPayloadDiagnostics(workspace, gistConfig);
+      setSyncDiagnostics(diag);
+    } catch {
+      // Ignore diagnostics calculation errors
+    } finally {
+      setDiagnosticsLoading(false);
+    }
+  }, [workspace, gistConfig]);
+
   useEffect(() => {
     if (open && tab === "storage") {
       void refreshStorageAudit();
     }
-  }, [open, tab, refreshStorageAudit]);
+    if (open && tab === "sync") {
+      void refreshSyncDiagnostics();
+    }
+  }, [open, tab, refreshStorageAudit, refreshSyncDiagnostics]);
 
   useEffect(() => {
     if (!open || tab !== "storage") return;
@@ -626,8 +649,18 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     if (!pullPreview) return;
     replaceWorkspace(
       pullPreview.workspace,
-      "Replaced local workspace from GitHub Gist (Library preserved)",
-      { preserveLocalLibrary: true },
+      "Replaced local workspace from GitHub Gist (Library & Audio preserved)",
+      {
+        preserveLocalLibrary: true,
+        pulledBodies: {
+          noteBodies: pullPreview.noteBodies,
+          listItemBodies: pullPreview.listItemBodies,
+          noteImages: pullPreview.noteImages,
+          aiBodies: pullPreview.aiBodies,
+          syncedKinds: pullPreview.syncedKinds,
+          isLegacyV1: pullPreview.isLegacyV1,
+        },
+      },
     );
     updateGistConfig({
       lastSyncedAt: pullPreview.remoteUpdatedAt,
@@ -635,6 +668,17 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
       lastDirection: "pull",
     });
     setPullPreview(null);
+  };
+
+  const handleRebuildAndCompactShards = async () => {
+    setSyncError(null);
+    setCompactingShards(true);
+    try {
+      await rebuildAndCompactGistShards();
+      await refreshSyncDiagnostics();
+    } finally {
+      setCompactingShards(false);
+    }
   };
 
   const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -649,7 +693,25 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         );
         return;
       }
-      replaceWorkspace(parsed, "Workspace imported from JSON backup");
+      const extracted = extractImportedBackupBodies(parsed);
+      replaceWorkspace(
+        extracted.workspace,
+        "Workspace imported from JSON backup",
+        {
+          pulledBodies: {
+            noteBodies: extracted.noteBodies,
+            listItemBodies: extracted.listItemBodies,
+            noteImages: extracted.noteImages,
+            aiBodies: extracted.aiBodies,
+            syncedKinds: {
+              noteBodies: true,
+              aiChats:
+                extracted.hasAiBodiesSection || extracted.aiBodies.length > 0,
+            },
+            isLegacyV1: false,
+          },
+        },
+      );
       setSyncError(null);
     } catch {
       setSyncError("Failed to read JSON backup file.");
@@ -1305,10 +1367,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 style={{ color: "var(--text-secondary)" }}
               >
                 Kanso runs 100% offline. Connect a GitHub Personal Access Token
-                with the <span className="font-mono">gist</span> scope to push
-                and pull your workspace snapshot across devices (replace-only on
-                pull). Tasks, Focus, Habits, Lists, Events, Notes, Streamer Vault
-                &amp; playlists, and all App &amp; View settings sync seamlessly.
+                with the <span className="font-mono">gist</span> scope to sync
+                your workspace using compressed multi-file Gist shards (replace-only
+                on pull). Tasks, Focus, Habits, Lists, Events, Notes (including
+                book-linked notes &amp; inline images), Streamer Vault, AI Vault
+                (optional), and all App &amp; View settings sync seamlessly.
               </p>
 
               <div
@@ -1328,12 +1391,12 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     className="font-semibold"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    Library &amp; Audio stay local per device:
+                    Library binaries &amp; Audio stay local per device:
                   </span>{" "}
-                  Library books, annotations, book-linked notes, and Audio tracks
-                  &amp; mixes are excluded from Gist sync because binaries and
-                  Android storage links live locally on each device. Pulling from
-                  Gist leaves your local Library &amp; Audio untouched. Use{" "}
+                  Library book files, folders, highlights/bookmarks, and Audio
+                  tracks &amp; mixes remain local on each device (book-linked
+                  Notes do sync). Pulling from Gist leaves your local Library
+                  &amp; Audio untouched. Use{" "}
                   <span className="font-medium" style={{ color: "var(--text-primary)" }}>
                     Storage → Export Library / Audio ZIP
                   </span>{" "}
@@ -1428,11 +1491,111 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 </div>
               </div>
 
+              {/* Sync Content Scope Toggles */}
+              <div
+                className="p-3.5 rounded-xl border space-y-3"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="text-xs font-semibold">Sharded Body Sync</div>
+
+                {/* Sync Note Bodies */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <div
+                      className="text-xs font-medium"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Sync Note Bodies
+                    </div>
+                    <p
+                      className="text-[11px] leading-relaxed"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Sync full Note HTML, book-linked notes, long entry details
+                      (&gt;2k chars), list item rich notes, and pasted note images
+                      across compressed shards.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={gistConfig.syncNoteBodies !== false}
+                    aria-label="Sync Note Bodies"
+                    onClick={() =>
+                      updateGistConfig({
+                        syncNoteBodies: gistConfig.syncNoteBodies === false,
+                      })
+                    }
+                    className="h-6 w-10 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        gistConfig.syncNoteBodies !== false
+                          ? "var(--accent)"
+                          : "var(--border-strong)",
+                      justifyContent:
+                        gistConfig.syncNoteBodies !== false
+                          ? "flex-end"
+                          : "flex-start",
+                    }}
+                  >
+                    <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                  </button>
+                </div>
+
+                {/* Sync AI Chat Transcripts */}
+                <div
+                  className="pt-2.5 border-t flex items-start justify-between gap-3"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div
+                      className="text-xs font-medium"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Sync AI Chat Transcripts
+                    </div>
+                    <p
+                      className="text-[11px] leading-relaxed"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Include AI Vault conversation turns &amp; annotations in
+                      dedicated compressed shards. Model thinking traces remain
+                      local per device.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(gistConfig.syncAiChats)}
+                    aria-label="Sync AI Chat Transcripts"
+                    onClick={() =>
+                      updateGistConfig({
+                        syncAiChats: !gistConfig.syncAiChats,
+                      })
+                    }
+                    className="h-6 w-10 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
+                    style={{
+                      backgroundColor: gistConfig.syncAiChats
+                        ? "var(--accent)"
+                        : "var(--border-strong)",
+                      justifyContent: gistConfig.syncAiChats
+                        ? "flex-end"
+                        : "flex-start",
+                    }}
+                  >
+                    <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                  </button>
+                </div>
+              </div>
+
               {/* Manual Push & Pull Buttons */}
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
-                  disabled={effectiveBusy !== null}
+                  disabled={effectiveBusy !== null || compactingShards}
                   onClick={() => void quickPushGist()}
                   className="h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                   style={{
@@ -1448,7 +1611,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
 
                 <button
                   type="button"
-                  disabled={effectiveBusy !== null}
+                  disabled={effectiveBusy !== null || compactingShards}
                   onClick={() => void quickPullGist()}
                   className="h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                   style={{
@@ -1465,7 +1628,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
 
                 <button
                   type="button"
-                  disabled={effectiveBusy !== null}
+                  disabled={effectiveBusy !== null || compactingShards}
                   onClick={() => void handleFetchPullPreview()}
                   className="h-10 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
                   style={{
@@ -1487,6 +1650,198 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   {new Date(gistConfig.lastSyncedAt).toLocaleString()}
                 </div>
               )}
+
+              {/* Sync Payload & Shard Diagnostics */}
+              <div
+                className="p-3.5 rounded-xl border space-y-2.5"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Database
+                      className="w-3.5 h-3.5"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <span>Sync Payload &amp; Shard Diagnostics</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={diagnosticsLoading}
+                      onClick={() => void refreshSyncDiagnostics()}
+                      className="h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${diagnosticsLoading ? "animate-spin" : ""}`}
+                      />
+                      <span>Refresh</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        compactingShards ||
+                        effectiveBusy !== null ||
+                        !gistConfig.token.trim()
+                      }
+                      onClick={() => void handleRebuildAndCompactShards()}
+                      className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
+                      style={{
+                        borderColor: "var(--border-strong)",
+                        color: "var(--text-primary)",
+                      }}
+                      title="Re-pack all shards from scratch and delete obsolete shard files from the Gist"
+                    >
+                      <Layers className="w-3 h-3" />
+                      <span>
+                        {compactingShards
+                          ? "Compacting..."
+                          : "Rebuild & Compact Shards"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {syncDiagnostics ? (
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <div
+                      className="p-2 rounded-lg border"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div
+                        className="text-[10px] font-sans"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Workspace Index
+                      </div>
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {formatFileSize(
+                          syncDiagnostics.workspaceCompressedBytes,
+                        )}
+                      </div>
+                      <div
+                        className="text-[10px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        raw{" "}
+                        {formatFileSize(
+                          syncDiagnostics.workspaceUncompressedBytes,
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className="p-2 rounded-lg border"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div
+                        className="text-[10px] font-sans"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Note Shards ({syncDiagnostics.notes.shardCount})
+                      </div>
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {formatFileSize(syncDiagnostics.notes.compressedBytes)}
+                      </div>
+                      <div
+                        className="text-[10px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {syncDiagnostics.notes.itemCount} bodies
+                      </div>
+                    </div>
+
+                    <div
+                      className="p-2 rounded-lg border"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div
+                        className="text-[10px] font-sans"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Image Shards ({syncDiagnostics.images.shardCount})
+                      </div>
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {formatFileSize(syncDiagnostics.images.compressedBytes)}
+                      </div>
+                      <div
+                        className="text-[10px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {syncDiagnostics.images.itemCount} images
+                      </div>
+                    </div>
+
+                    <div
+                      className="p-2 rounded-lg border"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div
+                        className="text-[10px] font-sans"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        AI Shards ({syncDiagnostics.ai.shardCount})
+                      </div>
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        {formatFileSize(syncDiagnostics.ai.compressedBytes)}
+                      </div>
+                      <div
+                        className="text-[10px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {syncDiagnostics.ai.itemCount} chats
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className="text-[11px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Calculating gzip payload size...
+                  </div>
+                )}
+
+                {syncDiagnostics && (
+                  <div
+                    className="text-[11px] font-mono tabular-nums flex flex-wrap items-center justify-between gap-2 pt-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span>
+                      Total Gist payload:{" "}
+                      <strong className="text-[var(--text-primary)]">
+                        {formatFileSize(syncDiagnostics.totalCompressedBytes)}
+                      </strong>{" "}
+                      (raw{" "}
+                      {formatFileSize(syncDiagnostics.totalUncompressedBytes)})
+                    </span>
+                    <span style={{ color: "var(--accent)" }}>
+                      {syncDiagnostics.savingsPercent}% gzip savings
+                    </span>
+                  </div>
+                )}
+              </div>
 
               {syncError && (
                 <div
@@ -1511,7 +1866,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   }}
                 >
                   <div className="text-xs font-semibold">
-                    Remote Gist Snapshot Ready
+                    Remote Gist Snapshot Ready{" "}
+                    {pullPreview.isLegacyV1 ? "(Legacy v1)" : "(Compressed v2)"}
                   </div>
                   <div
                     className="text-xs space-y-1"
@@ -1520,18 +1876,36 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     <div className="font-mono tabular-nums">
                       Updated:{" "}
                       {new Date(pullPreview.remoteUpdatedAt).toLocaleString()}
+                      {pullPreview.summary.shardCount > 0
+                        ? ` · ${pullPreview.summary.shardCount} shards (${formatFileSize(pullPreview.summary.compressedBytes)})`
+                        : ""}
                     </div>
                     <div className="font-mono tabular-nums">
-                      {pullPreview.summary.entries} entries ·{" "}
+                      {pullPreview.summary.entries} entries (
+                      {pullPreview.summary.noteBodies} note bodies,{" "}
+                      {pullPreview.summary.noteImages} images) ·{" "}
                       {pullPreview.summary.habits} habits ·{" "}
                       {pullPreview.summary.lists} lists (
-                      {pullPreview.summary.listItems} items) ·{" "}
+                      {pullPreview.summary.listItems} items,{" "}
+                      {pullPreview.summary.listItemBodies} rich bodies) ·{" "}
+                      {pullPreview.summary.aiChats} AI chats (
+                      {pullPreview.summary.aiChatBodies} transcripts) ·{" "}
                       {pullPreview.summary.contacts} contacts ·{" "}
                       {pullPreview.summary.financeTransactions} transactions ·{" "}
                       {pullPreview.summary.languageItems} language items ·{" "}
                       {pullPreview.summary.scratchpads} pads ·{" "}
                       {pullPreview.summary.customTabs} tabs
                     </div>
+                    {pullPreview.warnings.length > 0 && (
+                      <div
+                        className="pt-1 text-[11px] space-y-0.5"
+                        style={{ color: "var(--warning)" }}
+                      >
+                        {pullPreview.warnings.map((w, idx) => (
+                          <div key={idx}>Warning: {w}</div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <button
@@ -2444,7 +2818,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => downloadWorkspaceJson(workspace)}
+                    onClick={() => void downloadWorkspaceJson(workspace)}
                     className="h-9 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5"
                     style={{
                       backgroundColor: "var(--bg-surface)",
@@ -3343,7 +3717,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => downloadWorkspaceJson(workspace)}
+                    onClick={() => void downloadWorkspaceJson(workspace)}
                     className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
                     style={{
                       backgroundColor: "var(--bg-surface)",

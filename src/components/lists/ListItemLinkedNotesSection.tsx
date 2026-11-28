@@ -10,6 +10,7 @@ import {
 import React, { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useNoteBodiesSearchCache } from "../../lib/bodyStore";
 import type { DetailSheetTarget, Entry, ListCollection, ListItem } from "../../types";
 import { formatCompactDayHeading, toLocalDateKey } from "../../utils/date";
 import {
@@ -36,6 +37,7 @@ const AttachNotesToListItemModal: React.FC<AttachNotesToListItemModalProps> = ({
   onClose,
 }) => {
   const [query, setQuery] = useState("");
+  const noteBodiesMap = useNoteBodiesSearchCache(open && Boolean(query.trim()));
 
   const filteredNotes = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -45,13 +47,17 @@ const AttachNotesToListItemModal: React.FC<AttachNotesToListItemModalProps> = ({
         new Date(a.updatedAt || a.createdAt).getTime(),
     );
     if (!q) return sorted;
-    return sorted.filter(
-      (n) =>
+    return sorted.filter((n) => {
+      const bodyHay =
+        noteBodiesMap.get(n.id)?.searchText ??
+        (n.content ? n.content : n.contentPreview || "");
+      return (
         (n.title || "").toLowerCase().includes(q) ||
-        (n.content || "").toLowerCase().includes(q) ||
-        (n.tags || []).some((t) => t.toLowerCase().includes(q)),
-    );
-  }, [notes, query]);
+        bodyHay.toLowerCase().includes(q) ||
+        (n.tags || []).some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [notes, query, noteBodiesMap]);
 
   if (!open || typeof document === "undefined") return null;
 

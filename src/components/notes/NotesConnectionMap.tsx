@@ -27,6 +27,7 @@ import {
   getNotebookColor,
   type NoteConnectionKind,
 } from "../../lib/noteGraphUtils";
+import { resolveEntryContent } from "../../lib/bodyStore";
 import type { Entry, NoteNotebook } from "../../types";
 import type { AiChatRecord } from "../../types/aiVault";
 
@@ -597,11 +598,11 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
                 <button
                   key={target.id}
                   type="button"
-                  onClick={() => {
-                    const nextHtml = appendWikiLinkToHtml(
-                      effectiveFocusNote.content,
-                      target,
+                  onClick={async () => {
+                    const currentHtml = await resolveEntryContent(
+                      effectiveFocusNote,
                     );
+                    const nextHtml = appendWikiLinkToHtml(currentHtml, target);
                     onUpdateNoteContent(
                       effectiveFocusNote.id,
                       nextHtml,

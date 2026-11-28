@@ -1,12 +1,13 @@
 import type { BookmarkRecord, HighlightRecord } from "../types/library";
 import type { AiChatBodyRecord } from "../types/aiVault";
+import type { ListItemBodyRecord, NoteBodyRecord } from "../types";
 import {
   generateSampleEpubBytes,
   generateSamplePdfBytes,
 } from "../utils/ebookStorage";
 
 const DB_NAME = "kanso_library_studio_v2";
-const DB_VERSION = 7;
+const DB_VERSION = 8;
 const FILES_STORE = "book_files";
 const BOOK_FILE_META_STORE = "book_file_meta";
 const AUDIO_FILES_STORE = "audio_files";
@@ -18,6 +19,8 @@ const WORKSPACE_STORE = "workspace_state";
 const NOTE_IMAGES_STORE = "note_images";
 const LIST_ITEM_COVERS_STORE = "list_item_covers";
 const AI_VAULT_STORE = "ai_vault_conversations";
+const NOTE_BODIES_STORE = "note_bodies";
+const LIST_ITEM_BODIES_STORE = "list_item_bodies";
 
 export const NOTE_IMAGE_URI_PREFIX = "kanso-idb-image://";
 
@@ -172,6 +175,12 @@ function getDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(AI_VAULT_STORE)) {
         db.createObjectStore(AI_VAULT_STORE, { keyPath: "chatId" });
+      }
+      if (!db.objectStoreNames.contains(NOTE_BODIES_STORE)) {
+        db.createObjectStore(NOTE_BODIES_STORE, { keyPath: "noteId" });
+      }
+      if (!db.objectStoreNames.contains(LIST_ITEM_BODIES_STORE)) {
+        db.createObjectStore(LIST_ITEM_BODIES_STORE, { keyPath: "itemId" });
       }
     };
     req.onsuccess = () => {
@@ -752,6 +761,9 @@ export const libraryDb = {
       WORKSPACE_STORE,
       NOTE_IMAGES_STORE,
       LIST_ITEM_COVERS_STORE,
+      AI_VAULT_STORE,
+      NOTE_BODIES_STORE,
+      LIST_ITEM_BODIES_STORE,
     ].filter((name) => db.objectStoreNames.contains(name));
 
     await new Promise<void>((resolve, reject) => {
@@ -1259,6 +1271,57 @@ export const noteImageDb = {
     }
   },
 
+  async listAllImages(): Promise<StoredNoteImage[]> {
+    if (typeof indexedDB === "undefined") return [];
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(NOTE_IMAGES_STORE, "readonly");
+          const req = tx.objectStore(NOTE_IMAGES_STORE).getAll();
+          req.onsuccess = () =>
+            resolve((req.result as StoredNoteImage[] | undefined) ?? []);
+          req.onerror = () => resolve([]);
+        } catch {
+          resolve([]);
+        }
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  async saveManyImages(records: StoredNoteImage[]): Promise<void> {
+    if (typeof indexedDB === "undefined" || records.length === 0) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(NOTE_IMAGES_STORE, "readwrite");
+      const store = tx.objectStore(NOTE_IMAGES_STORE);
+      for (const rec of records) {
+        if (rec?.id && rec?.dataUrl) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save note images"));
+    });
+  },
+
+  async replaceAllImages(records: StoredNoteImage[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(NOTE_IMAGES_STORE, "readwrite");
+      const store = tx.objectStore(NOTE_IMAGES_STORE);
+      store.clear();
+      for (const rec of records) {
+        if (rec?.id && rec?.dataUrl) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to replace note images"));
+    });
+  },
+
   async clearAllImages(): Promise<void> {
     if (typeof indexedDB === "undefined") return;
     try {
@@ -1469,6 +1532,297 @@ export const aiVaultDb = {
         tx.onerror = () => resolve();
       });
       notifyAiVaultBodyChanged();
+    } catch {
+      // Ignore
+    }
+  },
+
+  async replaceAllBodies(records: AiChatBodyRecord[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(AI_VAULT_STORE, "readwrite");
+      const store = tx.objectStore(AI_VAULT_STORE);
+      store.clear();
+      for (const rec of records) {
+        if (rec?.chatId) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to replace AI Vault bodies"));
+    });
+    notifyAiVaultBodyChanged();
+  },
+};
+
+export const NOTE_BODY_CHANGE_EVENT = "kanso:note-body-changed";
+
+function notifyNoteBodyChanged(noteId?: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(NOTE_BODY_CHANGE_EVENT, { detail: { noteId } }),
+    );
+  }
+}
+
+export const noteBodiesDb = {
+  async getBody(noteId: string): Promise<NoteBodyRecord | null> {
+    if (typeof indexedDB === "undefined" || !noteId) return null;
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(NOTE_BODIES_STORE, "readonly");
+          const req = tx.objectStore(NOTE_BODIES_STORE).get(noteId);
+          req.onsuccess = () =>
+            resolve((req.result as NoteBodyRecord | undefined) ?? null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    } catch {
+      return null;
+    }
+  },
+
+  async getAllBodies(): Promise<NoteBodyRecord[]> {
+    if (typeof indexedDB === "undefined") return [];
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(NOTE_BODIES_STORE, "readonly");
+          const req = tx.objectStore(NOTE_BODIES_STORE).getAll();
+          req.onsuccess = () =>
+            resolve((req.result as NoteBodyRecord[] | undefined) ?? []);
+          req.onerror = () => resolve([]);
+        } catch {
+          resolve([]);
+        }
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  async saveBody(record: NoteBodyRecord): Promise<void> {
+    if (typeof indexedDB === "undefined" || !record.noteId) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(NOTE_BODIES_STORE, "readwrite");
+      tx.objectStore(NOTE_BODIES_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save note body"));
+    });
+    notifyNoteBodyChanged(record.noteId);
+  },
+
+  async saveManyBodies(records: NoteBodyRecord[]): Promise<void> {
+    if (typeof indexedDB === "undefined" || records.length === 0) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(NOTE_BODIES_STORE, "readwrite");
+      const store = tx.objectStore(NOTE_BODIES_STORE);
+      for (const rec of records) {
+        if (rec?.noteId) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save note bodies"));
+    });
+    notifyNoteBodyChanged();
+  },
+
+  async replaceAllBodies(records: NoteBodyRecord[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(NOTE_BODIES_STORE, "readwrite");
+      const store = tx.objectStore(NOTE_BODIES_STORE);
+      store.clear();
+      for (const rec of records) {
+        if (rec?.noteId) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to replace note bodies"));
+    });
+    notifyNoteBodyChanged();
+  },
+
+  async deleteBody(noteId: string): Promise<void> {
+    await this.deleteBodies([noteId]);
+  },
+
+  async deleteBodies(noteIds: string[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const unique = Array.from(new Set(noteIds.filter(Boolean)));
+    if (unique.length === 0) return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(NOTE_BODIES_STORE, "readwrite");
+        const store = tx.objectStore(NOTE_BODIES_STORE);
+        for (const id of unique) store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of unique) notifyNoteBodyChanged(id);
+    } catch {
+      // Ignore
+    }
+  },
+
+  async clearAllBodies(): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(NOTE_BODIES_STORE, "readwrite");
+        tx.objectStore(NOTE_BODIES_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      notifyNoteBodyChanged();
+    } catch {
+      // Ignore
+    }
+  },
+};
+
+export const LIST_ITEM_BODY_CHANGE_EVENT = "kanso:list-item-body-changed";
+
+function notifyListItemBodyChanged(itemId?: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(LIST_ITEM_BODY_CHANGE_EVENT, { detail: { itemId } }),
+    );
+  }
+}
+
+export const listItemBodiesDb = {
+  async getBody(itemId: string): Promise<ListItemBodyRecord | null> {
+    if (typeof indexedDB === "undefined" || !itemId) return null;
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(LIST_ITEM_BODIES_STORE, "readonly");
+          const req = tx.objectStore(LIST_ITEM_BODIES_STORE).get(itemId);
+          req.onsuccess = () =>
+            resolve((req.result as ListItemBodyRecord | undefined) ?? null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    } catch {
+      return null;
+    }
+  },
+
+  async getAllBodies(): Promise<ListItemBodyRecord[]> {
+    if (typeof indexedDB === "undefined") return [];
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(LIST_ITEM_BODIES_STORE, "readonly");
+          const req = tx.objectStore(LIST_ITEM_BODIES_STORE).getAll();
+          req.onsuccess = () =>
+            resolve((req.result as ListItemBodyRecord[] | undefined) ?? []);
+          req.onerror = () => resolve([]);
+        } catch {
+          resolve([]);
+        }
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  async saveBody(record: ListItemBodyRecord): Promise<void> {
+    if (typeof indexedDB === "undefined" || !record.itemId) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(LIST_ITEM_BODIES_STORE, "readwrite");
+      tx.objectStore(LIST_ITEM_BODIES_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save list item body"));
+    });
+    notifyListItemBodyChanged(record.itemId);
+  },
+
+  async saveManyBodies(records: ListItemBodyRecord[]): Promise<void> {
+    if (typeof indexedDB === "undefined" || records.length === 0) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(LIST_ITEM_BODIES_STORE, "readwrite");
+      const store = tx.objectStore(LIST_ITEM_BODIES_STORE);
+      for (const rec of records) {
+        if (rec?.itemId) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save list item bodies"));
+    });
+    notifyListItemBodyChanged();
+  },
+
+  async replaceAllBodies(records: ListItemBodyRecord[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(LIST_ITEM_BODIES_STORE, "readwrite");
+      const store = tx.objectStore(LIST_ITEM_BODIES_STORE);
+      store.clear();
+      for (const rec of records) {
+        if (rec?.itemId) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to replace list item bodies"));
+    });
+    notifyListItemBodyChanged();
+  },
+
+  async deleteBody(itemId: string): Promise<void> {
+    await this.deleteBodies([itemId]);
+  },
+
+  async deleteBodies(itemIds: string[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const unique = Array.from(new Set(itemIds.filter(Boolean)));
+    if (unique.length === 0) return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(LIST_ITEM_BODIES_STORE, "readwrite");
+        const store = tx.objectStore(LIST_ITEM_BODIES_STORE);
+        for (const id of unique) store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of unique) notifyListItemBodyChanged(id);
+    } catch {
+      // Ignore
+    }
+  },
+
+  async clearAllBodies(): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(LIST_ITEM_BODIES_STORE, "readwrite");
+        tx.objectStore(LIST_ITEM_BODIES_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      notifyListItemBodyChanged();
     } catch {
       // Ignore
     }

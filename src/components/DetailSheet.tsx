@@ -45,6 +45,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { useEntryContent, useListItemContent } from "../lib/bodyStore";
 import {
   getNoteAncestorChain,
   getNoteDescendantIds,
@@ -297,6 +298,27 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       ? existingListItem || (target?.draft as Partial<ListItem> | undefined)
       : undefined;
 
+  const { content: resolvedEntryContent, isLoading: isEntryBodyLoading } =
+    useEntryContent(isEntryMode ? existingEntry : null);
+  const { content: resolvedListContent, isLoading: isListBodyLoading } =
+    useListItemContent(
+      target?.mode === "list_item" ? existingListItem : null,
+    );
+  const isBodyLoading = isEntryMode
+    ? isEntryBodyLoading
+    : target?.mode === "list_item"
+      ? isListBodyLoading
+      : false;
+  const resolvedAsyncContent = isEntryMode
+    ? existingEntry
+      ? resolvedEntryContent
+      : initialEntrySrc?.content ?? ""
+    : target?.mode === "list_item"
+      ? existingListItem
+        ? resolvedListContent
+        : initialListSrc?.content ?? ""
+      : "";
+
   // Shared draft state (initialized synchronously so Render #1 has full title & content)
   const [title, setTitle] = useState(
     () =>
@@ -310,14 +332,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     () => (isEntryMode ? initialEntrySrc?.icon : "") ?? "",
   );
   const [noteIconPickerOpen, setNoteIconPickerOpen] = useState(false);
-  const [content, setContent] = useState(
-    () =>
-      (isEntryMode
-        ? initialEntrySrc?.content
-        : target?.mode === "list_item"
-          ? initialListSrc?.content
-          : "") ?? "",
-  );
+  const [content, setContent] = useState(() => resolvedAsyncContent);
   const [tags, setTags] = useState<string[]>(
     () =>
       (isEntryMode
@@ -414,6 +429,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const debounceTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
+  const isBodyLoadingRef = useRef(isBodyLoading);
+  isBodyLoadingRef.current = isBodyLoading;
+  const wasBodyLoadingRef = useRef(isBodyLoading);
 
   // Auto-resize display title textarea
   useEffect(() => {
@@ -435,7 +453,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const src = existingEntry || (target.draft as Partial<Entry> | undefined);
       const nextTitle = src?.title ?? "";
       const nextNoteIcon = src?.icon ?? "";
-      const nextContent = src?.content ?? "";
+      const nextContent = existingEntry
+        ? resolvedEntryContent
+        : src?.content ?? "";
       const nextTags = src?.tags ?? [];
       const nextPinned = Boolean(src?.pinned);
       const nextLocation = src?.location ?? "";
@@ -521,7 +541,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const nextStatus: ListItemStatus = src?.status ?? "inbox";
       const nextListId = src?.listId ?? activeLists[0]?.id ?? "";
       const nextTags = src?.tags ?? [];
-      const nextContent = src?.content ?? "";
+      const nextContent = existingListItem
+        ? resolvedListContent
+        : src?.content ?? "";
       const nextDue = src?.scheduledAt ? src.scheduledAt.slice(0, 10) : "";
       const nextUrl = src?.url ?? "";
       const nextCoverUrl = src?.coverUrl ?? "";
@@ -558,9 +580,30 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     (target?.draft as Partial<Entry> | undefined)?.parentId,
   ]);
 
+  // Sync async IndexedDB body hydration once loading completes
+  useEffect(() => {
+    if (isBodyLoading) {
+      wasBodyLoadingRef.current = true;
+      return;
+    }
+    if (!wasBodyLoadingRef.current) return;
+    wasBodyLoadingRef.current = false;
+
+    setContent(resolvedAsyncContent);
+    if (lastSavedSnapRef.current) {
+      try {
+        const parsed = JSON.parse(lastSavedSnapRef.current);
+        parsed.content = resolvedAsyncContent;
+        lastSavedSnapRef.current = JSON.stringify(parsed);
+      } catch {
+        // Ignore parse fallback
+      }
+    }
+  }, [isBodyLoading, resolvedAsyncContent]);
+
   // Flush save routine with snapshot deduplication
   const flushSave = useCallback(() => {
-    if (!target) return;
+    if (!target || isBodyLoadingRef.current) return;
 
     const liveHtml =
       editorInstance && !editorInstance.isDestroyed
@@ -762,11 +805,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
   // Debounced 500ms autosave
   useEffect(() => {
-    if (!target) return;
+    if (!target || isBodyLoading) return;
     if (target.mode === "habit" && !activeId) return;
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
-      flushSave();
+      if (!isBodyLoadingRef.current) flushSave();
     }, 500);
     return () => {
       if (debounceTimerRef.current)

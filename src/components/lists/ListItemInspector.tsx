@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useListItemContent } from "../../lib/bodyStore";
 import type {
   BookNoteLink,
   ListCollection,
@@ -144,6 +145,8 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 }) => {
   const { workspace, updateListItem, deleteListItem, pushToast } =
     useWorkspace();
+  const { content: resolvedContent, isLoading: isBodyLoading } =
+    useListItemContent(item);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const [title, setTitle] = useState(() => item.title ?? "");
@@ -154,7 +157,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   const [listId, setListId] = useState(() => item.listId);
   const [tags, setTags] = useState<string[]>(() => item.tags ?? []);
   const [tagInput, setTagInput] = useState("");
-  const [content, setContent] = useState(() => item.content ?? "");
+  const [content, setContent] = useState(() => resolvedContent);
   const [url, setUrl] = useState(() => item.url ?? "");
   const [coverUrl, setCoverUrl] = useState(() => item.coverUrl ?? "");
   const [coverImgErrorSrc, setCoverImgErrorSrc] = useState<string | null>(null);
@@ -173,6 +176,9 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   const debounceTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
   const lastAutoFetchedUrlRef = useRef<string>(item.url ?? "");
+  const isBodyLoadingRef = useRef(isBodyLoading);
+  isBodyLoadingRef.current = isBodyLoading;
+  const wasBodyLoadingRef = useRef(isBodyLoading);
 
   const lastSavedSnapRef = useRef<string>(
     buildSnapshot({
@@ -181,7 +187,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
       status: item.status ?? "inbox",
       listId: item.listId,
       tags: item.tags ?? [],
-      content: item.content ?? "",
+      content: resolvedContent,
       url: item.url ?? "",
       coverUrl: item.coverUrl ?? "",
       dueDate: item.scheduledAt ? item.scheduledAt.slice(0, 10) : "",
@@ -226,19 +232,35 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     el.style.height = `${el.scrollHeight}px`;
   }, [title, item.id]);
 
-  // Sync external mutations (inline edit on card, drag status change, bulk actions, modal edit)
+  // Sync external mutations & async IndexedDB body hydration
   useEffect(() => {
+    if (isBodyLoading) {
+      wasBodyLoadingRef.current = true;
+      return;
+    }
+    const justFinishedHydrating = wasBodyLoadingRef.current;
+    wasBodyLoadingRef.current = false;
+
     const incomingSnap = buildSnapshot({
       title: item.title ?? "",
       subtitle: item.subtitle ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
       tags: item.tags ?? [],
-      content: item.content ?? "",
+      content: resolvedContent,
       url: item.url ?? "",
       coverUrl: item.coverUrl ?? "",
       dueDate: item.scheduledAt ? item.scheduledAt.slice(0, 10) : "",
     });
+
+    if (justFinishedHydrating) {
+      setContent(resolvedContent);
+      lastSavedSnapRef.current = incomingSnap;
+      if (latestDraftRef.current.content === "") {
+        latestDraftRef.current.content = resolvedContent;
+      }
+    }
+
     if (incomingSnap === lastSavedSnapRef.current) return;
 
     const currentLocalSnap = buildSnapshot({
@@ -253,13 +275,13 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
       dueDate: latestDraftRef.current.dueDate,
     });
 
-    if (currentLocalSnap === lastSavedSnapRef.current) {
+    if (currentLocalSnap === lastSavedSnapRef.current || justFinishedHydrating) {
       setTitle(item.title ?? "");
       setSubtitle(item.subtitle ?? "");
       setStatus(item.status ?? "inbox");
       setListId(item.listId);
       setTags(item.tags ?? []);
-      setContent(item.content ?? "");
+      setContent(resolvedContent);
       setUrl(item.url ?? "");
       setCoverUrl(item.coverUrl ?? "");
       setDueDate(item.scheduledAt ? item.scheduledAt.slice(0, 10) : "");
@@ -272,13 +294,15 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     item.status,
     item.listId,
     item.tags,
-    item.content,
+    resolvedContent,
+    isBodyLoading,
     item.url,
     item.coverUrl,
     item.scheduledAt,
   ]);
 
   const flushSave = useCallback(() => {
+    if (isBodyLoadingRef.current) return;
     const draft = latestDraftRef.current;
     const ed = editorRef.current;
     const liveHtml = ed && !ed.isDestroyed ? ed.getHTML() : null;
@@ -334,6 +358,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 
   // Live 380ms autosave
   useEffect(() => {
+    if (isBodyLoading) return;
     const currentSnap = buildSnapshot({
       title,
       subtitle,
@@ -350,7 +375,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     setSaveState("saving");
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
-      if (!isComposingRef.current) flushSave();
+      if (!isComposingRef.current && !isBodyLoadingRef.current) flushSave();
     }, 380);
 
     return () => {
@@ -358,7 +383,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
         window.clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [title, subtitle, status, listId, tags, content, url, coverUrl, dueDate, flushSave]);
+  }, [isBodyLoading, title, subtitle, status, listId, tags, content, url, coverUrl, dueDate, flushSave]);
 
   // Flush unsaved edits cleanly on item switch / unmount
   useEffect(() => {

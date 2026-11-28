@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { aiVaultDb, AI_VAULT_BODY_CHANGE_EVENT } from "../lib/db";
+import { emitSyncBodyDirty } from "../lib/bodyStore";
 import { buildSearchFieldsForChat } from "../lib/aiVaultParser";
 import type {
   AiChatBodyRecord,
@@ -356,6 +357,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         searchReplyText: stats.searchReplyText,
         updatedAt: now,
       });
+      emitSyncBodyDirty("ai", reimportChat.id);
       updateAiChat(reimportChat.id, {
         title: item.title || reimportChat.title,
         platform: item.platform,
@@ -405,6 +407,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         searchReplyText: stats.searchReplyText,
         updatedAt: created.updatedAt,
       });
+      emitSyncBodyDirty("ai", created.id);
       lastCreatedId = created.id;
     }
 
