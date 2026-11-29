@@ -586,46 +586,50 @@ export const FocusView: React.FC<FocusViewProps> = ({
               </div>
             </div>
 
-            {/* Clean horizontal top tab bar matching Library shelves */}
+            {/* Borderless Floating Segmented Pill Bar */}
             <nav
               aria-label="Focus tabs"
-              className="flex items-center gap-0.5 overflow-x-auto no-scrollbar border-b border-t bg-[var(--bg-canvas)] shrink-0"
-              style={{ borderColor: "var(--border-subtle)" }}
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 shrink-0"
             >
               {/* Today */}
               <button
                 type="button"
                 onClick={() => setActiveTab("today")}
-                className="h-10 px-3 inline-flex items-center gap-1.5 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap cursor-pointer"
+                className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                 style={{
-                  borderColor:
-                    activeTab === "today" ? "var(--accent)" : "transparent",
                   color:
                     activeTab === "today"
                       ? "var(--text-primary)"
                       : "var(--text-secondary)",
                   backgroundColor:
                     activeTab === "today"
-                      ? "var(--accent-soft)"
+                      ? "var(--bg-elevated)"
                       : "transparent",
+                  boxShadow:
+                    activeTab === "today"
+                      ? "0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)"
+                      : undefined,
                 }}
               >
-                <span
+                <Target
+                  className="w-3.5 h-3.5 shrink-0"
                   style={{
                     color:
                       activeTab === "today"
                         ? "var(--accent)"
                         : "var(--text-muted)",
                   }}
-                >
-                  <Target className="w-3.5 h-3.5 shrink-0" />
-                </span>
+                />
                 <span className={activeTab === "today" ? "font-semibold" : ""}>
                   Today
                 </span>
                 <span
-                  className="font-mono tabular-nums text-[11px] opacity-75"
+                  className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
                   style={{
+                    backgroundColor:
+                      activeTab === "today"
+                        ? "color-mix(in srgb, var(--accent) 14%, transparent)"
+                        : "var(--bg-surface-subtle)",
                     color:
                       activeTab === "today"
                         ? "var(--accent)"
@@ -640,32 +644,31 @@ export const FocusView: React.FC<FocusViewProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab("scratchpad")}
-                className="h-10 px-3 inline-flex items-center gap-1.5 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap cursor-pointer"
+                className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                 style={{
-                  borderColor:
-                    activeTab === "scratchpad"
-                      ? "var(--accent)"
-                      : "transparent",
                   color:
                     activeTab === "scratchpad"
                       ? "var(--text-primary)"
                       : "var(--text-secondary)",
                   backgroundColor:
                     activeTab === "scratchpad"
-                      ? "var(--accent-soft)"
+                      ? "var(--bg-elevated)"
                       : "transparent",
+                  boxShadow:
+                    activeTab === "scratchpad"
+                      ? "0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)"
+                      : undefined,
                 }}
               >
-                <span
+                <StickyNote
+                  className="w-3.5 h-3.5 shrink-0"
                   style={{
                     color:
                       activeTab === "scratchpad"
                         ? "var(--accent)"
                         : "var(--text-muted)",
                   }}
-                >
-                  <StickyNote className="w-3.5 h-3.5 shrink-0" />
-                </span>
+                />
                 <span
                   className={
                     activeTab === "scratchpad" ? "font-semibold" : ""
@@ -674,8 +677,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
                   Scratchpad
                 </span>
                 <span
-                  className="font-mono tabular-nums text-[11px] opacity-75"
+                  className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
                   style={{
+                    backgroundColor:
+                      activeTab === "scratchpad"
+                        ? "color-mix(in srgb, var(--accent) 14%, transparent)"
+                        : "var(--bg-surface-subtle)",
                     color:
                       activeTab === "scratchpad"
                         ? "var(--accent)"
@@ -700,15 +707,17 @@ export const FocusView: React.FC<FocusViewProps> = ({
                     key={ct.id}
                     type="button"
                     onClick={() => setActiveTab(ct.id)}
-                    className="h-10 px-3 inline-flex items-center gap-1.5 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap cursor-pointer"
+                    className="h-8 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-all duration-150 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                     style={{
-                      borderColor: active ? ct.color : "transparent",
                       color: active
                         ? "var(--text-primary)"
                         : "var(--text-secondary)",
                       backgroundColor: active
-                        ? "var(--accent-soft)"
+                        ? "var(--bg-elevated)"
                         : "transparent",
+                      boxShadow: active
+                        ? `0 1px 3px rgba(0,0,0,0.08), 0 0 0 1px color-mix(in srgb, ${ct.color} 36%, transparent)`
+                        : undefined,
                     }}
                   >
                     <span
@@ -722,8 +731,11 @@ export const FocusView: React.FC<FocusViewProps> = ({
                       {ct.name}
                     </span>
                     <span
-                      className="font-mono tabular-nums text-[11px] opacity-75"
+                      className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
                       style={{
+                        backgroundColor: active
+                          ? `color-mix(in srgb, ${ct.color} 15%, transparent)`
+                          : "var(--bg-surface-subtle)",
                         color: active ? ct.color : "var(--text-muted)",
                       }}
                     >
@@ -733,7 +745,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 );
               })}
 
-              {/* + Tab */}
+              {/* + New tab icon button */}
               <button
                 type="button"
                 onClick={() =>
@@ -744,17 +756,17 @@ export const FocusView: React.FC<FocusViewProps> = ({
                       TAB_COLORS[activeCustomTabs.length % TAB_COLORS.length],
                   })
                 }
-                className="h-8 ml-2 px-2.5 inline-flex items-center gap-1 text-xs font-medium rounded-lg shrink-0 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="w-8 h-8 rounded-full inline-flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
                 title="New custom focus tab"
+                aria-label="New custom focus tab"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Tab</span>
               </button>
             </nav>
 
             {/* Mobile section filter pills (under tabs when Today is active) */}
-            {activeTab === "today" && (
+            {/* {activeTab === "today" && (
               <div
                 className="lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5"
                 role="tablist"
@@ -800,7 +812,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                   );
                 })}
               </div>
-            )}
+            )} */}
           </header>
 
           {/* ================= TODAY TAB ================= */}
