@@ -185,6 +185,65 @@ function processRichHtml(rawHtml: string): { html: string; hasTable: boolean } {
       }
     });
 
+    // Render clean preview summaries for custom Notion-like block nodes
+    doc.querySelectorAll('div[data-type="toggle"]').forEach((toggleEl) => {
+      const summary = (toggleEl.getAttribute('data-summary') || '').trim() || 'Toggle section';
+      const summaryEl = doc.createElement('div');
+      summaryEl.className = 'kanso-rich-toggle-summary';
+      summaryEl.textContent = `▸ ${summary}`;
+      toggleEl.insertBefore(summaryEl, toggleEl.firstChild);
+    });
+
+    doc.querySelectorAll('div[data-type="bookmark"]').forEach((bookmarkEl) => {
+      const rawUrl = (bookmarkEl.getAttribute('data-url') || '').trim();
+      const rawTitle = (bookmarkEl.getAttribute('data-title') || '').trim();
+      const rawDesc = (bookmarkEl.getAttribute('data-description') || '').trim();
+      let domain = rawUrl;
+      try {
+        if (rawUrl) domain = new URL(rawUrl).hostname.replace(/^www\./, '');
+      } catch {
+        // Keep raw URL string
+      }
+      bookmarkEl.className = 'kanso-rich-bookmark-card';
+      bookmarkEl.textContent = '';
+      const titleEl = doc.createElement('div');
+      titleEl.className = 'kanso-rich-bookmark-title';
+      titleEl.textContent = rawTitle || domain || 'Web Bookmark';
+      bookmarkEl.appendChild(titleEl);
+      if (rawDesc) {
+        const descEl = doc.createElement('div');
+        descEl.textContent = rawDesc;
+        bookmarkEl.appendChild(descEl);
+      }
+      if (domain) {
+        const domainEl = doc.createElement('div');
+        domainEl.className = 'kanso-rich-bookmark-domain';
+        domainEl.textContent = domain;
+        bookmarkEl.appendChild(domainEl);
+      }
+    });
+
+    doc.querySelectorAll('div[data-type="image-embed"]').forEach((imgEmbedEl) => {
+      const caption = (imgEmbedEl.getAttribute('data-caption') || '').trim();
+      const src = (imgEmbedEl.getAttribute('data-src') || '').trim();
+      imgEmbedEl.className = 'kanso-rich-image-chip';
+      imgEmbedEl.textContent = caption
+        ? `Image: ${caption}`
+        : src && !src.startsWith('kanso-note-img://')
+          ? 'Embedded image'
+          : 'Attached image';
+    });
+
+    // Guard against unresolvable local kanso-note-img:// img tags in static HTML previews
+    doc.querySelectorAll('img').forEach((imgEl) => {
+      const src = (imgEl.getAttribute('src') || '').trim();
+      if (src.startsWith('kanso-note-img://')) {
+        imgEl.remove();
+      } else {
+        imgEl.setAttribute('referrerpolicy', 'no-referrer');
+      }
+    });
+
     return {
       html: doc.body.innerHTML,
       hasTable: tables.length > 0,

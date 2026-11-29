@@ -1,21 +1,45 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { FolderTree, Pin, Plus, X } from "lucide-react";
-import type { Entry } from "../../types";
-import { NotePageIcon } from "../IconLibrary";
+import { FolderTree, LayoutGrid, Pin, Plus, X } from "lucide-react";
+import type { Entry, NoteNotebook } from "../../types";
+import { DynamicIcon, NotePageIcon } from "../IconLibrary";
+
+export const NOTEBOOK_TAB_PREFIX = "nb:";
+
+export function makeNotebookTabKey(notebookId: string): string {
+  return `${NOTEBOOK_TAB_PREFIX}${notebookId}`;
+}
+
+export function parseNotebookTabKey(tabKey: string | null): string | null {
+  if (!tabKey || !tabKey.startsWith(NOTEBOOK_TAB_PREFIX)) return null;
+  const id = tabKey.slice(NOTEBOOK_TAB_PREFIX.length);
+  return id || null;
+}
+
+const LEGACY_EMOJI_ICON_MAP: Record<string, string> = {
+  "📚": "BookOpen",
+  "🌿": "Leaf",
+  "✍️": "PenLine",
+  "📓": "NotebookPen",
+  "📝": "FileText",
+};
+
+function resolveNotebookIconName(rawIcon?: string): string {
+  if (!rawIcon) return "BookOpen";
+  return LEGACY_EMOJI_ICON_MAP[rawIcon] || rawIcon;
+}
 
 interface NotesTabStripProps {
+  pinnedNotebooks: NoteNotebook[];
   openNotes: Entry[];
-  activeTabId: string | null; // null means browser view (homeTabLabel) is active unless isWorkspaceActive
+  activeTabKey: string | null; // null = Notes Browser; "nb:<id>" = pinned notebook tab; "<noteId>" = note tab
   isWorkspaceActive?: boolean;
-  homeTabLabel: string;
-  homeTabIcon?: string;
   onSelectWorkspace?: () => void;
-  onSelectHome: () => void;
-  onSelectTab: (noteId: string) => void;
-  onCloseTab: (noteId: string) => void;
-  onCloseOtherTabs: (keepNoteId: string) => void;
+  onSelectBrowser: () => void;
+  onSelectTab: (tabKey: string) => void;
+  onCloseTab: (tabKey: string) => void;
+  onCloseOtherNoteTabs: (keepNoteId: string) => void;
   onCloseAllTabs: () => void;
-  onReorderTabs: (
+  onReorderNoteTabs: (
     draggedId: string,
     targetId: string,
     position: "before" | "after",
@@ -26,21 +50,20 @@ interface NotesTabStripProps {
 const TAB_DRAG_MIME = "application/x-kanso-note-tab-id";
 
 export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
+  pinnedNotebooks,
   openNotes,
-  activeTabId,
+  activeTabKey,
   isWorkspaceActive = false,
-  homeTabLabel,
-  homeTabIcon = "BookOpen",
   onSelectWorkspace,
-  onSelectHome,
+  onSelectBrowser,
   onSelectTab,
   onCloseTab,
-  onCloseOtherTabs,
+  onCloseOtherNoteTabs,
   onCloseAllTabs,
-  onReorderTabs,
+  onReorderNoteTabs,
   onCreateNoteTab,
 }) => {
-  const isHomeActive = activeTabId === null && !isWorkspaceActive;
+  const isBrowserActive = activeTabKey === null && !isWorkspaceActive;
 
   const activeDragTabIdRef = useRef<string | null>(null);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -49,11 +72,11 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
     position: "before" | "after";
   } | null>(null);
 
-  const [contextMenu, setContextMenu] = useState<{
-    noteId: string;
-    x: number;
-    y: number;
-  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<
+    | { kind: "note"; noteId: string; x: number; y: number }
+    | { kind: "notebook"; tabKey: string; x: number; y: number }
+    | null
+  >(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
@@ -65,12 +88,12 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
 
   // Scroll newly activated tab into view smoothly
   useEffect(() => {
-    if (!activeTabId) return;
-    const el = tabRefs.current.get(activeTabId);
+    if (!activeTabKey) return;
+    const el = tabRefs.current.get(activeTabKey);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     }
-  }, [activeTabId]);
+  }, [activeTabKey]);
 
   // Dismiss tab context menu on outside click, Escape, or scroll
   useEffect(() => {
@@ -109,7 +132,10 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
     };
   }, [clearDragState]);
 
-  const handleTabContextMenu = (e: React.MouseEvent, noteId: string) => {
+  const openContextMenuAt = (
+    e: React.MouseEvent,
+    payload: { kind: "note"; noteId: string } | { kind: "notebook"; tabKey: string },
+  ) => {
     e.preventDefault();
     e.stopPropagation();
     const menuWidth = 188;
@@ -123,7 +149,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
         ? Math.min(e.clientY, window.innerHeight - menuHeight - 8)
         : e.clientY;
     setContextMenu({
-      noteId,
+      ...payload,
       x: Math.max(8, x),
       y: Math.max(8, y),
     });
@@ -137,7 +163,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
         className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none shrink-0"
       >
         <div className="h-10 lg:h-9 px-2 flex items-end gap-1 overflow-x-auto no-scrollbar">
-          {/* Mobile-Only First Tab: Workspace Tree View */}
+          {/* Mobile-Only First Tab: Workspace Tree View (preserved) */}
           {onSelectWorkspace && (
             <button
               type="button"
@@ -162,36 +188,101 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
             </button>
           )}
 
-          {/* Pinned Dynamic Home/Scope Browser Tab */}
+          {/* Left Icon Button: Notes Browser Grid / List */}
           <button
             type="button"
-            role="tab"
-            aria-selected={isHomeActive}
-            title={homeTabLabel}
-            onClick={onSelectHome}
-            className={`h-9 lg:h-8 px-3 max-w-[190px] rounded-t-md inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-t border-x ${
-              isHomeActive
-                ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] -mb-px"
-                : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+            onClick={onSelectBrowser}
+            title="Browse notes & notebooks"
+            aria-label="Browse notes and notebooks"
+            aria-pressed={isBrowserActive}
+            className={`h-8 w-8 lg:h-7 lg:w-7 mb-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+              isBrowserActive
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
             }`}
           >
-            <NotePageIcon
-              icon={homeTabIcon}
-              fallback="BookOpen"
-              className={`w-3.5 h-3.5 shrink-0 ${
-                isHomeActive ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
-              }`}
-            />
-            <span className="truncate">{homeTabLabel}</span>
+            <LayoutGrid className="w-3.5 h-3.5" />
           </button>
 
-          {openNotes.length > 0 && (
+          {(pinnedNotebooks.length > 0 || openNotes.length > 0) && (
+            <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
+          )}
+
+          {/* Pinned Notebook Browser Tabs */}
+          {pinnedNotebooks.map((nb) => {
+            const tabKey = makeNotebookTabKey(nb.id);
+            const isActive = !isWorkspaceActive && activeTabKey === tabKey;
+            const iconName = resolveNotebookIconName(nb.icon);
+
+            return (
+              <div
+                key={tabKey}
+                ref={(el) => {
+                  if (el) tabRefs.current.set(tabKey, el);
+                  else tabRefs.current.delete(tabKey);
+                }}
+                role="tab"
+                aria-selected={isActive}
+                onContextMenu={(e) =>
+                  openContextMenuAt(e, { kind: "notebook", tabKey })
+                }
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    onCloseTab(tabKey);
+                  }
+                }}
+                className={`relative group h-9 lg:h-8 max-w-[180px] min-w-[104px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
+                  isActive
+                    ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                    : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectTab(tabKey)}
+                  title={`Pinned notebook: ${nb.name}`}
+                  className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
+                >
+                  <Pin
+                    className="w-2.5 h-2.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <DynamicIcon
+                    name={iconName}
+                    className={`w-3 h-3 shrink-0 ${
+                      isActive ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+                    }`}
+                  />
+                  <span className="truncate">{nb.name}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseTab(tabKey);
+                  }}
+                  aria-label={`Unpin ${nb.name}`}
+                  className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
+                    isActive
+                      ? "opacity-85 hover:opacity-100"
+                      : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
+                  }`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })}
+
+          {pinnedNotebooks.length > 0 && openNotes.length > 0 && (
             <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
           )}
 
           {/* Open Note Tabs (draggable horizontally) */}
           {openNotes.map((note) => {
-            const isActive = activeTabId === note.id;
+            const isActive = !isWorkspaceActive && activeTabKey === note.id;
             const isBeingDragged = draggingTabId === note.id;
             const isTarget = dropTarget?.tabId === note.id;
             const label = note.title?.trim() || "Untitled Note";
@@ -245,9 +336,11 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                   clearDragState();
                   if (!draggedId || draggedId === note.id) return;
                   e.preventDefault();
-                  onReorderTabs(draggedId, note.id, position);
+                  onReorderNoteTabs(draggedId, note.id, position);
                 }}
-                onContextMenu={(e) => handleTabContextMenu(e, note.id)}
+                onContextMenu={(e) =>
+                  openContextMenuAt(e, { kind: "note", noteId: note.id })
+                }
                 onMouseDown={(e) => {
                   if (e.button === 1) {
                     e.preventDefault();
@@ -348,47 +441,80 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
           }}
           className="fixed z-50 min-w-[180px] rounded-xl border p-1.5 text-xs"
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const targetId = contextMenu.noteId;
-              setContextMenu(null);
-              onCloseTab(targetId);
-            }}
-            className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: "var(--text-primary)" }}
-          >
-            <span>Close Tab</span>
-          </button>
+          {contextMenu.kind === "note" ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetId = contextMenu.noteId;
+                  setContextMenu(null);
+                  onCloseTab(targetId);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>Close Tab</span>
+              </button>
 
-          <button
-            type="button"
-            role="menuitem"
-            disabled={openNotes.length <= 1}
-            onClick={() => {
-              const targetId = contextMenu.noteId;
-              setContextMenu(null);
-              onCloseOtherTabs(targetId);
-            }}
-            className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-            style={{ color: "var(--text-primary)" }}
-          >
-            <span>Close Others</span>
-          </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={openNotes.length <= 1}
+                onClick={() => {
+                  const targetId = contextMenu.noteId;
+                  setContextMenu(null);
+                  onCloseOtherNoteTabs(targetId);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>Close Others</span>
+              </button>
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setContextMenu(null);
-              onCloseAllTabs();
-            }}
-            className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: "var(--text-primary)" }}
-          >
-            <span>Close All</span>
-          </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setContextMenu(null);
+                  onCloseAllTabs();
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>Close All</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const targetKey = contextMenu.tabKey;
+                  setContextMenu(null);
+                  onCloseTab(targetKey);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>Unpin Notebook Tab</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setContextMenu(null);
+                  onCloseAllTabs();
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>Close All Note Tabs</span>
+              </button>
+            </>
+          )}
         </div>
       )}
     </>

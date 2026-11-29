@@ -3,7 +3,24 @@ import { NOTE_STATUS_OPTIONS } from "./noteTemplates";
 
 export function stripHtmlToText(html: string): string {
   if (!html) return "";
-  return html
+  const withBlockAttrs = html
+    .replace(
+      /<div[^>]*data-type=["']toggle["'][^>]*data-summary=["']([^"']*)["'][^>]*>/gi,
+      " $1 ",
+    )
+    .replace(
+      /<div[^>]*data-type=["']bookmark["'][^>]*data-title=["']([^"']*)["'][^>]*data-description=["']([^"']*)["'][^>]*>/gi,
+      " $1 $2 ",
+    )
+    .replace(
+      /<div[^>]*data-type=["']bookmark["'][^>]*data-title=["']([^"']*)["'][^>]*>/gi,
+      " $1 ",
+    )
+    .replace(
+      /<div[^>]*data-type=["']image-embed["'][^>]*data-caption=["']([^"']*)["'][^>]*>/gi,
+      " $1 ",
+    );
+  return withBlockAttrs
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ")
     .replace(/<[^>]+>/g, " ")

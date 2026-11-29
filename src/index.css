@@ -909,7 +909,8 @@
   text-decoration-color: var(--accent);
 }
 
-.kanso-callout-body p:last-child {
+.kanso-callout-body p:last-child,
+.kanso-toggle-body p:last-child {
   margin-bottom: 0;
 }
 
@@ -1601,6 +1602,49 @@
 
 .kanso-rich-content a:hover {
   text-decoration-color: var(--accent);
+}
+
+.kanso-rich-content [data-type="callout"] {
+  margin: 0.4rem 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-subtle);
+}
+
+.kanso-rich-content [data-type="toggle"] {
+  margin: 0.4rem 0;
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-subtle);
+}
+
+.kanso-rich-content .kanso-rich-toggle-summary {
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 0.15rem;
+}
+
+.kanso-rich-content .kanso-rich-bookmark-card,
+.kanso-rich-content .kanso-rich-image-chip {
+  margin: 0.35rem 0;
+  padding: 0.35rem 0.55rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-subtle);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.kanso-rich-content .kanso-rich-bookmark-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.kanso-rich-content .kanso-rich-bookmark-domain {
+  font-size: 0.72rem;
+  color: var(--text-muted);
 }
 
 .kanso-rich-content.kanso-rich-has-table {

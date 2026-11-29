@@ -243,6 +243,9 @@ const KansoShell: React.FC = () => {
   const listsOpenTabHandlerRef = useRef<((itemId: string) => void) | null>(
     null,
   );
+  const notesOpenTabHandlerRef = useRef<((noteId: string) => void) | null>(
+    null,
+  );
   const aiVaultContextHandlersRef = useRef<AiVaultContextHandlers | null>(null);
 
   useEffect(() => {
@@ -1981,6 +1984,7 @@ const KansoShell: React.FC = () => {
             onJumpToAiChat={handleJumpToAiChat}
             noteJumpRequest={noteJumpRequest}
             onOpenTimestamps={handleOpenTimestamps}
+            openTabHandlerRef={notesOpenTabHandlerRef}
           />
         )}
         {activeView === "ai-vault" && (
@@ -2729,6 +2733,13 @@ const KansoShell: React.FC = () => {
             listsOpenTabHandlerRef.current(itemId);
           } else {
             handleJumpToListItem(itemId);
+          }
+        }}
+        onOpenNoteInTab={(noteId) => {
+          if (activeView === "notes" && notesOpenTabHandlerRef.current) {
+            notesOpenTabHandlerRef.current(noteId);
+          } else {
+            handleJumpToNote(noteId);
           }
         }}
         aiVaultHandlersRef={aiVaultContextHandlersRef}

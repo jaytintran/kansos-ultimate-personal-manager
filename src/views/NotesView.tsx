@@ -9,6 +9,7 @@ import {
   GitBranch,
   GripVertical,
   LayoutGrid,
+  LayoutTemplate,
   Library,
   Link2,
   ListChecks,
@@ -44,10 +45,16 @@ import {
   NotesScope,
   NotesWorkspaceTab,
 } from "../components/notes/NotesLeftSidebar";
-import { NotesTabStrip } from "../components/notes/NotesTabStrip";
+import {
+  makeNotebookTabKey,
+  NotesTabStrip,
+  parseNotebookTabKey,
+} from "../components/notes/NotesTabStrip";
 import { NoteTabEditor } from "../components/notes/NoteTabEditor";
+import { NoteTemplateModal } from "../components/notes/NoteTemplateModal";
 import type { TimestampFieldFocus } from "../components/TimestampsModal";
 import { RichContent } from "../components/RichContent";
+import type { NoteTemplateDef } from "../utils/noteTemplates";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   getNoteAncestorChain,
@@ -89,6 +96,7 @@ const WORKSPACE_STATE_STORAGE_KEY = "kanso_notes_workspace_state_v1";
 interface PersistedNotesWorkspaceState {
   scope: NotesScope;
   drilledParentId: string | null;
+  pinnedNotebookIds: string[];
   openTabIds: string[];
   activeTabId: string | null;
 }
@@ -116,6 +124,7 @@ function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
   const fallback: PersistedNotesWorkspaceState = {
     scope: { kind: "all" },
     drilledParentId: null,
+    pinnedNotebookIds: [],
     openTabIds: [],
     activeTabId: null,
   };
@@ -130,6 +139,15 @@ function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
       typeof parsed?.drilledParentId === "string" && parsed.drilledParentId
         ? parsed.drilledParentId
         : null;
+    const pinnedNotebookIds = Array.isArray(parsed?.pinnedNotebookIds)
+      ? Array.from(
+          new Set(
+            parsed.pinnedNotebookIds.filter(
+              (id): id is string => typeof id === "string" && id.length > 0,
+            ),
+          ),
+        )
+      : [];
     const openTabIds = Array.isArray(parsed?.openTabIds)
       ? Array.from(
           new Set(
@@ -139,12 +157,18 @@ function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
           ),
         )
       : [];
-    const activeTabId =
-      typeof parsed?.activeTabId === "string" &&
-      openTabIds.includes(parsed.activeTabId)
-        ? parsed.activeTabId
-        : null;
-    return { scope, drilledParentId, openTabIds, activeTabId };
+    const rawActive =
+      typeof parsed?.activeTabId === "string" ? parsed.activeTabId : null;
+    let activeTabId: string | null = null;
+    if (rawActive) {
+      const nbId = parseNotebookTabKey(rawActive);
+      if (nbId) {
+        activeTabId = pinnedNotebookIds.includes(nbId) ? rawActive : null;
+      } else if (openTabIds.includes(rawActive)) {
+        activeTabId = rawActive;
+      }
+    }
+    return { scope, drilledParentId, pinnedNotebookIds, openTabIds, activeTabId };
   } catch {
     return fallback;
   }
@@ -178,6 +202,7 @@ interface NotesViewProps {
   onJumpToAiChat?: (chatId: string) => void;
   noteJumpRequest?: NoteJumpRequest | null;
   onOpenTimestamps?: (entryId: string, focus?: TimestampFieldFocus) => void;
+  openTabHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
 }
 
 export const NotesView: React.FC<NotesViewProps> = ({
@@ -187,12 +212,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
   onJumpToAiChat,
   noteJumpRequest,
   onOpenTimestamps,
+  openTabHandlerRef,
 }) => {
   const {
     workspace,
     pushToast,
     updateEntry,
     addNotePage,
+    duplicateNotePage,
     deleteNotePage,
     archiveNotePage,
     addNoteNotebook,
@@ -214,15 +241,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [drilledParentId, setDrilledParentId] = useState<string | null>(
     initialWorkspaceState.drilledParentId,
   );
+  const [pinnedNotebookIds, setPinnedNotebookIds] = useState<string[]>(
+    initialWorkspaceState.pinnedNotebookIds,
+  );
   const [openTabIds, setOpenTabIds] = useState<string[]>(
     initialWorkspaceState.openTabIds,
   );
   const [activeTabId, setActiveTabId] = useState<string | null>(
     initialWorkspaceState.activeTabId,
   );
-  const [focusedNoteId, setFocusedNoteId] = useState<string | null>(
-    initialWorkspaceState.activeTabId,
-  );
+  const [focusedNoteId, setFocusedNoteId] = useState<string | null>(() => {
+    const initActive = initialWorkspaceState.activeTabId;
+    return initActive && !parseNotebookTabKey(initActive) ? initActive : null;
+  });
+  const openTabIdsRef = useRef(openTabIds);
+  openTabIdsRef.current = openTabIds;
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
+  const hasReconciledInitialTabRef = useRef(false);
   const [search, setSearch] = useState("");
   const [selectedTag, setSelectedTag] = useState<string>("all");
 
@@ -314,6 +350,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     noteId: string;
     mode: "grid" | "list";
   } | null>(null);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
   // Drag & drop state (Note reordering, Note -> Notebook filing on mobile tab strip)
   const activeDragNoteIdRef = useRef<string | null>(null);
@@ -425,7 +462,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     };
   }, []);
 
-  // Reset to 'all' if the selected notebook is deleted
+  // Reset to 'all' if the selected notebook is deleted & drop deleted pinned notebook tabs
   useEffect(() => {
     if (
       scope.kind === "notebook" &&
@@ -434,7 +471,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
       setScope({ kind: "all" });
       setDrilledParentId(null);
     }
-  }, [notebooks, scope]);
+    const validNbIds = new Set(notebooks.map((nb) => nb.id));
+    setPinnedNotebookIds((prev) => {
+      const next = prev.filter((id) => validNbIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+    const activeNbId = parseNotebookTabKey(activeTabId);
+    if (activeNbId && !validNbIds.has(activeNbId)) {
+      setActiveTabId(null);
+    }
+  }, [notebooks, scope, activeTabId]);
 
   const notebookMap = useMemo(() => {
     const map = new Map<string, NoteNotebook>();
@@ -498,26 +544,39 @@ export const NotesView: React.FC<NotesViewProps> = ({
   // Reconcile open tabs & active tab with live notes (drop deleted notes)
   useEffect(() => {
     const filteredIds = openTabIds.filter((id) => anyNoteById.has(id));
+    const activeNbId = parseNotebookTabKey(activeTabId);
+    const isInitialPass = !hasReconciledInitialTabRef.current;
+    hasReconciledInitialTabRef.current = true;
+
     if (filteredIds.length !== openTabIds.length) {
       let nextActive = activeTabId;
-      if (activeTabId && !anyNoteById.has(activeTabId)) {
-        const prevIndex = openTabIds.indexOf(activeTabId);
-        nextActive =
-          filteredIds[prevIndex] ??
-          filteredIds[prevIndex - 1] ??
-          filteredIds[0] ??
-          null;
+      if (activeTabId && !activeNbId && !anyNoteById.has(activeTabId)) {
+        if (isInitialPass) {
+          // On initial launch, only reopen the exact last active tab; otherwise show Notes Browser
+          nextActive = null;
+        } else {
+          const prevIndex = openTabIds.indexOf(activeTabId);
+          nextActive =
+            filteredIds[prevIndex] ??
+            filteredIds[prevIndex - 1] ??
+            filteredIds[0] ??
+            null;
+        }
       }
       setOpenTabIds(filteredIds);
       setActiveTabId(nextActive);
-    } else if (activeTabId && !filteredIds.includes(activeTabId)) {
+    } else if (
+      activeTabId &&
+      !activeNbId &&
+      !filteredIds.includes(activeTabId)
+    ) {
       setActiveTabId(null);
     }
   }, [anyNoteById, openTabIds, activeTabId]);
 
   // Keep focused note in sync with active note tab (for sidebar & connection map)
   useEffect(() => {
-    if (activeTabId) {
+    if (activeTabId && !parseNotebookTabKey(activeTabId)) {
       setFocusedNoteId(activeTabId);
     }
   }, [activeTabId]);
@@ -528,6 +587,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const payload: PersistedNotesWorkspaceState = {
         scope,
         drilledParentId,
+        pinnedNotebookIds,
         openTabIds,
         activeTabId,
       };
@@ -538,7 +598,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
     } catch {
       // Ignore storage failures
     }
-  }, [scope, drilledParentId, openTabIds, activeTabId]);
+  }, [scope, drilledParentId, pinnedNotebookIds, openTabIds, activeTabId]);
+
+  const pinnedNotebooks = useMemo(
+    () =>
+      pinnedNotebookIds
+        .map((id) => notebookMap.get(id))
+        .filter((nb): nb is NoteNotebook => Boolean(nb)),
+    [pinnedNotebookIds, notebookMap],
+  );
 
   const openNotes = useMemo(
     () =>
@@ -548,9 +616,25 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [openTabIds, anyNoteById],
   );
 
+  const activePinnedNotebookId = parseNotebookTabKey(activeTabId);
+  const activePinnedNotebook = activePinnedNotebookId
+    ? notebookMap.get(activePinnedNotebookId) ?? null
+    : null;
+
   const activeTabNote = useMemo(
-    () => (activeTabId ? anyNoteById.get(activeTabId) ?? null : null),
+    () =>
+      activeTabId && !parseNotebookTabKey(activeTabId)
+        ? anyNoteById.get(activeTabId) ?? null
+        : null,
     [activeTabId, anyNoteById],
+  );
+
+  const effectiveScope: NotesScope = useMemo(
+    () =>
+      activePinnedNotebook
+        ? { kind: "notebook", notebookId: activePinnedNotebook.id }
+        : scope,
+    [activePinnedNotebook, scope],
   );
 
   const bookNotes = useMemo(
@@ -577,17 +661,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [allNotes, notebookMap]);
 
   const notesInScope = useMemo(() => {
-    if (scope.kind === "archive") return archivedNotes;
-    if (scope.kind === "all") return allNotes;
-    if (scope.kind === "book_notes") return bookNotes;
-    if (scope.kind === "list_notes") return listNotes;
-    if (scope.kind === "unfiled") {
+    if (effectiveScope.kind === "archive") return archivedNotes;
+    if (effectiveScope.kind === "all") return allNotes;
+    if (effectiveScope.kind === "book_notes") return bookNotes;
+    if (effectiveScope.kind === "list_notes") return listNotes;
+    if (effectiveScope.kind === "unfiled") {
       return allNotes.filter(
         (n) => (!n.notebookId || !notebookMap.has(n.notebookId)) && !n.bookLink,
       );
     }
-    return allNotes.filter((n) => n.notebookId === scope.notebookId);
-  }, [allNotes, archivedNotes, bookNotes, listNotes, scope, notebookMap]);
+    return allNotes.filter((n) => n.notebookId === effectiveScope.notebookId);
+  }, [allNotes, archivedNotes, bookNotes, listNotes, effectiveScope, notebookMap]);
 
   const scopeTags = useMemo(() => {
     const set = new Set<string>();
@@ -672,9 +756,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
         // Hierarchy filtering when not searching/tag-filtering & not in book_notes/list_notes/archive
         if (
           !hasActiveSearchOrTag &&
-          scope.kind !== "book_notes" &&
-          scope.kind !== "list_notes" &&
-          scope.kind !== "archive"
+          effectiveScope.kind !== "book_notes" &&
+          effectiveScope.kind !== "list_notes" &&
+          effectiveScope.kind !== "archive"
         ) {
           if (drilledParentId) {
             return note.parentId === drilledParentId;
@@ -713,7 +797,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     noteBodiesMap,
     selectedTag,
     hasActiveSearchOrTag,
-    scope.kind,
+    effectiveScope.kind,
     drilledParentId,
     sortBy,
     customNoteOrderCompare,
@@ -722,7 +806,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   ]);
 
   const groupedBookNotes = useMemo(() => {
-    if (scope.kind !== "book_notes") return [];
+    if (effectiveScope.kind !== "book_notes") return [];
     const groups = new Map<
       string,
       {
@@ -756,10 +840,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
 
     return Array.from(groups.values());
-  }, [scope.kind, filteredNotes, bookById]);
+  }, [effectiveScope.kind, filteredNotes, bookById]);
 
   const groupedListNotes = useMemo(() => {
-    if (scope.kind !== "list_notes") return [];
+    if (effectiveScope.kind !== "list_notes") return [];
     const groups = new Map<
       string,
       {
@@ -813,7 +897,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
 
     return Array.from(groups.values());
-  }, [scope.kind, filteredNotes, listItemById, listById]);
+  }, [effectiveScope.kind, filteredNotes, listItemById, listById]);
 
   const handleSelectScope = useCallback((nextScope: NotesScope) => {
     setScope(nextScope);
@@ -822,18 +906,82 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setIsWorkspaceTab(false);
   }, []);
 
+  const handleOpenNotebookTab = useCallback(
+    (notebookId: string) => {
+      if (!notebookMap.has(notebookId)) return;
+      setPinnedNotebookIds((prev) =>
+        prev.includes(notebookId) ? prev : [...prev, notebookId],
+      );
+      setDrilledParentId(null);
+      setActiveTabId(makeNotebookTabKey(notebookId));
+      setIsWorkspaceTab(false);
+    },
+    [notebookMap],
+  );
+
+  const handleJumpToBrowserScope = useCallback(
+    (targetScope: NotesScope, options?: { newTab?: boolean }) => {
+      if (options?.newTab && targetScope.kind === "notebook") {
+        handleOpenNotebookTab(targetScope.notebookId);
+        return;
+      }
+      handleSelectScope(targetScope);
+    },
+    [handleOpenNotebookTab, handleSelectScope],
+  );
+
   const handleOpenNoteById = useCallback(
-    (noteId: string) => {
+    (noteId: string, options?: { newTab?: boolean }) => {
       if (!anyNoteById.has(noteId)) return;
       setFocusedNoteId(noteId);
-      setOpenTabIds((prev) =>
-        prev.includes(noteId) ? prev : [...prev, noteId],
-      );
-      setActiveTabId(noteId);
       setIsWorkspaceTab(false);
+
+      const currOpen = openTabIdsRef.current;
+      const currActive = activeTabIdRef.current;
+
+      if (options?.newTab) {
+        if (!currOpen.includes(noteId)) {
+          setOpenTabIds((prev) =>
+            prev.includes(noteId) ? prev : [...prev, noteId],
+          );
+        }
+        setActiveTabId(noteId);
+        return;
+      }
+
+      if (currOpen.includes(noteId)) {
+        setActiveTabId(noteId);
+        return;
+      }
+
+      const isActiveNoteTab =
+        Boolean(currActive) &&
+        !parseNotebookTabKey(currActive) &&
+        currOpen.includes(currActive!);
+
+      if (isActiveNoteTab && currActive) {
+        setOpenTabIds((prev) =>
+          prev.map((id) => (id === currActive ? noteId : id)),
+        );
+      } else {
+        setOpenTabIds((prev) =>
+          prev.includes(noteId) ? prev : [...prev, noteId],
+        );
+      }
+      setActiveTabId(noteId);
     },
     [anyNoteById],
   );
+
+  useEffect(() => {
+    if (!openTabHandlerRef) return;
+    openTabHandlerRef.current = (noteId: string) => {
+      handleOpenNoteById(noteId, { newTab: true });
+    };
+    return () => {
+      openTabHandlerRef.current = null;
+    };
+  }, [openTabHandlerRef, handleOpenNoteById]);
 
   const lastConsumedNoteJumpNonceRef = useRef<number | null>(null);
   useEffect(() => {
@@ -854,24 +1002,31 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setIsWorkspaceTab(false);
   }, [noteJumpRequest, anyNoteById, pushToast]);
 
-  const handleCloseNoteTab = useCallback(
-    (noteId: string) => {
-      setOpenTabIds((prev) => {
-        const idx = prev.indexOf(noteId);
-        if (idx === -1) return prev;
-        const next = prev.filter((id) => id !== noteId);
-        if (activeTabId === noteId) {
-          const fallbackId = next[idx] ?? next[idx - 1] ?? null;
-          setActiveTabId(fallbackId);
-          setIsWorkspaceTab(false);
-        }
-        return next;
-      });
-    },
-    [activeTabId],
-  );
+  const handleCloseTab = useCallback((tabKey: string) => {
+    const nbId = parseNotebookTabKey(tabKey);
+    if (nbId) {
+      setPinnedNotebookIds((prev) => prev.filter((id) => id !== nbId));
+      if (activeTabIdRef.current === tabKey) {
+        setActiveTabId(null);
+        setIsWorkspaceTab(false);
+      }
+      return;
+    }
 
-  const handleCloseOtherTabs = useCallback((keepNoteId: string) => {
+    setOpenTabIds((prev) => {
+      const idx = prev.indexOf(tabKey);
+      if (idx === -1) return prev;
+      const next = prev.filter((id) => id !== tabKey);
+      if (activeTabIdRef.current === tabKey) {
+        const fallbackId = next[idx] ?? next[idx - 1] ?? null;
+        setActiveTabId(fallbackId);
+        setIsWorkspaceTab(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCloseOtherNoteTabs = useCallback((keepNoteId: string) => {
     setOpenTabIds((prev) => (prev.includes(keepNoteId) ? [keepNoteId] : []));
     setActiveTabId(keepNoteId);
     setIsWorkspaceTab(false);
@@ -923,6 +1078,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return created;
     },
     [addNotePage, workspace.settings.defaultNoteTimelineSync],
+  );
+
+  const handleDuplicateNote = useCallback(
+    (note: Entry) => {
+      const copy = duplicateNotePage(note.id);
+      if (copy) {
+        setFocusedNoteId(copy.id);
+        setOpenTabIds((prev) => [...prev, copy.id]);
+        setActiveTabId(copy.id);
+        setIsWorkspaceTab(false);
+      }
+    },
+    [duplicateNotePage],
   );
 
   const handleNestNoteUnderParent = useCallback(
@@ -1108,8 +1276,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   );
 
   const activeNotebook =
-    scope.kind === "notebook"
-      ? notebookMap.get(scope.notebookId) || null
+    effectiveScope.kind === "notebook"
+      ? notebookMap.get(effectiveScope.notebookId) || null
       : null;
 
   const drilledParentNote = drilledParentId
@@ -1121,6 +1289,33 @@ export const NotesView: React.FC<NotesViewProps> = ({
         ? [...getNoteAncestorChain(drilledParentNote.id, noteById), drilledParentNote]
         : [],
     [drilledParentNote, noteById],
+  );
+
+  const handleCreateNoteFromTemplate = useCallback(
+    (tpl: NoteTemplateDef) => {
+      const created = addNotePage({
+        title: tpl.defaultTitle,
+        content: tpl.content,
+        notebookId: activeNotebook ? activeNotebook.id : null,
+        parentId: drilledParentNote ? drilledParentNote.id : null,
+        icon: tpl.icon,
+        coverPreset: tpl.coverPreset,
+        noteStatus: tpl.noteStatus,
+        tags: tpl.tags,
+        syncToTimeline: workspace.settings.defaultNoteTimelineSync ?? false,
+      });
+      setFocusedNoteId(created.id);
+      setOpenTabIds((prev) => [...prev, created.id]);
+      setActiveTabId(created.id);
+      setIsWorkspaceTab(false);
+      setTemplateModalOpen(false);
+    },
+    [
+      addNotePage,
+      activeNotebook,
+      drilledParentNote,
+      workspace.settings.defaultNoteTimelineSync,
+    ],
   );
 
   const handleSaveNotebookModal = (e: React.FormEvent) => {
@@ -1150,43 +1345,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const scopeTitle = activeNotebook
     ? activeNotebook.name
-    : scope.kind === "book_notes"
+    : effectiveScope.kind === "book_notes"
       ? "Book Notes"
-      : scope.kind === "list_notes"
+      : effectiveScope.kind === "list_notes"
         ? "From Lists"
-        : scope.kind === "unfiled"
+        : effectiveScope.kind === "unfiled"
           ? "Unfiled Notes"
-          : scope.kind === "archive"
+          : effectiveScope.kind === "archive"
             ? "Archived Notes"
             : "All Notes";
-
-  const homeTabMeta = useMemo(() => {
-    if (drilledParentNote) {
-      return {
-        label: drilledParentNote.title?.trim() || "Untitled Note",
-        icon: drilledParentNote.icon || "FileText",
-      };
-    }
-    if (activeNotebook) {
-      return {
-        label: activeNotebook.name,
-        icon: resolveNotebookIconName(activeNotebook.icon),
-      };
-    }
-    switch (scope.kind) {
-      case "book_notes":
-        return { label: "Book Notes", icon: "Library" };
-      case "list_notes":
-        return { label: "From Lists", icon: "ListChecks" };
-      case "unfiled":
-        return { label: "Unfiled Notes", icon: "FolderOpen" };
-      case "archive":
-        return { label: "Archived Notes", icon: "Archive" };
-      case "all":
-      default:
-        return { label: "Notes", icon: "BookOpen" };
-    }
-  }, [drilledParentNote, activeNotebook, scope.kind]);
 
   return (
     <div className="h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden">
@@ -1197,7 +1364,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         bookNotesCount={bookNotes.length}
         listNotesCount={listNotes.length}
         notebooks={notebooks}
-        scope={scope}
+        scope={effectiveScope}
         focusedNoteId={focusedNoteId}
         sidebarWidth={sidebarWidth}
         isCollapsedDesktop={sidebarCollapsedDesktop}
@@ -1205,8 +1372,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onSidebarWidthChange={setSidebarWidth}
         onSelectScope={handleSelectScope}
         onOpenNote={handleOpenNoteById}
+        onOpenNotebookTab={handleOpenNotebookTab}
         onCreateNote={handleCreateNoteDirect}
+        onOpenTemplateModal={() => setTemplateModalOpen(true)}
         onRenameNote={(noteId, newTitle) => updateEntry(noteId, { title: newTitle })}
+        onDuplicateNote={handleDuplicateNote}
         onTogglePinNote={(note) => {
           updateEntry(note.id, { pinned: !note.pinned });
           pushToast(note.pinned ? "Note unpinned" : "Note pinned", "success");
@@ -1236,21 +1406,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
       {/* Center Notes Studio Canvas */}
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
         <NotesTabStrip
+          pinnedNotebooks={pinnedNotebooks}
           openNotes={openNotes}
-          activeTabId={activeTabNote ? activeTabNote.id : null}
+          activeTabKey={activeTabId}
           isWorkspaceActive={isWorkspaceTab}
-          homeTabLabel={homeTabMeta.label}
-          homeTabIcon={homeTabMeta.icon}
           onSelectWorkspace={() => setIsWorkspaceTab(true)}
-          onSelectHome={() => {
+          onSelectBrowser={() => {
             setIsWorkspaceTab(false);
             setActiveTabId(null);
           }}
-          onSelectTab={handleOpenNoteById}
-          onCloseTab={handleCloseNoteTab}
-          onCloseOtherTabs={handleCloseOtherTabs}
+          onSelectTab={(tabKey) => {
+            setIsWorkspaceTab(false);
+            setActiveTabId(tabKey);
+          }}
+          onCloseTab={handleCloseTab}
+          onCloseOtherNoteTabs={handleCloseOtherNoteTabs}
           onCloseAllTabs={handleCloseAllTabs}
-          onReorderTabs={handleReorderNoteTabs}
+          onReorderNoteTabs={handleReorderNoteTabs}
           onCreateNoteTab={() =>
             handleCreateNoteDirect({
               notebookId: activeNotebook ? activeNotebook.id : null,
@@ -1266,12 +1438,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
             bookNotesCount={bookNotes.length}
             listNotesCount={listNotes.length}
             notebooks={notebooks}
-            scope={scope}
+            scope={effectiveScope}
             focusedNoteId={focusedNoteId}
             onSelectScope={handleSelectScope}
             onOpenNote={handleOpenNoteById}
+            onOpenNotebookTab={handleOpenNotebookTab}
             onCreateNote={handleCreateNoteDirect}
+            onOpenTemplateModal={() => setTemplateModalOpen(true)}
             onRenameNote={(noteId, newTitle) => updateEntry(noteId, { title: newTitle })}
+            onDuplicateNote={handleDuplicateNote}
             onTogglePinNote={(note) => {
               updateEntry(note.id, { pinned: !note.pinned });
               pushToast(note.pinned ? "Note unpinned" : "Note pinned", "success");
@@ -1308,12 +1483,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
             onToggleDesktopConnections={() => setConnOpenDesktop((v) => !v)}
             onOpenMobileConnections={() => setMobileConnOpen(true)}
             onOpenNoteTab={handleOpenNoteById}
+            onJumpToBrowserScope={handleJumpToBrowserScope}
             onCreateNoteTab={handleCreateNoteDirect}
             onOpenTimestamps={onOpenTimestamps}
             onJumpToBookLocation={onJumpToBookLocation}
             onJumpToListItem={onJumpToListItem}
             onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
             onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
+            onDuplicateNote={handleDuplicateNote}
             onRestoreNote={(noteId) => {
               archiveNotePage(noteId, false, "promote");
               pushToast("Note restored", "success");
@@ -1446,24 +1623,40 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 <Network className="w-4 h-4" />
               </button>
 
-              {scope.kind !== "archive" && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleCreateNoteDirect({
-                      notebookId: activeNotebook ? activeNotebook.id : null,
-                      parentId: drilledParentNote ? drilledParentNote.id : null,
-                    })
-                  }
-                  className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
-                  }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{drilledParentNote ? "Sub-page" : "New Note"}</span>
-                </button>
+              {effectiveScope.kind !== "archive" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateModalOpen(true)}
+                    title="New note from template"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <LayoutTemplate className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Templates</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCreateNoteDirect({
+                        notebookId: activeNotebook ? activeNotebook.id : null,
+                        parentId: drilledParentNote ? drilledParentNote.id : null,
+                      })
+                    }
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{drilledParentNote ? "Sub-page" : "New Note"}</span>
+                  </button>
+                </>
               )}
             </div>
           </header>
@@ -1480,25 +1673,25 @@ export const NotesView: React.FC<NotesViewProps> = ({
               className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
               style={{
                 borderColor:
-                  scope.kind === "all" ? "var(--accent)" : "transparent",
+                  effectiveScope.kind === "all" ? "var(--accent)" : "transparent",
                 color:
-                  scope.kind === "all"
+                  effectiveScope.kind === "all"
                     ? "var(--text-primary)"
                     : "var(--text-secondary)",
                 backgroundColor:
-                  scope.kind === "all" ? "var(--accent-soft)" : "transparent",
+                  effectiveScope.kind === "all" ? "var(--accent-soft)" : "transparent",
               }}
             >
               <BookOpen
                 className="w-3.5 h-3.5 shrink-0"
                 style={{
                   color:
-                    scope.kind === "all"
+                    effectiveScope.kind === "all"
                       ? "var(--accent)"
                       : "var(--text-muted)",
                 }}
               />
-              <span className={scope.kind === "all" ? "font-semibold" : ""}>
+              <span className={effectiveScope.kind === "all" ? "font-semibold" : ""}>
                 All Notes
               </span>
               <span className="font-mono tabular-nums text-[11px] opacity-75">
@@ -1512,13 +1705,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
               className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
               style={{
                 borderColor:
-                  scope.kind === "book_notes" ? "var(--accent)" : "transparent",
+                  effectiveScope.kind === "book_notes" ? "var(--accent)" : "transparent",
                 color:
-                  scope.kind === "book_notes"
+                  effectiveScope.kind === "book_notes"
                     ? "var(--text-primary)"
                     : "var(--text-secondary)",
                 backgroundColor:
-                  scope.kind === "book_notes"
+                  effectiveScope.kind === "book_notes"
                     ? "var(--accent-soft)"
                     : "transparent",
               }}
@@ -1527,12 +1720,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 className="w-3.5 h-3.5 shrink-0"
                 style={{
                   color:
-                    scope.kind === "book_notes"
+                    effectiveScope.kind === "book_notes"
                       ? "var(--accent)"
                       : "var(--text-muted)",
                 }}
               />
-              <span className={scope.kind === "book_notes" ? "font-semibold" : ""}>
+              <span className={effectiveScope.kind === "book_notes" ? "font-semibold" : ""}>
                 Book Notes
               </span>
               <span className="font-mono tabular-nums text-[11px] opacity-75">
@@ -1546,13 +1739,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
               className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
               style={{
                 borderColor:
-                  scope.kind === "list_notes" ? "var(--accent)" : "transparent",
+                  effectiveScope.kind === "list_notes" ? "var(--accent)" : "transparent",
                 color:
-                  scope.kind === "list_notes"
+                  effectiveScope.kind === "list_notes"
                     ? "var(--text-primary)"
                     : "var(--text-secondary)",
                 backgroundColor:
-                  scope.kind === "list_notes"
+                  effectiveScope.kind === "list_notes"
                     ? "var(--accent-soft)"
                     : "transparent",
               }}
@@ -1561,12 +1754,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 className="w-3.5 h-3.5 shrink-0"
                 style={{
                   color:
-                    scope.kind === "list_notes"
+                    effectiveScope.kind === "list_notes"
                       ? "var(--accent)"
                       : "var(--text-muted)",
                 }}
               />
-              <span className={scope.kind === "list_notes" ? "font-semibold" : ""}>
+              <span className={effectiveScope.kind === "list_notes" ? "font-semibold" : ""}>
                 From Lists
               </span>
               <span className="font-mono tabular-nums text-[11px] opacity-75">
@@ -1576,7 +1769,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             {notebooks.map((nb) => {
               const active =
-                scope.kind === "notebook" && scope.notebookId === nb.id;
+                effectiveScope.kind === "notebook" && effectiveScope.notebookId === nb.id;
               const count = notebookCounts.counts.get(nb.id) || 0;
               const iconName = resolveNotebookIconName(nb.icon);
               const isBeingDragged = draggingNotebookId === nb.id;
@@ -1656,8 +1849,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       reorderNoteNotebooks(draggedNbId, nb.id, position);
                     }
                   }}
-                  onClick={() =>
-                    handleSelectScope({ kind: "notebook", notebookId: nb.id })
+                  onClick={(e) =>
+                    e.ctrlKey || e.metaKey
+                      ? handleOpenNotebookTab(nb.id)
+                      : handleSelectScope({ kind: "notebook", notebookId: nb.id })
                   }
                   className={`relative h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap cursor-pointer ${
                     isBeingDragged ? "opacity-45" : ""
@@ -1709,17 +1904,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap"
                 style={{
                   borderColor:
-                    scope.kind === "unfiled" ? "var(--accent)" : "transparent",
+                    effectiveScope.kind === "unfiled" ? "var(--accent)" : "transparent",
                   color:
-                    scope.kind === "unfiled"
+                    effectiveScope.kind === "unfiled"
                       ? "var(--text-primary)"
                       : "var(--text-secondary)",
                   backgroundColor:
-                    scope.kind === "unfiled" ? "var(--accent-soft)" : "transparent",
+                    effectiveScope.kind === "unfiled" ? "var(--accent-soft)" : "transparent",
                 }}
               >
                 <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                <span className={scope.kind === "unfiled" ? "font-semibold" : ""}>
+                <span className={effectiveScope.kind === "unfiled" ? "font-semibold" : ""}>
                   Unfiled
                 </span>
                 <span className="font-mono tabular-nums text-[11px] opacity-75">
@@ -1734,13 +1929,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
               className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap"
               style={{
                 borderColor:
-                  scope.kind === "archive" ? "var(--accent)" : "transparent",
+                  effectiveScope.kind === "archive" ? "var(--accent)" : "transparent",
                 color:
-                  scope.kind === "archive"
+                  effectiveScope.kind === "archive"
                     ? "var(--text-primary)"
                     : "var(--text-secondary)",
                 backgroundColor:
-                  scope.kind === "archive" ? "var(--accent-soft)" : "transparent",
+                  effectiveScope.kind === "archive" ? "var(--accent-soft)" : "transparent",
               }}
             >
               <Archive className="w-3.5 h-3.5 shrink-0" />
@@ -1796,9 +1991,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       />
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={(e) =>
                           isLast
-                            ? handleOpenNoteById(anc.id)
+                            ? handleOpenNoteById(anc.id, {
+                                newTab: e.ctrlKey || e.metaKey,
+                              })
                             : setDrilledParentId(anc.id)
                         }
                         className={`truncate max-w-[180px] hover:underline cursor-pointer ${
@@ -1819,7 +2016,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => handleOpenNoteById(drilledParentNote.id)}
+                onClick={(e) =>
+                  handleOpenNoteById(drilledParentNote.id, {
+                    newTab: e.ctrlKey || e.metaKey,
+                  })
+                }
                 className="text-[11px] font-medium inline-flex items-center gap-1 hover:underline shrink-0 cursor-pointer"
                 style={{ color: "var(--accent)" }}
               >
@@ -1849,11 +2050,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 placeholder={
                   activeNotebook
                     ? `Search in ${activeNotebook.name}...`
-                    : scope.kind === "book_notes"
+                    : effectiveScope.kind === "book_notes"
                       ? "Search book notes, titles, or pages..."
-                      : scope.kind === "list_notes"
+                      : effectiveScope.kind === "list_notes"
                         ? "Search list-linked notes, items, or quotes..."
-                        : scope.kind === "archive"
+                        : effectiveScope.kind === "archive"
                           ? "Search archived notes..."
                           : "Search all notes & sub-pages..."
                 }
@@ -2103,9 +2304,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     e.preventDefault();
                     handleReorderNotes(draggedId, note.id, position);
                   }}
-                  onClick={() => {
+                  onClick={(e) => {
                     if (draggingNoteId) return;
-                    handleOpenNoteById(note.id);
+                    handleOpenNoteById(note.id, {
+                      newTab: e.ctrlKey || e.metaKey,
+                    });
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -2455,7 +2658,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     >
                       <span>{updatedDay}</span>
                       <span> · {words}w</span>
-                      {scope.kind === "all" && noteNotebook && (
+                      {effectiveScope.kind === "all" && noteNotebook && (
                         <span> · {noteNotebook.name}</span>
                       )}
                       {note.tags.length > 0 && (
@@ -2555,9 +2758,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     e.preventDefault();
                     handleReorderNotes(draggedId, note.id, position);
                   }}
-                  onClick={() => {
+                  onClick={(e) => {
                     if (draggingNoteId) return;
-                    handleOpenNoteById(note.id);
+                    handleOpenNoteById(note.id, {
+                      newTab: e.ctrlKey || e.metaKey,
+                    });
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -2847,7 +3052,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       className="hidden sm:flex items-center gap-1.5 text-[11px] font-mono tabular-nums"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      {scope.kind === "all" && noteNotebook && (
+                      {effectiveScope.kind === "all" && noteNotebook && (
                         <span>{noteNotebook.name} ·</span>
                       )}
                       {note.tags.length > 0 && (
@@ -2925,35 +3130,69 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       ? `No sub-pages inside ${drilledParentNote.title || "Untitled Note"}`
                       : activeNotebook
                         ? `No notes in ${activeNotebook.name}`
-                        : scope.kind === "archive"
+                        : effectiveScope.kind === "archive"
                           ? "Archive is empty"
-                          : scope.kind === "book_notes"
+                          : effectiveScope.kind === "book_notes"
                             ? bookNotes.length === 0
                               ? "No book-linked notes yet"
                               : "No matching book notes"
-                            : scope.kind === "list_notes"
+                            : effectiveScope.kind === "list_notes"
                               ? listNotes.length === 0
                                 ? "No list-linked notes yet"
                                 : "No matching list notes"
-                              : scope.kind === "unfiled" &&
+                              : effectiveScope.kind === "unfiled" &&
                                   notebookCounts.unfiled === 0
                                 ? "No unfiled notes"
                                 : "No matching notes"}
                   </p>
                   <p className="text-xs max-w-md mx-auto">
-                    {scope.kind === "book_notes" && bookNotes.length === 0
+                    {effectiveScope.kind === "book_notes" && bookNotes.length === 0
                       ? "Open any book in Library and write notes inside the Study Studio panel, or link any existing note to a book from its Details modal."
-                      : scope.kind === "list_notes" && listNotes.length === 0
+                      : effectiveScope.kind === "list_notes" && listNotes.length === 0
                         ? "Open any item in Lists and create or attach notes, or link existing notes to list items from Note Properties."
-                        : scope.kind === "archive"
+                        : effectiveScope.kind === "archive"
                           ? "Archived notes appear here so you can restore or remove them anytime."
                           : "Create a fresh note or adjust your notebook, search, and tag filters."}
                   </p>
+                  {effectiveScope.kind !== "archive" && (
+                    <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCreateNoteDirect({
+                            notebookId: activeNotebook ? activeNotebook.id : null,
+                            parentId: drilledParentNote ? drilledParentNote.id : null,
+                          })
+                        }
+                        className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{drilledParentNote ? "New Sub-page" : "New Note"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTemplateModalOpen(true)}
+                        className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <LayoutTemplate className="w-3.5 h-3.5" />
+                        <span>From Template</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             }
 
-            if (scope.kind === "list_notes") {
+            if (effectiveScope.kind === "list_notes") {
               return (
                 <div className="space-y-6">
                   {groupedListNotes.map((group) => (
@@ -3064,7 +3303,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               );
             }
 
-            if (scope.kind === "book_notes") {
+            if (effectiveScope.kind === "book_notes") {
               return (
                 <div className="space-y-6">
                   {groupedBookNotes.map((group) => {
@@ -3372,6 +3611,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
           </form>
         </div>
       )}
+
+      <NoteTemplateModal
+        open={templateModalOpen}
+        onClose={() => setTemplateModalOpen(false)}
+        onSelectTemplate={handleCreateNoteFromTemplate}
+        contextLabel={
+          drilledParentNote
+            ? `sub-page of ${drilledParentNote.title || "Untitled Note"}`
+            : activeNotebook
+              ? activeNotebook.name
+              : null
+        }
+      />
     </div>
   );
 };

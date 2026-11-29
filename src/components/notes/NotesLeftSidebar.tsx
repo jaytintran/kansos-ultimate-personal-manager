@@ -4,8 +4,10 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   FolderOpen,
+  LayoutTemplate,
   Library,
   ListChecks,
   PanelLeftClose,
@@ -39,9 +41,12 @@ export interface NotesWorkspaceTreeProps {
   scope: NotesScope;
   focusedNoteId: string | null;
   onSelectScope: (scope: NotesScope) => void;
-  onOpenNote: (noteId: string) => void;
+  onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
+  onOpenNotebookTab?: (notebookId: string) => void;
   onCreateNote: (options: { notebookId?: string | null; parentId?: string | null }) => void;
+  onOpenTemplateModal?: () => void;
   onRenameNote?: (noteId: string, newTitle: string) => void;
+  onDuplicateNote?: (note: Entry) => void;
   onTogglePinNote?: (note: Entry) => void;
   onDeleteNote?: (note: Entry) => void;
   onCreateNotebook: () => void;
@@ -87,8 +92,11 @@ const NotesWorkspaceTreeBody: React.FC<
   focusedNoteId,
   onSelectScope,
   onOpenNote,
+  onOpenNotebookTab,
   onCreateNote,
+  onOpenTemplateModal,
   onRenameNote,
+  onDuplicateNote,
   onTogglePinNote,
   onDeleteNote,
   onCreateNotebook,
@@ -341,9 +349,11 @@ const NotesWorkspaceTreeBody: React.FC<
           ) : (
             <button
               type="button"
-              onClick={() => onOpenNote(note.id)}
+              onClick={(e) => {
+                onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey });
+              }}
               className="flex-1 min-w-0 flex items-center gap-2 text-left py-0.5 cursor-pointer"
-              title={note.title || "Untitled Note"}
+              title={`${note.title || "Untitled Note"} · Ctrl+Click for new tab`}
             >
               <NotePageIcon
                 icon={note.icon}
@@ -713,9 +723,16 @@ const NotesWorkspaceTreeBody: React.FC<
 
                     <button
                       type="button"
-                      onClick={() => onSelectScope({ kind: "notebook", notebookId: nb.id })}
+                      onClick={(e) => {
+                        if (e.ctrlKey || e.metaKey) {
+                          e.preventDefault();
+                          onOpenNotebookTab?.(nb.id);
+                        } else {
+                          onSelectScope({ kind: "notebook", notebookId: nb.id });
+                        }
+                      }}
                       className="flex-1 min-w-0 flex items-center gap-2 text-left py-0.5 cursor-pointer"
-                      title={nb.name}
+                      title={`${nb.name} · Ctrl+Click to pin tab`}
                     >
                       <DynamicIcon
                         name={nb.icon || "BookOpen"}
@@ -848,7 +865,7 @@ const NotesWorkspaceTreeBody: React.FC<
                 typeof window !== "undefined"
                   ? Math.min(
                       Math.max(12, rowContextMenu.y),
-                      window.innerHeight - (rowContextMenu.kind === "page" ? 216 : 156),
+                      window.innerHeight - (rowContextMenu.kind === "page" ? 248 : 196),
                     )
                   : rowContextMenu.y,
               backgroundColor: "var(--bg-elevated)",
@@ -875,7 +892,7 @@ const NotesWorkspaceTreeBody: React.FC<
                   onClick={() => {
                     const target = rowContextMenu.note;
                     setRowContextMenu(null);
-                    onOpenNote(target.id);
+                    onOpenNote(target.id, { newTab: true });
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                   style={{ color: "var(--text-primary)" }}
@@ -931,6 +948,21 @@ const NotesWorkspaceTreeBody: React.FC<
                     <span>Rename</span>
                   </button>
                 )}
+                {onDuplicateNote && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = rowContextMenu.note;
+                      setRowContextMenu(null);
+                      onDuplicateNote(target);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Copy className="w-3.5 h-3.5 opacity-75" />
+                    <span>Duplicate</span>
+                  </button>
+                )}
                 {onDeleteNote && (
                   <button
                     type="button"
@@ -949,6 +981,21 @@ const NotesWorkspaceTreeBody: React.FC<
               </>
             ) : (
               <>
+                {onOpenNotebookTab && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = rowContextMenu.notebook;
+                      setRowContextMenu(null);
+                      onOpenNotebookTab(target.id);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                    <span>Open in Tab</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -999,7 +1046,7 @@ const NotesWorkspaceTreeBody: React.FC<
 };
 
 export const NotesWorkspaceTab: React.FC<NotesWorkspaceTreeProps> = (props) => {
-  const { scope, onCreateNote, onCreateNotebook } = props;
+  const { scope, onCreateNote, onOpenTemplateModal, onCreateNotebook } = props;
 
   return (
     <div
@@ -1016,6 +1063,22 @@ export const NotesWorkspaceTab: React.FC<NotesWorkspaceTreeProps> = (props) => {
         </h1>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenTemplateModal && (
+            <button
+              type="button"
+              onClick={onOpenTemplateModal}
+              title="New note from template"
+              aria-label="New note from template"
+              className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <LayoutTemplate className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onCreateNotebook}
@@ -1109,6 +1172,18 @@ export const NotesLeftSidebar: React.FC<NotesLeftSidebarProps> = ({
             Workspace
           </span>
           <div className="flex items-center gap-1">
+            {treeProps.onOpenTemplateModal && (
+              <button
+                type="button"
+                onClick={treeProps.onOpenTemplateModal}
+                title="New note from template"
+                aria-label="New note from template"
+                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <LayoutTemplate className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>

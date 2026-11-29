@@ -30,9 +30,11 @@ import {
   BetweenVerticalEnd,
   BetweenVerticalStart,
   Bold,
+  Bookmark,
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Code,
   Copy,
@@ -43,8 +45,10 @@ import {
   Heading2,
   Heading3,
   Highlighter,
+  Image as ImageIcon,
   Italic,
   LayoutGrid,
+  Lightbulb,
   Link2,
   List,
   ListOrdered,
@@ -62,12 +66,21 @@ import {
   Trash2,
   Undo2,
   Unlink,
+  Upload,
   WrapText,
   X,
 } from 'lucide-react';
 import type { Entry } from '../types';
 import type { AiMarginAnnotationColor } from '../types/aiVault';
-import { WikiLinkNode } from './notes/NoteTiptapExtensions';
+import { emitSyncBodyDirty } from '../lib/bodyStore';
+import { noteImageDb } from '../lib/db';
+import {
+  BookmarkNode,
+  CalloutNode,
+  ImageEmbedNode,
+  ToggleNode,
+  WikiLinkNode,
+} from './notes/NoteTiptapExtensions';
 import {
   KansoTable,
   KansoTableView,
@@ -342,10 +355,44 @@ const SLASH_ITEMS: SlashItem[] = [
     action: (ed) => ed.chain().focus().toggleTaskList().run(),
   },
   {
+    id: 'callout',
+    label: 'Callout',
+    description: 'Highlighted note, insight, or caution box',
+    keywords: 'callout note tip warning highlight box info',
+    icon: Lightbulb,
+    action: (ed) =>
+      ed
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'callout',
+          attrs: { tone: 'note', icon: '💡' },
+          content: [{ type: 'paragraph' }],
+        })
+        .run(),
+  },
+  {
+    id: 'toggle',
+    label: 'Toggle List',
+    description: 'Collapsible details block',
+    keywords: 'toggle collapse accordion details dropdown',
+    icon: ChevronRight,
+    action: (ed) =>
+      ed
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'toggleBlock',
+          attrs: { summary: 'Toggle heading', open: true },
+          content: [{ type: 'paragraph' }],
+        })
+        .run(),
+  },
+  {
     id: 'quote',
     label: 'Quote',
-    description: 'Highlighted blockquote',
-    keywords: 'blockquote quote callout',
+    description: 'Editorial pull quote',
+    keywords: 'blockquote quote citation',
     icon: Quote,
     action: (ed) => ed.chain().focus().toggleBlockquote().run(),
   },
@@ -365,6 +412,26 @@ const SLASH_ITEMS: SlashItem[] = [
     icon: Table2,
     action: (ed) =>
       ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+  },
+  {
+    id: 'image',
+    label: 'Image',
+    description: 'Embed via URL or local upload',
+    keywords: 'image img photo picture upload screenshot',
+    icon: ImageIcon,
+    action: () => {
+      // Handled inside TiptapEditor so it opens the image embed modal
+    },
+  },
+  {
+    id: 'bookmark',
+    label: 'Web Bookmark',
+    description: 'Rich link card with title & note',
+    keywords: 'bookmark card link preview url web',
+    icon: Bookmark,
+    action: () => {
+      // Handled inside TiptapEditor so it opens the web bookmark modal
+    },
   },
   {
     id: 'link',
@@ -387,6 +454,70 @@ const SLASH_ITEMS: SlashItem[] = [
 ];
 
 const OPEN_LINK_POPOVER_EVENT = 'kanso:open-link-popover';
+const OPEN_IMAGE_MODAL_EVENT = 'kanso:open-image-modal';
+const OPEN_BOOKMARK_MODAL_EVENT = 'kanso:open-bookmark-modal';
+
+async function compressUploadedNoteImage(
+  file: File,
+): Promise<{ dataUrl: string; mimeType: string }> {
+  const readAsDataUrl = (f: File) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('Invalid image data'));
+      };
+      reader.onerror = () => reject(reader.error || new Error('Read failed'));
+      reader.readAsDataURL(f);
+    });
+
+  const rawDataUrl = await readAsDataUrl(file);
+  if (
+    typeof document === 'undefined' ||
+    file.type === 'image/gif' ||
+    file.type === 'image/svg+xml'
+  ) {
+    return { dataUrl: rawDataUrl, mimeType: file.type || 'image/png' };
+  }
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = rawDataUrl;
+    });
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const targetW = Math.max(1, Math.round(img.width * scale));
+    const targetH = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return { dataUrl: rawDataUrl, mimeType: file.type || 'image/png' };
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const webp = canvas.toDataURL('image/webp', 0.84);
+    if (webp.startsWith('data:image/webp') && webp.length < rawDataUrl.length) {
+      return { dataUrl: webp, mimeType: 'image/webp' };
+    }
+    const jpeg = canvas.toDataURL('image/jpeg', 0.84);
+    if (jpeg.length < rawDataUrl.length) {
+      return { dataUrl: jpeg, mimeType: 'image/jpeg' };
+    }
+  } catch {
+    // Fallback to raw data URL if canvas compression fails
+  }
+  return { dataUrl: rawDataUrl, mimeType: file.type || 'image/png' };
+}
+
+function makeNoteImageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `nimg_${crypto.randomUUID()}`;
+  }
+  return `nimg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
 
 function normalizeSafeUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -1086,7 +1217,11 @@ interface TiptapEditorProps {
   onFocus?: (editor: Editor) => void;
   onBlur?: (editor: Editor) => void;
   allNotes?: Entry[];
-  onOpenNote?: (noteId: string, title?: string) => void;
+  onOpenNote?: (
+    noteId: string,
+    title?: string,
+    options?: { newTab?: boolean },
+  ) => void;
   onCreateLinkedNote?: (title: string) => Entry;
   onTimestampLinkClick?: (seconds: number) => void;
   onAnnotateSelection?: (info: {
@@ -1143,6 +1278,19 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const [linkTextDraft, setLinkTextDraft] = useState('');
   const [linkError, setLinkError] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
+  const [imageModal, setImageModal] = useState<{
+    open: boolean;
+    url: string;
+    caption: string;
+    insertPos?: number;
+  }>({ open: false, url: '', caption: '' });
+  const [bookmarkModal, setBookmarkModal] = useState<{
+    open: boolean;
+    url: string;
+    title: string;
+    description: string;
+    insertPos?: number;
+  }>({ open: false, url: '', title: '', description: '' });
   const [, forceRerender] = useState(0);
 
   const slashRangeRef = useRef<{ from: number; to: number } | null>(null);
@@ -1391,6 +1539,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         lastColumnResizable: true,
         View: KansoTableView,
       }),
+      CalloutNode,
+      ToggleNode,
+      ImageEmbedNode,
+      BookmarkNode,
       WikiLinkNode,
       AiAnnotationMark,
     ],
@@ -1465,10 +1617,83 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         });
         return true;
       },
-      handlePaste: (_view, event) => {
+      handleDrop: (view, event, _slice, moved) => {
+        if (moved) return false;
+        const files = event.dataTransfer?.files;
+        if (!files || files.length === 0) return false;
+        const imageFile = Array.from(files).find((f) => f.type.startsWith('image/'));
+        if (!imageFile) return false;
+        event.preventDefault();
+        const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        const insertPos = coords?.pos ?? view.state.selection.from;
+        void (async () => {
+          try {
+            const { dataUrl, mimeType } = await compressUploadedNoteImage(imageFile);
+            const id = makeNoteImageId();
+            const uri = await noteImageDb.saveImage(id, dataUrl, mimeType);
+            emitSyncBodyDirty('image', id);
+            editorRef.current
+              ?.chain()
+              .focus()
+              .insertContentAt(insertPos, [
+                {
+                  type: 'imageEmbed',
+                  attrs: {
+                    src: uri,
+                    alt: imageFile.name.replace(/\.[^.]+$/, '') || 'Embedded image',
+                    caption: '',
+                    width: 'default',
+                  },
+                },
+                { type: 'paragraph' },
+              ])
+              .run();
+          } catch {
+            // Ignore failed image drop
+          }
+        })();
+        return true;
+      },
+      handlePaste: (view, event) => {
         if (editorRef.current?.isActive('codeBlock')) {
           return false;
         }
+        const clipboardFiles = event.clipboardData?.files;
+        const imageFile = clipboardFiles
+          ? Array.from(clipboardFiles).find((f) => f.type.startsWith('image/'))
+          : undefined;
+        if (imageFile) {
+          event.preventDefault();
+          const insertPos = view.state.selection.from;
+          void (async () => {
+            try {
+              const { dataUrl, mimeType } = await compressUploadedNoteImage(imageFile);
+              const id = makeNoteImageId();
+              const uri = await noteImageDb.saveImage(id, dataUrl, mimeType);
+              emitSyncBodyDirty('image', id);
+              editorRef.current
+                ?.chain()
+                .focus()
+                .insertContentAt(insertPos, [
+                  {
+                    type: 'imageEmbed',
+                    attrs: {
+                      src: uri,
+                      alt: imageFile.name.replace(/\.[^.]+$/, '') || 'Embedded image',
+                      caption: '',
+                      width: 'default',
+                    },
+                  },
+                  { type: 'paragraph' },
+                ])
+                .run();
+            } catch {
+              // Ignore clipboard image failure
+            }
+          })();
+          return true;
+        }
+
         const htmlData = event.clipboardData?.getData('text/html') || '';
         const textData = event.clipboardData?.getData('text/plain') || '';
         const hasSemanticHtml =
@@ -1615,6 +1840,21 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             }
             if (selected.id === 'link') {
               openLinkPopoverRef.current(activeEd, 'edit');
+            } else if (selected.id === 'image') {
+              setImageModal({
+                open: true,
+                url: '',
+                caption: '',
+                insertPos: activeEd.state.selection.from,
+              });
+            } else if (selected.id === 'bookmark') {
+              setBookmarkModal({
+                open: true,
+                url: '',
+                title: '',
+                description: '',
+                insertPos: activeEd.state.selection.from,
+              });
             } else {
               selected.action(activeEd);
             }
@@ -1733,11 +1973,19 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   useEffect(() => {
     if (!editor) return;
     const wikiStorage = (
-      editor.storage as { wikiLink?: { onNavigate?: (id: string, title: string) => void } }
+      editor.storage as {
+        wikiLink?: {
+          onNavigate?: (
+            id: string,
+            title: string,
+            options?: { newTab?: boolean },
+          ) => void;
+        };
+      }
     ).wikiLink;
     if (wikiStorage) {
-      wikiStorage.onNavigate = (targetId, linkTitle) => {
-        onOpenNoteRef.current?.(targetId, linkTitle);
+      wikiStorage.onNavigate = (targetId, linkTitle, options) => {
+        onOpenNoteRef.current?.(targetId, linkTitle, options);
       };
     }
   }, [editor]);
@@ -1776,15 +2024,38 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     return () => window.removeEventListener('scroll', handleScroll, true);
   }, [selectionBar, slashOpen, linkPopover]);
 
-  // Listen for custom open-link-popover triggers from TiptapThumbToolbar
+  // Listen for custom open-popover / open-modal triggers from TiptapThumbToolbar
   useEffect(() => {
     if (!editor) return;
     const dom = editor.view.dom;
     const onOpenLink = () => {
       openLinkPopoverRef.current(editor, 'edit');
     };
+    const onOpenImage = () => {
+      setImageModal({
+        open: true,
+        url: '',
+        caption: '',
+        insertPos: editor.state.selection.from,
+      });
+    };
+    const onOpenBookmark = () => {
+      setBookmarkModal({
+        open: true,
+        url: '',
+        title: '',
+        description: '',
+        insertPos: editor.state.selection.from,
+      });
+    };
     dom.addEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
-    return () => dom.removeEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
+    dom.addEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
+    dom.addEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
+    return () => {
+      dom.removeEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
+      dom.removeEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
+      dom.removeEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
+    };
   }, [editor]);
 
   // Autofocus URL field when link edit popover opens; dismiss on outside click / Escape
@@ -1834,11 +2105,97 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     }
     if (item.id === 'link') {
       openLinkPopoverForEditor(editor, 'edit');
+    } else if (item.id === 'image') {
+      setImageModal({
+        open: true,
+        url: '',
+        caption: '',
+        insertPos: editor.state.selection.from,
+      });
+    } else if (item.id === 'bookmark') {
+      setBookmarkModal({
+        open: true,
+        url: '',
+        title: '',
+        description: '',
+        insertPos: editor.state.selection.from,
+      });
     } else {
       item.action(editor);
     }
     setSlashOpen(false);
     setSlashQuery('');
+  };
+
+  const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { dataUrl, mimeType } = await compressUploadedNoteImage(file);
+      const id = makeNoteImageId();
+      const uri = await noteImageDb.saveImage(id, dataUrl, mimeType);
+      emitSyncBodyDirty('image', id);
+      setImageModal((prev) => ({
+        ...prev,
+        url: uri,
+        caption: prev.caption || file.name.replace(/\.[^.]+$/, ''),
+      }));
+    } catch {
+      // Ignore failed file read
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const submitImageModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawUrl = imageModal.url.trim();
+    if (!rawUrl) return;
+    const safeUrl = rawUrl.startsWith('kanso-note-img://')
+      ? rawUrl
+      : normalizeSafeUrl(rawUrl);
+    if (!safeUrl) return;
+    const pos = imageModal.insertPos ?? editor.state.selection.from;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(pos, [
+        {
+          type: 'imageEmbed',
+          attrs: {
+            src: safeUrl,
+            alt: imageModal.caption.trim() || 'Embedded image',
+            caption: imageModal.caption.trim(),
+            width: 'default',
+          },
+        },
+        { type: 'paragraph' },
+      ])
+      .run();
+    setImageModal({ open: false, url: '', caption: '' });
+  };
+
+  const submitBookmarkModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const safeUrl = normalizeSafeUrl(bookmarkModal.url);
+    if (!safeUrl) return;
+    const pos = bookmarkModal.insertPos ?? editor.state.selection.from;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(pos, [
+        {
+          type: 'bookmarkCard',
+          attrs: {
+            url: safeUrl,
+            title: bookmarkModal.title.trim() || safeUrl,
+            description: bookmarkModal.description.trim(),
+          },
+        },
+        { type: 'paragraph' },
+      ])
+      .run();
+    setBookmarkModal({ open: false, url: '', title: '', description: '' });
   };
 
   const handleSaveLinkPopover = (e: React.FormEvent) => {
@@ -2705,7 +3062,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           <div
             role="toolbar"
             aria-label="Text formatting"
-            className="fixed z-[65] -translate-x-1/2 flex items-center gap-0.5 px-1.5 py-1 rounded-xl border"
+            className="fixed z-[65] -translate-x-1/2 flex items-center gap-0.5 px-1.5 py-1 rounded-xl border max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar"
             style={{
               top: selectionBar.top,
               left: selectionBar.left,
@@ -2714,6 +3071,37 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
               boxShadow: 'var(--shadow-popover)',
             }}
           >
+            <ToolbarBtn
+              size="sm"
+              active={editor.isActive('heading', { level: 1 })}
+              onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
+              label="Heading 1"
+            >
+              <Heading1 className="w-3.5 h-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn
+              size="sm"
+              active={editor.isActive('heading', { level: 2 })}
+              onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+              label="Heading 2"
+            >
+              <Heading2 className="w-3.5 h-3.5" />
+            </ToolbarBtn>
+            <ToolbarBtn
+              size="sm"
+              active={editor.isActive('heading', { level: 3 })}
+              onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+              label="Heading 3"
+            >
+              <Heading3 className="w-3.5 h-3.5" />
+            </ToolbarBtn>
+
+            <span
+              className="mx-0.5 h-4 w-px shrink-0"
+              style={{ backgroundColor: 'var(--border-subtle)' }}
+              aria-hidden="true"
+            />
+
             <ToolbarBtn
               size="sm"
               active={editor.isActive('bold')}
@@ -2756,19 +3144,11 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             </ToolbarBtn>
 
             <span
-              className="mx-0.5 h-4 w-px"
+              className="mx-0.5 h-4 w-px shrink-0"
               style={{ backgroundColor: 'var(--border-subtle)' }}
               aria-hidden="true"
             />
 
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('heading', { level: 2 })}
-              onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-              label="Heading 2"
-            >
-              <Heading2 className="w-3.5 h-3.5" />
-            </ToolbarBtn>
             <ToolbarBtn
               size="sm"
               active={editor.isActive('blockquote')}
@@ -2794,10 +3174,57 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
               <CheckSquare className="w-3.5 h-3.5" />
             </ToolbarBtn>
 
+            {allNotes && onCreateLinkedNote && (
+              <>
+                <span
+                  className="mx-0.5 h-4 w-px shrink-0"
+                  style={{ backgroundColor: 'var(--border-subtle)' }}
+                  aria-hidden="true"
+                />
+                <ToolbarBtn
+                  size="sm"
+                  onClick={() => {
+                    const { from, to } = editor.state.selection;
+                    if (from >= to) return;
+                    const selectedText = editor.state.doc
+                      .textBetween(from, to, ' ')
+                      .trim();
+                    if (!selectedText) return;
+                    const existing = allNotes.find(
+                      (n) =>
+                        !n.archived &&
+                        (n.title || '').trim().toLowerCase() ===
+                          selectedText.toLowerCase(),
+                    );
+                    const target = existing || onCreateLinkedNote(selectedText);
+                    editor
+                      .chain()
+                      .focus()
+                      .deleteRange({ from, to })
+                      .insertContent([
+                        {
+                          type: 'wikiLink',
+                          attrs: {
+                            noteId: target.id,
+                            title: target.title || selectedText,
+                          },
+                        },
+                        { type: 'text', text: ' ' },
+                      ])
+                      .run();
+                    setSelectionBar(null);
+                  }}
+                  label="Turn selection into [[Wiki Link]]"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                </ToolbarBtn>
+              </>
+            )}
+
             {onAnnotateSelection && (
               <>
                 <span
-                  className="mx-0.5 h-4 w-px"
+                  className="mx-0.5 h-4 w-px shrink-0"
                   style={{ backgroundColor: 'var(--border-subtle)' }}
                   aria-hidden="true"
                 />
@@ -2845,6 +3272,269 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         {slashMenu}
         {wikiMenu}
         {linkPopoverNode}
+        {imageModal.open && (
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Embed Image"
+          >
+            <div
+              className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+              onClick={() => setImageModal({ open: false, url: '', caption: '' })}
+            />
+            <form
+              onSubmit={submitImageModal}
+              className="relative z-10 w-full max-w-md rounded-2xl border p-5 space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+                boxShadow: 'var(--shadow-popover)',
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-bold">Embed Image</h3>
+                <button
+                  type="button"
+                  onClick={() => setImageModal({ open: false, url: '', caption: '' })}
+                  className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  className="block text-xs font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Image URL
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={imageModal.url}
+                  onChange={(e) =>
+                    setImageModal((prev) => ({ ...prev, url: e.target.value }))
+                  }
+                  placeholder="https://example.com/diagram.png"
+                  className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              <label
+                className="w-full h-9 px-3 rounded-lg border border-dashed text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Or choose local image file</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleImageFileUpload}
+                  className="hidden"
+                />
+              </label>
+
+              <div className="space-y-1.5">
+                <label
+                  className="block text-xs font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Caption (optional)
+                </label>
+                <input
+                  type="text"
+                  value={imageModal.caption}
+                  onChange={(e) =>
+                    setImageModal((prev) => ({ ...prev, caption: e.target.value }))
+                  }
+                  placeholder="Diagram or visual note..."
+                  className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setImageModal({ open: false, url: '', caption: '' })}
+                  className="h-9 px-3.5 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!imageModal.url.trim()}
+                  className="h-9 px-4 rounded-lg text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  Embed Image
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+        {bookmarkModal.open && (
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Insert Web Bookmark"
+          >
+            <div
+              className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+              onClick={() =>
+                setBookmarkModal({ open: false, url: '', title: '', description: '' })
+              }
+            />
+            <form
+              onSubmit={submitBookmarkModal}
+              className="relative z-10 w-full max-w-md rounded-2xl border p-5 space-y-3.5"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-subtle)',
+                boxShadow: 'var(--shadow-popover)',
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-sm font-bold">Add Web Bookmark</h3>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBookmarkModal({ open: false, url: '', title: '', description: '' })
+                  }
+                  className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  className="block text-xs font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  URL
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={bookmarkModal.url}
+                  onChange={(e) =>
+                    setBookmarkModal((prev) => ({ ...prev, url: e.target.value }))
+                  }
+                  placeholder="https://..."
+                  className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  className="block text-xs font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Title
+                </label>
+                <input
+                  type="text"
+                  value={bookmarkModal.title}
+                  onChange={(e) =>
+                    setBookmarkModal((prev) => ({ ...prev, title: e.target.value }))
+                  }
+                  placeholder="Article or resource title"
+                  className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  className="block text-xs font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Short Note (optional)
+                </label>
+                <input
+                  type="text"
+                  value={bookmarkModal.description}
+                  onChange={(e) =>
+                    setBookmarkModal((prev) => ({
+                      ...prev,
+                      description: e.target.value,
+                    }))
+                  }
+                  placeholder="Why this link matters..."
+                  className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBookmarkModal({ open: false, url: '', title: '', description: '' })
+                  }
+                  className="h-9 px-3.5 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!normalizeSafeUrl(bookmarkModal.url)}
+                  className="h-9 px-4 rounded-lg text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  Insert Bookmark
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     );
   }
@@ -3172,6 +3862,40 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({ editor, 
             <Quote className="w-4 h-4" />
           </ThumbBtn>
           <ThumbBtn
+            active={editor?.isActive('callout')}
+            onAction={() =>
+              editor
+                ?.chain()
+                .focus()
+                .insertContent({
+                  type: 'callout',
+                  attrs: { tone: 'note', icon: '💡' },
+                  content: [{ type: 'paragraph' }],
+                })
+                .run()
+            }
+            label="Callout"
+          >
+            <Lightbulb className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            active={editor?.isActive('toggleBlock')}
+            onAction={() =>
+              editor
+                ?.chain()
+                .focus()
+                .insertContent({
+                  type: 'toggleBlock',
+                  attrs: { summary: 'Toggle heading', open: true },
+                  content: [{ type: 'paragraph' }],
+                })
+                .run()
+            }
+            label="Toggle list"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
             active={editor?.isActive('codeBlock')}
             onAction={() => editor?.chain().focus().toggleCodeBlock().run()}
             label="Code block"
@@ -3186,6 +3910,22 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({ editor, 
             label="Insert table"
           >
             <Table2 className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            onAction={() => {
+              editor?.view.dom.dispatchEvent(new CustomEvent(OPEN_IMAGE_MODAL_EVENT));
+            }}
+            label="Embed image"
+          >
+            <ImageIcon className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            onAction={() => {
+              editor?.view.dom.dispatchEvent(new CustomEvent(OPEN_BOOKMARK_MODAL_EVENT));
+            }}
+            label="Web bookmark"
+          >
+            <Bookmark className="w-4 h-4" />
           </ThumbBtn>
           <ThumbBtn
             disabled={!editor?.can().undo()}

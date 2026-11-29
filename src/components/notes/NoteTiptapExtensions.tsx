@@ -9,6 +9,7 @@ import {
 } from '@tiptap/react';
 import CodeBlock from '@tiptap/extension-code-block';
 import {
+  AlertTriangle,
   Check,
   ChevronRight,
   Copy,
@@ -16,9 +17,12 @@ import {
   FileText,
   Globe,
   ImageOff,
+  Leaf,
+  Lightbulb,
   Maximize2,
   Minimize2,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import {
   extractNoteImageId,
@@ -34,40 +38,52 @@ const CALLOUT_TONES: Array<{
   tone: 'note' | 'tip' | 'important' | 'warn';
   label: string;
   icon: string;
+  IconComponent: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  iconColor: string;
   tint: string;
 }> = [
   {
     tone: 'note',
     label: 'Note',
     icon: '💡',
+    IconComponent: Lightbulb,
+    iconColor: 'var(--text-secondary)',
     tint: 'var(--bg-surface-subtle)',
   },
   {
     tone: 'tip',
     label: 'Insight',
     icon: '🌿',
+    IconComponent: Leaf,
+    iconColor: 'var(--success)',
     tint: 'color-mix(in srgb, var(--success) 7%, var(--bg-surface-subtle))',
   },
   {
     tone: 'important',
     label: 'Key Point',
     icon: '⚡',
+    IconComponent: Zap,
+    iconColor: 'var(--accent)',
     tint: 'color-mix(in srgb, var(--accent) 8%, var(--bg-surface-subtle))',
   },
   {
     tone: 'warn',
     label: 'Caution',
     icon: '⚠️',
+    IconComponent: AlertTriangle,
+    iconColor: 'var(--warning)',
     tint: 'color-mix(in srgb, var(--warning) 9%, var(--bg-surface-subtle))',
   },
 ];
 
-const CalloutNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes }) => {
+const CalloutNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor }) => {
   const tone = (node.attrs.tone as string) || 'note';
   const icon = (node.attrs.icon as string) || '💡';
   const meta = CALLOUT_TONES.find((t) => t.tone === tone) || CALLOUT_TONES[0];
+  const ToneIcon = meta.IconComponent;
 
   const cycleTone = () => {
+    if (!editor.isEditable) return;
     const idx = CALLOUT_TONES.findIndex((t) => t.tone === tone);
     const next = CALLOUT_TONES[(idx + 1) % CALLOUT_TONES.length];
     updateAttributes({ tone: next.tone, icon: next.icon });
@@ -87,12 +103,14 @@ const CalloutNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes }) =>
       <button
         type="button"
         contentEditable={false}
+        disabled={!editor.isEditable}
         onClick={cycleTone}
-        title={`${meta.label} — click to cycle callout style`}
-        aria-label={`Callout style: ${meta.label}. Click to cycle`}
-        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-base transition-colors hover:bg-[var(--bg-surface)] select-none"
+        title={editor.isEditable ? `${meta.label} — click to cycle callout style` : meta.label}
+        aria-label={`Callout style: ${meta.label}${editor.isEditable ? '. Click to cycle' : ''}`}
+        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface)] select-none cursor-pointer disabled:cursor-default"
+        style={{ color: meta.iconColor }}
       >
-        {icon}
+        <ToneIcon className="w-4 h-4" />
       </button>
       <div className="flex-1 min-w-0 kanso-callout-body">
         <NodeViewContent />
@@ -139,9 +157,22 @@ export const CalloutNode = Node.create({
 // 2. Toggle / Collapsible Block
 // ============================================================================
 
-const ToggleNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes }) => {
+const ToggleNodeView: React.FC<NodeViewProps> = ({
+  node,
+  updateAttributes,
+  editor,
+  getPos,
+}) => {
   const isOpen = node.attrs.open !== false && node.attrs.open !== 'false';
   const summary = (node.attrs.summary as string) ?? '';
+
+  const focusToggleBody = () => {
+    if (!editor.isEditable || typeof getPos !== 'function') return;
+    const pos = getPos();
+    if (typeof pos === 'number') {
+      editor.chain().focus(Math.min(pos + 2, editor.state.doc.content.size)).run();
+    }
+  };
 
   return (
     <NodeViewWrapper
@@ -158,7 +189,7 @@ const ToggleNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes }) => 
         <button
           type="button"
           onClick={() => updateAttributes({ open: !isOpen })}
-          className="h-6 w-6 rounded-md flex items-center justify-center shrink-0 transition-transform hover:bg-[var(--bg-surface-subtle)]"
+          className="h-6 w-6 rounded-md flex items-center justify-center shrink-0 transition-transform hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
           style={{ color: 'var(--text-secondary)' }}
           aria-expanded={isOpen}
           aria-label={isOpen ? 'Collapse toggle' : 'Expand toggle'}
@@ -169,15 +200,25 @@ const ToggleNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes }) => 
         </button>
         <input
           type="text"
+          readOnly={!editor.isEditable}
           value={summary}
           onChange={(e) => updateAttributes({ summary: e.target.value })}
-          onKeyDown={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isOpen) updateAttributes({ open: true });
+              window.setTimeout(focusToggleBody, 0);
+              return;
+            }
+            e.stopPropagation();
+          }}
           placeholder="Toggle heading..."
           className="flex-1 min-w-0 bg-transparent text-sm font-semibold outline-none py-0.5"
           style={{ color: 'var(--text-primary)' }}
         />
       </div>
-      <div className={isOpen ? 'pl-7 pt-1.5 pb-0.5' : 'hidden'}>
+      <div className={isOpen ? 'pl-7 pt-1.5 pb-0.5 kanso-toggle-body' : 'hidden'}>
         <NodeViewContent />
       </div>
     </NodeViewWrapper>
@@ -326,7 +367,12 @@ export const CodeBlockWithLang = CodeBlock.extend({
 // 4. Image Embed Block (URL / Data URL + Caption + Graceful Fallback)
 // ============================================================================
 
-const ImageEmbedNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode }) => {
+const ImageEmbedNodeView: React.FC<NodeViewProps> = ({
+  node,
+  updateAttributes,
+  deleteNode,
+  editor,
+}) => {
   const [imgError, setImgError] = useState(false);
   const src = (node.attrs.src as string) || '';
   const alt = (node.attrs.alt as string) || '';
@@ -403,63 +449,69 @@ const ImageEmbedNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, d
             <img
               src={effectiveSrc}
               alt={alt || caption || 'Embedded note visual'}
+              referrerPolicy="no-referrer"
               onError={() => setImgError(true)}
-              className="w-full max-h-[460px] object-contain block"
+              className="w-full max-h-[480px] object-contain block"
             />
           )}
 
-          <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button
-              type="button"
-              onClick={() =>
-                updateAttributes({ width: widthMode === 'wide' ? 'default' : 'wide' })
-              }
-              title={widthMode === 'wide' ? 'Standard width' : 'Wide width'}
-              aria-label="Toggle image width"
-              className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm"
-              style={{
-                backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 90%, transparent)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              {widthMode === 'wide' ? (
-                <Minimize2 className="w-3.5 h-3.5" />
-              ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={deleteNode}
-              title="Remove image"
-              aria-label="Remove image"
-              className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm"
-              style={{
-                backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 90%, transparent)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--danger)',
-              }}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          {editor.isEditable && (
+            <div className="absolute top-2 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+              <button
+                type="button"
+                onClick={() =>
+                  updateAttributes({ width: widthMode === 'wide' ? 'default' : 'wide' })
+                }
+                title={widthMode === 'wide' ? 'Standard width' : 'Wide width'}
+                aria-label="Toggle image width"
+                className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm cursor-pointer"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 90%, transparent)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {widthMode === 'wide' ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={deleteNode}
+                title="Remove image"
+                aria-label="Remove image"
+                className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm cursor-pointer"
+                style={{
+                  backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 90%, transparent)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--danger)',
+                }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
-        <figcaption
-          className="px-3 py-1.5 border-t"
-          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-        >
-          <input
-            type="text"
-            value={caption}
-            onChange={(e) => updateAttributes({ caption: e.target.value })}
-            onKeyDown={(e) => e.stopPropagation()}
-            placeholder="Write a caption..."
-            className="w-full bg-transparent text-xs outline-none text-center"
-            style={{ color: 'var(--text-secondary)' }}
-          />
-        </figcaption>
+        {(editor.isEditable || caption) && (
+          <figcaption
+            className="px-3 py-1.5 border-t"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+          >
+            <input
+              type="text"
+              readOnly={!editor.isEditable}
+              value={caption}
+              onChange={(e) => updateAttributes({ caption: e.target.value })}
+              onKeyDown={(e) => e.stopPropagation()}
+              placeholder="Write a caption..."
+              className="w-full bg-transparent text-xs outline-none text-center"
+              style={{ color: 'var(--text-secondary)' }}
+            />
+          </figcaption>
+        )}
       </figure>
     </NodeViewWrapper>
   );
@@ -521,11 +573,21 @@ function getDomainLabel(rawUrl: string): string {
   }
 }
 
-const BookmarkNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode }) => {
+function isSafeExternalUrl(rawUrl: string): boolean {
+  return /^https?:\/\/\S+$/i.test(rawUrl.trim());
+}
+
+const BookmarkNodeView: React.FC<NodeViewProps> = ({
+  node,
+  updateAttributes,
+  deleteNode,
+  editor,
+}) => {
   const url = (node.attrs.url as string) || '';
   const title = (node.attrs.title as string) || '';
   const description = (node.attrs.description as string) || '';
   const domain = getDomainLabel(url);
+  const safeHref = isSafeExternalUrl(url) ? url.trim() : '';
 
   return (
     <NodeViewWrapper
@@ -550,6 +612,7 @@ const BookmarkNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, del
           </div>
           <input
             type="text"
+            readOnly={!editor.isEditable}
             value={title}
             onChange={(e) => updateAttributes({ title: e.target.value })}
             onKeyDown={(e) => e.stopPropagation()}
@@ -559,6 +622,7 @@ const BookmarkNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, del
           />
           <input
             type="text"
+            readOnly={!editor.isEditable}
             value={description}
             onChange={(e) => updateAttributes({ description: e.target.value })}
             onKeyDown={(e) => e.stopPropagation()}
@@ -569,13 +633,13 @@ const BookmarkNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, del
         </div>
 
         <div className="flex items-center gap-1 shrink-0 pt-0.5">
-          {url && (
+          {safeHref && (
             <a
-              href={url}
+              href={safeHref}
               target="_blank"
               rel="noopener noreferrer"
-              title={`Open ${url}`}
-              aria-label={`Open ${title || url}`}
+              title={`Open ${safeHref}`}
+              aria-label={`Open ${title || safeHref}`}
               className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)]"
               style={{
                 borderColor: 'var(--border-subtle)',
@@ -585,19 +649,21 @@ const BookmarkNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, del
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           )}
-          <button
-            type="button"
-            onClick={deleteNode}
-            title="Remove bookmark"
-            aria-label="Remove bookmark"
-            className="h-8 w-8 rounded-lg border flex items-center justify-center opacity-70 hover:opacity-100 transition-colors"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--danger)',
-            }}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          {editor.isEditable && (
+            <button
+              type="button"
+              onClick={deleteNode}
+              title="Remove bookmark"
+              aria-label="Remove bookmark"
+              className="h-8 w-8 rounded-lg border flex items-center justify-center opacity-70 hover:opacity-100 transition-colors cursor-pointer"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--danger)',
+              }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </NodeViewWrapper>
@@ -651,7 +717,11 @@ const WikiLinkNodeView: React.FC<NodeViewProps> = ({ node, extension }) => {
   const noteId = (node.attrs.noteId as string) || '';
   const title = (node.attrs.title as string) || 'Untitled';
   const storage = extension.storage as {
-    onNavigate?: (targetId: string, title: string) => void;
+    onNavigate?: (
+      targetId: string,
+      title: string,
+      options?: { newTab?: boolean },
+    ) => void;
   };
 
   return (
@@ -662,14 +732,16 @@ const WikiLinkNodeView: React.FC<NodeViewProps> = ({ node, extension }) => {
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          storage.onNavigate?.(noteId, title);
+          storage.onNavigate?.(noteId, title, {
+            newTab: e.ctrlKey || e.metaKey,
+          });
         }}
         className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md text-[0.9em] font-medium transition-colors align-baseline hover:underline"
         style={{
           backgroundColor: 'var(--accent-soft)',
           color: 'var(--accent)',
         }}
-        title={`Open note: ${title}`}
+        title={`Open note: ${title} · Ctrl+Click for new tab`}
       >
         <FileText className="w-3 h-3 shrink-0" />
         <span>{title}</span>
@@ -679,7 +751,11 @@ const WikiLinkNodeView: React.FC<NodeViewProps> = ({ node, extension }) => {
 };
 
 export interface WikiLinkStorage {
-  onNavigate?: (targetId: string, title: string) => void;
+  onNavigate?: (
+    targetId: string,
+    title: string,
+    options?: { newTab?: boolean },
+  ) => void;
 }
 
 export const WikiLinkNode = Node.create<Record<string, never>, WikiLinkStorage>({

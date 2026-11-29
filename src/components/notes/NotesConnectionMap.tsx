@@ -44,7 +44,7 @@ interface NotesConnectionMapProps {
   mode: ConnectionMapMode;
   onModeChange: (mode: ConnectionMapMode) => void;
   onFocusNote: (noteId: string) => void;
-  onOpenNote: (noteId: string) => void;
+  onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
   onUpdateNoteContent: (noteId: string, nextHtml: string, targetTitle: string) => void;
   aiChats?: AiChatRecord[];
   onToggleAiChatLink?: (chatId: string, noteId: string) => void;
@@ -300,7 +300,7 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
         <button
           type="button"
           onClick={() => onFocusNote(note.id)}
-          onDoubleClick={() => onOpenNote(note.id)}
+          onDoubleClick={(e) => onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey })}
           className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
           title="Click to inspect connections · Double-click to open"
         >
@@ -328,8 +328,8 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
 
         <button
           type="button"
-          onClick={() => onOpenNote(note.id)}
-          title="Open note"
+          onClick={(e) => onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey })}
+          title="Open note · Ctrl+Click for new tab"
           aria-label={`Open ${note.title || "Untitled Note"}`}
           className="h-6 w-6 flex items-center justify-center rounded-md opacity-70 group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer shrink-0"
           style={{ color: "var(--accent)" }}
@@ -558,8 +558,8 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
             {effectiveFocusNote && (
               <button
                 type="button"
-                onClick={() => onOpenNote(effectiveFocusNote.id)}
-                title="Open focused note"
+                onClick={(e) => onOpenNote(effectiveFocusNote.id, { newTab: e.ctrlKey || e.metaKey })}
+                title="Open focused note · Ctrl+Click for new tab"
                 className="h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                 style={{
                   borderColor: "var(--border-subtle)",
@@ -1009,7 +1009,7 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      onOpenNote(node.id);
+                      onOpenNote(node.id, { newTab: e.ctrlKey || e.metaKey });
                     }}
                   >
                     {isCenter && (
@@ -1107,7 +1107,7 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onOpenNote(effectiveFocusNote.id)}
+                onClick={(e) => onOpenNote(effectiveFocusNote.id, { newTab: e.ctrlKey || e.metaKey })}
                 className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
                 style={{
                   backgroundColor: "var(--accent)",

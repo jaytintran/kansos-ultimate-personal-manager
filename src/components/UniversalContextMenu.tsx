@@ -61,6 +61,7 @@ interface UniversalContextMenuProps {
   onSelectListItem?: (itemId: string) => void;
   isListItemSelected?: (itemId: string) => boolean;
   onOpenListItemAsTab?: (itemId: string) => void;
+  onOpenNoteInTab?: (noteId: string) => void;
   aiVaultHandlersRef?: React.MutableRefObject<AiVaultContextHandlers | null>;
 }
 
@@ -72,6 +73,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
   onSelectListItem,
   isListItemSelected,
   onOpenListItemAsTab,
+  onOpenNoteInTab,
   aiVaultHandlersRef,
 }) => {
   const {
@@ -82,6 +84,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
     toggleEntryAchievement,
     setEventAttendance,
     duplicateEntry,
+    duplicateNotePage,
     moveEntryToDate,
     deleteEntry,
     deleteNotePage,
@@ -353,6 +356,21 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
             </button>
           )}
 
+          {freshEntry && freshEntry.type === 'note' && onOpenNoteInTab && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenNoteInTab(freshEntry.id);
+                onClose();
+              }}
+              className={btnCls}
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <PanelTop className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+              <span>Open in Tab</span>
+            </button>
+          )}
+
           {freshEntry && (
             <button
               type="button"
@@ -428,7 +446,11 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
             <button
               type="button"
               onClick={() => {
-                duplicateEntry(freshEntry.id);
+                if (freshEntry.type === 'note') {
+                  duplicateNotePage(freshEntry.id);
+                } else {
+                  duplicateEntry(freshEntry.id);
+                }
                 onClose();
               }}
               className={btnCls}
