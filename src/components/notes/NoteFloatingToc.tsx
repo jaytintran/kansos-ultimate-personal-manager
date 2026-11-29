@@ -266,7 +266,7 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
           aria-label="Table of Contents lines"
           className={`flex flex-col items-end py-1.5 px-1 rounded-lg transition-opacity duration-150 ${
             hoverCardOpen ? "opacity-0 pointer-events-none" : "opacity-100"
-          } max-h-[calc(100vh-11rem)] overflow-y-auto no-scrollbar`}
+          } max-h-[min(82vh,calc(100vh-7.5rem))] overflow-y-auto no-scrollbar`}
         >
           {headings.map((h) => {
             const isActive = h.id === activeHeadingId;
@@ -302,7 +302,7 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
         {hoverCardOpen && (
           <aside
             aria-label="Table of Contents"
-            className="absolute top-0 right-0 w-[236px] max-h-[min(64vh,460px)] flex flex-col rounded-xl border shadow-xl backdrop-blur-md overflow-hidden"
+            className="absolute top-0 right-0 w-[236px] max-h-[min(82vh,calc(100vh-7.5rem))] flex flex-col rounded-xl border shadow-xl backdrop-blur-md overflow-hidden"
             style={{
               backgroundColor:
                 "color-mix(in srgb, var(--bg-elevated) 95%, transparent)",
@@ -374,7 +374,7 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
   return (
     <aside
       aria-label="Table of Contents"
-      className="hidden lg:flex flex-col absolute top-4 right-5 z-20 w-[204px] xl:w-[224px] max-h-[min(66vh,480px)] rounded-xl border backdrop-blur-md shadow-sm overflow-hidden"
+      className="hidden lg:flex flex-col absolute top-4 right-5 z-20 w-[204px] xl:w-[224px] max-h-[min(82vh,calc(100%-2rem))] rounded-xl border backdrop-blur-md shadow-sm overflow-hidden"
       style={{
         backgroundColor:
           "color-mix(in srgb, var(--bg-surface) 92%, transparent)",
