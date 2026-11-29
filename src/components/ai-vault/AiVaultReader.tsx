@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import {
-  ArrowDown,
-  ArrowUp,
   BookMarked,
   Brain,
   Check,
@@ -19,19 +17,16 @@ import {
   Link2,
   ListTree,
   Maximize2,
-  Merge,
   Minimize2,
   MoreHorizontal,
   Network,
   PanelLeftOpen,
   PanelRight,
-  Pencil,
   Plus,
   Scissors,
   Send,
   Sparkles,
   Star,
-  StickyNote,
   Trash2,
   Type,
   Undo2,
@@ -58,8 +53,14 @@ import type {
   AiMarginAnnotationColor,
   AiPlatform,
   AiTurnRole,
+  AiVaultContextHandlers,
 } from "../../types/aiVault";
-import type { BookNoteLink, BookRecord, Entry } from "../../types";
+import type {
+  BookNoteLink,
+  BookRecord,
+  ContextMenuRecord,
+  Entry,
+} from "../../types";
 import { TiptapEditor, TiptapThumbToolbar } from "../TiptapEditor";
 import { AiTurnRenderer } from "./AiTurnRenderer";
 import { DesktopAiVaultOutline, type AiOutlineItem, type AiOutlineMode } from "./AiVaultOutline";
@@ -114,6 +115,8 @@ interface AiVaultReaderProps {
   onRequestAppendModal: (chat: AiChatRecord) => void;
   onJumpToNote?: (noteId: string) => void;
   onJumpToBookLocation?: (bookLink: BookNoteLink) => void;
+  onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
+  turnHandlersRef?: React.MutableRefObject<Partial<AiVaultContextHandlers> | null>;
   onNotify: (message: string, tone?: "success" | "error" | "neutral") => void;
 }
 
@@ -189,6 +192,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onRequestAppendModal,
   onJumpToNote,
   onJumpToBookLocation,
+  onOpenContextMenu,
+  turnHandlersRef,
   onNotify,
 }) => {
   const [body, setBody] = useState<AiChatBodyRecord | null>(null);
@@ -203,7 +208,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [openRoleMenuTurnId, setOpenRoleMenuTurnId] = useState<string | null>(null);
-  const [openMoreTurnId, setOpenMoreTurnId] = useState<string | null>(null);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
 
   // Inline property strip editors
@@ -277,7 +281,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       !displayPopoverOpen &&
       !moreMenuOpen &&
       !openRoleMenuTurnId &&
-      !openMoreTurnId &&
       !editingProp
     ) {
       return;
@@ -288,7 +291,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       setDisplayPopoverOpen(false);
       setMoreMenuOpen(false);
       setOpenRoleMenuTurnId(null);
-      setOpenMoreTurnId(null);
       setEditingProp(null);
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -297,7 +299,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
     displayPopoverOpen,
     moreMenuOpen,
     openRoleMenuTurnId,
-    openMoreTurnId,
     editingProp,
   ]);
 
@@ -1033,6 +1034,56 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
     );
   }, [composerText]);
 
+  useEffect(() => {
+    if (!turnHandlersRef) return;
+    turnHandlersRef.current = {
+      copyTurnMarkdown: (turn) => {
+        handleCopyTurnMarkdown(turn);
+        onNotify("Copied turn as Markdown", "success");
+      },
+      toggleEditTurn: (turnId) => {
+        setEditingTurnId((cur) => {
+          const next = cur === turnId ? null : turnId;
+          if (!next) setActiveEditor(null);
+          return next;
+        });
+      },
+      toggleCollapseTurn: (turnId) => {
+        const target = turns.find((t) => t.id === turnId);
+        if (target) {
+          updateTurn(turnId, { collapsed: !target.collapsed });
+        }
+      },
+      sendTurnToNote: (targetChat, turn) => {
+        const snippet = stripHtmlToPlainText(turn.contentHtml).slice(0, 56);
+        onSendToNote(
+          targetChat,
+          [turn],
+          snippet || targetChat.title || "AI Insight",
+          buildNoteHtmlFromAiTurns(targetChat, [turn]),
+        );
+      },
+      splitTurn: (turnId) => {
+        setSplitTargetTurnId((cur) => (cur === turnId ? null : turnId));
+      },
+      mergeWithNextTurn: (turnId) => {
+        mergeWithNextTurn(turnId);
+      },
+      insertNoteBelowTurn: (turnId) => {
+        insertTurnAfter(turnId, "note");
+      },
+      moveTurn: (turnId, direction) => {
+        moveTurn(turnId, direction);
+      },
+      deleteTurn: (turnId) => {
+        deleteTurn(turnId);
+      },
+    };
+    return () => {
+      turnHandlersRef.current = null;
+    };
+  });
+
   let qNum = 0;
   let aNum = 0;
   let nNum = 0;
@@ -1042,6 +1093,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative">
         {/* Streamlined 4-Zone Top Header Bar */}
         <header
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onOpenContextMenu({ kind: "ai_chat", chat }, e);
+          }}
           className="h-12 px-3 sm:px-5 border-b flex items-center justify-between gap-3 shrink-0"
           style={{
             backgroundColor: "var(--bg-surface)",
@@ -1961,6 +2017,30 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                           setActiveEditor(null);
                         }
                       }}
+                      onContextMenu={(e) => {
+                        if (
+                          isEditing &&
+                          (e.target as HTMLElement | null)?.closest(".ProseMirror")
+                        ) {
+                          return;
+                        }
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setFocusedTurnId(turn.id);
+                        onOpenContextMenu(
+                          {
+                            kind: "ai_chat_turn",
+                            chat,
+                            turn,
+                            turnIndex: idx,
+                            totalTurns: turns.length,
+                            roleBadge,
+                            roleLabel,
+                            isEditing,
+                          },
+                          e,
+                        );
+                      }}
                       className={`group rounded-2xl transition-colors ${
                         isUser || isPersonalNote ? "border px-4 py-3.5" : "py-2 px-1"
                       }`}
@@ -2147,157 +2227,31 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                             </span>
                           </button>
 
-                          <div className="relative" data-ai-popover-root>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setOpenMoreTurnId((cur) =>
-                                  cur === turn.id ? null : turn.id,
-                                )
-                              }
-                              aria-label="Turn actions"
-                              title="More turn actions"
-                              className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              <MoreHorizontal className="w-3.5 h-3.5" />
-                            </button>
-
-                            {openMoreTurnId === turn.id && (
-                              <div
-                                className="absolute right-0 top-full mt-1 w-48 rounded-xl border p-1 z-30 text-xs space-y-0.5"
-                                style={{
-                                  backgroundColor: "var(--bg-elevated)",
-                                  borderColor: "var(--border-strong)",
-                                  boxShadow: "var(--shadow-popover)",
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMoreTurnId(null);
-                                    setEditingTurnId(isEditing ? null : turn.id);
-                                  }}
-                                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                >
-                                  <Pencil className="w-3.5 h-3.5 opacity-75" />
-                                  <span>{isEditing ? "Finish editing" : "Edit turn"}</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMoreTurnId(null);
-                                    const snippet = stripHtmlToPlainText(
-                                      turn.contentHtml,
-                                    ).slice(0, 56);
-                                    onSendToNote(
-                                      chat,
-                                      [turn],
-                                      snippet || chat.title || "AI Insight",
-                                      buildNoteHtmlFromAiTurns(chat, [turn]),
-                                    );
-                                  }}
-                                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                >
-                                  <FileText
-                                    className="w-3.5 h-3.5"
-                                    style={{ color: "var(--accent)" }}
-                                  />
-                                  <span>Send to Note</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMoreTurnId(null);
-                                    setSplitTargetTurnId((cur) =>
-                                      cur === turn.id ? null : turn.id,
-                                    );
-                                  }}
-                                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                >
-                                  <Scissors className="w-3.5 h-3.5 opacity-75" />
-                                  <span>Split turn blocks</span>
-                                </button>
-
-                                {idx < turns.length - 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenMoreTurnId(null);
-                                      mergeWithNextTurn(turn.id);
-                                    }}
-                                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                  >
-                                    <Merge className="w-3.5 h-3.5 opacity-75" />
-                                    <span>Merge with next</span>
-                                  </button>
-                                )}
-
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMoreTurnId(null);
-                                    insertTurnAfter(turn.id, "note");
-                                  }}
-                                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                >
-                                  <StickyNote className="w-3.5 h-3.5 opacity-75" />
-                                  <span>Insert note below</span>
-                                </button>
-
-                                <div
-                                  className="my-0.5 border-t"
-                                  style={{ borderColor: "var(--border-subtle)" }}
-                                />
-
-                                <button
-                                  type="button"
-                                  disabled={idx === 0}
-                                  onClick={() => {
-                                    setOpenMoreTurnId(null);
-                                    moveTurn(turn.id, -1);
-                                  }}
-                                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer text-left"
-                                >
-                                  <ArrowUp className="w-3.5 h-3.5 opacity-75" />
-                                  <span>Move up</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  disabled={idx === turns.length - 1}
-                                  onClick={() => {
-                                    setOpenMoreTurnId(null);
-                                    moveTurn(turn.id, 1);
-                                  }}
-                                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer text-left"
-                                >
-                                  <ArrowDown className="w-3.5 h-3.5 opacity-75" />
-                                  <span>Move down</span>
-                                </button>
-
-                                <div
-                                  className="my-0.5 border-t"
-                                  style={{ borderColor: "var(--border-subtle)" }}
-                                />
-
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenMoreTurnId(null);
-                                    deleteTurn(turn.id);
-                                  }}
-                                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                                  style={{ color: "var(--danger)" }}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  <span>Delete turn</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenContextMenu(
+                                {
+                                  kind: "ai_chat_turn",
+                                  chat,
+                                  turn,
+                                  turnIndex: idx,
+                                  totalTurns: turns.length,
+                                  roleBadge,
+                                  roleLabel,
+                                  isEditing,
+                                },
+                                e,
+                              );
+                            }}
+                            aria-label="Turn actions"
+                            title="More turn actions"
+                            className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            <MoreHorizontal className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
 

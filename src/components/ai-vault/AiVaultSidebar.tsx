@@ -12,21 +12,22 @@ import {
   Pencil,
   Plus,
   Star,
+  Tag,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
-import type { AiChatFolder, AiChatRecord, AiPlatform } from "../../types/aiVault";
+import type { ContextMenuRecord } from "../../types";
+import type {
+  AiChatFolder,
+  AiChatRecord,
+  AiPlatform,
+  AiVaultScope,
+} from "../../types/aiVault";
 import { NotePageIcon } from "../IconLibrary";
 import { AI_PLATFORM_META } from "./aiVaultUiUtils";
 
-export type AiVaultScope =
-  | { kind: "all" }
-  | { kind: "favorites" }
-  | { kind: "unfiled" }
-  | { kind: "folder"; folderId: string }
-  | { kind: "model"; platform: AiPlatform; modelName: string }
-  | { kind: "topic"; topic: string };
+export type { AiVaultScope };
 
 export function serializeAiVaultScope(scope: AiVaultScope): string {
   switch (scope.kind) {
@@ -42,6 +43,8 @@ export function serializeAiVaultScope(scope: AiVaultScope): string {
       return `model:${scope.platform}::${scope.modelName}`;
     case "topic":
       return `topic:${scope.topic}`;
+    case "tag":
+      return `tag:${scope.tag}`;
   }
 }
 
@@ -69,6 +72,7 @@ interface AiVaultSidebarProps {
     position: "before" | "after" | "inside",
   ) => void;
   onMoveChatToFolder: (chatId: string, folderId: string | null) => void;
+  onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
   onNewChat?: () => void;
   onOpenImport?: () => void;
 }
@@ -92,6 +96,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   onDeleteFolder,
   onReorderFolder,
   onMoveChatToFolder,
+  onOpenContextMenu,
   onNewChat,
   onOpenImport,
 }) => {
@@ -99,18 +104,13 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   const [sectionsCollapsed, setSectionsCollapsed] = useState<{
     models: boolean;
     topics: boolean;
-  }>({ models: false, topics: false });
+    tags: boolean;
+  }>({ models: false, topics: false, tags: false });
   const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null);
   const [dropState, setDropState] = useState<{
     targetId: string;
     position: "before" | "after" | "inside" | "chat-drop";
   } | null>(null);
-  const [contextMenu, setContextMenu] = useState<{
-    folder: AiChatFolder;
-    x: number;
-    y: number;
-  } | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const resizingRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const sortedFolders = useMemo(
@@ -180,24 +180,19 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
       .sort((a, b) => b.count - a.count || a.topic.localeCompare(b.topic));
   }, [chats]);
 
-  useEffect(() => {
-    if (!contextMenu) return;
-    const close = (e: MouseEvent | TouchEvent) => {
-      if (menuRef.current && menuRef.current.contains(e.target as Node)) return;
-      setContextMenu(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setContextMenu(null);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("touchstart", close);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("touchstart", close);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [contextMenu]);
+  const tagGroups = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of chats) {
+      for (const rawTag of c.tags || []) {
+        const tag = rawTag.trim();
+        if (!tag) continue;
+        map.set(tag, (map.get(tag) || 0) + 1);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }, [chats]);
 
   const clearDrag = useCallback(() => {
     setDraggingFolderId(null);
@@ -316,16 +311,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               onReorderFolder(draggedFolder, folder.id, pos);
             }}
             onContextMenu={(e) => {
-              if (isMobile) return;
               e.preventDefault();
               e.stopPropagation();
-              const mw = 180;
-              const mh = 136;
-              setContextMenu({
-                folder,
-                x: Math.max(8, Math.min(window.innerWidth - mw - 8, e.clientX)),
-                y: Math.max(8, Math.min(window.innerHeight - mh - 8, e.clientY)),
-              });
+              onOpenContextMenu({ kind: "ai_chat_folder", folder }, e);
             }}
             className="group flex items-center gap-1 rounded-lg pr-1.5 py-1.5 transition-colors cursor-pointer"
             style={{
@@ -728,6 +716,14 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                         onSelectScope(s);
                         if (isMobile) onCloseMobileDrawer();
                       }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenContextMenu(
+                          { kind: "ai_chat_topic", topic: t.topic, count: t.count },
+                          e,
+                        );
+                      }}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         backgroundColor: active ? "var(--accent-soft)" : "transparent",
@@ -737,6 +733,75 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       <span className="flex items-center gap-2 min-w-0">
                         <Hash className="w-3 h-3 shrink-0 opacity-65" />
                         <span className="truncate font-medium">{t.topic}</span>
+                      </span>
+                      <span
+                        className="text-[11px] font-mono tabular-nums"
+                        style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+                      >
+                        {t.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tags */}
+        {tagGroups.length > 0 && (
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={() =>
+                setSectionsCollapsed((prev) => ({ ...prev, tags: !prev.tags }))
+              }
+              className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
+            >
+              <span
+                className="text-[10.5px] font-semibold uppercase tracking-wider inline-flex items-center gap-1"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Tag className="w-3 h-3" />
+                <span>Tags</span>
+              </span>
+              {sectionsCollapsed.tags ? (
+                <ChevronRight className="w-3 h-3" style={{ color: "var(--text-muted)" }} />
+              ) : (
+                <ChevronDown className="w-3 h-3" style={{ color: "var(--text-muted)" }} />
+              )}
+            </button>
+
+            {!sectionsCollapsed.tags && (
+              <div className="space-y-0.5">
+                {tagGroups.map((t) => {
+                  const s: AiVaultScope = { kind: "tag", tag: t.tag };
+                  const active = isSameAiVaultScope(scope, s);
+                  return (
+                    <button
+                      key={t.tag}
+                      type="button"
+                      onClick={() => {
+                        onSelectScope(s);
+                        if (isMobile) onCloseMobileDrawer();
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenContextMenu(
+                          { kind: "ai_chat_tag", tag: t.tag, count: t.count },
+                          e,
+                        );
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                      }}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Tag className="w-3 h-3 shrink-0 opacity-65" />
+                        <span className="truncate font-mono">#{t.tag}</span>
                       </span>
                       <span
                         className="text-[11px] font-mono tabular-nums"
@@ -790,67 +855,6 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
           >
             {sidebarBody(true)}
           </div>
-        </div>
-      )}
-
-      {/* Desktop Right-Click Context Menu for Folders */}
-      {contextMenu && (
-        <div
-          ref={menuRef}
-          role="menu"
-          className="fixed z-50 w-44 rounded-xl border p-1 space-y-0.5"
-          style={{
-            top: contextMenu.y,
-            left: contextMenu.x,
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-strong)",
-            boxShadow: "var(--shadow-popover)",
-          }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const fid = contextMenu.folder.id;
-              setContextMenu(null);
-              onCreateFolder(fid);
-            }}
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-          >
-            <FolderPlus className="w-3.5 h-3.5 opacity-80" />
-            <span>New Subfolder</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const f = contextMenu.folder;
-              setContextMenu(null);
-              onEditFolder(f);
-            }}
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-          >
-            <Pencil className="w-3.5 h-3.5 opacity-80" />
-            <span>Rename & Icon</span>
-          </button>
-          <div
-            className="my-1 h-px"
-            style={{ backgroundColor: "var(--border-subtle)" }}
-          />
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const f = contextMenu.folder;
-              setContextMenu(null);
-              onDeleteFolder(f);
-            }}
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: "var(--danger)" }}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Delete Folder</span>
-          </button>
         </div>
       )}
     </>

@@ -97,3 +97,40 @@ export interface AiVaultJumpRequest {
   turnId?: string;
   nonce: number;
 }
+
+export type AiVaultScope =
+  | { kind: "all" }
+  | { kind: "favorites" }
+  | { kind: "unfiled" }
+  | { kind: "folder"; folderId: string }
+  | { kind: "model"; platform: AiPlatform; modelName: string }
+  | { kind: "topic"; topic: string }
+  | { kind: "tag"; tag: string };
+
+export interface AiVaultContextHandlers {
+  openChatTab: (chatId: string) => void;
+  appendMarkdown: (chat: AiChatRecord) => void;
+  sendChatToNote: (chat: AiChatRecord) => void;
+  exportChatMarkdown: (chat: AiChatRecord) => void;
+  copyChatMarkdown: (chat: AiChatRecord) => void;
+  requestDeleteChat: (chat: AiChatRecord) => void;
+  selectScope: (scope: AiVaultScope) => void;
+  createFolder: (parentId: string | null) => void;
+  editFolder: (folder: AiChatFolder) => void;
+  deleteFolder: (folder: AiChatFolder) => void;
+  createBlankChatInFolder: (folderId: string | null) => void;
+  renameTopic: (oldTopic: string, newTopic: string) => void;
+  removeTopic: (topic: string) => void;
+  renameTag: (oldTag: string, newTag: string) => void;
+  removeTagGlobally: (tag: string) => void;
+  // Turn-level actions inside active AiVaultReader
+  copyTurnMarkdown?: (turn: AiConversationTurn) => void;
+  toggleEditTurn?: (turnId: string) => void;
+  toggleCollapseTurn?: (turnId: string) => void;
+  sendTurnToNote?: (chat: AiChatRecord, turn: AiConversationTurn) => void;
+  splitTurn?: (turnId: string) => void;
+  mergeWithNextTurn?: (turnId: string) => void;
+  insertNoteBelowTurn?: (turnId: string) => void;
+  moveTurn?: (turnId: string, direction: -1 | 1) => void;
+  deleteTurn?: (turnId: string) => void;
+}

@@ -28,6 +28,7 @@ import { emitSyncBodyDirty } from "../lib/bodyStore";
 import {
   buildNoteHtmlFromAiTurns,
   buildSearchFieldsForChat,
+  exportAiChatToMarkdown,
 } from "../lib/aiVaultParser";
 import type {
   AiChatBodyRecord,
@@ -35,9 +36,10 @@ import type {
   AiChatRecord,
   AiConversationTurn,
   AiPlatform,
+  AiVaultContextHandlers,
   AiVaultJumpRequest,
 } from "../types/aiVault";
-import type { BookNoteLink } from "../types";
+import type { BookNoteLink, ContextMenuRecord } from "../types";
 import {
   AiVaultSidebar,
   type AiVaultScope,
@@ -187,12 +189,16 @@ interface AiVaultViewProps {
   onJumpToNote?: (noteId: string) => void;
   onJumpToBookLocation?: (bookLink: BookNoteLink) => void;
   aiVaultJumpRequest?: AiVaultJumpRequest | null;
+  onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
+  contextHandlersRef?: React.MutableRefObject<AiVaultContextHandlers | null>;
 }
 
 export const AiVaultView: React.FC<AiVaultViewProps> = ({
   onJumpToNote,
   onJumpToBookLocation,
   aiVaultJumpRequest,
+  onOpenContextMenu,
+  contextHandlersRef,
 }) => {
   const {
     workspace,
@@ -241,9 +247,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [previewChatId, setPreviewChatId] = useState<string | null>(null);
   const [previewBody, setPreviewBody] = useState<AiChatBodyRecord | null>(null);
 
-  // Card action menu
-  const [cardMenuChatId, setCardMenuChatId] = useState<string | null>(null);
-  const cardMenuRef = useRef<HTMLDivElement | null>(null);
+  const turnHandlersRef = useRef<Partial<AiVaultContextHandlers> | null>(null);
 
   // Importer / Append / Reimport state
   const [importModalState, setImportModalState] = useState<{
@@ -308,30 +312,21 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       window.removeEventListener(AI_VAULT_BODY_CHANGE_EVENT, onBodyChange);
   }, [searchQuery, prefs.displayMode, refreshBodiesCache]);
 
-  // Dismiss filter popover & card menu on outside click / Escape
+  // Dismiss filter popover on outside click / Escape
   useEffect(() => {
-    if (!filterPopoverOpen && !cardMenuChatId) return;
+    if (!filterPopoverOpen) return;
     const onDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (
-        filterPopoverOpen &&
         filterPopoverRef.current &&
         !filterPopoverRef.current.contains(target)
       ) {
         setFilterPopoverOpen(false);
       }
-      if (
-        cardMenuChatId &&
-        cardMenuRef.current &&
-        !cardMenuRef.current.contains(target)
-      ) {
-        setCardMenuChatId(null);
-      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFilterPopoverOpen(false);
-        setCardMenuChatId(null);
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -342,7 +337,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       document.removeEventListener("touchstart", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [filterPopoverOpen, cardMenuChatId]);
+  }, [filterPopoverOpen]);
 
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats]);
   const openChats = useMemo(
@@ -417,37 +412,51 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   }, [activeChat, importModalState.open, folderModal, confirmDelete]);
 
   // Zero-friction blank draft thread creation
-  const handleCreateBlankChat = useCallback(async () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const created = addAiChat({
-      title: "Untitled AI Chat",
-      platform: "chatgpt",
-      model: "",
-      topic: scope.kind === "topic" ? scope.topic : "",
-      folderId: scope.kind === "folder" ? scope.folderId : null,
-      tags: [],
-      favorite: scope.kind === "favorites",
-      sourceUrl: "",
-      chatDate: today,
-      turnCount: 0,
-      annotationCount: 0,
-      hasCode: false,
-      previewPrompt: "",
-      linkedNoteIds: [],
-      linkedBookIds: [],
-    });
-    await aiVaultDb.saveBody({
-      chatId: created.id,
-      turns: [],
-      annotations: [],
-      searchText: "",
-      searchPromptText: "",
-      searchReplyText: "",
-      updatedAt: created.updatedAt,
-    });
-    emitSyncBodyDirty("ai", created.id);
-    openChatTab(created.id);
-  }, [addAiChat, scope, openChatTab]);
+  const handleCreateBlankChatInFolder = useCallback(
+    async (explicitFolderId?: string | null) => {
+      const today = new Date().toISOString().slice(0, 10);
+      const targetFolderId =
+        explicitFolderId !== undefined
+          ? explicitFolderId
+          : scope.kind === "folder"
+            ? scope.folderId
+            : null;
+      const created = addAiChat({
+        title: "Untitled AI Chat",
+        platform: "chatgpt",
+        model: "",
+        topic: scope.kind === "topic" ? scope.topic : "",
+        folderId: targetFolderId,
+        tags: scope.kind === "tag" ? [scope.tag] : [],
+        favorite: scope.kind === "favorites",
+        sourceUrl: "",
+        chatDate: today,
+        turnCount: 0,
+        annotationCount: 0,
+        hasCode: false,
+        previewPrompt: "",
+        linkedNoteIds: [],
+        linkedBookIds: [],
+      });
+      await aiVaultDb.saveBody({
+        chatId: created.id,
+        turns: [],
+        annotations: [],
+        searchText: "",
+        searchPromptText: "",
+        searchReplyText: "",
+        updatedAt: created.updatedAt,
+      });
+      emitSyncBodyDirty("ai", created.id);
+      openChatTab(created.id);
+    },
+    [addAiChat, scope, openChatTab],
+  );
+
+  const handleCreateBlankChat = useCallback(
+    () => handleCreateBlankChatInFolder(),
+    [handleCreateBlankChatInFolder],
+  );
 
   const openImportModal = useCallback(
     (opts?: {
@@ -483,6 +492,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         return scope.modelName;
       case "topic":
         return `# ${scope.topic}`;
+      case "tag":
+        return `#${scope.tag}`;
     }
   }, [scope, folders]);
 
@@ -511,6 +522,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         }
       }
       if (scope.kind === "topic" && (chat.topic || "").trim() !== scope.topic) {
+        return false;
+      }
+      if (scope.kind === "tag" && !(chat.tags || []).includes(scope.tag)) {
         return false;
       }
 
@@ -756,6 +770,193 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [bodiesById, handleSendToNote, pushToast],
   );
 
+  const handleExportChatMarkdownFromHome = useCallback(
+    async (chat: AiChatRecord) => {
+      const body = bodiesById.get(chat.id) || (await aiVaultDb.getBody(chat.id));
+      const turns = body?.turns || [];
+      const annotations = body?.annotations || [];
+      const md = exportAiChatToMarkdown(chat, turns, annotations);
+      const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(chat.title || "ai-chat").replace(/[^\w.-]+/g, "_")}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      pushToast("Exported Markdown", "success");
+    },
+    [bodiesById, pushToast],
+  );
+
+  const handleCopyChatMarkdownFromHome = useCallback(
+    async (chat: AiChatRecord) => {
+      const body = bodiesById.get(chat.id) || (await aiVaultDb.getBody(chat.id));
+      const turns = body?.turns || [];
+      const annotations = body?.annotations || [];
+      const md = exportAiChatToMarkdown(chat, turns, annotations);
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(md);
+        pushToast("Copied conversation as Markdown", "success");
+      }
+    },
+    [bodiesById, pushToast],
+  );
+
+  const handleRenameTopic = useCallback(
+    (oldTopic: string, newTopic: string) => {
+      const clean = newTopic.trim();
+      if (!clean || clean === oldTopic) return;
+      for (const chat of chats) {
+        if ((chat.topic || "").trim() === oldTopic) {
+          updateAiChat(chat.id, { topic: clean });
+        }
+      }
+      if (scope.kind === "topic" && scope.topic === oldTopic) {
+        setScope({ kind: "topic", topic: clean });
+      }
+      pushToast(`Renamed topic to "${clean}"`, "success");
+    },
+    [chats, updateAiChat, scope, pushToast],
+  );
+
+  const handleRemoveTopic = useCallback(
+    (topic: string) => {
+      for (const chat of chats) {
+        if ((chat.topic || "").trim() === topic) {
+          updateAiChat(chat.id, { topic: "" });
+        }
+      }
+      if (scope.kind === "topic" && scope.topic === topic) {
+        setScope({ kind: "all" });
+      }
+      pushToast(`Removed topic "${topic}"`, "neutral");
+    },
+    [chats, updateAiChat, scope, pushToast],
+  );
+
+  const handleRenameTag = useCallback(
+    (oldTag: string, newTag: string) => {
+      const clean = newTag.trim().replace(/^#/, "").toLowerCase();
+      if (!clean || clean === oldTag) return;
+      for (const chat of chats) {
+        if ((chat.tags || []).includes(oldTag)) {
+          const next = Array.from(
+            new Set(chat.tags.map((t) => (t === oldTag ? clean : t))),
+          );
+          updateAiChat(chat.id, { tags: next });
+        }
+      }
+      if (scope.kind === "tag" && scope.tag === oldTag) {
+        setScope({ kind: "tag", tag: clean });
+      }
+      pushToast(`Renamed #${oldTag} to #${clean}`, "success");
+    },
+    [chats, updateAiChat, scope, pushToast],
+  );
+
+  const handleRemoveTagGlobally = useCallback(
+    (tag: string) => {
+      for (const chat of chats) {
+        if ((chat.tags || []).includes(tag)) {
+          updateAiChat(chat.id, {
+            tags: chat.tags.filter((t) => t !== tag),
+          });
+        }
+      }
+      if (scope.kind === "tag" && scope.tag === tag) {
+        setScope({ kind: "all" });
+      }
+      pushToast(`Removed #${tag} from all chats`, "neutral");
+    },
+    [chats, updateAiChat, scope, pushToast],
+  );
+
+  useEffect(() => {
+    if (!contextHandlersRef) return;
+    contextHandlersRef.current = {
+      openChatTab,
+      appendMarkdown: (chat) => {
+        setReimportChat(null);
+        setAppendChat(chat);
+        setImportModalState({ open: true, mode: "paste" });
+      },
+      sendChatToNote: (chat) => {
+        void handleSendChatToNoteFromHome(chat);
+      },
+      exportChatMarkdown: (chat) => {
+        void handleExportChatMarkdownFromHome(chat);
+      },
+      copyChatMarkdown: (chat) => {
+        void handleCopyChatMarkdownFromHome(chat);
+      },
+      requestDeleteChat: (chat) => {
+        setConfirmDelete({ kind: "chat", chat });
+      },
+      selectScope: (nextScope) => {
+        setScope(nextScope);
+        updatePrefs({ activeTabId: null });
+        setMobileDrawerOpen(false);
+      },
+      createFolder: (parentId) => {
+        setFolderModal({
+          mode: "create",
+          parentId,
+          name: "",
+          icon: "Folder",
+        });
+      },
+      editFolder: (folder) => {
+        setFolderModal({
+          mode: "edit",
+          parentId: folder.parentId ?? null,
+          folder,
+          name: folder.name,
+          icon: folder.icon || "Folder",
+        });
+      },
+      deleteFolder: (folder) => {
+        setConfirmDelete({ kind: "folder", folder });
+      },
+      createBlankChatInFolder: (folderId) => {
+        void handleCreateBlankChatInFolder(folderId);
+      },
+      renameTopic: handleRenameTopic,
+      removeTopic: handleRemoveTopic,
+      renameTag: handleRenameTag,
+      removeTagGlobally: handleRemoveTagGlobally,
+      copyTurnMarkdown: (turn) => turnHandlersRef.current?.copyTurnMarkdown?.(turn),
+      toggleEditTurn: (turnId) => turnHandlersRef.current?.toggleEditTurn?.(turnId),
+      toggleCollapseTurn: (turnId) =>
+        turnHandlersRef.current?.toggleCollapseTurn?.(turnId),
+      sendTurnToNote: (chat, turn) =>
+        turnHandlersRef.current?.sendTurnToNote?.(chat, turn),
+      splitTurn: (turnId) => turnHandlersRef.current?.splitTurn?.(turnId),
+      mergeWithNextTurn: (turnId) =>
+        turnHandlersRef.current?.mergeWithNextTurn?.(turnId),
+      insertNoteBelowTurn: (turnId) =>
+        turnHandlersRef.current?.insertNoteBelowTurn?.(turnId),
+      moveTurn: (turnId, dir) => turnHandlersRef.current?.moveTurn?.(turnId, dir),
+      deleteTurn: (turnId) => turnHandlersRef.current?.deleteTurn?.(turnId),
+    };
+    return () => {
+      contextHandlersRef.current = null;
+    };
+  }, [
+    contextHandlersRef,
+    openChatTab,
+    handleSendChatToNoteFromHome,
+    handleExportChatMarkdownFromHome,
+    handleCopyChatMarkdownFromHome,
+    updatePrefs,
+    handleCreateBlankChatInFolder,
+    handleRenameTopic,
+    handleRemoveTopic,
+    handleRenameTag,
+    handleRemoveTagGlobally,
+  ]);
+
   const handleExportVaultBackup = async () => {
     const bodies = await aiVaultDb.getAllBodies();
     const bodyMap = new Map(bodies.map((b) => [b.chatId, b]));
@@ -847,6 +1048,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           updateAiChat(chatId, { folderId });
           pushToast("Moved conversation", "success");
         }}
+        onOpenContextMenu={onOpenContextMenu}
         onNewChat={() => void handleCreateBlankChat()}
         onOpenImport={() => openImportModal({ mode: "paste" })}
       />
@@ -942,6 +1144,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             }}
             onJumpToNote={onJumpToNote}
             onJumpToBookLocation={onJumpToBookLocation}
+            onOpenContextMenu={onOpenContextMenu}
+            turnHandlersRef={turnHandlersRef}
             onNotify={pushToast}
           />
         ) : (
@@ -1524,7 +1728,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         key={chat.id}
                         onClick={() => setPreviewChatId(chat.id)}
                         onDoubleClick={() => openChatTab(chat.id)}
-                        className="px-4 py-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onOpenContextMenu({ kind: "ai_chat", chat }, e);
+                        }}
+                        className="group px-4 py-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
                         style={{
                           backgroundColor: isSelected
                             ? "var(--bg-surface)"
@@ -1561,18 +1770,33 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                           >
                             {chat.title || "Untitled AI Chat"}
                           </h3>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openChatTab(chat.id);
-                            }}
-                            title="Open in tab"
-                            className="md:hidden text-[11px] font-medium shrink-0"
-                            style={{ color: "var(--accent)" }}
-                          >
-                            Open
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenContextMenu({ kind: "ai_chat", chat }, e);
+                              }}
+                              aria-label="Conversation actions"
+                              title="More actions"
+                              className="h-5 w-5 flex items-center justify-center rounded opacity-70 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <MoreHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openChatTab(chat.id);
+                              }}
+                              title="Open in tab"
+                              className="md:hidden text-[11px] font-medium shrink-0"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              Open
+                            </button>
+                          </div>
                         </div>
 
                         {snippet ? (
@@ -1602,6 +1826,14 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     style={{ backgroundColor: "var(--bg-canvas)" }}
                   >
                     <div
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenContextMenu(
+                          { kind: "ai_chat", chat: effectivePreviewChat },
+                          e,
+                        );
+                      }}
                       className="shrink-0 px-6 py-3.5 border-b flex items-center justify-between gap-4"
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
@@ -1838,7 +2070,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             searchScope,
                           )
                         : null;
-                      const menuOpen = cardMenuChatId === chat.id;
 
                       return (
                         <div
@@ -1852,6 +2083,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             e.dataTransfer.effectAllowed = "move";
                           }}
                           onClick={() => openChatTab(chat.id)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onOpenContextMenu({ kind: "ai_chat", chat }, e);
+                          }}
                           className="relative group rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors hover:border-[var(--accent)] cursor-pointer"
                           style={{
                             backgroundColor: "var(--bg-surface)",
@@ -1905,9 +2141,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setCardMenuChatId((prev) =>
-                                      prev === chat.id ? null : chat.id,
-                                    );
+                                    onOpenContextMenu({ kind: "ai_chat", chat }, e);
                                   }}
                                   aria-label="Conversation actions"
                                   className="h-6 w-6 flex items-center justify-center rounded-md opacity-60 group-hover:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
@@ -1967,74 +2201,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                               {formatAiChatDate(chat.chatDate || chat.createdAt)}
                             </span>
                           </div>
-
-                          {menuOpen && (
-                            <div
-                              ref={cardMenuRef}
-                              onClick={(e) => e.stopPropagation()}
-                              className="absolute right-3 top-10 z-30 w-44 rounded-xl border p-1 space-y-0.5"
-                              style={{
-                                backgroundColor: "var(--bg-elevated)",
-                                borderColor: "var(--border-strong)",
-                                boxShadow: "var(--shadow-popover)",
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCardMenuChatId(null);
-                                  openChatTab(chat.id);
-                                }}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5 opacity-75" />
-                                <span>Open in Tab</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCardMenuChatId(null);
-                                  setReimportChat(null);
-                                  setAppendChat(chat);
-                                  setImportModalState({
-                                    open: true,
-                                    mode: "paste",
-                                  });
-                                }}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5 opacity-75" />
-                                <span>Append Markdown</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCardMenuChatId(null);
-                                  void handleSendChatToNoteFromHome(chat);
-                                }}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              >
-                                <FileText className="w-3.5 h-3.5 opacity-75" />
-                                <span>Send to Note</span>
-                              </button>
-                              <div
-                                className="my-1 h-px"
-                                style={{ backgroundColor: "var(--border-subtle)" }}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCardMenuChatId(null);
-                                  setConfirmDelete({ kind: "chat", chat });
-                                }}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                                style={{ color: "var(--danger)" }}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Delete</span>
-                              </button>
-                            </div>
-                          )}
                         </div>
                       );
                     })}
@@ -2087,6 +2253,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             <tr
                               key={chat.id}
                               onClick={() => openChatTab(chat.id)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onOpenContextMenu({ kind: "ai_chat", chat }, e);
+                              }}
                               className="group hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                             >
                               <td className="py-2.5 px-3 max-w-[340px]">
@@ -2183,13 +2354,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      setConfirmDelete({ kind: "chat", chat });
+                                      onOpenContextMenu({ kind: "ai_chat", chat }, e);
                                     }}
-                                    aria-label="Delete AI chat"
-                                    className="h-6 w-6 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
-                                    style={{ color: "var(--danger)" }}
+                                    aria-label="Conversation actions"
+                                    className="h-6 w-6 flex items-center justify-center rounded opacity-65 group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
+                                    style={{ color: "var(--text-muted)" }}
                                   >
-                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <MoreHorizontal className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               </td>

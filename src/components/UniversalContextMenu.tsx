@@ -1,16 +1,32 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowDown,
   ArrowRightLeft,
+  ArrowUp,
   Calendar,
   CalendarClock,
+  Check,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Copy,
+  Download,
   Edit3,
+  FileText,
+  FolderOpen,
+  FolderPlus,
   Globe,
+  Hash,
+  Merge,
   PanelTop,
+  Pencil,
   Plus,
+  Scissors,
+  Sparkles,
+  Star,
+  StickyNote,
   Tag,
   Target,
   Trash2,
@@ -21,6 +37,7 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { getNoteDescendantIds } from '../lib/noteGraphUtils';
 import { ContextMenuRecord, DetailSheetTarget } from '../types';
+import type { AiChatFolder, AiVaultContextHandlers } from '../types/aiVault';
 import { addDaysToKey, formatCompactDayHeading, getTodayKey, toLocalDateKey } from '../utils/date';
 import { countLinkedNotesForListItems } from '../utils/listItemLinks';
 import { DeleteListItemsConfirmModal } from './lists/DeleteListItemsConfirmModal';
@@ -44,6 +61,7 @@ interface UniversalContextMenuProps {
   onSelectListItem?: (itemId: string) => void;
   isListItemSelected?: (itemId: string) => boolean;
   onOpenListItemAsTab?: (itemId: string) => void;
+  aiVaultHandlersRef?: React.MutableRefObject<AiVaultContextHandlers | null>;
 }
 
 export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
@@ -54,9 +72,11 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
   onSelectListItem,
   isListItemSelected,
   onOpenListItemAsTab,
+  aiVaultHandlersRef,
 }) => {
   const {
     workspace,
+    pushToast,
     updateEntry,
     moveFocusItem,
     toggleEntryAchievement,
@@ -67,10 +87,16 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
     deleteNotePage,
     updateListItem,
     deleteListItem,
+    updateAiChat,
+    deleteAiChat,
+    deleteAiChatFolder,
   } = useWorkspace();
 
-  const [subPanel, setSubPanel] = useState<'none' | 'reschedule' | 'tags' | 'move' | 'due_date'>('none');
+  const [subPanel, setSubPanel] = useState<
+    'none' | 'reschedule' | 'tags' | 'move' | 'due_date' | 'ai_rename' | 'ai_folder'
+  >('none');
   const [tagDraft, setTagDraft] = useState('');
+  const [renameDraft, setRenameDraft] = useState('');
   const [branchPrompt, setBranchPrompt] = useState<NoteBranchActionPrompt | null>(null);
   const [pendingListItemDelete, setPendingListItemDelete] = useState<{
     id: string;
@@ -82,6 +108,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
   useEffect(() => {
     setSubPanel('none');
     setTagDraft('');
+    setRenameDraft('');
   }, [state]);
 
   useEffect(() => {
@@ -138,10 +165,47 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
     record.kind === 'list_item'
       ? workspace.listItems.find((i) => i.id === record.item.id) || record.item
       : null;
+  const freshAiChat =
+    record.kind === 'ai_chat'
+      ? (workspace.aiChats || []).find((c) => c.id === record.chat.id) || record.chat
+      : null;
+  const freshAiFolder =
+    record.kind === 'ai_chat_folder'
+      ? (workspace.aiChatFolders || []).find((f) => f.id === record.folder.id) || record.folder
+      : null;
+  const aiHandlers = aiVaultHandlersRef?.current ?? null;
 
   const isEntry = Boolean(freshEntry);
-  const title = freshEntry ? freshEntry.title : freshListItem?.title || '';
-  const currentTags = freshEntry ? freshEntry.tags || [] : freshListItem?.tags || [];
+  const isAiVaultRecord =
+    record.kind === 'ai_chat' ||
+    record.kind === 'ai_chat_folder' ||
+    record.kind === 'ai_chat_topic' ||
+    record.kind === 'ai_chat_tag' ||
+    record.kind === 'ai_chat_turn';
+
+  const title = freshEntry
+    ? freshEntry.title
+    : freshListItem
+      ? freshListItem.title
+      : freshAiChat
+        ? freshAiChat.title || 'Untitled AI Chat'
+        : freshAiFolder
+          ? freshAiFolder.name
+          : record.kind === 'ai_chat_topic'
+            ? `# ${record.topic}`
+            : record.kind === 'ai_chat_tag'
+              ? `#${record.tag}`
+              : record.kind === 'ai_chat_turn'
+                ? `${record.roleBadge} · ${record.roleLabel}`
+                : '';
+
+  const currentTags = freshEntry
+    ? freshEntry.tags || []
+    : freshListItem
+      ? freshListItem.tags || []
+      : freshAiChat
+        ? freshAiChat.tags || []
+        : [];
 
   // Eligibility rules
   const canAchievement = Boolean(
@@ -188,6 +252,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
     const next = [...currentTags, clean];
     if (freshEntry) updateEntry(freshEntry.id, { tags: next });
     else if (freshListItem) updateListItem(freshListItem.id, { tags: next });
+    else if (freshAiChat) updateAiChat(freshAiChat.id, { tags: next });
     setTagDraft('');
   };
 
@@ -195,6 +260,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
     const next = currentTags.filter((t) => t !== tag);
     if (freshEntry) updateEntry(freshEntry.id, { tags: next });
     else if (freshListItem) updateListItem(freshListItem.id, { tags: next });
+    else if (freshAiChat) updateAiChat(freshAiChat.id, { tags: next });
   };
 
   const handleDelete = () => {
@@ -248,7 +314,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
 
   // Compute safe desktop viewport position
   const menuWidth = subPanel === 'due_date' ? 296 : 248;
-  const menuHeight = subPanel === 'due_date' ? 380 : 360;
+  const menuHeight = subPanel === 'due_date' ? 380 : isAiVaultRecord ? 430 : 360;
   const safeX =
     typeof window !== 'undefined'
       ? Math.min(Math.max(12, state.x), window.innerWidth - menuWidth - 12)
@@ -478,27 +544,531 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setSubPanel('tags')}
-            className={btnCls}
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <Tag className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
-            <span>Tags {currentTags.length > 0 ? `(${currentTags.length})` : ''}</span>
-          </button>
+          {(freshEntry || freshListItem) && (
+            <>
+              <button
+                type="button"
+                onClick={() => setSubPanel('tags')}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Tag className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Tags {currentTags.length > 0 ? `(${currentTags.length})` : ''}</span>
+              </button>
 
-          <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
-          <button
-            type="button"
-            onClick={handleDelete}
-            className={btnCls}
-            style={{ color: 'var(--danger)' }}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Delete</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                className={btnCls}
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+            </>
+          )}
+
+          {/* Adaptive Menu: AI Chat (Cards, List rows, Split items, Reader header) */}
+          {freshAiChat && (
+            <>
+              {aiHandlers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.openChatTab(freshAiChat.id);
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <PanelTop className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Open in Tab</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  updateAiChat(freshAiChat.id, { favorite: !freshAiChat.favorite });
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Star
+                  className={`w-3.5 h-3.5 ${
+                    freshAiChat.favorite ? 'fill-amber-400 text-amber-400' : ''
+                  }`}
+                  style={{ color: freshAiChat.favorite ? undefined : 'var(--text-secondary)' }}
+                />
+                <span>{freshAiChat.favorite ? 'Remove Favorite' : 'Favorite'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameDraft(freshAiChat.title || '');
+                  setSubPanel('ai_rename');
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Rename</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubPanel('ai_folder')}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <FolderOpen className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Move to Folder</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubPanel('tags')}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Tag className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Tags {currentTags.length > 0 ? `(${currentTags.length})` : ''}</span>
+              </button>
+
+              {aiHandlers && (
+                <>
+                  <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      aiHandlers.appendMarkdown(freshAiChat);
+                      onClose();
+                    }}
+                    className={btnCls}
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <Plus className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                    <span>Append Markdown</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      aiHandlers.sendChatToNote(freshAiChat);
+                      onClose();
+                    }}
+                    className={btnCls}
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <FileText className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                    <span>Send to Note</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      aiHandlers.copyChatMarkdown(freshAiChat);
+                      onClose();
+                    }}
+                    className={btnCls}
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <Copy className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                    <span>Copy Thread</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      aiHandlers.exportChatMarkdown(freshAiChat);
+                      onClose();
+                    }}
+                    className={btnCls}
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <Download className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                    <span>Export Markdown</span>
+                  </button>
+                </>
+              )}
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (aiHandlers) {
+                    aiHandlers.requestDeleteChat(freshAiChat);
+                  } else {
+                    deleteAiChat(freshAiChat.id);
+                  }
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete</span>
+              </button>
+            </>
+          )}
+
+          {/* Adaptive Menu: AI Vault Sidebar Folder */}
+          {freshAiFolder && (
+            <>
+              {aiHandlers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.selectScope({ kind: 'folder', folderId: freshAiFolder.id });
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <FolderOpen className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Open Folder</span>
+                </button>
+              )}
+              {aiHandlers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.createBlankChatInFolder(freshAiFolder.id);
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>New AI Chat Here</span>
+                </button>
+              )}
+              {aiHandlers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.createFolder(freshAiFolder.id);
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <FolderPlus className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                  <span>New Subfolder</span>
+                </button>
+              )}
+              {aiHandlers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.editFolder(freshAiFolder);
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                  <span>Rename &amp; Icon</span>
+                </button>
+              )}
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (aiHandlers) {
+                    aiHandlers.deleteFolder(freshAiFolder);
+                  } else {
+                    deleteAiChatFolder(freshAiFolder.id);
+                  }
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Folder</span>
+              </button>
+            </>
+          )}
+
+          {/* Adaptive Menu: AI Vault Sidebar Topic */}
+          {record.kind === 'ai_chat_topic' && (
+            <>
+              {aiHandlers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.selectScope({ kind: 'topic', topic: record.topic });
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Hash className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Filter by Topic</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameDraft(record.topic);
+                  setSubPanel('ai_rename');
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Rename Topic</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                    void navigator.clipboard.writeText(record.topic);
+                    pushToast(`Copied "${record.topic}"`, 'success');
+                  }
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Copy className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Copy Topic</span>
+              </button>
+              {aiHandlers && (
+                <>
+                  <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      aiHandlers.removeTopic(record.topic);
+                      onClose();
+                    }}
+                    className={btnCls}
+                    style={{ color: 'var(--danger)' }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove from All Chats</span>
+                  </button>
+                </>
+              )}
+            </>
+          )}
+
+          {/* Adaptive Menu: AI Vault Sidebar Tag */}
+          {record.kind === 'ai_chat_tag' && (
+            <>
+              {aiHandlers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.selectScope({ kind: 'tag', tag: record.tag });
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Tag className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Filter by Tag</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameDraft(record.tag);
+                  setSubPanel('ai_rename');
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Rename Tag</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                    void navigator.clipboard.writeText(`#${record.tag}`);
+                    pushToast(`Copied #${record.tag}`, 'success');
+                  }
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Copy className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Copy #{record.tag}</span>
+              </button>
+              {aiHandlers && (
+                <>
+                  <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      aiHandlers.removeTagGlobally(record.tag);
+                      onClose();
+                    }}
+                    className={btnCls}
+                    style={{ color: 'var(--danger)' }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove Tag from All</span>
+                  </button>
+                </>
+              )}
+            </>
+          )}
+
+          {/* Adaptive Menu: Conversation Turn inside AiVaultReader */}
+          {record.kind === 'ai_chat_turn' && aiHandlers && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  aiHandlers.copyTurnMarkdown?.(record.turn);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Copy className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Copy Turn</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  aiHandlers.toggleEditTurn?.(record.turn.id);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Pencil className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>{record.isEditing ? 'Finish Editing' : 'Edit Turn'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  aiHandlers.toggleCollapseTurn?.(record.turn.id);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {record.turn.collapsed ? (
+                  <ChevronDown className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                )}
+                <span>{record.turn.collapsed ? 'Expand Turn' : 'Collapse Turn'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  aiHandlers.sendTurnToNote?.(record.chat, record.turn);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <FileText className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Send Turn to Note</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  aiHandlers.splitTurn?.(record.turn.id);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Scissors className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Split Turn Blocks</span>
+              </button>
+
+              {record.turnIndex < record.totalTurns - 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.mergeWithNextTurn?.(record.turn.id);
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Merge className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                  <span>Merge with Next</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  aiHandlers.insertNoteBelowTurn?.(record.turn.id);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <StickyNote className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Insert Note Below</span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+              <button
+                type="button"
+                disabled={record.turnIndex === 0}
+                onClick={() => {
+                  aiHandlers.moveTurn?.(record.turn.id, -1);
+                  onClose();
+                }}
+                className={`${btnCls} disabled:opacity-35 disabled:cursor-not-allowed`}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <ArrowUp className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Move Up</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={record.turnIndex >= record.totalTurns - 1}
+                onClick={() => {
+                  aiHandlers.moveTurn?.(record.turn.id, 1);
+                  onClose();
+                }}
+                className={`${btnCls} disabled:opacity-35 disabled:cursor-not-allowed`}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <ArrowDown className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                <span>Move Down</span>
+              </button>
+
+              <div className="my-1 border-t" style={{ borderColor: 'var(--border-subtle)' }} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  aiHandlers.deleteTurn?.(record.turn.id);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--danger)' }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Turn</span>
+              </button>
+            </>
+          )}
         </>
       )}
 
@@ -675,7 +1245,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
         <div className="space-y-2.5 p-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              {isEntry ? 'Entry Tags' : 'Item Tags'}
+              {isEntry ? 'Entry Tags' : freshAiChat ? 'Chat Tags' : 'Item Tags'}
             </span>
             <button
               type="button"
@@ -743,6 +1313,142 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
           )}
         </div>
       )}
+
+      {subPanel === 'ai_rename' &&
+        (freshAiChat || record.kind === 'ai_chat_topic' || record.kind === 'ai_chat_tag') && (
+          <div className="space-y-2.5 p-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                {freshAiChat
+                  ? 'Rename Chat'
+                  : record.kind === 'ai_chat_topic'
+                    ? 'Rename Topic'
+                    : 'Rename Tag'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSubPanel('none')}
+                className="text-[11px]"
+                style={{ color: 'var(--accent)' }}
+              >
+                Back
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = renameDraft.trim();
+                if (!clean) return;
+                if (freshAiChat) {
+                  updateAiChat(freshAiChat.id, { title: clean });
+                } else if (record.kind === 'ai_chat_topic') {
+                  aiHandlers?.renameTopic(record.topic, clean);
+                } else if (record.kind === 'ai_chat_tag') {
+                  aiHandlers?.renameTag(record.tag, clean.replace(/^#/, '').toLowerCase());
+                }
+                onClose();
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                placeholder="Enter name..."
+                autoFocus
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="submit"
+                className="h-8 w-8 flex items-center justify-center rounded-lg shrink-0"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                aria-label="Save name"
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </div>
+        )}
+
+      {subPanel === 'ai_folder' && freshAiChat && (
+        <div className="space-y-1 p-1">
+          <div className="flex items-center justify-between px-2 py-1">
+            <span className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              Move to Folder
+            </span>
+            <button
+              type="button"
+              onClick={() => setSubPanel('none')}
+              className="text-[11px]"
+              style={{ color: 'var(--accent)' }}
+            >
+              Back
+            </button>
+          </div>
+          <div className="max-h-56 overflow-y-auto space-y-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                updateAiChat(freshAiChat.id, { folderId: null });
+                pushToast('Moved to Unfiled', 'success');
+                onClose();
+              }}
+              className={btnCls}
+              style={{
+                color: !freshAiChat.folderId ? 'var(--accent)' : 'var(--text-primary)',
+                backgroundColor: !freshAiChat.folderId ? 'var(--accent-soft)' : undefined,
+              }}
+            >
+              <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-75" />
+              <span className="truncate">Unfiled</span>
+              {!freshAiChat.folderId && <Check className="w-3.5 h-3.5 ml-auto shrink-0" />}
+            </button>
+            {(() => {
+              const allFolders = [...(workspace.aiChatFolders || [])].sort(
+                (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name),
+              );
+              const renderFolderOptions = (
+                parentId: string | null,
+                depth: number,
+              ): React.ReactNode =>
+                allFolders
+                  .filter((f) => (f.parentId ?? null) === parentId)
+                  .map((folder: AiChatFolder) => {
+                    const selected = freshAiChat.folderId === folder.id;
+                    return (
+                      <React.Fragment key={folder.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateAiChat(freshAiChat.id, { folderId: folder.id });
+                            pushToast(`Moved to ${folder.name}`, 'success');
+                            onClose();
+                          }}
+                          className={btnCls}
+                          style={{
+                            paddingLeft: `${12 + depth * 14}px`,
+                            color: selected ? 'var(--accent)' : 'var(--text-primary)',
+                            backgroundColor: selected ? 'var(--accent-soft)' : undefined,
+                          }}
+                        >
+                          <FolderOpen className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                          <span className="truncate">{folder.name}</span>
+                          {selected && <Check className="w-3.5 h-3.5 ml-auto shrink-0" />}
+                        </button>
+                        {renderFolderOptions(folder.id, depth + 1)}
+                      </React.Fragment>
+                    );
+                  });
+              return renderFolderOptions(null, 0);
+            })()}
+          </div>
+        </div>
+      )}
     </div>
   );
 
@@ -752,7 +1458,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
 
       {/* Desktop Floating Popover */}
       <div
-        className="hidden sm:block fixed z-10 rounded-xl border p-1.5"
+        className="hidden sm:block fixed z-10 rounded-xl border p-1.5 max-h-[min(82vh,520px)] overflow-y-auto"
         style={{
           width: menuWidth,
           left: safeX,
@@ -768,7 +1474,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
 
       {/* Mobile Slide-Up Bottom Action Sheet */}
       <div
-        className="sm:hidden fixed bottom-0 left-0 right-0 z-10 rounded-t-2xl border-t px-3 pt-2.5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]"
+        className="sm:hidden fixed bottom-0 left-0 right-0 z-10 rounded-t-2xl border-t px-3 pt-2.5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] max-h-[80vh] overflow-y-auto"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-strong)',

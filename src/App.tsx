@@ -56,6 +56,7 @@ import {
   NoteJumpRequest,
   ViewId,
 } from "./types";
+import { AiVaultContextHandlers } from "./types/aiVault";
 import { AiVaultView } from "./views/AiVaultView";
 import { formatAudioDuration } from "./lib/audioFormatters";
 import {
@@ -242,6 +243,7 @@ const KansoShell: React.FC = () => {
   const listsOpenTabHandlerRef = useRef<((itemId: string) => void) | null>(
     null,
   );
+  const aiVaultContextHandlersRef = useRef<AiVaultContextHandlers | null>(null);
 
   useEffect(() => {
     if (mainRef.current) {
@@ -1983,6 +1985,8 @@ const KansoShell: React.FC = () => {
         )}
         {activeView === "ai-vault" && (
           <AiVaultView
+            onOpenContextMenu={handleOpenContextMenu}
+            contextHandlersRef={aiVaultContextHandlersRef}
             onJumpToNote={handleJumpToNote}
             onJumpToBookLocation={handleJumpToBookLocation}
             aiVaultJumpRequest={aiVaultJumpRequest}
@@ -2727,6 +2731,7 @@ const KansoShell: React.FC = () => {
             handleJumpToListItem(itemId);
           }
         }}
+        aiVaultHandlersRef={aiVaultContextHandlersRef}
       />
 
       {/* Timestamps Modal */}

@@ -241,7 +241,22 @@ export interface DetailSheetTarget {
 
 export type ContextMenuRecord =
   | { kind: "entry"; entry: Entry }
-  | { kind: "list_item"; item: ListItem };
+  | { kind: "list_item"; item: ListItem }
+  | { kind: "ai_chat"; chat: AiChatRecord }
+  | { kind: "ai_chat_folder"; folder: AiChatFolder }
+  | { kind: "ai_chat_topic"; topic: string; count: number }
+  | { kind: "ai_chat_tag"; tag: string; count: number }
+  | {
+      kind: "ai_chat_turn";
+      chat: AiChatRecord;
+      turn: AiConversationTurn;
+      turnIndex: number;
+      totalTurns: number;
+      roleBadge: string;
+      roleLabel: string;
+      isEditing: boolean;
+    };
+
 
 // ==========================================================================
 // Library (Offline EPUB, PDF & MOBI Manager + Studio Reader)
