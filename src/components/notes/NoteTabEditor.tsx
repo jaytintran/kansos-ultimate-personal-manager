@@ -222,6 +222,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const [subPagesCollapsed, setSubPagesCollapsed] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
+  const [editorDocTick, setEditorDocTick] = useState(0);
 
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const subPagesSectionRef = useRef<HTMLElement | null>(null);
@@ -235,6 +236,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const isBodyLoadingRef = useRef(isBodyLoading);
   isBodyLoadingRef.current = isBodyLoading;
   const wasBodyLoadingRef = useRef(isBodyLoading);
+  const hydratingPendingContentRef = useRef<string | null>(null);
 
   const lastSavedSnapRef = useRef<string>(
     buildNoteSnapshot({
@@ -284,6 +286,21 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
 
   useEffect(() => {
     editorRef.current = editorInstance;
+    if (!editorInstance || editorInstance.isDestroyed) return;
+    const handleTransaction = ({
+      transaction,
+    }: {
+      transaction: { docChanged: boolean };
+    }) => {
+      if (transaction.docChanged) {
+        setEditorDocTick((tick) => (tick + 1) % 1000000);
+      }
+    };
+    editorInstance.on("transaction", handleTransaction);
+    setEditorDocTick((tick) => (tick + 1) % 1000000);
+    return () => {
+      editorInstance.off("transaction", handleTransaction);
+    };
   }, [editorInstance]);
 
   // Persist properties open/collapsed preference locally
@@ -362,8 +379,10 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     });
 
     if (justFinishedHydrating) {
+      hydratingPendingContentRef.current = resolvedContent;
       setContent(resolvedContent);
       lastSavedSnapRef.current = incomingSnap;
+      setSaveState("saved");
       if (latestDraftRef.current.content === "") {
         latestDraftRef.current.content = resolvedContent;
       }
@@ -462,6 +481,14 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   // Debounced autosave
   useEffect(() => {
     if (isBodyLoading) return;
+    if (hydratingPendingContentRef.current !== null) {
+      if (content === hydratingPendingContentRef.current) {
+        hydratingPendingContentRef.current = null;
+      } else {
+        setSaveState("saved");
+        return;
+      }
+    }
     const currentSnap = buildNoteSnapshot({
       title,
       icon,
@@ -475,7 +502,14 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       bookLink,
       listItemLinks,
     });
-    if (currentSnap === lastSavedSnapRef.current) return;
+    if (currentSnap === lastSavedSnapRef.current) {
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      setSaveState("saved");
+      return;
+    }
 
     setSaveState("saving");
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
@@ -609,7 +643,11 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     }> = [];
     let domIndex = 0;
 
-    if (editorInstance && !editorInstance.isDestroyed) {
+    const useLiveEditorDoc =
+      Boolean(editorInstance && !editorInstance.isDestroyed) &&
+      (editorInstance!.state.doc.textContent.length > 0 || !content);
+
+    if (useLiveEditorDoc && editorInstance) {
       editorInstance.state.doc.descendants((node, pos) => {
         if (node.type.name === "heading") {
           const level =
@@ -660,7 +698,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         pos: item.pos,
       };
     });
-  }, [content, editorInstance]);
+  }, [content, editorInstance, editorDocTick]);
 
   const resolveHeadingElement = useCallback(
     (item: TocHeadingItem): HTMLElement | null => {
