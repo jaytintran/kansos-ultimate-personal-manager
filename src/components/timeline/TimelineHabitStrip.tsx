@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, Circle, LayoutGrid, X } from "lucide-react";
 import { Habit } from "../../types";
 import {
+  addDaysToKey,
   computeHabitStreak,
   formatDaySlashMonth,
   isHabitScheduledOnDay,
+  parseLocalDateKey,
 } from "../../utils/date";
 import { HabitIcon } from "../IconLibrary";
 
@@ -21,40 +23,9 @@ interface TimelineHabitStripProps {
 }
 
 const POPOVER_WIDTH = 256;
-
-const FlameStreakBadge: React.FC<{ streak: number }> = ({ streak }) => {
-  const active = streak > 0;
-  const label = streak > 99 ? "99+" : String(streak);
-
-  return (
-    <span
-      className="pointer-events-none absolute -top-2 -right-2 z-10 inline-flex items-center justify-center w-[22px] h-[22px] select-none"
-      aria-hidden="true"
-    >
-      <svg
-        viewBox="0 0 24 24"
-        className="w-full h-full drop-shadow-[0_1px_1px_rgba(0,0,0,0.18)]"
-      >
-        <path
-          d="M12.3 1.7c.3 2.5-.8 4.4-2.2 5.9-1.1 1.2-2.2 2.4-2.2 4.1 0 .8.3 1.5.7 2-.2-.9 0-1.9.8-2.6.5 1.1 1.4 1.7 2.4 1.9-.2-1.5.5-2.9 1.6-4.1.9 1.3 2.2 2.5 2.7 4.2.5 1.8.2 3.8-.8 5.4-1 1.5-2.7 2.5-4.7 2.5-3.3 0-5.8-2.5-5.8-6.1 0-3.1 1.9-5.9 4.1-8.2 1.4-1.5 2.7-2.9 3.4-5Z"
-          fill={active ? "#ea580c" : "var(--bg-elevated)"}
-          stroke={active ? "var(--bg-canvas)" : "var(--border-strong)"}
-          strokeWidth="1.6"
-          strokeLinejoin="round"
-        />
-      </svg>
-      <span
-        className="absolute inset-x-0 bottom-[2px] flex items-center justify-center font-mono tabular-nums font-bold leading-none tracking-tighter"
-        style={{
-          fontSize: label.length >= 3 ? "7.5px" : "9px",
-          color: active ? "#ffffff" : "var(--text-muted)",
-        }}
-      >
-        {label}
-      </span>
-    </span>
-  );
-};
+const STRIP_MODE_STORAGE_KEY = "kanso_timeline_habit_strip_mode";
+type HabitStripMode = "circles" | "cards";
+const WEEKDAY_INITIALS = ["S", "M", "T", "W", "T", "F", "S"] as const;
 
 export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
   habits,
@@ -63,8 +34,27 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
   onSetHabitStatus,
   onOpenHabitDetail,
 }) => {
+  const [stripMode, setStripMode] = useState<HabitStripMode>(() => {
+    if (typeof window === "undefined") return "circles";
+    try {
+      const saved = window.localStorage.getItem(STRIP_MODE_STORAGE_KEY);
+      return saved === "cards" ? "cards" : "circles";
+    } catch {
+      return "circles";
+    }
+  });
   const [openHabitId, setOpenHabitId] = useState<string | null>(null);
   const [popoverLeft, setPopoverLeft] = useState<number>(0);
+
+  const handleStripModeChange = (mode: HabitStripMode) => {
+    setStripMode(mode);
+    if (mode === "cards") setOpenHabitId(null);
+    try {
+      window.localStorage.setItem(STRIP_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  };
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -154,7 +144,7 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
       aria-label="Daily habits"
       className="relative -mt-1"
     >
-      {/* Quiet Header Row */}
+      {/* Quiet Header Row + Layout Mode Toggle */}
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <div className="flex items-baseline gap-2 min-w-0">
           <span
@@ -170,11 +160,62 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
             {completedCount}/{habits.length} · {dateLabel}
           </span>
         </div>
+
+        <div
+          role="group"
+          aria-label="Habit strip layout"
+          className="inline-flex items-center p-0.5 rounded-lg border shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface-subtle)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => handleStripModeChange("circles")}
+            aria-label="Circular icon view"
+            aria-pressed={stripMode === "circles"}
+            title="Circular icons"
+            className="w-6 h-5 rounded-md flex items-center justify-center transition-colors cursor-pointer"
+            style={{
+              backgroundColor:
+                stripMode === "circles" ? "var(--bg-surface)" : "transparent",
+              color:
+                stripMode === "circles" ? "var(--accent)" : "var(--text-muted)",
+              boxShadow:
+                stripMode === "circles"
+                  ? "0 1px 2px rgba(0,0,0,0.06)"
+                  : undefined,
+            }}
+          >
+            <Circle className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleStripModeChange("cards")}
+            aria-label="Compact cards view"
+            aria-pressed={stripMode === "cards"}
+            title="Compact cards"
+            className="w-6 h-5 rounded-md flex items-center justify-center transition-colors cursor-pointer"
+            style={{
+              backgroundColor:
+                stripMode === "cards" ? "var(--bg-surface)" : "transparent",
+              color:
+                stripMode === "cards" ? "var(--accent)" : "var(--text-muted)",
+              boxShadow:
+                stripMode === "cards"
+                  ? "0 1px 2px rgba(0,0,0,0.06)"
+                  : undefined,
+            }}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
-      {/* Horizontal Rounded-Square Habit Strip */}
+      {/* Horizontal Habit Strip (Circular Icons OR Compact Cards) */}
       <div
-        className="flex items-center gap-2.5 overflow-x-auto pt-2 pb-1.5 pr-2.5 pl-0.5 no-scrollbar"
+        className="flex items-stretch gap-2 overflow-x-auto pt-1 pb-1.5 px-0.5 no-scrollbar"
         onScroll={() => {
           if (openHabitId) updatePopoverPosition(openHabitId);
         }}
@@ -197,7 +238,94 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
             ? habit.color
             : isDone
               ? `color-mix(in srgb, ${habit.color} 68%, var(--border-strong))`
-              : "var(--border-subtle)";
+              : isMissed
+                ? "rgba(217, 119, 6, 0.45)"
+                : "var(--border-subtle)";
+
+          if (stripMode === "cards") {
+            const nextStatus: "done" | "missed" | "empty" = isDone
+              ? "missed"
+              : isMissed
+                ? "empty"
+                : "done";
+
+            return (
+              <button
+                key={habit.id}
+                type="button"
+                onClick={() =>
+                  onSetHabitStatus(habit.id, selectedDateKey, nextStatus)
+                }
+                aria-label={`${habit.title} — ${
+                  isDone ? "checked" : isMissed ? "dismissed" : "pending"
+                }. Click to cycle status.`}
+                title={`${habit.title} (${streak}d streak) — Click to cycle Check → Dismiss → Normal`}
+                className={`relative shrink-0 w-auto max-w-[260px] rounded-xl border px-2.5 py-1 flex items-center gap-2 text-left transition-transform duration-150 active:scale-[0.98] cursor-pointer ${
+                  !isDone && !isMissed && !isScheduled ? "opacity-65" : ""
+                }`}
+                style={{
+                  backgroundColor: tileBackground,
+                  borderColor: tileBorder,
+                }}
+              >
+                <span
+                  className="w-7 h-7 rounded-full border flex items-center justify-center shrink-0 relative"
+                  style={{
+                    backgroundColor: isDone
+                      ? `color-mix(in srgb, ${habit.color} 22%, var(--bg-surface))`
+                      : "var(--bg-surface-subtle)",
+                    borderColor: isDone
+                      ? `color-mix(in srgb, ${habit.color} 55%, var(--border-subtle))`
+                      : "var(--border-subtle)",
+                  }}
+                >
+                  <HabitIcon
+                    name={habit.icon}
+                    className="w-3.5 h-3.5 transition-opacity"
+                    style={{
+                      color: isMissed ? "var(--text-muted)" : habit.color,
+                      opacity: isMissed ? 0.55 : 1,
+                    }}
+                  />
+                  {isDone && (
+                    <span
+                      className="pointer-events-none absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full flex items-center justify-center border"
+                      style={{
+                        backgroundColor: habit.color,
+                        borderColor: "var(--bg-canvas)",
+                        color: "#ffffff",
+                      }}
+                      aria-hidden="true"
+                    >
+                      <Check className="w-2 h-2 stroke-[3]" />
+                    </span>
+                  )}
+                  {isMissed && (
+                    <span
+                      className="pointer-events-none absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full flex items-center justify-center border"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        color: "var(--text-muted)",
+                      }}
+                      aria-hidden="true"
+                    >
+                      <X className="w-2 h-2 stroke-[2.5]" />
+                    </span>
+                  )}
+                </span>
+
+                <span
+                  className={`text-[11px] font-semibold leading-tight line-clamp-2 whitespace-normal break-words ${
+                    isMissed ? "line-through opacity-70" : ""
+                  }`}
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {habit.title}
+                </span>
+              </button>
+            );
+          }
 
           return (
             <button
@@ -213,7 +341,7 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
                 isDone ? "checked" : isMissed ? "dismissed" : "pending"
               }`}
               title={`${habit.title} (${streak}d streak)`}
-              className={`relative shrink-0 w-11 h-11 rounded-xl border flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer ${
+              className={`relative shrink-0 w-11 h-11 rounded-full border flex items-center justify-center transition-transform duration-150 active:scale-95 cursor-pointer ${
                 !isDone && !isMissed && !isScheduled ? "opacity-65" : ""
               }`}
               style={{
@@ -236,7 +364,7 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
               {/* Subtle bottom-right indicator when dismissed so state is not color-only */}
               {isMissed && (
                 <span
-                  className="pointer-events-none absolute bottom-1 right-1 w-3.5 h-3.5 rounded-full flex items-center justify-center border"
+                  className="pointer-events-none absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full flex items-center justify-center border"
                   style={{
                     backgroundColor: "var(--bg-elevated)",
                     borderColor: "var(--border-strong)",
@@ -247,8 +375,6 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
                   <X className="w-2 h-2 stroke-[2.5]" />
                 </span>
               )}
-
-              <FlameStreakBadge streak={streak} />
             </button>
           );
         })}
@@ -315,6 +441,83 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
                   {streak}d streak · {statusLabel}
                 </div>
               </div>
+            </div>
+
+            {/* 7-Day Compact Mini Calendar */}
+            <div className="grid grid-cols-7 gap-1 pt-0.5">
+              {Array.from({ length: 7 }, (_, idx) => {
+                const dayKey = addDaysToKey(selectedDateKey, idx - 6);
+                const dayDate = parseLocalDateKey(dayKey);
+                const dayLetter = WEEKDAY_INITIALS[dayDate.getDay()];
+                const dayDone = Boolean(activeHabit.completions?.[dayKey]);
+                const dayMissed =
+                  !dayDone && Boolean(activeHabit.missedDates?.[dayKey]);
+                const isSelectedDay = dayKey === selectedDateKey;
+                const nextDayStatus: "done" | "missed" | "empty" = dayDone
+                  ? "missed"
+                  : dayMissed
+                    ? "empty"
+                    : "done";
+
+                return (
+                  <button
+                    key={dayKey}
+                    type="button"
+                    onClick={() =>
+                      onSetHabitStatus(activeHabit.id, dayKey, nextDayStatus)
+                    }
+                    title={`${formatDaySlashMonth(dayKey)} — ${
+                      dayDone ? "Checked" : dayMissed ? "Dismissed" : "Pending"
+                    } (click to cycle)`}
+                    aria-label={`${formatDaySlashMonth(dayKey)}: ${
+                      dayDone ? "Checked" : dayMissed ? "Dismissed" : "Pending"
+                    }`}
+                    className="flex flex-col items-center gap-1 cursor-pointer group"
+                  >
+                    <span
+                      className="text-[9px] font-medium leading-none"
+                      style={{
+                        color: isSelectedDay
+                          ? "var(--text-primary)"
+                          : "var(--text-muted)",
+                      }}
+                    >
+                      {dayLetter}
+                    </span>
+                    <span
+                      className="w-6 h-6 rounded-md border flex items-center justify-center transition-transform group-active:scale-95"
+                      style={{
+                        backgroundColor: dayDone
+                          ? activeHabit.color
+                          : dayMissed
+                            ? "rgba(217, 119, 6, 0.14)"
+                            : "var(--bg-surface)",
+                        borderColor: dayDone
+                          ? activeHabit.color
+                          : dayMissed
+                            ? "rgba(217, 119, 6, 0.45)"
+                            : isSelectedDay
+                              ? "var(--border-strong)"
+                              : "var(--border-subtle)",
+                        boxShadow: isSelectedDay
+                          ? `0 0 0 1.5px color-mix(in srgb, ${activeHabit.color} 45%, transparent)`
+                          : undefined,
+                        color: dayDone
+                          ? "#ffffff"
+                          : dayMissed
+                            ? "var(--warning)"
+                            : "transparent",
+                      }}
+                    >
+                      {dayDone ? (
+                        <Check className="w-3 h-3 stroke-[2.5]" />
+                      ) : dayMissed ? (
+                        <X className="w-3 h-3 stroke-[2.2]" />
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Check / Dismiss Actions */}

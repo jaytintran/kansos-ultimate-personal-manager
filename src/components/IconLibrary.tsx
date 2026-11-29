@@ -4,9 +4,11 @@ import {
   Archive,
   Atom,
   Award,
+  BicepsFlexed,
   BookOpen,
   Bookmark,
   Brain,
+  BrickWallFire,
   Briefcase,
   Calculator,
   Calendar,
@@ -34,6 +36,7 @@ import {
   Gamepad2,
   Globe,
   GraduationCap,
+  HandFist,
   Headphones,
   Heart,
   Home,
@@ -66,6 +69,9 @@ import {
   Tv,
   Volume2,
   Wallet,
+  BoxingGlove,
+  SportShoe,
+  BowlChopsticks
 } from 'lucide-react';
 import { EntryType } from '../types';
 
@@ -123,8 +129,14 @@ export const ICON_MAP: Record<string, IconComponent> = {
   // Lifestyle, health & nature
   Heart,
   Dumbbell,
+  BicepsFlexed,
+  BoxingGlove,
+  SportShoe,
+  HandFist,
   Flame,
+  BrickWallFire,
   Leaf,
+  BowlChopsticks,
   Sun,
   Moon,
   Coffee,
@@ -227,7 +239,12 @@ export const SHARED_ICON_CATALOG: SharedIconItem[] = [
   // 5. Lifestyle, health & nature (10)
   { key: 'Heart', label: 'Health', category: 'lifestyle', keywords: ['wellness', 'love', 'care', 'vitality'] },
   { key: 'Dumbbell', label: 'Fitness', category: 'lifestyle', keywords: ['workout', 'gym', 'strength', 'training'] },
+  { key: 'BicepsFlexed', label: 'Strength', category: 'lifestyle', keywords: ['biceps', 'flexed', 'muscle', 'workout', 'gym'] },
+  { key: 'BoxingGlove', label: 'Boxing', category: 'lifestyle', keywords: ['boxing', 'glove', 'box', 'workout', 'gym'] },
+  { key: 'SportShoe', label: 'Running', category: 'lifestyle', keywords: ['jogging', 'running', 'shoes', 'workout', 'gym'] },
+  { key: 'HandFist', label: 'Fist', category: 'lifestyle', keywords: ['hand-fist', 'boxing', 'punch', 'power', 'martial'] },
   { key: 'Flame', label: 'Energy', category: 'lifestyle', keywords: ['streak', 'fire', 'motivation', 'passion'] },
+  { key: 'BrickWallFire', label: 'Firewall', category: 'lifestyle', keywords: ['brick-wall-fire', 'fire', 'wall', 'grit', 'streak'] },
   { key: 'Leaf', label: 'Nature', category: 'lifestyle', keywords: ['green', 'calm', 'plant', 'eco'] },
   { key: 'Sun', label: 'Morning', category: 'lifestyle', keywords: ['day', 'light', 'energy', 'summer'] },
   { key: 'Moon', label: 'Night', category: 'lifestyle', keywords: ['sleep', 'evening', 'rest', 'calm'] },
@@ -235,6 +252,7 @@ export const SHARED_ICON_CATALOG: SharedIconItem[] = [
   { key: 'Droplets', label: 'Hydration', category: 'lifestyle', keywords: ['water', 'flow', 'rain', 'clean'] },
   { key: 'Brain', label: 'Mind', category: 'lifestyle', keywords: ['psychology', 'memory', 'meditation', 'cognition'] },
   { key: 'Footprints', label: 'Walk', category: 'lifestyle', keywords: ['steps', 'run', 'journey', 'habit'] },
+  { key: 'BowlChopsticks', label: 'Eating', category: 'lifestyle', keywords: ['eat', 'diet', 'health', 'food'] },
 
   // 6. Travel, places & symbols (10)
   { key: 'Compass', label: 'Explore', category: 'travel', keywords: ['direction', 'adventure', 'discover', 'map'] },
