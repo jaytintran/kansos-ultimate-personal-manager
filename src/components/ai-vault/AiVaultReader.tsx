@@ -24,7 +24,6 @@ import {
   PanelRight,
   Plus,
   Scissors,
-  Send,
   Sparkles,
   Star,
   Trash2,
@@ -62,7 +61,6 @@ import type {
   Entry,
 } from "../../types";
 import { TiptapEditor, TiptapThumbToolbar } from "../TiptapEditor";
-import { AiTurnRenderer } from "./AiTurnRenderer";
 import { DesktopAiVaultOutline, type AiOutlineItem, type AiOutlineMode } from "./AiVaultOutline";
 import { AiVaultInspector, type AiInspectorTab } from "./AiVaultInspector";
 import type { AiConnectionMode } from "./AiVaultConnectionsPanel";
@@ -156,14 +154,6 @@ function getSplitBlocks(html: string): string[] {
   return lines.map((l) => `<p>${l}</p>`);
 }
 
-function isLongPromptTurn(turn: AiConversationTurn): boolean {
-  if (turn.role !== "user") return false;
-  const plain = stripHtmlToPlainText(turn.contentHtml);
-  if (plain.length > 420) return true;
-  const breakCount = (turn.contentHtml.match(/<\/(p|li|br|pre|h\d)>/gi) || []).length;
-  return breakCount > 6;
-}
-
 export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   chat,
   folders,
@@ -199,9 +189,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   const [body, setBody] = useState<AiChatBodyRecord | null>(null);
   const [bodyLoaded, setBodyLoaded] = useState(false);
 
-  const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [focusedTurnId, setFocusedTurnId] = useState<string | null>(null);
   const [activeEditor, setActiveEditor] = useState<Editor | null>(null);
+  const turnEditorsRef = useRef<Map<string, Editor>>(new Map());
+  const pendingFocusTurnIdRef = useRef<string | null>(null);
 
   // Header & inline property popovers
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
@@ -220,15 +212,10 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   // Quick-Start Paste inside Empty/Draft Thread
   const [quickPasteText, setQuickPasteText] = useState("");
 
-  // Bottom Quick-Append Composer
-  const [composerRole, setComposerRole] = useState<AiTurnRole>("user");
-  const [composerText, setComposerText] = useState("");
-
   // Visual Split Mode
   const [splitTargetTurnId, setSplitTargetTurnId] = useState<string | null>(null);
 
-  // Expanded long prompts + thinking + sources
-  const [expandedPromptIds, setExpandedPromptIds] = useState<Record<string, boolean>>({});
+  // Expanded thinking + sources
   const [expandedThinkingIds, setExpandedThinkingIds] = useState<Record<string, boolean>>({});
   const [expandedSourcesIds, setExpandedSourcesIds] = useState<Record<string, boolean>>({});
 
@@ -253,15 +240,31 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
   useEffect(() => {
     setBodyLoaded(false);
-    setEditingTurnId(null);
+    setActiveTurnId(null);
     setFocusedTurnId(null);
     setActiveEditor(null);
+    turnEditorsRef.current.clear();
+    pendingFocusTurnIdRef.current = null;
     setDeletedTurnUndo(null);
     setSplitTargetTurnId(null);
     setQuickPasteText("");
-    setComposerText("");
     void loadBody();
   }, [chat.id, loadBody]);
+
+  const focusTurnEditor = useCallback((turnId: string) => {
+    const ed = turnEditorsRef.current.get(turnId);
+    if (ed) {
+      window.setTimeout(() => ed.commands.focus(), 10);
+    } else {
+      pendingFocusTurnIdRef.current = turnId;
+    }
+  }, []);
+
+  const clearActiveTurnEditor = useCallback(() => {
+    activeEditor?.commands.blur();
+    setActiveTurnId(null);
+    setActiveEditor(null);
+  }, [activeEditor]);
 
   useEffect(() => {
     const handleBodyChanged = (e: Event) => {
@@ -440,9 +443,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       );
 
       if (e.key === "Escape") {
-        if (editingTurnId) {
-          setEditingTurnId(null);
-          setActiveEditor(null);
+        if (activeTurnId) {
+          clearActiveTurnEditor();
           e.preventDefault();
         } else if (splitTargetTurnId) {
           setSplitTargetTurnId(null);
@@ -451,9 +453,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && editingTurnId) {
-        setEditingTurnId(null);
-        setActiveEditor(null);
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && activeTurnId) {
+        clearActiveTurnEditor();
         e.preventDefault();
         return;
       }
@@ -490,14 +491,21 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         const targetId = focusedTurnId || turns[0]?.id;
         if (targetId) {
           e.preventDefault();
-          setEditingTurnId(targetId);
+          focusTurnEditor(targetId);
         }
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingTurnId, splitTargetTurnId, focusedTurnId, turns]);
+  }, [
+    activeTurnId,
+    clearActiveTurnEditor,
+    focusTurnEditor,
+    splitTargetTurnId,
+    focusedTurnId,
+    turns,
+  ]);
 
   const jumpToOutlineItem = (item: AiOutlineItem) => {
     const scroller = scrollContainerRef.current;
@@ -574,7 +582,12 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
     }
     persistBody(nextTurns, annotations);
     setFocusedTurnId(newTurn.id);
-    setEditingTurnId(newTurn.id);
+    focusTurnEditor(newTurn.id);
+    window.setTimeout(() => {
+      scrollContainerRef.current
+        ?.querySelector<HTMLElement>(`[data-ai-turn-id="${newTurn.id}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 60);
   };
 
   const applyStarterTemplate = (
@@ -627,7 +640,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
     persistBody(created, annotations);
     if (created[0]) {
       setFocusedTurnId(created[0].id);
-      setEditingTurnId(created[0].id);
+      focusTurnEditor(created[0].id);
     }
   };
 
@@ -698,55 +711,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
     onNotify(`Parsed ${nextTurns.length} turns`, "success");
   };
 
-  const handleSubmitComposer = (autoDetectMultiTurn = false) => {
-    const raw = composerText.trim();
-    if (!raw) return;
-
-    const now = new Date().toISOString();
-    let newTurns: AiConversationTurn[] = [];
-
-    if (autoDetectMultiTurn) {
-      const parsed = parseConversationTranscript(raw, { splitMode: "auto" });
-      newTurns = parsed.turns.map((d) => ({
-        id: d.id,
-        role: d.role,
-        contentHtml: d.contentHtml,
-        thinkingText: d.thinkingText,
-        sources: d.sources?.length ? d.sources : undefined,
-        collapsed: d.collapsed,
-        createdAt: now,
-      }));
-    } else {
-      newTurns = [
-        {
-          id: makeTurnId(),
-          role: composerRole,
-          contentHtml: markdownToRichHtml(raw),
-          createdAt: now,
-        },
-      ];
-    }
-
-    if (newTurns.length === 0) return;
-    const nextTurns = [...turns, ...newTurns];
-    persistBody(nextTurns, annotations);
-    setComposerText("");
-    if (!autoDetectMultiTurn) {
-      setComposerRole((prev) =>
-        prev === "user" ? "assistant" : prev === "assistant" ? "user" : "user",
-      );
-    }
-    const lastId = newTurns[newTurns.length - 1]?.id;
-    if (lastId) {
-      setFocusedTurnId(lastId);
-      window.setTimeout(() => {
-        scrollContainerRef.current
-          ?.querySelector<HTMLElement>(`[data-ai-turn-id="${lastId}"]`)
-          ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }, 40);
-    }
-  };
-
   const mergeWithNextTurn = (turnId: string) => {
     const idx = turns.findIndex((t) => t.id === turnId);
     if (idx === -1 || idx >= turns.length - 1) return;
@@ -782,8 +746,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
     const target = turns[idx];
     const removedAnns = annotations.filter((a) => a.turnId === turnId);
     setDeletedTurnUndo({ turn: target, index: idx, annotations: removedAnns });
-    if (editingTurnId === turnId) {
-      setEditingTurnId(null);
+    if (activeTurnId === turnId) {
+      setActiveTurnId(null);
       setActiveEditor(null);
     }
     persistBody(
@@ -1024,16 +988,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         ? "var(--kanso-font-mono, ui-monospace, monospace)"
         : "inherit";
 
-  const composerLooksMultiTurn = useMemo(() => {
-    const t = composerText.trim();
-    if (!t) return false;
-    return (
-      /^(?:You said|ChatGPT said|Claude said|Gemini said|##\s+(?:User|Assistant))/im.test(
-        t,
-      ) || /\n---\n/.test(t)
-    );
-  }, [composerText]);
-
   useEffect(() => {
     if (!turnHandlersRef) return;
     turnHandlersRef.current = {
@@ -1042,11 +996,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         onNotify("Copied turn as Markdown", "success");
       },
       toggleEditTurn: (turnId) => {
-        setEditingTurnId((cur) => {
-          const next = cur === turnId ? null : turnId;
-          if (!next) setActiveEditor(null);
-          return next;
-        });
+        if (activeTurnId === turnId) {
+          clearActiveTurnEditor();
+        } else {
+          focusTurnEditor(turnId);
+        }
       },
       toggleCollapseTurn: (turnId) => {
         const target = turns.find((t) => t.id === turnId);
@@ -1496,9 +1450,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         <div
           ref={scrollContainerRef}
           onClick={() => {
-            if (editingTurnId) {
-              setEditingTurnId(null);
-              setActiveEditor(null);
+            if (activeTurnId) {
+              clearActiveTurnEditor();
             }
           }}
           className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-10 py-6 relative"
@@ -1956,7 +1909,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 {turns.map((turn, idx) => {
                   const isUser = turn.role === "user";
                   const isPersonalNote = turn.role === "note";
-                  const isEditing = editingTurnId === turn.id;
+                  const isActive = activeTurnId === turn.id;
                   const isFocused = focusedTurnId === turn.id;
                   const isSplitting = splitTargetTurnId === turn.id;
                   const turnAnns = annotationsByTurn.get(turn.id) || [];
@@ -1977,11 +1930,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                     roleLabel = "Personal Note";
                   }
 
-                  const longPrompt = isLongPromptTurn(turn);
-                  const isPromptExpanded = Boolean(expandedPromptIds[turn.id]);
-                  const showPromptFade =
-                    !isEditing && !turn.collapsed && longPrompt && !isPromptExpanded;
-
                   const splitBlocks = isSplitting
                     ? getSplitBlocks(turn.contentHtml)
                     : [];
@@ -1990,13 +1938,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                     <article
                       key={turn.id}
                       data-ai-turn-id={turn.id}
-                      draggable={!isEditing && !isSplitting}
-                      onDragStart={(e) => {
-                        if (isEditing || isSplitting) return;
-                        e.dataTransfer.setData("text/plain", turn.id);
-                        setDraggingTurnId(turn.id);
-                      }}
-                      onDragEnd={() => setDraggingTurnId(null)}
                       onDragOver={(e) => {
                         if (draggingTurnId && draggingTurnId !== turn.id) {
                           e.preventDefault();
@@ -2012,14 +1953,10 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                       onClick={(e) => {
                         e.stopPropagation();
                         setFocusedTurnId(turn.id);
-                        if (editingTurnId && editingTurnId !== turn.id) {
-                          setEditingTurnId(null);
-                          setActiveEditor(null);
-                        }
                       }}
                       onContextMenu={(e) => {
                         if (
-                          isEditing &&
+                          isActive &&
                           (e.target as HTMLElement | null)?.closest(".ProseMirror")
                         ) {
                           return;
@@ -2036,7 +1973,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                             totalTurns: turns.length,
                             roleBadge,
                             roleLabel,
-                            isEditing,
+                            isEditing: isActive,
                           },
                           e,
                         );
@@ -2050,7 +1987,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                           : isPersonalNote
                             ? "color-mix(in srgb, var(--accent-soft) 38%, var(--bg-surface))"
                             : "transparent",
-                        borderColor: isEditing
+                        borderColor: isActive
                           ? "var(--accent)"
                           : isFocused && !isUser && !isPersonalNote
                             ? "var(--border-subtle)"
@@ -2058,7 +1995,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                               ? "var(--border-subtle)"
                               : "transparent",
                         boxShadow:
-                          isFocused && !isEditing
+                          isFocused && !isActive
                             ? "0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent)"
                             : undefined,
                         opacity: draggingTurnId === turn.id ? 0.55 : 1,
@@ -2069,6 +2006,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             title="Drag to reorder turn"
+                            draggable={!isSplitting}
+                            onDragStart={(e) => {
+                              if (isSplitting) return;
+                              e.dataTransfer.setData("text/plain", turn.id);
+                              setDraggingTurnId(turn.id);
+                            }}
+                            onDragEnd={() => setDraggingTurnId(null)}
                             className="hidden sm:inline-flex items-center opacity-0 group-hover:opacity-65 cursor-grab"
                             style={{ color: "var(--text-muted)" }}
                           >
@@ -2185,14 +2129,14 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                           )}
                         </div>
 
-                        {/* Clean 3-Control Hover Strip (Edit/Done + Copy MD + More Menu) */}
+                        {/* Clean 3-Control Hover Strip (Done + Copy MD + More Menu) */}
                         <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                          {isEditing && (
+                          {isActive && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setEditingTurnId(null);
-                                setActiveEditor(null);
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                clearActiveTurnEditor();
                               }}
                               className="h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                               style={{
@@ -2240,7 +2184,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                                   totalTurns: turns.length,
                                   roleBadge,
                                   roleLabel,
-                                  isEditing,
+                                  isEditing: isActive,
                                 },
                                 e,
                               );
@@ -2345,7 +2289,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                                 ))
                               )}
                             </div>
-                          ) : isEditing ? (
+                          ) : (
                             <div
                               className="kanso-ai-prose"
                               onClick={(e) => e.stopPropagation()}
@@ -2355,12 +2299,32 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                                 content={turn.contentHtml}
                                 variant="borderless"
                                 hideBorderlessToolbar
-                                minHeight={72}
+                                compact
+                                minHeight={0}
+                                placeholder={
+                                  isUser
+                                    ? "Write prompt, paste Markdown, or type / for blocks..."
+                                    : isPersonalNote
+                                      ? "Write personal note..."
+                                      : "Write AI response..."
+                                }
                                 allNotes={allNotes}
                                 onOpenNote={(noteId) => onJumpToNote?.(noteId)}
                                 onEditorReady={(ed) => {
+                                  if (ed) {
+                                    turnEditorsRef.current.set(turn.id, ed);
+                                    if (pendingFocusTurnIdRef.current === turn.id) {
+                                      pendingFocusTurnIdRef.current = null;
+                                      window.setTimeout(() => ed.commands.focus(), 10);
+                                    }
+                                  } else {
+                                    turnEditorsRef.current.delete(turn.id);
+                                  }
+                                }}
+                                onFocus={(ed) => {
+                                  setActiveTurnId(turn.id);
+                                  setFocusedTurnId(turn.id);
                                   setActiveEditor(ed);
-                                  window.setTimeout(() => ed?.commands.focus(), 10);
                                 }}
                                 onAnnotateSelection={({ quoteText, applyMark }) =>
                                   createMarginAnnotation(
@@ -2374,61 +2338,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                                   updateTurn(turn.id, { contentHtml: html })
                                 }
                               />
-                            </div>
-                          ) : (
-                            <div>
-                              <div className={showPromptFade ? "kanso-prompt-fade" : ""}>
-                                <AiTurnRenderer
-                                  turnId={turn.id}
-                                  html={turn.contentHtml}
-                                  activeAnnotationId={activeAnnotationId}
-                                  annotations={turnAnns}
-                                  onSelectAnnotation={(aid) =>
-                                    setActiveAnnotationId(aid)
-                                  }
-                                  onUpdateAnnotation={updateAnnotation}
-                                  onDeleteAnnotation={deleteAnnotation}
-                                  onOpenHighlightsInspector={() => {
-                                    onInspectorTabChange("highlights");
-                                    if (
-                                      typeof window !== "undefined" &&
-                                      window.innerWidth < 1024
-                                    ) {
-                                      setMobileInspectorOpen(true);
-                                    } else if (!inspectorOpenDesktop) {
-                                      onToggleInspectorDesktop();
-                                    }
-                                  }}
-                                  onOpenNote={(noteId) => onJumpToNote?.(noteId)}
-                                  onAnnotateQuote={(quoteText, color) =>
-                                    createMarginAnnotation(
-                                      turn.id,
-                                      quoteText,
-                                      color,
-                                    )
-                                  }
-                                  onRequestEdit={() => setEditingTurnId(turn.id)}
-                                />
-                              </div>
-
-                              {longPrompt && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setExpandedPromptIds((prev) => ({
-                                      ...prev,
-                                      [turn.id]: !prev[turn.id],
-                                    }));
-                                  }}
-                                  className="mt-1.5 text-[11px] font-medium hover:underline cursor-pointer"
-                                  style={{ color: "var(--accent)" }}
-                                >
-                                  {isPromptExpanded
-                                    ? "Collapse prompt"
-                                    : "Show full prompt"}
-                                </button>
-                              )}
                             </div>
                           )}
 
@@ -2539,6 +2448,52 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                     </article>
                   );
                 })}
+
+                {turns.length > 0 && (
+                  <div
+                    className="pt-2 flex flex-wrap items-center gap-1.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <span
+                      className="text-xs mr-1 inline-flex items-center gap-1"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add turn</span>
+                    </span>
+                    {(
+                      [
+                        { role: "user", label: "You" },
+                        { role: "assistant", label: chat.model || platformInfo.label },
+                        { role: "note", label: "Note" },
+                      ] as Array<{ role: AiTurnRole; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.role}
+                        type="button"
+                        onClick={() => insertTurnAfter(null, opt.role)}
+                        className="h-7 px-2.5 rounded-lg border text-xs font-medium hover:border-[var(--accent)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        + {opt.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => onRequestAppendModal(chat)}
+                      className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                      style={{ color: "var(--text-muted)" }}
+                      title="Paste & auto-parse multi-turn transcript"
+                    >
+                      <ClipboardPaste className="w-3 h-3" />
+                      <span>Paste transcript</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2558,128 +2513,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
           </div>
         </div>
 
-        {/* Tiptap Floating Formatting Toolbar when Editing */}
-        {editingTurnId && activeEditor && (
+        {/* Tiptap Floating Formatting Toolbar when a turn editor is focused */}
+        {activeTurnId && activeEditor && (
           <div ref={toolbarContainerRef} onClick={(e) => e.stopPropagation()}>
             <TiptapThumbToolbar
               editor={activeEditor}
-              onDone={() => {
-                setEditingTurnId(null);
-                setActiveEditor(null);
-              }}
+              onDone={clearActiveTurnEditor}
             />
-          </div>
-        )}
-
-        {/* Docked Bottom Quick-Append Composer (Hidden while editing an inline turn) */}
-        {!editingTurnId && (
-          <div
-            className="shrink-0 border-t px-3 sm:px-6 lg:px-10 py-2.5"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              className={`mx-auto w-full rounded-xl border px-3 py-2 space-y-2 transition-colors ${
-                readerWidth === "wide" ? "max-w-[1000px]" : "max-w-[740px]"
-              }`}
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <div className="flex items-end gap-2">
-                <div
-                  className="inline-flex items-center p-0.5 rounded-lg border shrink-0 self-center"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  {(
-                    [
-                      { role: "user", label: "You" },
-                      { role: "assistant", label: "AI" },
-                      { role: "note", label: "Note" },
-                    ] as Array<{ role: AiTurnRole; label: string }>
-                  ).map((opt) => (
-                    <button
-                      key={opt.role}
-                      type="button"
-                      onClick={() => setComposerRole(opt.role)}
-                      className="px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap"
-                      style={{
-                        backgroundColor:
-                          composerRole === opt.role
-                            ? "var(--bg-surface)"
-                            : "transparent",
-                        color:
-                          composerRole === opt.role
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                <textarea
-                  value={composerText}
-                  onChange={(e) => setComposerText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                      e.preventDefault();
-                      handleSubmitComposer(composerLooksMultiTurn);
-                    }
-                  }}
-                  rows={1}
-                  placeholder={`Append ${
-                    composerRole === "user"
-                      ? "prompt"
-                      : composerRole === "assistant"
-                        ? "AI reply"
-                        : "personal note"
-                  } (Markdown supported · Cmd+Enter to add)...`}
-                  className="flex-1 min-w-0 bg-transparent text-xs leading-relaxed outline-none resize-none max-h-36 py-1"
-                />
-
-                {composerLooksMultiTurn && (
-                  <button
-                    type="button"
-                    onClick={() => handleSubmitComposer(true)}
-                    className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:border-[var(--accent)] cursor-pointer shrink-0 whitespace-nowrap"
-                    style={{
-                      backgroundColor: "var(--accent-soft)",
-                      borderColor: "var(--accent)",
-                      color: "var(--accent)",
-                    }}
-                    title="Detected multi-turn headings or dividers — parse & append multiple turns"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>Auto-parse</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={!composerText.trim()}
-                  onClick={() => handleSubmitComposer(false)}
-                  title="Append turn (Cmd/Ctrl+Enter)"
-                  aria-label="Append turn"
-                  className="h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer shrink-0 whitespace-nowrap"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
-                  }}
-                >
-                  <Send className="w-3 h-3" />
-                  <span className="hidden sm:inline">Add</span>
-                </button>
-              </div>
-            </div>
           </div>
         )}
       </div>

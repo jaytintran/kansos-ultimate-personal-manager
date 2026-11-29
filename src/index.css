@@ -847,6 +847,14 @@
   line-height: 1.72;
 }
 
+.kanso-tiptap.kanso-tiptap-compact .ProseMirror {
+  min-height: 1.72em;
+}
+
+.kanso-tiptap.kanso-tiptap-compact .ProseMirror > *:last-child {
+  margin-bottom: 0;
+}
+
 .kanso-notion-editor .ProseMirror h1 {
   font-size: 1.625rem;
   margin-top: 1.5rem;
@@ -1777,7 +1785,7 @@
    ============================================================================ */
 
 .kanso-ai-prose {
-  font-size: 0.9375rem;
+  font-size: 1rem;
   line-height: 1.72;
   color: var(--text-primary);
 }

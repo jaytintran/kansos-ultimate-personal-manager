@@ -1079,9 +1079,12 @@ interface TiptapEditorProps {
   onChange: (html: string) => void;
   placeholder?: string;
   minHeight?: number;
+  compact?: boolean;
   variant?: 'default' | 'borderless';
   hideBorderlessToolbar?: boolean;
   onEditorReady?: (editor: Editor | null) => void;
+  onFocus?: (editor: Editor) => void;
+  onBlur?: (editor: Editor) => void;
   allNotes?: Entry[];
   onOpenNote?: (noteId: string, title?: string) => void;
   onCreateLinkedNote?: (title: string) => Entry;
@@ -1114,9 +1117,12 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   onChange,
   placeholder = 'Write notes, paste Markdown, or type / for blocks...',
   minHeight = 200,
+  compact = false,
   variant = 'default',
   hideBorderlessToolbar = false,
   onEditorReady,
+  onFocus,
+  onBlur,
   allNotes,
   onOpenNote,
   onCreateLinkedNote,
@@ -1165,6 +1171,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const editorRef = useRef<Editor | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onFocusRef = useRef(onFocus);
+  onFocusRef.current = onFocus;
+  const onBlurRef = useRef(onBlur);
+  onBlurRef.current = onBlur;
   const lastEmittedHtmlRef = useRef<string>(content || '');
   const prevDocIdRef = useRef<string>(docId);
 
@@ -1634,10 +1644,14 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         forceRerender((n) => (n + 1) % 10000);
       }
     },
-    onBlur: () => {
+    onFocus: ({ editor: ed }) => {
+      onFocusRef.current?.(ed);
+    },
+    onBlur: ({ editor: ed }) => {
       window.setTimeout(() => {
         setSelectionBar(null);
       }, 140);
+      onBlurRef.current?.(ed);
     },
     onUpdate: ({ editor: ed }) => {
       const html = ed.getHTML();
@@ -2819,8 +2833,8 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
         {/* Pure Borderless Writing Canvas */}
         <div
-          className="kanso-tiptap kanso-notion-editor cursor-text"
-          style={{ minHeight }}
+          className={`kanso-tiptap kanso-notion-editor cursor-text${compact ? ' kanso-tiptap-compact' : ''}`}
+          style={compact ? undefined : { minHeight }}
           onClick={() => {
             if (!editor.isFocused) editor.commands.focus();
           }}
