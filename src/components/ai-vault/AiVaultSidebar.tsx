@@ -57,6 +57,7 @@ interface AiVaultSidebarProps {
   folders: AiChatFolder[];
   scope: AiVaultScope;
   width: number;
+  mode?: "sidebar" | "workspaceTab";
   isCollapsedDesktop: boolean;
   isMobileDrawerOpen: boolean;
   onWidthChange: (width: number) => void;
@@ -85,6 +86,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   folders,
   scope,
   width,
+  mode = "sidebar",
   isCollapsedDesktop,
   isMobileDrawerOpen,
   onWidthChange,
@@ -819,6 +821,14 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
       </div>
     </div>
   );
+
+  if (mode === "workspaceTab") {
+    return (
+      <div className="lg:hidden flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-sidebar)]">
+        {sidebarBody(true)}
+      </div>
+    );
+  }
 
   return (
     <>

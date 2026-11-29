@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Layers, Plus, Star, X } from "lucide-react";
+import { FolderTree, Layers, Plus, Star, X } from "lucide-react";
 import type { AiChatRecord } from "../../types/aiVault";
 import { AI_PLATFORM_META } from "./aiVaultUiUtils";
 
 interface AiVaultTabStripProps {
   openChats: AiChatRecord[];
   activeTabId: string | null; // null = Vault Home browser
+  isWorkspaceActive?: boolean;
   homeTabLabel: string;
+  onSelectWorkspace?: () => void;
   onSelectHome: () => void;
   onSelectTab: (chatId: string) => void;
   onCloseTab: (chatId: string) => void;
@@ -25,7 +27,9 @@ const TAB_DRAG_MIME = "application/x-kanso-ai-tab-id";
 export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
   openChats,
   activeTabId,
+  isWorkspaceActive = false,
   homeTabLabel,
+  onSelectWorkspace,
   onSelectHome,
   onSelectTab,
   onCloseTab,
@@ -34,7 +38,7 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
   onReorderTabs,
   onNewChat,
 }) => {
-  const isHomeActive = activeTabId === null;
+  const isHomeActive = activeTabId === null && !isWorkspaceActive;
   const activeDragIdRef = useRef<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
@@ -99,6 +103,25 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
         className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none shrink-0"
       >
         <div className="h-10 lg:h-9 px-2 flex items-end gap-1 overflow-x-auto no-scrollbar">
+          {/* Mobile-Only First Tab: Workspace Tree View */}
+          {onSelectWorkspace && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isWorkspaceActive}
+              title="Workspace"
+              onClick={onSelectWorkspace}
+              className={`lg:hidden h-9 px-3 rounded-t-md inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-t border-x ${
+                isWorkspaceActive
+                  ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] -mb-px"
+                  : "bg-transparent text-[var(--text-muted)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+              }`}
+            >
+              <FolderTree className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Workspace</span>
+            </button>
+          )}
+
           {/* Home / Vault Scope Browser Tab */}
           <button
             type="button"

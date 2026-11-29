@@ -229,6 +229,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [prefs, setPrefs] = useState<AiVaultPrefs>(loadPrefs);
   const [scope, setScope] = useState<AiVaultScope>({ kind: "all" });
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [isWorkspaceTab, setIsWorkspaceTab] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchScope, setSearchScope] = useState<AiVaultSearchScope>("all");
@@ -1057,9 +1058,17 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         <AiVaultTabStrip
           openChats={openChats}
           activeTabId={activeChat ? activeChat.id : null}
+          isWorkspaceActive={isWorkspaceTab}
           homeTabLabel={scopeTitle}
-          onSelectHome={() => updatePrefs({ activeTabId: null })}
-          onSelectTab={(chatId) => openChatTab(chatId)}
+          onSelectWorkspace={() => setIsWorkspaceTab(true)}
+          onSelectHome={() => {
+            setIsWorkspaceTab(false);
+            updatePrefs({ activeTabId: null });
+          }}
+          onSelectTab={(chatId) => {
+            setIsWorkspaceTab(false);
+            openChatTab(chatId);
+          }}
           onCloseTab={(chatId) => {
             updatePrefs((prev) => {
               const remaining = prev.openTabIds.filter((id) => id !== chatId);
@@ -1085,10 +1094,65 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               return { ...prev, openTabIds: copy };
             });
           }}
-          onNewChat={() => void handleCreateBlankChat()}
+          onNewChat={() => {
+            setIsWorkspaceTab(false);
+            void handleCreateBlankChat();
+          }}
         />
 
-        {activeChat ? (
+        {isWorkspaceTab ? (
+          <AiVaultSidebar
+            mode="workspaceTab"
+            chats={chats}
+            folders={folders}
+            scope={scope}
+            width={prefs.sidebarWidth}
+            isCollapsedDesktop={prefs.sidebarCollapsedDesktop}
+            isMobileDrawerOpen={false}
+            onWidthChange={(w) => updatePrefs({ sidebarWidth: w })}
+            onCollapseDesktop={() => updatePrefs({ sidebarCollapsedDesktop: true })}
+            onCloseMobileDrawer={() => setIsWorkspaceTab(false)}
+            onSelectScope={(s) => {
+              setScope(s);
+              setIsWorkspaceTab(false);
+              updatePrefs({ activeTabId: null });
+            }}
+            onCreateFolder={(parentId) =>
+              setFolderModal({
+                mode: "create",
+                parentId,
+                name: "",
+                icon: "Folder",
+              })
+            }
+            onEditFolder={(folder) =>
+              setFolderModal({
+                mode: "edit",
+                parentId: folder.parentId ?? null,
+                folder,
+                name: folder.name,
+                icon: folder.icon || "Folder",
+              })
+            }
+            onDeleteFolder={(folder) =>
+              setConfirmDelete({ kind: "folder", folder })
+            }
+            onReorderFolder={reorderAiChatFolders}
+            onMoveChatToFolder={(chatId, folderId) => {
+              updateAiChat(chatId, { folderId });
+              pushToast("Moved conversation", "success");
+            }}
+            onOpenContextMenu={onOpenContextMenu}
+            onNewChat={() => {
+              setIsWorkspaceTab(false);
+              void handleCreateBlankChat();
+            }}
+            onOpenImport={() => {
+              setIsWorkspaceTab(false);
+              openImportModal({ mode: "paste" });
+            }}
+          />
+        ) : activeChat ? (
           <AiVaultReader
             key={activeChat.id}
             chat={activeChat}
