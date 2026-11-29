@@ -150,6 +150,8 @@ export const AiVaultImportModal: React.FC<AiVaultImportModalProps> = ({
   const [chatDate, setChatDate] = useState(
     reimportTarget?.chatDate || todayDateInput(),
   );
+  const [chatDateDirty, setChatDateDirty] = useState(false);
+  const [platformDirty, setPlatformDirty] = useState(false);
   const [tagsInput, setTagsInput] = useState(
     reimportTarget?.tags?.join(", ") || "",
   );
@@ -183,13 +185,16 @@ export const AiVaultImportModal: React.FC<AiVaultImportModalProps> = ({
     setEditingTurnIdx(null);
   }, [rawText, splitMode, customDelimiter, autoCollapseLongPrompts]);
 
-  // Apply parsed frontmatter suggestions gently when fields haven't been manually filled
+  // Apply parsed frontmatter suggestions gently when fields haven't been manually edited
   useEffect(() => {
     if (!parsedPaste || isAppendMode || reimportTarget) return;
-    if (parsedPaste.detectedPlatform !== "other") {
-      setPlatform((prev) => (prev === "chatgpt" ? parsedPaste.detectedPlatform : prev));
+    if (!platformDirty && parsedPaste.detectedPlatform !== "other") {
+      setPlatform(parsedPaste.detectedPlatform);
     }
-  }, [parsedPaste, isAppendMode, reimportTarget]);
+    if (!chatDateDirty && parsedPaste.suggestedDate) {
+      setChatDate(parsedPaste.suggestedDate);
+    }
+  }, [parsedPaste, isAppendMode, reimportTarget, platformDirty, chatDateDirty]);
 
   const activePasteTurns = useMemo<ParsedDraftTurn[]>(() => {
     const base = editedTurns ?? parsedPaste?.turns ?? [];
@@ -734,7 +739,10 @@ export const AiVaultImportModal: React.FC<AiVaultImportModalProps> = ({
 
                 <select
                   value={platform}
-                  onChange={(e) => setPlatform(e.target.value as AiPlatform)}
+                  onChange={(e) => {
+                    setPlatformDirty(true);
+                    setPlatform(e.target.value as AiPlatform);
+                  }}
                   aria-label="Platform"
                   className="h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
                   style={{
@@ -825,7 +833,10 @@ export const AiVaultImportModal: React.FC<AiVaultImportModalProps> = ({
                   <input
                     type="date"
                     value={chatDate}
-                    onChange={(e) => setChatDate(e.target.value)}
+                    onChange={(e) => {
+                      setChatDateDirty(true);
+                      setChatDate(e.target.value);
+                    }}
                     className="h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
                     style={{
                       backgroundColor: "var(--bg-canvas)",

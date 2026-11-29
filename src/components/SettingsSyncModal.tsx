@@ -1415,6 +1415,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   <div className="relative flex items-center">
                     <input
                       type={showToken ? "text" : "password"}
+                      autoCapitalize="off"
                       value={gistConfig.token}
                       onChange={(e) =>
                         updateGistConfig({ token: e.target.value })
@@ -1453,6 +1454,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     </label>
                     <input
                       type="text"
+                      autoCapitalize="off"
                       value={gistConfig.gistId}
                       onChange={(e) =>
                         updateGistConfig({ gistId: e.target.value })
@@ -1475,6 +1477,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     </label>
                     <input
                       type="text"
+                      autoCapitalize="off"
                       value={gistConfig.filename}
                       onChange={(e) =>
                         updateGistConfig({ filename: e.target.value })

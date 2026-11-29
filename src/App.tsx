@@ -353,6 +353,105 @@ const KansoShell: React.FC = () => {
     };
   }, []);
 
+  // Ensure Android soft keyboards default to sentence-case capitalization on text fields
+  useEffect(() => {
+    const NON_PROSE_INPUT_MODES = new Set([
+      "email",
+      "url",
+      "numeric",
+      "decimal",
+      "tel",
+      "none",
+    ]);
+
+    const applySentenceAutoCap = (node: Element | null) => {
+      if (!node || !(node instanceof HTMLElement)) return;
+      if (node instanceof HTMLInputElement) {
+        if (node.readOnly || node.disabled || node.hasAttribute("autocapitalize")) {
+          return;
+        }
+        const inputType = (node.type || "text").toLowerCase();
+        if (inputType !== "text" && inputType !== "search") return;
+        const mode = (node.inputMode || "").toLowerCase();
+        if (mode && NON_PROSE_INPUT_MODES.has(mode)) return;
+        node.setAttribute("autocapitalize", "sentences");
+        return;
+      }
+      if (node instanceof HTMLTextAreaElement) {
+        if (node.readOnly || node.disabled || node.hasAttribute("autocapitalize")) {
+          return;
+        }
+        node.setAttribute("autocapitalize", "sentences");
+        return;
+      }
+      const editableRoot = node.isContentEditable
+        ? (node.closest('[contenteditable="true"]') as HTMLElement | null) || node
+        : null;
+      if (editableRoot && !editableRoot.hasAttribute("autocapitalize")) {
+        editableRoot.setAttribute("autocapitalize", "sentences");
+      }
+    };
+
+    const scanSubtree = (root: ParentNode) => {
+      if (root instanceof Element) {
+        applySentenceAutoCap(root);
+      }
+      const nodes = root.querySelectorAll(
+        'input:not([autocapitalize]), textarea:not([autocapitalize]), [contenteditable="true"]:not([autocapitalize])',
+      );
+      nodes.forEach((el) => applySentenceAutoCap(el));
+    };
+
+    const handlePreFocus = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Element) {
+        applySentenceAutoCap(target);
+      }
+    };
+
+    scanSubtree(document.body);
+
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        if (mutation.type === "attributes" && mutation.target instanceof Element) {
+          applySentenceAutoCap(mutation.target);
+        } else if (mutation.type === "childList") {
+          mutation.addedNodes.forEach((added) => {
+            if (added instanceof Element) {
+              scanSubtree(added);
+            }
+          });
+        }
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["contenteditable"],
+    });
+
+    document.addEventListener("pointerdown", handlePreFocus, {
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener("touchstart", handlePreFocus, {
+      capture: true,
+      passive: true,
+    });
+    document.addEventListener("focusin", handlePreFocus, {
+      capture: true,
+      passive: true,
+    });
+
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("pointerdown", handlePreFocus, true);
+      document.removeEventListener("touchstart", handlePreFocus, true);
+      document.removeEventListener("focusin", handlePreFocus, true);
+    };
+  }, []);
+
   const handleOpenContextMenu = useCallback(
     (record: ContextMenuRecord, e: React.MouseEvent) => {
       setContextMenu({

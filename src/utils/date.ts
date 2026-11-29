@@ -336,3 +336,25 @@ export function isHabitScheduledOnDay(
   }
   return true;
 }
+
+export function computeHabitStreak(habit: Habit, todayKey: string): number {
+  let streak = 0;
+  let cursor = todayKey;
+  for (let i = 0; i < 365; i++) {
+    if (habit.completions[cursor]) {
+      streak++;
+      cursor = addDaysToKey(cursor, -1);
+    } else if (habit.missedDates?.[cursor]) {
+      // Missed status pauses the streak without breaking or incrementing
+      cursor = addDaysToKey(cursor, -1);
+    } else if (i === 0) {
+      cursor = addDaysToKey(cursor, -1);
+    } else if (!isHabitScheduledOnDay(habit, cursor)) {
+      cursor = addDaysToKey(cursor, -1);
+    } else {
+      break;
+    }
+  }
+  return streak;
+}
+

@@ -26,6 +26,7 @@ import {
 import { InlineTitleEdit } from "../components/InlineTitleEdit";
 import { NlpInputBar } from "../components/NlpInputBar";
 import { RichContent } from "../components/RichContent";
+import { TimelineHabitStrip } from "../components/timeline/TimelineHabitStrip";
 import { TimestampFieldFocus } from "../components/TimestampsModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
@@ -144,6 +145,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     updateEntry,
     toggleEntryCompleted,
     moveEntryToDate,
+    setHabitDayStatus,
   } = useWorkspace();
 
   const todayKey = getTodayKey();
@@ -1286,6 +1288,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           </div>
         </div>
       </header>
+
+      {/* Top Habit Strip (Day view only, acts on selectedDateKey) */}
+      {subview === "day" && !trimmedSearch && workspace.habits.length > 0 && (
+        <TimelineHabitStrip
+          habits={workspace.habits}
+          selectedDateKey={selectedDateKey}
+          todayKey={todayKey}
+          onSetHabitStatus={setHabitDayStatus}
+          onOpenHabitDetail={(habitId) =>
+            onOpenDetail({ mode: "habit", id: habitId })
+          }
+        />
+      )}
 
       {/* Unfinished Carry-Over Strip (Today only) */}
       {carryOverTasks.length > 0 && (

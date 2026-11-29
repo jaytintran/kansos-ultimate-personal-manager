@@ -666,16 +666,49 @@ function normalizeDateString(raw: string): string | null {
   const cleaned = raw.trim().replace(/^["']|["']$/g, "");
   const isoMatch = cleaned.match(/^(\d{4}-\d{2}-\d{2})/);
   if (isoMatch) return isoMatch[1];
-  const dt = new Date(cleaned);
+
+  // Handle formats like "November 29, 2026 at 12:06 AM"
+  const normalized = cleaned
+    .replace(/\s+at\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)$/i, " $1")
+    .trim();
+  const dt = new Date(normalized);
   if (!Number.isNaN(dt.getTime())) {
-    return dt.toISOString().slice(0, 10);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, "0");
+    const d = String(dt.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
   }
   return null;
 }
 
+function parseSourceValue(raw: string): {
+  url?: string;
+  platform?: AiPlatform;
+} {
+  const trimmed = raw.trim();
+  const mdLink = trimmed.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+  if (mdLink) {
+    const labelPlatform = normalizePlatformString(mdLink[1]);
+    const urlPlatform = normalizePlatformString(mdLink[2]);
+    return {
+      url: mdLink[2].trim(),
+      platform: labelPlatform || urlPlatform,
+    };
+  }
+  const urlMatch = trimmed.match(/(https?:\/\/[^\s)]+)/);
+  if (urlMatch) {
+    return {
+      url: urlMatch[1].trim(),
+      platform: normalizePlatformString(urlMatch[1]),
+    };
+  }
+  return {};
+}
+
 /**
- * Extracts YAML frontmatter (`--- ... ---`) AND optional leading Kanso/Obsidian metadata header bullets
- * (e.g. `# Title\n- **Platform**: Claude\n- **Model**: ...`) without polluting Turn 1.
+ * Extracts YAML frontmatter (`--- ... ---`) AND optional leading Kanso/Obsidian/Voyager metadata
+ * blocks (e.g. `# Title\n- **Platform**: Claude` or `# Title\n**Date**: ...\n**Source**: [Gemini Chat](...)`)
+ * without polluting Turn 1.
  */
 export function extractYamlFrontmatter(rawInput: string): {
   meta: ParsedFrontmatterMeta;
@@ -749,7 +782,9 @@ export function extractYamlFrontmatter(rawInput: string): {
         const dt = normalizeDateString(val);
         if (dt) meta.chatDate = dt;
       } else if (key === "url" || key === "source" || key === "sourceurl" || key === "source_url") {
-        if (/^https?:\/\//i.test(val)) meta.sourceUrl = val;
+        const parsedSource = parseSourceValue(val);
+        if (parsedSource.url) meta.sourceUrl = parsedSource.url;
+        if (!meta.platform && parsedSource.platform) meta.platform = parsedSource.platform;
       } else if (key === "tags" || key === "tag") {
         meta.tags = val
           .split(",")
@@ -760,31 +795,36 @@ export function extractYamlFrontmatter(rawInput: string): {
     flushArray();
   }
 
-  // 2) Optional Kanso/Obsidian markdown header metadata block (`# Title` + `- **Platform**: ...` + `---`)
+  // 2) Optional Kanso/Obsidian/Voyager markdown header metadata block
+  // Supports both bulleted (`- **Platform**: ...`) and unbulleted (`**Date**: ...`) lines.
+  const META_LINE_RE =
+    /^(?:[-*]\s+)?\*{2}(Platform|Model|Topic|Date|Created|Source|URL|Link|Tags|Turns|Exported|Author)\*{2}\s*:\s*(.+)$/i;
+  const BULLET_META_START_RE =
+    /^[-*]\s+\*{0,2}(Platform|Model|Topic|Date|Created|Source|URL|Link|Tags|Turns)\*{0,2}\s*:\s*(.+)$/i;
+
+  const parseHeaderMetaLine = (t: string): { key: string; value: string } | null => {
+    const m = t.match(META_LINE_RE) || t.match(BULLET_META_START_RE);
+    if (!m) return null;
+    return { key: m[1].toLowerCase(), value: m[2].trim() };
+  };
+
   const leadingTrimmed = working.replace(/^\s*\n/, "");
   const headerLines = leadingTrimmed.split("\n");
   let cursor = 0;
-  let consumedMetaBlock = false;
+  let consumedMetaCount = 0;
   let candidateTitle: string | undefined;
 
   if (/^#\s+[^\n]+$/.test(headerLines[0]?.trim() || "")) {
     const h1Text = headerLines[0].trim().replace(/^#\s+/, "").trim();
-    // Only strip leading `# Title` if followed directly by metadata bullets (`- **Platform**:` etc.)
     let scan = 1;
     while (scan < headerLines.length && !headerLines[scan].trim()) scan++;
-    if (
-      scan < headerLines.length &&
-      /^[-*]\s+\*{0,2}(Platform|Model|Topic|Date|Source|Tags)\*{0,2}:/i.test(
-        headerLines[scan].trim(),
-      )
-    ) {
+    if (scan < headerLines.length && parseHeaderMetaLine(headerLines[scan].trim())) {
       candidateTitle = h1Text;
       cursor = scan;
-      consumedMetaBlock = true;
     }
   }
 
-  if (consumedMetaBlock || /^[-*]\s+\*{0,2}(Platform|Model|Topic|Date|Source|Tags)\*{0,2}:/i.test(headerLines[0]?.trim() || "")) {
+  if (candidateTitle || (headerLines[0] && parseHeaderMetaLine(headerLines[0].trim()))) {
     while (cursor < headerLines.length) {
       const t = headerLines[cursor].trim();
       if (!t) {
@@ -793,20 +833,24 @@ export function extractYamlFrontmatter(rawInput: string): {
       }
       if (/^---+$/.test(t)) {
         cursor++;
-        consumedMetaBlock = true;
         break;
       }
-      const bMatch = t.match(/^[-*]\s+\*{0,2}(Platform|Model|Topic|Date|Source|Tags)\*{0,2}:\s*(.+)$/i);
-      if (!bMatch) break;
-      consumedMetaBlock = true;
-      const k = bMatch[1].toLowerCase();
-      const v = bMatch[2].trim();
+      const parsed = parseHeaderMetaLine(t);
+      if (!parsed) break;
+      consumedMetaCount++;
+      const { key: k, value: v } = parsed;
       if (k === "platform") meta.platform = meta.platform || normalizePlatformString(v);
       else if (k === "model") meta.model = meta.model || v;
       else if (k === "topic") meta.topic = meta.topic || v;
-      else if (k === "date") meta.chatDate = meta.chatDate || normalizeDateString(v);
-      else if (k === "source" && /^https?:\/\//i.test(v)) meta.sourceUrl = meta.sourceUrl || v;
-      else if (k === "tags") {
+      else if (k === "date" || k === "created") {
+        meta.chatDate = meta.chatDate || normalizeDateString(v);
+      } else if (k === "source" || k === "url" || k === "link") {
+        const parsedSource = parseSourceValue(v);
+        if (parsedSource.url) meta.sourceUrl = meta.sourceUrl || parsedSource.url;
+        if (!meta.platform && parsedSource.platform) {
+          meta.platform = parsedSource.platform;
+        }
+      } else if (k === "tags") {
         meta.tags = Array.from(
           new Set([
             ...(meta.tags || []),
@@ -816,7 +860,7 @@ export function extractYamlFrontmatter(rawInput: string): {
       }
       cursor++;
     }
-    if (consumedMetaBlock) {
+    if (consumedMetaCount > 0) {
       if (candidateTitle && !meta.title) meta.title = candidateTitle;
       working = headerLines.slice(cursor).join("\n");
     }
@@ -952,16 +996,27 @@ function detectPlatformFromMarkers(raw: string): {
   model: string;
 } {
   const lower = raw.toLowerCase();
-  if (/\bchatgpt said:/i.test(raw) || /chat\.openai\.com|chatgpt\.com/i.test(lower)) {
+  if (
+    /\bchatgpt said:/i.test(raw) ||
+    /🤖\s*chatgpt/i.test(raw) ||
+    /chat\.openai\.com|chatgpt\.com/i.test(lower)
+  ) {
     return { platform: "chatgpt", model: "GPT-4o" };
   }
-  if (/\bclaude said:|claude\.ai|anthropic/i.test(lower) || /<thinking>/i.test(raw)) {
+  if (
+    /\bclaude said:|claude\.ai|anthropic/i.test(lower) ||
+    /🤖\s*claude/i.test(raw) ||
+    /<thinking>/i.test(raw)
+  ) {
     return { platform: "claude", model: "Claude 3.7 Sonnet" };
   }
-  if (/\bgemini said:|gemini\.google\.com|aistudio\.google\.com/i.test(lower)) {
+  if (
+    /\bgemini said:|gemini\.google\.com|aistudio\.google\.com/i.test(lower) ||
+    /🤖\s*gemini|\[gemini(?:\s+chat)?\]/i.test(raw)
+  ) {
     return { platform: "gemini", model: "Gemini 2.5 Pro" };
   }
-  if (/perplexity\.ai|\bperplexity\b/i.test(lower)) {
+  if (/perplexity\.ai|\bperplexity\b/i.test(lower) || /🤖\s*perplexity/i.test(raw)) {
     return { platform: "perplexity", model: "Sonar Pro" };
   }
   if (/<think>/i.test(raw) || /\bdeepseek\b/i.test(lower)) {
@@ -1006,12 +1061,24 @@ function buildParsedTurn(
   return rebuildParsedTurnFromRaw(role, rawBody, autoCollapseLongPrompts);
 }
 
+function stripTrailingExportFooter(body: string): string {
+  return body
+    .replace(
+      /\n+(?:---+\s*\n+)?\*Exported from [^\n]+\*(?:\s*\n+\*Generated on [^\n]+\*)*\s*$/i,
+      "",
+    )
+    .replace(/\n+(?:---+\s*\n+)?\*Generated on [^\n]+\*\s*$/i, "")
+    .trim();
+}
+
+const TURN_WRAPPER_HEADING_RE = /^#{1,4}\s+Turn\s+\d+(?:\s*[-:—–].*)?$/i;
+
 /**
  * Multi-format transcript parser supporting:
- * - YAML frontmatter & Kanso/Obsidian header extraction
+ * - YAML frontmatter & Kanso/Obsidian/Voyager header extraction
  * - Obsidian callouts (> [!thinking], > [!prompt], > [!note])
- * - ChatGPT, Claude, Gemini, Perplexity, DeepSeek, Grok web copy-paste
- * - Markdown speaker headings (`## 1. User`, `### Prompt`, `> **You**`, `**Assistant:**`)
+ * - ChatGPT, Claude, Gemini, Perplexity, DeepSeek, Grok web copy-paste & Voyager exports
+ * - Markdown speaker headings (`## 1. User`, `### 👤 User`, `### 🤖 Gemini`, `### Prompt`, `> **You**`, `**Assistant:**`)
  * - Split modes (`auto`, `headings`, `divider`, `custom`, `single`)
  */
 export function parseConversationTranscript(
@@ -1023,7 +1090,8 @@ export function parseConversationTranscript(
   },
 ): ParsedTranscriptResult {
   const normalizedRaw = (rawInput || "").replace(/\r\n?/g, "\n").trim();
-  const { meta, body: normalized } = extractYamlFrontmatter(normalizedRaw);
+  const { meta, body: extractedBody } = extractYamlFrontmatter(normalizedRaw);
+  const normalized = stripTrailingExportFooter(extractedBody);
   const autoCollapse = Boolean(options?.autoCollapseLongPrompts);
   const detectedFromMarkers = detectPlatformFromMarkers(normalizedRaw);
   const detectedPlatform = meta.platform || detectedFromMarkers.platform;
@@ -1119,19 +1187,27 @@ export function parseConversationTranscript(
     };
   }
 
-  // 4) Headings (`##` or `#`) split mode
+  // 4) Headings (`##` or `#`, or `### <Speaker>` when wrapped in `## Turn N`) split mode
   if (splitMode === "headings") {
     const lines = normalized.split("\n");
+    const hasTurnWrappers = lines.some((l) => TURN_WRAPPER_HEADING_RE.test(l.trim()));
     const chunks: Array<{ heading: string; lines: string[] }> = [];
     let inFence = false;
     let cur: { heading: string; lines: string[] } = { heading: "", lines: [] };
     for (const line of lines) {
       if (/^\s*```/.test(line)) inFence = !inFence;
-      if (!inFence && /^#{1,2}\s+(.+)$/.test(line.trim())) {
+      const t = line.trim();
+      if (!inFence && hasTurnWrappers && TURN_WRAPPER_HEADING_RE.test(t)) {
+        continue;
+      }
+      const isSplitHeading = hasTurnWrappers
+        ? /^#{1,3}\s+(.+)$/.test(t)
+        : /^#{1,2}\s+(.+)$/.test(t);
+      if (!inFence && isSplitHeading) {
         if (cur.lines.some((l) => l.trim()) || cur.heading) {
           chunks.push(cur);
         }
-        cur = { heading: line.trim(), lines: [] };
+        cur = { heading: t, lines: [] };
       } else {
         cur.lines.push(line);
       }
@@ -1140,17 +1216,21 @@ export function parseConversationTranscript(
 
     const turns = chunks
       .map((c, idx) => {
-        const headText = c.heading.replace(/^#+\s*(?:\d+\.\s*)?/, "").trim();
+        const headText = c.heading
+          .replace(/^#+\s*(?:\d+\.\s*)?/, "")
+          .replace(/^(?:👤|🧑|🧑‍💻|🤖|✨)\s*/u, "")
+          .trim();
         let role: AiTurnRole = idx % 2 === 0 ? "user" : "assistant";
         let body = c.lines.join("\n").trim();
-        if (/^(?:you|user|human|prompt|question)\b/i.test(headText)) {
+        if (/^(?:you|user|human|prompt|question)\b/i.test(headText) || /^#{1,4}\s*(?:👤|🧑|🧑‍💻)\s*/u.test(c.heading)) {
           role = "user";
         } else if (/^(?:personal note|note|my note)\b/i.test(headText)) {
           role = "note";
         } else if (
           /^(?:assistant|ai|chatgpt|claude|gemini|perplexity|deepseek|grok|response|answer|reply|gpt-)/i.test(
             headText,
-          )
+          ) ||
+          /^#{1,4}\s*(?:🤖|✨)\s*/u.test(c.heading)
         ) {
           role = "assistant";
         } else if (headText) {
@@ -1179,9 +1259,9 @@ export function parseConversationTranscript(
   let inFence = false;
 
   const USER_LABELS =
-    "(?:You said|You|User|Human|Me|Prompt|Question|🧑‍💻\\s*User|👤\\s*User|👤\\s*You)";
+    "(?:You said|You|User|Human|Me|Prompt|Question|🧑‍💻\\s*User|👤\\s*User|👤\\s*You|👤\\s*Human|🧑\\s*User|🧑\\s*You)";
   const ASSISTANT_LABELS =
-    "(?:ChatGPT said|ChatGPT|Claude said|Claude|Gemini said|Gemini|Assistant|Model|DeepSeek said|DeepSeek|Grok said|Grok|Perplexity said|Perplexity|Response|Answer|AI Reply|AI|🤖\\s*Assistant|🤖\\s*AI|✨\\s*Gemini)";
+    "(?:ChatGPT said|ChatGPT|Claude said|Claude|Gemini said|Gemini|Assistant|Model|DeepSeek said|DeepSeek|Grok said|Grok|Perplexity said|Perplexity|Response|Answer|AI Reply|AI|🤖\\s*Assistant|🤖\\s*AI|🤖\\s*Gemini|🤖\\s*ChatGPT|🤖\\s*Claude|🤖\\s*DeepSeek|🤖\\s*Grok|🤖\\s*Perplexity|✨\\s*Gemini|✨\\s*AI)";
   const NOTE_LABELS = "(?:Personal Note|Note|My Note|Annotation)";
 
   const matchRoleHeader = (
@@ -1204,6 +1284,14 @@ export function parseConversationTranscript(
       "i",
     );
     if (assistantStandalone.test(t)) {
+      return { role: "assistant", remainder: "" };
+    }
+
+    // Generic emoji speaker headings (e.g. `### 👤 Name` or `### 🤖 AnyModel`)
+    if (/^#{1,4}\s*(?:👤|🧑|🧑‍💻)\s+[^\n:]{1,40}:?\s*$/u.test(t)) {
+      return { role: "user", remainder: "" };
+    }
+    if (/^#{1,4}\s*(?:🤖|✨)\s+[^\n:]{1,60}:?\s*$/u.test(t)) {
       return { role: "assistant", remainder: "" };
     }
 
@@ -1239,6 +1327,16 @@ export function parseConversationTranscript(
     return null;
   };
 
+  // Check if the document uses explicit speaker headers so we can safely strip `## Turn N` wrappers
+  const hasExplicitSpeakers = (() => {
+    let fence = false;
+    for (const l of lines) {
+      if (/^\s*```/.test(l)) fence = !fence;
+      if (!fence && matchRoleHeader(l)) return true;
+    }
+    return false;
+  })();
+
   let current: { role: AiTurnRole; lines: string[] } | null = null;
   const preambleLines: string[] = [];
 
@@ -1248,8 +1346,25 @@ export function parseConversationTranscript(
     }
 
     if (!inFence) {
+      const trimmedLine = line.trim();
+      if (TURN_WRAPPER_HEADING_RE.test(trimmedLine)) {
+        if (hasExplicitSpeakers) {
+          continue;
+        }
+        // Fallback: if a document ONLY uses `## Turn 1`, `## Turn 2`, ... without speaker subheadings, split on Turn headings
+        if (current) segments.push(current);
+        else if (preambleLines.some((l) => l.trim().length > 0)) {
+          segments.push({ role: "user", lines: [...preambleLines] });
+          preambleLines.length = 0;
+        }
+        const nextRole: AiTurnRole =
+          segments.length % 2 === 0 ? "user" : "assistant";
+        current = { role: nextRole, lines: [] };
+        continue;
+      }
+
       // Check Obsidian > [!prompt] / > [!note] blocks
-      const calloutRole = line.trim().match(/^>\s*\[!(prompt|question|user|note)\][+-]?\s*(.*)$/i);
+      const calloutRole = trimmedLine.match(/^>\s*\[!(prompt|question|user|note)\][+-]?\s*(.*)$/i);
       if (calloutRole) {
         const tag = calloutRole[1].toLowerCase();
         const role: AiTurnRole = tag === "note" ? "note" : "user";
