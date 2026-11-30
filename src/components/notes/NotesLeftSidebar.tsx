@@ -18,7 +18,9 @@ import {
   Pencil,
   Pin,
   Plus,
+  Search,
   Trash2,
+  X,
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import {
@@ -189,6 +191,7 @@ const NotesWorkspaceTreeBody: React.FC<
   onReorderNoteSibling,
 }) => {
   const isTab = variant === "tab";
+  const [sidebarSearch, setSidebarSearch] = useState("");
   const [sectionsCollapsed, setSectionsCollapsed] = useState<{
     smart: boolean;
     notebooks: boolean;
@@ -257,6 +260,8 @@ const NotesWorkspaceTreeBody: React.FC<
     }
     return raw;
   }, [allNotes]);
+
+  const normalizedSidebarSearch = sidebarSearch.trim().toLowerCase();
 
   const focusedNotebook = useMemo(
     () => (focusedNotebookId ? notebookMap.get(focusedNotebookId) ?? null : null),
@@ -481,9 +486,18 @@ const NotesWorkspaceTreeBody: React.FC<
     const nextVisited = new Set(visited);
     nextVisited.add(note.id);
 
-    const children = childrenMap.get(note.id) || [];
-    const hasChildren = children.length > 0;
-    const isExpanded = Boolean(expandedNodes[`note:${note.id}`]);
+    if (visibleSearchNoteIds && !visibleSearchNoteIds.has(note.id)) {
+      return null;
+    }
+
+    const allChildren = childrenMap.get(note.id) || [];
+    const children = visibleSearchNoteIds
+      ? allChildren.filter((c) => visibleSearchNoteIds.has(c.id))
+      : allChildren;
+    const hasChildren = allChildren.length > 0;
+    const isExpanded = normalizedSidebarSearch
+      ? children.length > 0
+      : Boolean(expandedNodes[`note:${note.id}`]);
     const isActiveOnCanvas = activeCanvasNoteId === note.id;
     const targetInfo = pageDropTarget?.id === note.id ? pageDropTarget : null;
     const isNestHover = targetInfo?.mode === "nest";
@@ -505,7 +519,7 @@ const NotesWorkspaceTreeBody: React.FC<
       <div key={note.id} className="select-none">
         <div
           ref={isActiveOnCanvas ? activeNoteRowRef : undefined}
-          draggable={!isTab}
+          draggable={!isTab && !normalizedSidebarSearch}
           onMouseEnter={(e) => {
             if (renamingNoteId === note.id) return;
             scheduleHoverPeek(note, e.currentTarget.getBoundingClientRect());
@@ -784,15 +798,28 @@ const NotesWorkspaceTreeBody: React.FC<
     const nextVisited = new Set(visited);
     nextVisited.add(nb.id);
 
+    if (visibleSearchNotebookIds && !visibleSearchNotebookIds.has(nb.id)) {
+      return null;
+    }
+
     const active =
       isScopeActiveOnCanvas &&
       scope.kind === "notebook" &&
       scope.notebookId === nb.id;
-    const childNotebooks = notebookChildrenMap.get(nb.id) ?? [];
-    const roots = rootPagesByNotebook.get(nb.id) ?? [];
-    const hasBranch = childNotebooks.length > 0 || roots.length > 0;
+    const allChildNotebooks = notebookChildrenMap.get(nb.id) ?? [];
+    const childNotebooks = visibleSearchNotebookIds
+      ? allChildNotebooks.filter((c) => visibleSearchNotebookIds.has(c.id))
+      : allChildNotebooks;
+    const allRoots = rootPagesByNotebook.get(nb.id) ?? [];
+    const roots = visibleSearchNoteIds
+      ? allRoots.filter((n) => visibleSearchNoteIds.has(n.id))
+      : allRoots;
+    const hasBranch = allChildNotebooks.length > 0 || allRoots.length > 0;
+    const hasVisibleBranch = childNotebooks.length > 0 || roots.length > 0;
     const totalCount = totalCountByNotebook.get(nb.id) || 0;
-    const isNbExpanded = Boolean(expandedNodes[`nb:${nb.id}`]);
+    const isNbExpanded = normalizedSidebarSearch
+      ? hasVisibleBranch
+      : Boolean(expandedNodes[`nb:${nb.id}`]);
     const dropKey = `nb:${nb.id}`;
     const isDropHover = dropHighlightKey === dropKey;
     const targetInfo = nbDropTarget?.id === nb.id ? nbDropTarget : null;
@@ -814,7 +841,7 @@ const NotesWorkspaceTreeBody: React.FC<
     return (
       <div key={nb.id} className="space-y-0.5">
         <div
-          draggable={!isTab}
+          draggable={!isTab && !normalizedSidebarSearch}
           onDragStart={(e) => {
             clearHoverPeek();
             e.stopPropagation();
@@ -1106,12 +1133,144 @@ const NotesWorkspaceTreeBody: React.FC<
   };
 
   const rootNotebooks = notebookChildrenMap.get("__root__") ?? [];
-  const focusedChildNotebooks = focusedNotebook
-    ? notebookChildrenMap.get(focusedNotebook.id) ?? []
-    : [];
-  const focusedRootPages = focusedNotebook
-    ? rootPagesByNotebook.get(focusedNotebook.id) ?? []
-    : [];
+
+  const { visibleSearchNoteIds, visibleSearchNotebookIds } = useMemo(() => {
+    if (!normalizedSidebarSearch) {
+      return {
+        visibleSearchNoteIds: null as Set<string> | null,
+        visibleSearchNotebookIds: null as Set<string> | null,
+      };
+    }
+
+    const visNotes = new Set<string>();
+    const visitedNotes = new Set<string>();
+    const visitNote = (note: Entry): boolean => {
+      if (visitedNotes.has(note.id)) return visNotes.has(note.id);
+      visitedNotes.add(note.id);
+      const titleHay = (note.title || "Untitled Note").toLowerCase();
+      const selfMatches =
+        titleHay.includes(normalizedSidebarSearch) ||
+        (note.tags || []).some((t) =>
+          t.toLowerCase().includes(normalizedSidebarSearch),
+        );
+      let childMatches = false;
+      for (const child of childrenMap.get(note.id) || []) {
+        if (visitNote(child)) childMatches = true;
+      }
+      if (selfMatches || childMatches) {
+        visNotes.add(note.id);
+        return true;
+      }
+      return false;
+    };
+    allNotes.forEach((n) => visitNote(n));
+
+    const visNotebooks = new Set<string>();
+    const visitedNbs = new Set<string>();
+    const visitNotebook = (nb: NoteNotebook): boolean => {
+      if (visitedNbs.has(nb.id)) return visNotebooks.has(nb.id);
+      visitedNbs.add(nb.id);
+      const selfMatches = nb.name.toLowerCase().includes(normalizedSidebarSearch);
+      let branchMatches = false;
+      for (const childNb of notebookChildrenMap.get(nb.id) || []) {
+        if (visitNotebook(childNb)) branchMatches = true;
+      }
+      for (const rootNote of rootPagesByNotebook.get(nb.id) || []) {
+        if (visNotes.has(rootNote.id)) branchMatches = true;
+      }
+      if (selfMatches || branchMatches) {
+        visNotebooks.add(nb.id);
+        return true;
+      }
+      return false;
+    };
+    rootNotebooks.forEach((nb) => visitNotebook(nb));
+
+    return {
+      visibleSearchNoteIds: visNotes,
+      visibleSearchNotebookIds: visNotebooks,
+    };
+  }, [
+    normalizedSidebarSearch,
+    allNotes,
+    childrenMap,
+    notebookChildrenMap,
+    rootPagesByNotebook,
+    rootNotebooks,
+  ]);
+
+  const focusedChildNotebooks = useMemo(() => {
+    if (!focusedNotebook) return [];
+    const children = notebookChildrenMap.get(focusedNotebook.id) ?? [];
+    return visibleSearchNotebookIds
+      ? children.filter((nb) => visibleSearchNotebookIds.has(nb.id))
+      : children;
+  }, [focusedNotebook, notebookChildrenMap, visibleSearchNotebookIds]);
+
+  const focusedRootPages = useMemo(() => {
+    if (!focusedNotebook) return [];
+    const pages = rootPagesByNotebook.get(focusedNotebook.id) ?? [];
+    return visibleSearchNoteIds
+      ? pages.filter((n) => visibleSearchNoteIds.has(n.id))
+      : pages;
+  }, [focusedNotebook, rootPagesByNotebook, visibleSearchNoteIds]);
+
+  const smartViewItems = useMemo(() => {
+    const base = [
+      {
+        kind: "all" as const,
+        label: "All Notes",
+        count: allNotes.length,
+        icon: BookOpen,
+      },
+      {
+        kind: "book_notes" as const,
+        label: "Books",
+        count: bookNotesCount,
+        icon: Library,
+      },
+      {
+        kind: "list_notes" as const,
+        label: "Lists",
+        count: listNotesCount,
+        icon: ListChecks,
+      },
+      {
+        kind: "unfiled" as const,
+        label: "Unfiled",
+        count: unfiledNotes.length,
+        icon: FolderOpen,
+        isDropUnfiled: true as const,
+      },
+    ];
+    if (!normalizedSidebarSearch) return base;
+    return base.filter((item) =>
+      item.label.toLowerCase().includes(normalizedSidebarSearch),
+    );
+  }, [
+    allNotes.length,
+    bookNotesCount,
+    listNotesCount,
+    unfiledNotes.length,
+    normalizedSidebarSearch,
+  ]);
+
+  const visibleRootNotebooks = useMemo(
+    () =>
+      visibleSearchNotebookIds
+        ? rootNotebooks.filter((nb) => visibleSearchNotebookIds.has(nb.id))
+        : rootNotebooks,
+    [rootNotebooks, visibleSearchNotebookIds],
+  );
+
+  const visibleUnfiledRootPages = useMemo(
+    () =>
+      visibleSearchNoteIds
+        ? unfiledRootPages.filter((n) => visibleSearchNoteIds.has(n.id))
+        : unfiledRootPages,
+    [unfiledRootPages, visibleSearchNoteIds],
+  );
+
   const isArchiveActive = isScopeActiveOnCanvas && scope.kind === "archive";
 
   const peekLocationLabel = useMemo(() => {
@@ -1132,6 +1291,52 @@ const NotesWorkspaceTreeBody: React.FC<
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {/* Sidebar Quick-Search Box (matches Lists View Find list...) */}
+      <div className={isTab ? "px-4 pt-3 pb-1 shrink-0" : "px-2.5 pt-2.5 pb-1 shrink-0"}>
+        <div
+          className={`${
+            isTab ? "h-9 px-3" : "h-8 px-2.5"
+          } rounded-lg border flex items-center gap-2`}
+          style={{
+            backgroundColor: isTab ? "var(--bg-surface)" : "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <Search
+            className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
+            style={{ color: "var(--text-muted)" }}
+          />
+          <input
+            type="text"
+            value={sidebarSearch}
+            onChange={(e) => setSidebarSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && sidebarSearch) {
+                e.stopPropagation();
+                setSidebarSearch("");
+              }
+            }}
+            placeholder="Find notebook or page..."
+            aria-label="Filter notebooks and pages in workspace"
+            className={`flex-1 min-w-0 bg-transparent outline-none placeholder:opacity-60 ${
+              isTab ? "text-[13px]" : "text-xs"
+            }`}
+            style={{ color: "var(--text-primary)" }}
+          />
+          {sidebarSearch && (
+            <button
+              type="button"
+              onClick={() => setSidebarSearch("")}
+              aria-label="Clear sidebar search"
+              className="opacity-70 hover:opacity-100 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
+            </button>
+          )}
+        </div>
+      </div>
+
       <div
         onScroll={clearHoverPeek}
         className={`flex-1 min-h-0 overflow-y-auto ${
@@ -1261,62 +1466,35 @@ const NotesWorkspaceTreeBody: React.FC<
         ) : (
           <>
             {/* Compact 2x2 Smart Views Grid */}
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                onClick={() =>
-                  setSectionsCollapsed((s) => ({ ...s, smart: !s.smart }))
-                }
-                className={`w-full px-1.5 flex items-center justify-between font-semibold uppercase tracking-wider cursor-pointer ${
-                  isTab ? "text-[11px]" : "text-[10.5px]"
-                }`}
-                style={{ color: "var(--text-muted)" }}
-              >
-                <span>Smart Views</span>
-                {sectionsCollapsed.smart ? (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
+            {smartViewItems.length > 0 && (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSectionsCollapsed((s) => ({ ...s, smart: !s.smart }))
+                  }
+                  className={`w-full px-1.5 flex items-center justify-between font-semibold uppercase tracking-wider cursor-pointer ${
+                    isTab ? "text-[11px]" : "text-[10.5px]"
+                  }`}
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <span>Smart Views</span>
+                  {sectionsCollapsed.smart ? (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
 
-              {!sectionsCollapsed.smart && (
-                <div className="grid grid-cols-2 gap-1">
-                  {(
-                    [
-                      {
-                        kind: "all" as const,
-                        label: "All Notes",
-                        count: allNotes.length,
-                        icon: BookOpen,
-                      },
-                      {
-                        kind: "book_notes" as const,
-                        label: "Books",
-                        count: bookNotesCount,
-                        icon: Library,
-                      },
-                      {
-                        kind: "list_notes" as const,
-                        label: "Lists",
-                        count: listNotesCount,
-                        icon: ListChecks,
-                      },
-                      {
-                        kind: "unfiled" as const,
-                        label: "Unfiled",
-                        count: unfiledNotes.length,
-                        icon: FolderOpen,
-                        isDropUnfiled: true,
-                      },
-                    ] as const
-                  ).map((item) => {
-                    const Icon = item.icon;
-                    const active =
-                      isScopeActiveOnCanvas && scope.kind === item.kind;
-                    const dropKey = `smart:${item.kind}`;
-                    const isUnfiledHover =
-                      "isDropUnfiled" in item && dropHighlightKey === dropKey;
+                {(!sectionsCollapsed.smart || Boolean(normalizedSidebarSearch)) && (
+                  <div className="grid grid-cols-2 gap-1">
+                    {smartViewItems.map((item) => {
+                      const Icon = item.icon;
+                      const active =
+                        isScopeActiveOnCanvas && scope.kind === item.kind;
+                      const dropKey = `smart:${item.kind}`;
+                      const isUnfiledHover =
+                        "isDropUnfiled" in item && dropHighlightKey === dropKey;
 
                     return (
                       <button
@@ -1413,7 +1591,8 @@ const NotesWorkspaceTreeBody: React.FC<
                   })}
                 </div>
               )}
-            </div>
+              </div>
+            )}
 
             {/* Notebooks + Nested Sub-notebooks + Nested Pages */}
             <div className="space-y-1">
@@ -1501,11 +1680,11 @@ const NotesWorkspaceTreeBody: React.FC<
                 </button>
               </div>
 
-              {!sectionsCollapsed.notebooks && (
+              {(!sectionsCollapsed.notebooks || Boolean(normalizedSidebarSearch)) && (
                 <div className={isTab ? "space-y-1" : "space-y-0.5"}>
-                  {rootNotebooks.map((nb) => renderNotebookNode(nb, 0))}
+                  {visibleRootNotebooks.map((nb) => renderNotebookNode(nb, 0))}
 
-                  {notebooks.length === 0 && (
+                  {notebooks.length === 0 && !normalizedSidebarSearch && (
                     <p
                       className="px-2 py-1 text-xs"
                       style={{ color: "var(--text-muted)" }}
@@ -1513,12 +1692,23 @@ const NotesWorkspaceTreeBody: React.FC<
                       No notebooks yet
                     </p>
                   )}
+                  {normalizedSidebarSearch &&
+                    visibleRootNotebooks.length === 0 &&
+                    visibleUnfiledRootPages.length === 0 &&
+                    smartViewItems.length === 0 && (
+                      <p
+                        className="px-2 py-3 text-xs text-center"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        No notebooks or pages match &ldquo;{sidebarSearch.trim()}&rdquo;
+                      </p>
+                    )}
                 </div>
               )}
             </div>
 
             {/* Unfiled Pages Tree (header glows non-destructively on drag-over to unfile/detach) */}
-            {unfiledRootPages.length > 0 && (
+            {visibleUnfiledRootPages.length > 0 && (
               <div className="space-y-1">
                 <div
                   onDragOver={(e) => {
@@ -1589,9 +1779,9 @@ const NotesWorkspaceTreeBody: React.FC<
                   </button>
                 </div>
 
-                {!sectionsCollapsed.unfiled && (
+                {(!sectionsCollapsed.unfiled || Boolean(normalizedSidebarSearch)) && (
                   <div className="space-y-0.5">
-                    {unfiledRootPages.map((n) => renderPageNode(n, 0))}
+                    {visibleUnfiledRootPages.map((n) => renderPageNode(n, 0))}
                   </div>
                 )}
               </div>

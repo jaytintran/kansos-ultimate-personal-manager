@@ -7,8 +7,11 @@ import {
   BookOpen,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   FileText,
   FolderOpen,
   FolderPlus,
@@ -104,12 +107,15 @@ type NoteGroupBy = "none" | "date" | "notebook" | "tag";
 
 const SORT_STORAGE_KEY = "kanso_notes_sort_v1";
 const VIEW_MODE_STORAGE_KEY = "kanso_notes_view_mode_v1";
-const GROUP_BY_STORAGE_KEY = "kanso_notes_group_by_v1";
+const GROUP_BY_BY_SCOPE_STORAGE_KEY = "kanso_notes_group_by_scope_v1";
+const ALL_NOTES_SHELF_COLLAPSED_KEY = "kanso_notes_all_shelf_collapsed_v1";
+const NOTEBOOK_INCLUDE_NESTED_KEY = "kanso_notes_include_nested_v1";
 const SIDEBAR_WIDTH_KEY = "kanso_notes_sidebar_width_v1";
 const SIDEBAR_COLLAPSED_KEY = "kanso_notes_sidebar_collapsed_v1";
 const CONN_OPEN_KEY = "kanso_notes_conn_open_v1";
 const CONN_MODE_KEY = "kanso_notes_conn_mode_v1";
 const WORKSPACE_STATE_STORAGE_KEY = "kanso_notes_workspace_state_v1";
+const NOTES_BATCH_SIZE = 48;
 
 type NotesHistoryEntry =
   | { kind: "scope"; scope: NotesScope }
@@ -339,22 +345,42 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return "grid";
     }
   });
-  const [groupBy, setGroupBy] = useState<NoteGroupBy>(() => {
+  const [groupByByScope, setGroupByByScope] = useState<
+    Record<string, NoteGroupBy>
+  >(() => {
     try {
-      const saved = localStorage.getItem(GROUP_BY_STORAGE_KEY);
-      if (
-        saved === "date" ||
-        saved === "notebook" ||
-        saved === "tag" ||
-        saved === "none"
-      ) {
-        return saved;
+      const raw = localStorage.getItem(GROUP_BY_BY_SCOPE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
       }
-      return "none";
     } catch {
-      return "none";
+      // Ignore
     }
+    return {};
   });
+  const [allNotesShelfCollapsed, setAllNotesShelfCollapsed] = useState<boolean>(
+    () => {
+      try {
+        return localStorage.getItem(ALL_NOTES_SHELF_COLLAPSED_KEY) === "true";
+      } catch {
+        return false;
+      }
+    },
+  );
+  const [notebookIncludeNested, setNotebookIncludeNested] = useState<boolean>(
+    () => {
+      try {
+        return localStorage.getItem(NOTEBOOK_INCLUDE_NESTED_KEY) === "true";
+      } catch {
+        return false;
+      }
+    },
+  );
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<string, boolean>
+  >({});
+  const [visibleLimit, setVisibleLimit] = useState<number>(NOTES_BATCH_SIZE);
 
   // Extra UX states: Quick Switcher, Multi-select Bulk Actions, Keyboard Nav, Back/Forward History, Notebook Card Menu
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
@@ -541,11 +567,36 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem(GROUP_BY_STORAGE_KEY, groupBy);
+      localStorage.setItem(
+        GROUP_BY_BY_SCOPE_STORAGE_KEY,
+        JSON.stringify(groupByByScope),
+      );
     } catch {
       // Ignore
     }
-  }, [groupBy]);
+  }, [groupByByScope]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        ALL_NOTES_SHELF_COLLAPSED_KEY,
+        String(allNotesShelfCollapsed),
+      );
+    } catch {
+      // Ignore
+    }
+  }, [allNotesShelfCollapsed]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        NOTEBOOK_INCLUDE_NESTED_KEY,
+        String(notebookIncludeNested),
+      );
+    } catch {
+      // Ignore
+    }
+  }, [notebookIncludeNested]);
 
   useEffect(() => {
     try {
@@ -787,6 +838,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return scope;
   }, [activePinnedNotebook, activePinnedSmartKind, scope]);
 
+  const currentGroupScopeKey =
+    effectiveScope.kind === "notebook" ? "notebook" : effectiveScope.kind;
+  const groupBy: NoteGroupBy =
+    groupByByScope[currentGroupScopeKey] ??
+    (effectiveScope.kind === "all" ? "date" : "none");
+  const setGroupBy = useCallback(
+    (next: NoteGroupBy) => {
+      setGroupByByScope((prev) => ({
+        ...prev,
+        [currentGroupScopeKey]: next,
+      }));
+    },
+    [currentGroupScopeKey],
+  );
+
   const bookNotes = useMemo(
     () => allNotes.filter((n) => Boolean(n.bookLink)),
     [allNotes],
@@ -879,7 +945,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         (n) => (!n.notebookId || !notebookMap.has(n.notebookId)) && !n.bookLink,
       );
     }
-    if (search.trim()) {
+    if (search.trim() || notebookIncludeNested) {
       const subIds = getNotebookDescendantIds(effectiveScope.notebookId, notebooks);
       return allNotes.filter(
         (n) =>
@@ -897,6 +963,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     notebookMap,
     notebooks,
     search,
+    notebookIncludeNested,
   ]);
 
   const scopeTags = useMemo(() => {
@@ -989,6 +1056,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
           if (drilledParentId) {
             return note.parentId === drilledParentId;
           }
+          if (effectiveScope.kind === "notebook" && notebookIncludeNested) {
+            return true;
+          }
           // Root level within scope
           return !note.parentId || !scopeIds.has(note.parentId) || note.parentId === note.id;
         }
@@ -1025,6 +1095,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     hasActiveSearchOrTag,
     effectiveScope.kind,
     drilledParentId,
+    notebookIncludeNested,
     sortBy,
     customNoteOrderCompare,
     listItemById,
@@ -1992,12 +2063,57 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return noteSections.flatMap((sec) => sec.notes.map((n) => n.id));
   }, [effectiveScope.kind, groupedBookNotes, groupedListNotes, noteSections]);
 
-  // Reset keyboard focus row when list changes
+  // Reset keyboard focus row & progressive batch limit when view criteria change
   useEffect(() => {
     setFocusedRowIndex((prev) =>
       prev >= orderedListNoteIds.length ? orderedListNoteIds.length - 1 : -1,
     );
   }, [orderedListNoteIds.length, effectiveScope, search, selectedTag, groupBy]);
+
+  useEffect(() => {
+    setVisibleLimit(NOTES_BATCH_SIZE);
+  }, [
+    effectiveScope,
+    search,
+    selectedTag,
+    groupBy,
+    sortBy,
+    drilledParentId,
+    notebookIncludeNested,
+  ]);
+
+  const toggleGroupCollapsed = useCallback((groupKey: string) => {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [groupKey]: !prev[groupKey],
+    }));
+  }, []);
+
+  const collapsibleGroupKeys = useMemo(() => {
+    if (effectiveScope.kind === "book_notes") {
+      return groupedBookNotes.map((g) => `book:${g.key}`);
+    }
+    if (effectiveScope.kind === "list_notes") {
+      return groupedListNotes.map((g) => `list:${g.key}`);
+    }
+    return noteSections.filter((s) => Boolean(s.label)).map((s) => s.key);
+  }, [effectiveScope.kind, groupedBookNotes, groupedListNotes, noteSections]);
+
+  const areAllGroupsCollapsed =
+    collapsibleGroupKeys.length > 0 &&
+    collapsibleGroupKeys.every((k) => Boolean(collapsedGroups[k]));
+
+  const handleToggleCollapseAllGroups = useCallback(() => {
+    if (collapsibleGroupKeys.length === 0) return;
+    setCollapsedGroups((prev) => {
+      const next = { ...prev };
+      const shouldExpand = collapsibleGroupKeys.every((k) => Boolean(prev[k]));
+      collapsibleGroupKeys.forEach((k) => {
+        next[k] = !shouldExpand;
+      });
+      return next;
+    });
+  }, [collapsibleGroupKeys]);
 
   // Global Quick Switcher shortcut (Ctrl+K / Cmd+K) inside NotesView
   useEffect(() => {
@@ -2041,9 +2157,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
         e.preventDefault();
         setFocusedRowIndex((prev) => {
           const next = prev < 0 ? 0 : Math.min(prev + 1, orderedListNoteIds.length - 1);
+          if (next >= visibleLimit) {
+            setVisibleLimit(next + NOTES_BATCH_SIZE);
+          }
           const id = orderedListNoteIds[next];
           if (id) {
-            noteElRefs.current.get(id)?.scrollIntoView({ block: "nearest" });
+            requestAnimationFrame(() => {
+              noteElRefs.current.get(id)?.scrollIntoView({ block: "nearest" });
+            });
           }
           return next;
         });
@@ -2051,9 +2172,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
         e.preventDefault();
         setFocusedRowIndex((prev) => {
           const next = prev <= 0 ? 0 : prev - 1;
+          if (next >= visibleLimit) {
+            setVisibleLimit(next + NOTES_BATCH_SIZE);
+          }
           const id = orderedListNoteIds[next];
           if (id) {
-            noteElRefs.current.get(id)?.scrollIntoView({ block: "nearest" });
+            requestAnimationFrame(() => {
+              noteElRefs.current.get(id)?.scrollIntoView({ block: "nearest" });
+            });
           }
           return next;
         });
@@ -2083,6 +2209,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     branchPrompt,
     orderedListNoteIds,
     focusedRowIndex,
+    visibleLimit,
     handleOpenNoteById,
     selectionMode,
     selectedNoteIds.size,
@@ -3056,21 +3183,70 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   })}
               </div>
 
-              {drilledParentNote && !hasActiveSearchOrTag && (
-                <button
-                  type="button"
-                  onClick={(e) =>
-                    handleOpenNoteById(drilledParentNote.id, {
-                      newTab: e.ctrlKey || e.metaKey,
-                    })
-                  }
-                  className="text-[11px] font-medium inline-flex items-center gap-1 hover:underline shrink-0 cursor-pointer whitespace-nowrap"
-                  style={{ color: "var(--accent)" }}
-                >
-                  <span>Open Parent</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </button>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {effectiveScope.kind === "notebook" &&
+                  !drilledParentNote &&
+                  !hasActiveSearchOrTag && (
+                    <div
+                      role="group"
+                      aria-label="Notebook scope"
+                      className="inline-flex items-center rounded-md border p-0.5 text-[11px] font-medium"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setNotebookIncludeNested(false)}
+                        aria-pressed={!notebookIncludeNested}
+                        className="h-5 px-2 rounded transition-colors cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: !notebookIncludeNested
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: !notebookIncludeNested
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        Root only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNotebookIncludeNested(true)}
+                        aria-pressed={notebookIncludeNested}
+                        className="h-5 px-2 rounded transition-colors cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: notebookIncludeNested
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: notebookIncludeNested
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        All nested
+                      </button>
+                    </div>
+                  )}
+
+                {drilledParentNote && !hasActiveSearchOrTag && (
+                  <button
+                    type="button"
+                    onClick={(e) =>
+                      handleOpenNoteById(drilledParentNote.id, {
+                        newTab: e.ctrlKey || e.metaKey,
+                      })
+                    }
+                    className="text-[11px] font-medium inline-flex items-center gap-1 hover:underline shrink-0 cursor-pointer whitespace-nowrap"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    <span>Open Parent</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -3155,6 +3331,38 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <option value="tag">Group: Tag</option>
                 </select>
               )}
+
+            {collapsibleGroupKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={handleToggleCollapseAllGroups}
+                title={
+                  areAllGroupsCollapsed
+                    ? "Expand all groups"
+                    : "Collapse all groups"
+                }
+                aria-label={
+                  areAllGroupsCollapsed
+                    ? "Expand all groups"
+                    : "Collapse all groups"
+                }
+                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {areAllGroupsCollapsed ? (
+                  <ChevronsUpDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronsDownUp className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {areAllGroupsCollapsed ? "Expand all" : "Collapse all"}
+                </span>
+              </button>
+            )}
 
             <div className="flex items-center gap-1">
               <select
@@ -3805,17 +4013,48 @@ export const NotesView: React.FC<NotesViewProps> = ({
               );
             };
 
+            const renderTableHeader = (secondColLabel = "Notebook") => (
+              <div
+                className="h-8 px-3 border-b flex items-center gap-3 text-[11px] font-medium select-none"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <div className="flex-1 min-w-0">Page</div>
+                <div className="hidden md:block w-[156px] shrink-0">
+                  {secondColLabel}
+                </div>
+                <div className="hidden lg:block w-[160px] shrink-0">Tags</div>
+                <div className="hidden xl:block w-[64px] shrink-0 text-right">
+                  Words
+                </div>
+                <div className="w-[84px] shrink-0 text-right">Updated</div>
+                <div className="w-[56px] shrink-0" aria-hidden="true" />
+              </div>
+            );
+
             const renderListRow = (
               note: Entry,
-              _compactBookLocationOnly = false,
-              _listGroupContext?: { itemId?: string; quote?: string },
+              compactBookLocationOnly = false,
+              listGroupContext?: { itemId?: string; quote?: string },
             ) => {
+              const cachedHtml = getEffectiveEntryContent(note);
+              const words =
+                typeof note.wordCount === "number"
+                  ? note.wordCount
+                  : countWordsFromHtml(cachedHtml);
               const updatedDay = formatCompactDayHeading(
                 toLocalDateKey(note.updatedAt || note.createdAt),
               );
               const noteNotebook = note.notebookId
                 ? notebookMap.get(note.notebookId)
                 : null;
+              const parentNote = note.parentId
+                ? noteById.get(note.parentId)
+                : null;
+              const subCount = directChildCounts.get(note.id) || 0;
               const isBeingDragged = draggingNoteId === note.id;
               const isDropTarget = noteDropTarget?.noteId === note.id;
               const isSelected = selectedNoteIds.has(note.id);
@@ -3902,9 +4141,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onOpenContextMenu({ kind: "entry", entry: note }, e);
                   }}
                   style={{
-                    backgroundColor: isSelected || isKeyboardFocused
-                      ? "var(--accent-soft)"
-                      : undefined,
+                    backgroundColor:
+                      isSelected || isKeyboardFocused
+                        ? "var(--accent-soft)"
+                        : undefined,
                     ...(isDropTarget
                       ? {
                           boxShadow:
@@ -3914,15 +4154,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         }
                       : undefined),
                   }}
-                  className={`h-[38px] min-h-[38px] px-2.5 flex items-center justify-between gap-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
-                    isCustomSort && !note.archived ? "cursor-grab active:cursor-grabbing" : ""
+                  className={`group min-h-[38px] px-3 py-1.5 flex items-center gap-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+                    isCustomSort && !note.archived
+                      ? "cursor-grab active:cursor-grabbing"
+                      : ""
                   } ${isBeingDragged ? "opacity-45 bg-[var(--accent-soft)]" : ""} ${
                     isKeyboardFocused
                       ? "ring-1 ring-inset ring-[var(--accent)]/60"
                       : ""
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  {/* Column 1: Page Title + Context + Sub-pages */}
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
                     {showCheckbox && !note.archived && (
                       <button
                         type="button"
@@ -4023,29 +4266,217 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       }}
                     />
 
-                    <TruncatedNoteTitle
-                      as="span"
-                      title={note.title || "Untitled Note"}
-                      className="text-[13px] font-medium leading-none"
-                      style={{ color: "var(--text-primary)" }}
-                    />
+                    <div className="flex items-baseline gap-2 min-w-0 flex-1">
+                      <TruncatedNoteTitle
+                        as="span"
+                        title={note.title || "Untitled Note"}
+                        className="text-[13px] font-medium leading-snug"
+                        style={{ color: "var(--text-primary)" }}
+                      />
+                      {parentNote &&
+                        (hasActiveSearchOrTag ||
+                          (effectiveScope.kind === "notebook" &&
+                            notebookIncludeNested)) && (
+                          <span
+                            className="hidden sm:inline text-[11px] truncate max-w-[140px] shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            in {parentNote.title || "Untitled Note"}
+                          </span>
+                        )}
+                      {listGroupContext?.quote && (
+                        <span
+                          className="hidden xl:inline text-[11px] italic truncate max-w-[200px] shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          “{listGroupContext.quote}”
+                        </span>
+                      )}
+                    </div>
+
+                    {subCount > 0 && !note.archived && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSearch("");
+                          setSelectedTag("all");
+                          setDrilledParentId(note.id);
+                        }}
+                        className="h-5 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] cursor-pointer shrink-0"
+                        style={{ color: "var(--text-muted)" }}
+                        title={`${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"} (click to open)`}
+                        aria-label={`Open ${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"}`}
+                      >
+                        <span>{subCount}</span>
+                        <GitBranch className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-4 shrink-0">
-                    {noteNotebook && (
+                  {/* Column 2: Notebook / Book Location */}
+                  <div className="hidden md:flex items-center w-[156px] shrink-0 min-w-0">
+                    {compactBookLocationOnly && note.bookLink?.locationLabel ? (
                       <span
-                        className="hidden sm:inline text-xs truncate max-w-[140px]"
+                        className="text-[11px] font-mono truncate"
                         style={{ color: "var(--text-muted)" }}
                       >
-                        {noteNotebook.name}
+                        {note.bookLink.locationLabel}
+                      </span>
+                    ) : noteNotebook ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectScope({
+                            kind: "notebook",
+                            notebookId: noteNotebook.id,
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs hover:text-[var(--accent)] transition-colors cursor-pointer text-left"
+                        style={{ color: "var(--text-secondary)" }}
+                        title={`Open ${noteNotebook.name}`}
+                      >
+                        <DynamicIcon
+                          name={resolveNotebookIconName(noteNotebook.icon)}
+                          className="w-3 h-3 shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                        <span className="truncate">{noteNotebook.name}</span>
+                      </button>
+                    ) : (
+                      <span
+                        className="text-xs opacity-60"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Unfiled
                       </span>
                     )}
-                    <span
-                      className="text-[11px] font-mono tabular-nums w-[72px] text-right"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {updatedDay}
-                    </span>
+                  </div>
+
+                  {/* Column 3: Tags (unboxed zero-pill style) */}
+                  <div className="hidden lg:flex items-center gap-1.5 w-[160px] shrink-0 overflow-hidden">
+                    {note.tags && note.tags.length > 0 ? (
+                      note.tags.slice(0, 3).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedTag((prev) => (prev === tag ? "all" : tag));
+                          }}
+                          className="text-[11px] truncate hover:underline cursor-pointer"
+                          style={{
+                            color:
+                              selectedTag === tag
+                                ? "var(--accent)"
+                                : "var(--text-muted)",
+                          }}
+                        >
+                          #{tag}
+                        </button>
+                      ))
+                    ) : (
+                      <span
+                        className="text-[11px] opacity-40"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        —
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Column 4: Words */}
+                  <span
+                    className="hidden xl:block w-[64px] shrink-0 text-right text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {words}w
+                  </span>
+
+                  {/* Column 5: Updated */}
+                  <span
+                    className="w-[84px] shrink-0 text-right text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {updatedDay}
+                  </span>
+
+                  {/* Column 6: Quick Row Actions */}
+                  <div
+                    className="w-[56px] shrink-0 flex items-center justify-end gap-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {note.archived ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            archiveNotePage(note.id, false, "promote");
+                            pushToast("Note restored", "success");
+                          }}
+                          title="Restore note"
+                          aria-label="Restore note"
+                          className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteNotePage(note.id, "promote");
+                            pushToast("Note permanently deleted");
+                          }}
+                          title="Delete permanently"
+                          aria-label="Delete permanently"
+                          className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--danger)" }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateEntry(note.id, { pinned: !note.pinned });
+                          }}
+                          title={note.pinned ? "Unpin note" : "Pin note"}
+                          aria-label={note.pinned ? "Unpin note" : "Pin note"}
+                          aria-pressed={Boolean(note.pinned)}
+                          className={`w-6 h-6 flex items-center justify-center rounded transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                            note.pinned
+                              ? "opacity-100"
+                              : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                          }`}
+                          style={{
+                            color: note.pinned
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusedNoteId(note.id);
+                            onOpenContextMenu({ kind: "entry", entry: note }, e);
+                          }}
+                          aria-label="Note actions"
+                          className="w-6 h-6 flex items-center justify-center rounded opacity-60 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <MoreVertical className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -4053,14 +4484,46 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             const renderNotebooksShelf = () => {
               if (notebooksShelfItems.length === 0) return null;
-              const isSubNbMode = effectiveScope.kind === "notebook" && Boolean(activeNotebook);
+              const isSubNbMode =
+                effectiveScope.kind === "notebook" && Boolean(activeNotebook);
+              const isShelfCollapsed = isSubNbMode
+                ? Boolean(collapsedGroups["shelf:subnotebooks"])
+                : effectiveScope.kind === "all"
+                  ? allNotesShelfCollapsed
+                  : Boolean(collapsedGroups["shelf:notebooks"]);
+
+              const handleToggleShelfCollapse = () => {
+                if (isSubNbMode) {
+                  toggleGroupCollapsed("shelf:subnotebooks");
+                } else if (effectiveScope.kind === "all") {
+                  setAllNotesShelfCollapsed((prev) => !prev);
+                } else {
+                  toggleGroupCollapsed("shelf:notebooks");
+                }
+              };
 
               return (
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-baseline gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleShelfCollapse}
+                      aria-expanded={!isShelfCollapsed}
+                      className="inline-flex items-center gap-1.5 group/shelf cursor-pointer select-none"
+                    >
+                      {isShelfCollapsed ? (
+                        <ChevronRight
+                          className="w-3.5 h-3.5"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                      ) : (
+                        <ChevronDown
+                          className="w-3.5 h-3.5"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                      )}
                       <h2
-                        className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                        className="text-[11px] font-semibold uppercase tracking-[0.06em] group-hover/shelf:text-[var(--text-primary)] transition-colors"
                         style={{ color: "var(--text-muted)" }}
                       >
                         {isSubNbMode ? "Sub-notebooks" : "Notebooks"}
@@ -4071,7 +4534,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       >
                         {notebooksShelfItems.length}
                       </span>
-                    </div>
+                    </button>
 
                     <div className="flex items-center gap-1">
                       <button
@@ -4081,203 +4544,202 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             mode: "create",
                             name: "",
                             icon: "BookOpen",
-                            parentId: isSubNbMode && activeNotebook ? activeNotebook.id : null,
+                            parentId:
+                              isSubNbMode && activeNotebook
+                                ? activeNotebook.id
+                                : null,
                           })
                         }
                         className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                         style={{ color: "var(--text-secondary)" }}
                       >
                         <Plus className="w-3 h-3" />
-                        <span>{isSubNbMode ? "New Sub-notebook" : "New Notebook"}</span>
+                        <span>
+                          {isSubNbMode ? "New Sub-notebook" : "New Notebook"}
+                        </span>
                       </button>
 
-                      {(canScrollShelfLeft || canScrollShelfRight) && (
-                        <div className="inline-flex items-center gap-0.5 ml-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              notebookShelfRef.current?.scrollBy({
-                                left: -260,
-                                behavior: "smooth",
-                              })
-                            }
-                            disabled={!canScrollShelfLeft}
-                            aria-label="Scroll notebooks left"
-                            className="h-6 w-6 flex items-center justify-center rounded-md border disabled:opacity-35 cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--text-secondary)",
-                            }}
-                          >
-                            <ChevronLeft className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              notebookShelfRef.current?.scrollBy({
-                                left: 260,
-                                behavior: "smooth",
-                              })
-                            }
-                            disabled={!canScrollShelfRight}
-                            aria-label="Scroll notebooks right"
-                            className="h-6 w-6 flex items-center justify-center rounded-md border disabled:opacity-35 cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--text-secondary)",
-                            }}
-                          >
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
+                      {!isShelfCollapsed &&
+                        (canScrollShelfLeft || canScrollShelfRight) && (
+                          <div className="inline-flex items-center gap-0.5 ml-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                notebookShelfRef.current?.scrollBy({
+                                  left: -260,
+                                  behavior: "smooth",
+                                })
+                              }
+                              disabled={!canScrollShelfLeft}
+                              aria-label="Scroll notebooks left"
+                              className="h-6 w-6 flex items-center justify-center rounded-md border disabled:opacity-35 cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-secondary)",
+                              }}
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                notebookShelfRef.current?.scrollBy({
+                                  left: 260,
+                                  behavior: "smooth",
+                                })
+                              }
+                              disabled={!canScrollShelfRight}
+                              aria-label="Scroll notebooks right"
+                              className="h-6 w-6 flex items-center justify-center rounded-md border disabled:opacity-35 cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-secondary)",
+                              }}
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                     </div>
                   </div>
 
-                  <div
-                    ref={notebookShelfRef}
-                    onScroll={updateShelfScrollState}
-                    className="flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1 snap-x"
-                  >
-                    {notebooksShelfItems.map((nb) => {
-                      const stats = notebookStatsMap.get(nb.id) || {
-                        totalNotes: 0,
-                        totalSubNotebooks: 0,
-                        latestUpdatedMs: new Date(nb.updatedAt || nb.createdAt).getTime(),
-                      };
-                      const updatedLabel = formatCompactDayHeading(
-                        toLocalDateKey(new Date(stats.latestUpdatedMs).toISOString()),
-                      );
-                      const iconName = resolveNotebookIconName(nb.icon);
-                      const isDropHover = noteFileDropTargetId === nb.id;
-                      const ancestors = getNotebookAncestorChain(nb.id, notebookMap);
-                      const parentPath =
-                        ancestors.length > 0 && search.trim()
-                          ? ancestors.map((a) => a.name).join(" / ")
-                          : null;
+                  {!isShelfCollapsed && (
+                    <div
+                      ref={notebookShelfRef}
+                      onScroll={updateShelfScrollState}
+                      className="flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1 snap-x"
+                    >
+                      {notebooksShelfItems.map((nb) => {
+                        const stats = notebookStatsMap.get(nb.id) || {
+                          totalNotes: 0,
+                          totalSubNotebooks: 0,
+                          latestUpdatedMs: new Date(
+                            nb.updatedAt || nb.createdAt,
+                          ).getTime(),
+                        };
+                        const updatedLabel = formatCompactDayHeading(
+                          toLocalDateKey(
+                            new Date(stats.latestUpdatedMs).toISOString(),
+                          ),
+                        );
+                        const iconName = resolveNotebookIconName(nb.icon);
+                        const isDropHover = noteFileDropTargetId === nb.id;
+                        const ancestors = getNotebookAncestorChain(
+                          nb.id,
+                          notebookMap,
+                        );
+                        const parentPath =
+                          ancestors.length > 0 && search.trim()
+                            ? ancestors.map((a) => a.name).join(" / ")
+                            : null;
 
-                      return (
-                        <div
-                          key={nb.id}
-                          role="button"
-                          tabIndex={0}
-                          onClick={(e) =>
-                            e.ctrlKey || e.metaKey
-                              ? handlePinScopeTab(makeNotebookTabKey(nb.id))
-                              : handleSelectScope({
+                        return (
+                          <div
+                            key={nb.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) =>
+                              e.ctrlKey || e.metaKey
+                                ? handlePinScopeTab(makeNotebookTabKey(nb.id))
+                                : handleSelectScope({
+                                    kind: "notebook",
+                                    notebookId: nb.id,
+                                  })
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleSelectScope({
                                   kind: "notebook",
                                   notebookId: nb.id,
-                                })
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
+                                });
+                              }
+                            }}
+                            onContextMenu={(e) => {
                               e.preventDefault();
-                              handleSelectScope({
-                                kind: "notebook",
-                                notebookId: nb.id,
+                              setNotebookCardMenu({
+                                notebook: nb,
+                                x: e.clientX,
+                                y: e.clientY,
                               });
-                            }
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            setNotebookCardMenu({
-                              notebook: nb,
-                              x: e.clientX,
-                              y: e.clientY,
-                            });
-                          }}
-                          onDragOver={(e) => {
-                            if (
-                              e.dataTransfer.types.includes(
-                                "application/x-kanso-note-id",
-                              )
-                            ) {
+                            }}
+                            onDragOver={(e) => {
+                              if (
+                                e.dataTransfer.types.includes(
+                                  "application/x-kanso-note-id",
+                                )
+                              ) {
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = "move";
+                                setNoteFileDropTargetId(nb.id);
+                              }
+                            }}
+                            onDragLeave={(e) => {
+                              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                                setNoteFileDropTargetId((prev) =>
+                                  prev === nb.id ? null : prev,
+                                );
+                              }
+                            }}
+                            onDrop={(e) => {
+                              if (
+                                !e.dataTransfer.types.includes(
+                                  "application/x-kanso-note-id",
+                                )
+                              ) {
+                                return;
+                              }
+                              const noteId =
+                                e.dataTransfer.getData("application/x-kanso-note-id") ||
+                                activeDragNoteIdRef.current;
+                              clearAllDragStates();
+                              if (!noteId) return;
                               e.preventDefault();
-                              e.dataTransfer.dropEffect = "move";
-                              setNoteFileDropTargetId(nb.id);
-                            }
-                          }}
-                          onDragLeave={(e) => {
-                            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                              setNoteFileDropTargetId((prev) =>
-                                prev === nb.id ? null : prev,
-                              );
-                            }
-                          }}
-                          onDrop={(e) => {
-                            if (
-                              !e.dataTransfer.types.includes(
-                                "application/x-kanso-note-id",
-                              )
-                            ) {
-                              return;
-                            }
-                            const noteId =
-                              e.dataTransfer.getData("application/x-kanso-note-id") ||
-                              activeDragNoteIdRef.current;
-                            clearAllDragStates();
-                            if (!noteId) return;
-                            e.preventDefault();
-                            handleMoveNoteToNotebook(noteId, nb.id, {
-                              clearParent: true,
-                            });
-                          }}
-                          className={`group relative w-[224px] shrink-0 snap-start rounded-xl border transition-all cursor-pointer select-none overflow-hidden hover:border-[var(--border-strong)] ${
-                            isDropHover
-                              ? "ring-2 ring-[var(--accent)]"
-                              : ""
-                          }`}
-                          style={{
-                            backgroundColor: isDropHover
-                              ? "var(--accent-soft)"
-                              : "var(--bg-surface)",
-                            borderColor: isDropHover
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                          }}
-                        >
-                          {/* Folder top tab silhouette bar */}
-                          <div
-                            className="h-2 border-b"
+                              handleMoveNoteToNotebook(noteId, nb.id, {
+                                clearParent: true,
+                              });
+                            }}
+                            className={`group relative w-[228px] shrink-0 snap-start rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer select-none hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] ${
+                              isDropHover ? "ring-2 ring-[var(--accent)]" : ""
+                            }`}
                             style={{
                               backgroundColor: isDropHover
                                 ? "var(--accent-soft)"
-                                : "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
+                                : "var(--bg-surface)",
+                              borderColor: isDropHover
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
                             }}
-                          />
-                          <div className="p-3 space-y-2.5">
-                            <div className="flex items-start gap-2.5 min-w-0">
-                              <div
-                                className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0"
-                                style={{
-                                  backgroundColor: "var(--bg-surface-subtle)",
-                                  borderColor: "var(--border-subtle)",
-                                  color: "var(--accent)",
-                                }}
-                              >
-                                <DynamicIcon
-                                  name={iconName}
-                                  className="w-4 h-4"
-                                />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className="font-display text-[13px] font-semibold truncate leading-snug"
-                                  style={{ color: "var(--text-primary)" }}
-                                >
-                                  {nb.name}
-                                </div>
-                                {parentPath && (
-                                  <div
-                                    className="text-[11px] truncate mt-0.5"
+                          >
+                            <div className="space-y-1.5 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <DynamicIcon
+                                    name={iconName}
+                                    className="w-4 h-4 shrink-0"
+                                    style={{ color: "var(--accent)" }}
+                                  />
+                                  <span
+                                    className="text-[11px] truncate"
                                     style={{ color: "var(--text-muted)" }}
                                   >
-                                    {parentPath}
-                                  </div>
-                                )}
+                                    {parentPath ||
+                                      (isSubNbMode ? "Sub-notebook" : "Notebook")}
+                                  </span>
+                                </div>
+                                <ArrowUpRight
+                                  className="w-3.5 h-3.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
+                              </div>
+
+                              <div
+                                className="font-display text-[13.5px] font-semibold truncate leading-snug"
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {nb.name}
                               </div>
                             </div>
 
@@ -4298,10 +4760,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               <span className="shrink-0">{updatedLabel}</span>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </section>
               );
             };
@@ -4392,120 +4854,300 @@ export const NotesView: React.FC<NotesViewProps> = ({
             }
 
             if (effectiveScope.kind === "list_notes") {
-              return (
-                <div className="space-y-6">
-                  {groupedListNotes.map((group) => (
-                    <section
-                      key={group.key}
-                      className="space-y-3 pb-4 border-b last:border-b-0"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                              color: group.isRemoved
-                                ? "var(--text-muted)"
-                                : "var(--accent)",
-                            }}
-                          >
-                            <ListChecks className="w-4 h-4" />
-                          </div>
+              let remainingBudget = visibleLimit;
+              let expandedTotal = 0;
+              let expandedShown = 0;
 
-                          <div className="min-w-0">
-                            <div className="flex items-baseline gap-2 min-w-0">
-                              <h2
-                                className="font-display text-sm font-semibold truncate"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                {group.itemTitle}
-                              </h2>
-                              <span
-                                className="text-xs font-mono tabular-nums shrink-0"
+              const listBatches = groupedListNotes.map((group) => {
+                const groupKey = `list:${group.key}`;
+                const isCollapsed = Boolean(collapsedGroups[groupKey]);
+                if (isCollapsed) {
+                  return { group, groupKey, isCollapsed, slice: [] as typeof group.notes };
+                }
+                expandedTotal += group.notes.length;
+                const take = Math.max(0, remainingBudget);
+                const slice = group.notes.slice(0, take);
+                remainingBudget = Math.max(0, remainingBudget - slice.length);
+                expandedShown += slice.length;
+                return { group, groupKey, isCollapsed, slice };
+              });
+              const remainingListNotes = Math.max(0, expandedTotal - expandedShown);
+
+              return (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {groupedListNotes.length}{" "}
+                      {groupedListNotes.length === 1 ? "list item" : "list items"} ·{" "}
+                      {filteredNotes.length}{" "}
+                      {filteredNotes.length === 1 ? "note" : "notes"}
+                    </span>
+                    {groupedListNotes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleToggleCollapseAllGroups}
+                        className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {areAllGroupsCollapsed ? (
+                          <ChevronsUpDown className="w-3 h-3" />
+                        ) : (
+                          <ChevronsDownUp className="w-3 h-3" />
+                        )}
+                        <span>
+                          {areAllGroupsCollapsed ? "Expand all" : "Collapse all"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {listBatches.map(({ group, groupKey, isCollapsed, slice }) => {
+                    if (!isCollapsed && slice.length === 0) return null;
+                    return (
+                      <section
+                        key={group.key}
+                        className="space-y-3 pb-4 border-b last:border-b-0"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={!isCollapsed}
+                          onClick={() => toggleGroupCollapsed(groupKey)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              toggleGroupCollapsed(groupKey);
+                            }
+                          }}
+                          className="flex items-center justify-between gap-3 cursor-pointer select-none group/grp"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {isCollapsed ? (
+                              <ChevronRight
+                                className="w-4 h-4 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            ) : (
+                              <ChevronDown
+                                className="w-4 h-4 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            )}
+                            <div
+                              className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor: "var(--bg-surface-subtle)",
+                                borderColor: "var(--border-subtle)",
+                                color: group.isRemoved
+                                  ? "var(--text-muted)"
+                                  : "var(--accent)",
+                              }}
+                            >
+                              <ListChecks className="w-4 h-4" />
+                            </div>
+
+                            <div className="min-w-0">
+                              <div className="flex items-baseline gap-2 min-w-0">
+                                <h2
+                                  className="font-display text-sm font-semibold truncate group-hover/grp:text-[var(--accent)] transition-colors"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  {group.itemTitle}
+                                </h2>
+                                <span
+                                  className="text-xs font-mono tabular-nums shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {group.notes.length}{" "}
+                                  {group.notes.length === 1 ? "note" : "notes"}
+                                </span>
+                              </div>
+                              <div
+                                className="text-xs truncate flex items-center gap-1.5"
                                 style={{ color: "var(--text-muted)" }}
                               >
-                                {group.notes.length}{" "}
-                                {group.notes.length === 1 ? "note" : "notes"}
-                              </span>
-                            </div>
-                            <div
-                              className="text-xs truncate flex items-center gap-1.5"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {group.listTitle && (
-                                <span className="inline-flex items-center gap-1.5 truncate">
-                                  <span
-                                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                                    style={{
-                                      backgroundColor:
-                                        group.listColor || "var(--accent)",
-                                    }}
-                                  />
-                                  <span className="truncate">{group.listTitle}</span>
-                                </span>
-                              )}
-                              {group.isRemoved && (
-                                <>
-                                  {group.listTitle && <span aria-hidden="true">·</span>}
-                                  <span>Removed from lists</span>
-                                </>
-                              )}
+                                {group.listTitle && (
+                                  <span className="inline-flex items-center gap-1.5 truncate">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{
+                                        backgroundColor:
+                                          group.listColor || "var(--accent)",
+                                      }}
+                                    />
+                                    <span className="truncate">{group.listTitle}</span>
+                                  </span>
+                                )}
+                                {group.isRemoved && (
+                                  <>
+                                    {group.listTitle && <span aria-hidden="true">·</span>}
+                                    <span>Removed from lists</span>
+                                  </>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        {!group.isRemoved && group.liveItem && onJumpToListItem && (
-                          <button
-                            type="button"
-                            onClick={() => onJumpToListItem(group.liveItem!.id)}
-                            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--text-primary)",
-                            }}
-                          >
-                            <ListChecks className="w-3.5 h-3.5" />
-                            <span>Open Item</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {viewMode === "grid" ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                          {group.notes.map(({ note, quote }) =>
-                            renderGridCard(note, false, {
-                              itemId: group.liveItem?.id,
-                              quote,
-                            }),
+                          {!group.isRemoved && group.liveItem && onJumpToListItem && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onJumpToListItem(group.liveItem!.id);
+                              }}
+                              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-primary)",
+                              }}
+                            >
+                              <ListChecks className="w-3.5 h-3.5" />
+                              <span>Open Item</span>
+                            </button>
                           )}
                         </div>
-                      ) : (
-                        <div
-                          className="divide-y border-y"
-                          style={{ borderColor: "var(--border-subtle)" }}
+
+                        {!isCollapsed &&
+                          (viewMode === "grid" ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                              {slice.map(({ note, quote }) =>
+                                renderGridCard(note, false, {
+                                  itemId: group.liveItem?.id,
+                                  quote,
+                                }),
+                              )}
+                            </div>
+                          ) : (
+                            <div
+                              className="rounded-xl border overflow-hidden"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              {renderTableHeader("Notebook")}
+                              <div
+                                className="divide-y"
+                                style={{ borderColor: "var(--border-subtle)" }}
+                              >
+                                {slice.map(({ note, quote }) =>
+                                  renderListRow(note, false, {
+                                    itemId: group.liveItem?.id,
+                                    quote,
+                                  }),
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                      </section>
+                    );
+                  })}
+
+                  {remainingListNotes > 0 && (
+                    <div
+                      className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <span className="font-mono tabular-nums">
+                        Showing {expandedShown} of {expandedTotal} visible notes
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleLimit((prev) => prev + NOTES_BATCH_SIZE)
+                          }
+                          className="h-8 px-3 rounded-lg border font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
                         >
-                          {group.notes.map(({ note, quote }) =>
-                            renderListRow(note, false, {
-                              itemId: group.liveItem?.id,
-                              quote,
-                            }),
-                          )}
-                        </div>
-                      )}
-                    </section>
-                  ))}
+                          Show {Math.min(NOTES_BATCH_SIZE, remainingListNotes)} more (
+                          {remainingListNotes} remaining)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVisibleLimit(expandedTotal)}
+                          className="h-8 px-2.5 rounded-lg text-xs font-medium hover:underline cursor-pointer"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          Show all
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             }
 
             if (effectiveScope.kind === "book_notes") {
+              let remainingBudget = visibleLimit;
+              let expandedTotal = 0;
+              let expandedShown = 0;
+
+              const bookBatches = groupedBookNotes.map((group) => {
+                const groupKey = `book:${group.key}`;
+                const isCollapsed = Boolean(collapsedGroups[groupKey]);
+                if (isCollapsed) {
+                  return { group, groupKey, isCollapsed, slice: [] as Entry[] };
+                }
+                expandedTotal += group.notes.length;
+                const take = Math.max(0, remainingBudget);
+                const slice = group.notes.slice(0, take);
+                remainingBudget = Math.max(0, remainingBudget - slice.length);
+                expandedShown += slice.length;
+                return { group, groupKey, isCollapsed, slice };
+              });
+              const remainingBookNotes = Math.max(0, expandedTotal - expandedShown);
+
               return (
-                <div className="space-y-6">
-                  {groupedBookNotes.map((group) => {
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-xs font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {groupedBookNotes.length}{" "}
+                      {groupedBookNotes.length === 1 ? "book" : "books"} ·{" "}
+                      {filteredNotes.length}{" "}
+                      {filteredNotes.length === 1 ? "note" : "notes"}
+                    </span>
+                    {groupedBookNotes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleToggleCollapseAllGroups}
+                        className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {areAllGroupsCollapsed ? (
+                          <ChevronsUpDown className="w-3 h-3" />
+                        ) : (
+                          <ChevronsDownUp className="w-3 h-3" />
+                        )}
+                        <span>
+                          {areAllGroupsCollapsed ? "Expand all" : "Collapse all"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {bookBatches.map(({ group, groupKey, isCollapsed, slice }) => {
+                    if (!isCollapsed && slice.length === 0) return null;
                     const firstLink = group.notes[0]?.bookLink;
                     const openTargetBook = group.liveBook;
 
@@ -4515,8 +5157,31 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         className="space-y-3 pb-4 border-b last:border-b-0"
                         style={{ borderColor: "var(--border-subtle)" }}
                       >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={!isCollapsed}
+                          onClick={() => toggleGroupCollapsed(groupKey)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              toggleGroupCollapsed(groupKey);
+                            }
+                          }}
+                          className="flex items-center justify-between gap-3 cursor-pointer select-none group/grp"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {isCollapsed ? (
+                              <ChevronRight
+                                className="w-4 h-4 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            ) : (
+                              <ChevronDown
+                                className="w-4 h-4 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            )}
                             {openTargetBook ? (
                               <div className="w-8 shrink-0">
                                 <BookCover
@@ -4545,7 +5210,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             <div className="min-w-0">
                               <div className="flex items-baseline gap-2 min-w-0">
                                 <h2
-                                  className="font-display text-sm font-semibold truncate"
+                                  className="font-display text-sm font-semibold truncate group-hover/grp:text-[var(--accent)] transition-colors"
                                   style={{ color: "var(--text-primary)" }}
                                 >
                                   {group.title}
@@ -4578,7 +5243,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           {openTargetBook && onJumpToBookLocation && (
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 onJumpToBookLocation({
                                   bookId: openTargetBook.id,
                                   bookTitle: openTargetBook.title,
@@ -4611,83 +5277,303 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           )}
                         </div>
 
-                        {viewMode === "grid" ? (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                            {group.notes.map((note) => renderGridCard(note, true))}
-                          </div>
-                        ) : (
-                          <div
-                            className="divide-y border-y"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          >
-                            {group.notes.map((note) => renderListRow(note, true))}
-                          </div>
-                        )}
+                        {!isCollapsed &&
+                          (viewMode === "grid" ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                              {slice.map((note) => renderGridCard(note, true))}
+                            </div>
+                          ) : (
+                            <div
+                              className="rounded-xl border overflow-hidden"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              {renderTableHeader("Location")}
+                              <div
+                                className="divide-y"
+                                style={{ borderColor: "var(--border-subtle)" }}
+                              >
+                                {slice.map((note) => renderListRow(note, true))}
+                              </div>
+                            </div>
+                          ))}
                       </section>
                     );
                   })}
+
+                  {remainingBookNotes > 0 && (
+                    <div
+                      className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <span className="font-mono tabular-nums">
+                        Showing {expandedShown} of {expandedTotal} visible notes
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleLimit((prev) => prev + NOTES_BATCH_SIZE)
+                          }
+                          className="h-8 px-3 rounded-lg border font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          Show {Math.min(NOTES_BATCH_SIZE, remainingBookNotes)} more (
+                          {remainingBookNotes} remaining)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVisibleLimit(expandedTotal)}
+                          className="h-8 px-2.5 rounded-lg text-xs font-medium hover:underline cursor-pointer"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          Show all
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             }
+
+            const pinnedStripNotes =
+              effectiveScope.kind === "all" &&
+              !drilledParentNote &&
+              !hasActiveSearchOrTag &&
+              groupBy !== "none"
+                ? filteredNotes.filter((n) => Boolean(n.pinned))
+                : [];
+
+            let remainingBudget = visibleLimit;
+            let expandedTotal = 0;
+            let expandedShown = 0;
+
+            const renderedSections = noteSections.map((sec) => {
+              const isCollapsible = Boolean(sec.label);
+              const isCollapsed = isCollapsible && Boolean(collapsedGroups[sec.key]);
+              if (isCollapsed) {
+                return { sec, isCollapsible, isCollapsed, slice: [] as Entry[] };
+              }
+              expandedTotal += sec.notes.length;
+              const take = Math.max(0, remainingBudget);
+              const slice = sec.notes.slice(0, take);
+              remainingBudget = Math.max(0, remainingBudget - slice.length);
+              expandedShown += slice.length;
+              return { sec, isCollapsible, isCollapsed, slice };
+            });
+            const remainingSectionNotes = Math.max(0, expandedTotal - expandedShown);
 
             return (
               <div className="space-y-6">
                 {shelfSection}
 
+                {pinnedStripNotes.length > 0 && (
+                  <section
+                    className="rounded-xl border px-3 py-2.5 space-y-2"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Pin
+                          className="w-3 h-3"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <h2
+                          className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Pinned
+                        </h2>
+                        <span
+                          className="text-[11px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {pinnedStripNotes.length}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {pinnedStripNotes.map((pn) => {
+                        const pnNb = pn.notebookId
+                          ? notebookMap.get(pn.notebookId)
+                          : null;
+                        return (
+                          <button
+                            key={pn.id}
+                            type="button"
+                            onClick={(e) =>
+                              handleOpenNoteById(pn.id, {
+                                newTab: e.ctrlKey || e.metaKey,
+                              })
+                            }
+                            className="h-7 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 max-w-[240px] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-primary)",
+                            }}
+                          >
+                            <NotePageIcon
+                              icon={pn.icon}
+                              className="w-3 h-3 shrink-0"
+                              style={{
+                                color: pn.icon
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                            />
+                            <span className="truncate font-medium">
+                              {pn.title || "Untitled Note"}
+                            </span>
+                            {pnNb && (
+                              <span
+                                className="text-[11px] truncate max-w-[80px] shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                · {pnNb.name}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
                 <div className="space-y-5">
-                  {shelfSection && groupBy === "none" && noteSections.length === 1 && !noteSections[0].label && (
-                    <div className="flex items-baseline gap-2">
-                      <h2
-                        className="text-[11px] font-semibold uppercase tracking-[0.06em]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Notes
-                      </h2>
-                      <span
-                        className="text-[11px] font-mono tabular-nums"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {filteredNotes.length}
+                  {shelfSection &&
+                    groupBy === "none" &&
+                    noteSections.length === 1 &&
+                    !noteSections[0].label && (
+                      <div className="flex items-baseline gap-2">
+                        <h2
+                          className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Notes
+                        </h2>
+                        <span
+                          className="text-[11px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {filteredNotes.length}
+                        </span>
+                      </div>
+                    )}
+
+                  {renderedSections.map(({ sec, isCollapsible, isCollapsed, slice }) => {
+                    if (!isCollapsed && slice.length === 0) return null;
+                    return (
+                      <section key={sec.key} className="space-y-2">
+                        {sec.label && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isCollapsible && toggleGroupCollapsed(sec.key)
+                            }
+                            aria-expanded={!isCollapsed}
+                            className="flex items-center gap-1.5 cursor-pointer select-none group/sec"
+                          >
+                            {isCollapsed ? (
+                              <ChevronRight
+                                className="w-3.5 h-3.5"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            ) : (
+                              <ChevronDown
+                                className="w-3.5 h-3.5"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            )}
+                            <h2
+                              className="text-[11px] font-semibold uppercase tracking-[0.06em] group-hover/sec:text-[var(--text-primary)] transition-colors"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {sec.label}
+                            </h2>
+                            <span
+                              className="text-[11px] font-mono tabular-nums"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {sec.notes.length}
+                            </span>
+                          </button>
+                        )}
+
+                        {!isCollapsed &&
+                          (viewMode === "grid" ? (
+                            <div
+                              ref={gridRef}
+                              className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
+                            >
+                              {slice.map((note) => renderGridCard(note, false))}
+                            </div>
+                          ) : (
+                            <div
+                              className="rounded-xl border overflow-hidden"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              {renderTableHeader("Notebook")}
+                              <div
+                                className="divide-y"
+                                style={{ borderColor: "var(--border-subtle)" }}
+                              >
+                                {slice.map((note) => renderListRow(note, false))}
+                              </div>
+                            </div>
+                          ))}
+                      </section>
+                    );
+                  })}
+
+                  {remainingSectionNotes > 0 && (
+                    <div
+                      className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <span className="font-mono tabular-nums">
+                        Showing {expandedShown} of {expandedTotal} visible notes
                       </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleLimit((prev) => prev + NOTES_BATCH_SIZE)
+                          }
+                          className="h-8 px-3 rounded-lg border font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          Show {Math.min(NOTES_BATCH_SIZE, remainingSectionNotes)} more (
+                          {remainingSectionNotes} remaining)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVisibleLimit(expandedTotal)}
+                          className="h-8 px-2.5 rounded-lg text-xs font-medium hover:underline cursor-pointer"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          Show all
+                        </button>
+                      </div>
                     </div>
                   )}
-
-                  {noteSections.map((sec) => (
-                    <section key={sec.key} className="space-y-2">
-                      {sec.label && (
-                        <div className="flex items-baseline gap-2">
-                          <h2
-                            className="text-[11px] font-semibold uppercase tracking-[0.06em]"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {sec.label}
-                          </h2>
-                          <span
-                            className="text-[11px] font-mono tabular-nums"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {sec.notes.length}
-                          </span>
-                        </div>
-                      )}
-
-                      {viewMode === "grid" ? (
-                        <div
-                          ref={gridRef}
-                          className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
-                        >
-                          {sec.notes.map((note) => renderGridCard(note, false))}
-                        </div>
-                      ) : (
-                        <div
-                          className="divide-y border-y"
-                          style={{ borderColor: "var(--border-subtle)" }}
-                        >
-                          {sec.notes.map((note) => renderListRow(note, false))}
-                        </div>
-                      )}
-                    </section>
-                  ))}
                 </div>
               </div>
             );
