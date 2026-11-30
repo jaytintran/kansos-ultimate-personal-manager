@@ -269,6 +269,8 @@ interface NotesViewProps {
   noteJumpRequest?: NoteJumpRequest | null;
   onOpenTimestamps?: (entryId: string, focus?: TimestampFieldFocus) => void;
   openTabHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
+  selectNoteHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
+  isSelectedNoteRef?: React.MutableRefObject<((noteId: string) => boolean) | null>;
 }
 
 export const NotesView: React.FC<NotesViewProps> = ({
@@ -279,6 +281,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   noteJumpRequest,
   onOpenTimestamps,
   openTabHandlerRef,
+  selectNoteHandlerRef,
+  isSelectedNoteRef,
 }) => {
   const {
     workspace,
@@ -513,7 +517,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const [iconPickerTarget, setIconPickerTarget] = useState<{
     noteId: string;
-    mode: "grid" | "list";
+    anchorKey: string;
   } | null>(null);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
@@ -1875,6 +1879,52 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setSelectionMode(false);
     setBulkTagInput("");
   }, []);
+
+  useEffect(() => {
+    if (selectNoteHandlerRef) {
+      selectNoteHandlerRef.current = (noteId: string) => {
+        setSelectionMode(true);
+        setSelectedNoteIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(noteId)) next.delete(noteId);
+          else next.add(noteId);
+          return next;
+        });
+      };
+    }
+    if (isSelectedNoteRef) {
+      isSelectedNoteRef.current = (noteId: string) =>
+        selectedNoteIds.has(noteId);
+    }
+    return () => {
+      if (selectNoteHandlerRef) selectNoteHandlerRef.current = null;
+      if (isSelectedNoteRef) isSelectedNoteRef.current = null;
+    };
+  }, [selectNoteHandlerRef, isSelectedNoteRef, selectedNoteIds]);
+
+  const isBulkIconTarget = useCallback(
+    (noteId: string) =>
+      selectedNoteIds.has(noteId) && selectedNoteIds.size > 1,
+    [selectedNoteIds],
+  );
+
+  const handleApplyNoteIcon = useCallback(
+    (noteId: string, nextIcon: string) => {
+      if (selectedNoteIds.has(noteId) && selectedNoteIds.size > 1) {
+        const ids = Array.from(selectedNoteIds);
+        ids.forEach((id) => updateEntry(id, { icon: nextIcon }));
+        pushToast(
+          nextIcon
+            ? `Updated icon for ${ids.length} notes`
+            : `Reset icon for ${ids.length} notes`,
+          "success",
+        );
+        return;
+      }
+      updateEntry(noteId, { icon: nextIcon });
+    },
+    [selectedNoteIds, updateEntry, pushToast],
+  );
 
   const handleBulkMoveToNotebook = useCallback(
     (targetNotebookId: string | null) => {
@@ -3983,7 +4033,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
               note: Entry,
               _compactBookLocationOnly = false,
               listGroupContext?: { itemId?: string; quote?: string },
+              anchorPrefix = "grid",
             ) => {
+              const iconAnchorKey = `${anchorPrefix}:${note.id}${listGroupContext?.itemId ? `:${listGroupContext.itemId}` : ""}`;
               const cachedHtml = getEffectiveEntryContent(note);
               const words =
                 typeof note.wordCount === "number"
@@ -4263,22 +4315,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           onClick={(e) => {
                             e.stopPropagation();
                             setIconPickerTarget((prev) =>
-                              prev?.noteId === note.id && prev.mode === "grid"
+                              prev?.noteId === note.id &&
+                              prev.anchorKey === iconAnchorKey
                                 ? null
-                                : { noteId: note.id, mode: "grid" },
+                                : { noteId: note.id, anchorKey: iconAnchorKey },
                             );
                           }}
-                          title={note.icon ? "Change page icon" : "Add page icon"}
+                          title={
+                            isBulkIconTarget(note.id)
+                              ? `Change icon for ${selectedNoteIds.size} selected notes`
+                              : note.icon
+                                ? "Change page icon"
+                                : "Add page icon"
+                          }
                           aria-label={
                             note.icon ? "Change page icon" : "Add page icon"
                           }
                           aria-expanded={
                             iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.mode === "grid"
+                            iconPickerTarget.anchorKey === iconAnchorKey
                           }
                           className={`w-6 h-6 -ml-1 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
                             iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.mode === "grid"
+                            iconPickerTarget.anchorKey === iconAnchorKey
                               ? "bg-[var(--bg-surface-hover)]"
                               : ""
                           }`}
@@ -4294,17 +4353,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         <IconPickerPopover
                           open={
                             iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.mode === "grid"
+                            iconPickerTarget.anchorKey === iconAnchorKey
                           }
                           onClose={() => setIconPickerTarget(null)}
                           value={note.icon}
                           onChange={(nextIcon) =>
-                            updateEntry(note.id, { icon: nextIcon })
+                            handleApplyNoteIcon(note.id, nextIcon)
                           }
-                          onClear={() => updateEntry(note.id, { icon: "" })}
+                          onClear={() => handleApplyNoteIcon(note.id, "")}
                           allowClear
                           clearLabel="Default"
-                          title="Page Icon"
+                          title={
+                            isBulkIconTarget(note.id)
+                              ? `Page Icon (${selectedNoteIds.size} selected)`
+                              : "Page Icon"
+                          }
                           align="left"
                         />
                       </div>
@@ -4530,7 +4593,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
               note: Entry,
               secondCol: boolean | TableSecondColMode = false,
               listGroupContext?: { itemId?: string; quote?: string },
+              anchorPrefix = "table",
             ) => {
+              const iconAnchorKey = `${anchorPrefix}:${note.id}${listGroupContext?.itemId ? `:${listGroupContext.itemId}` : ""}`;
               const secondColMode: TableSecondColMode =
                 typeof secondCol === "string"
                   ? secondCol
@@ -4753,15 +4818,71 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       </div>
                     )}
 
-                    <NotePageIcon
-                      icon={note.icon}
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{
-                        color: note.icon
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                      }}
-                    />
+                    <div
+                      className="relative shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIconPickerTarget((prev) =>
+                            prev?.noteId === note.id &&
+                            prev.anchorKey === iconAnchorKey
+                              ? null
+                              : { noteId: note.id, anchorKey: iconAnchorKey },
+                          );
+                        }}
+                        title={
+                          isBulkIconTarget(note.id)
+                            ? `Change icon for ${selectedNoteIds.size} selected notes`
+                            : note.icon
+                              ? "Change page icon"
+                              : "Add page icon"
+                        }
+                        aria-label={
+                          note.icon ? "Change page icon" : "Add page icon"
+                        }
+                        aria-expanded={
+                          iconPickerTarget?.noteId === note.id &&
+                          iconPickerTarget.anchorKey === iconAnchorKey
+                        }
+                        className={`w-6 h-6 -ml-1 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                          iconPickerTarget?.noteId === note.id &&
+                          iconPickerTarget.anchorKey === iconAnchorKey
+                            ? "bg-[var(--bg-surface-hover)]"
+                            : ""
+                        }`}
+                        style={{
+                          color: note.icon
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        <NotePageIcon icon={note.icon} className="w-3.5 h-3.5" />
+                      </button>
+
+                      <IconPickerPopover
+                        open={
+                          iconPickerTarget?.noteId === note.id &&
+                          iconPickerTarget.anchorKey === iconAnchorKey
+                        }
+                        onClose={() => setIconPickerTarget(null)}
+                        value={note.icon}
+                        onChange={(nextIcon) =>
+                          handleApplyNoteIcon(note.id, nextIcon)
+                        }
+                        onClear={() => handleApplyNoteIcon(note.id, "")}
+                        allowClear
+                        clearLabel="Default"
+                        title={
+                          isBulkIconTarget(note.id)
+                            ? `Page Icon (${selectedNoteIds.size} selected)`
+                            : "Page Icon"
+                        }
+                        align="left"
+                      />
+                    </div>
 
                     <div className="flex items-baseline gap-2 min-w-0 flex-1">
                       <TruncatedNoteTitle
@@ -6355,7 +6476,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               (viewMode === "grid" ? (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                                   {nbBookSlice.map((note) =>
-                                    renderGridCard(note, false),
+                                    renderGridCard(note, false, undefined, "nb-book-grid"),
                                   )}
                                 </div>
                               ) : (
@@ -6372,7 +6493,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                     style={{ borderColor: "var(--border-subtle)" }}
                                   >
                                     {nbBookSlice.map((note) =>
-                                      renderListRow(note, "book_title_page"),
+                                      renderListRow(note, "book_title_page", undefined, "nb-book-table"),
                                     )}
                                   </div>
                                 </div>
@@ -6422,7 +6543,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               (viewMode === "grid" ? (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                                   {nbListSlice.map((note) =>
-                                    renderGridCard(note, false),
+                                    renderGridCard(note, false, undefined, "nb-list-grid"),
                                   )}
                                 </div>
                               ) : (
@@ -6439,7 +6560,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                     style={{ borderColor: "var(--border-subtle)" }}
                                   >
                                     {nbListSlice.map((note) =>
-                                      renderListRow(note, "list_item_list"),
+                                      renderListRow(note, "list_item_list", undefined, "nb-list-table"),
                                     )}
                                   </div>
                                 </div>

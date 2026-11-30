@@ -62,6 +62,8 @@ interface UniversalContextMenuProps {
   onOpenTimestamps: (entryId: string) => void;
   onSelectListItem?: (itemId: string) => void;
   isListItemSelected?: (itemId: string) => boolean;
+  onSelectNote?: (noteId: string) => void;
+  isNoteSelected?: (noteId: string) => boolean;
   onOpenListItemAsTab?: (itemId: string) => void;
   onOpenNoteInTab?: (noteId: string) => void;
   aiVaultHandlersRef?: React.MutableRefObject<AiVaultContextHandlers | null>;
@@ -74,6 +76,8 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
   onOpenTimestamps,
   onSelectListItem,
   isListItemSelected,
+  onSelectNote,
+  isNoteSelected,
   onOpenListItemAsTab,
   onOpenNoteInTab,
   aiVaultHandlersRef,
@@ -384,6 +388,33 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
               <span>Edit Details</span>
             </button>
           )}
+
+          {freshEntry &&
+            freshEntry.type === 'note' &&
+            !freshEntry.archived &&
+            onSelectNote && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectNote(freshEntry.id);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <CheckSquare
+                  className="w-3.5 h-3.5"
+                  style={{
+                    color: isNoteSelected?.(freshEntry.id)
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)',
+                  }}
+                />
+                <span>
+                  {isNoteSelected?.(freshEntry.id) ? 'Deselect' : 'Select'}
+                </span>
+              </button>
+            )}
 
           {freshListItem && onSelectListItem && (
             <button
