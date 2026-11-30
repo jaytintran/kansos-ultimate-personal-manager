@@ -387,10 +387,27 @@ export const FocusView: React.FC<FocusViewProps> = ({
     () =>
       scratchpads
         .filter((c) => c.pinned)
-        .sort(
-          (a, b) =>
-            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-        ),
+        .sort((a, b) => {
+          const ao =
+            typeof a.sortOrder === "number" && Number.isFinite(a.sortOrder)
+              ? a.sortOrder
+              : null;
+          const bo =
+            typeof b.sortOrder === "number" && Number.isFinite(b.sortOrder)
+              ? b.sortOrder
+              : null;
+          if (ao !== null && bo !== null) {
+            if (ao !== bo) return ao - bo;
+          } else if (ao === null && bo !== null) {
+            return -1;
+          } else if (ao !== null && bo === null) {
+            return 1;
+          }
+          return (
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+            a.id.localeCompare(b.id)
+          );
+        }),
     [scratchpads],
   );
 
@@ -779,6 +796,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
                   pinnedCards={pinnedScratchpads}
                   isDark={isDark}
                   onUpdateScratchpad={updateScratchpad}
+                  onDeleteScratchpad={deleteScratchpad}
+                  onReorderScratchpads={reorderScratchpads}
                   onPromoteToXActive={handlePromoteScratchpadToXActive}
                   onPromoteToTimeline={sendScratchpadToTimeline}
                   onQuickAddPinned={handleQuickAddPinned}
