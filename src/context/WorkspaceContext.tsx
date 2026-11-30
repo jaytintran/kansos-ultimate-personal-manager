@@ -887,7 +887,11 @@ interface WorkspaceContextValue {
     archived: boolean,
     childMode?: "promote" | "cascade",
   ) => void;
-  addNoteNotebook: (name: string, icon?: string) => NoteNotebook;
+  addNoteNotebook: (
+    name: string,
+    icon?: string,
+    parentId?: string | null,
+  ) => NoteNotebook;
   updateNoteNotebook: (id: string, patch: Partial<NoteNotebook>) => void;
   deleteNoteNotebook: (id: string) => void;
   reorderNoteNotebooks: (
@@ -3563,19 +3567,29 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
 
   const addNoteNotebook = useCallback(
-    (name: string, icon = "📓"): NoteNotebook => {
+    (
+      name: string,
+      icon = "📓",
+      parentId: string | null = null,
+    ): NoteNotebook => {
       const trimmed = name.trim() || "Untitled Notebook";
       const created: NoteNotebook = {
         id: uid("nb"),
         name: trimmed,
         icon,
+        parentId: parentId ?? null,
         createdAt: new Date().toISOString(),
       };
       mutateWorkspace((prev) => ({
         ...prev,
         noteNotebooks: [...(prev.noteNotebooks ?? []), created],
       }));
-      pushToast(`Notebook "${trimmed}" created`, "success");
+      pushToast(
+        parentId
+          ? `Sub-notebook "${trimmed}" created`
+          : `Notebook "${trimmed}" created`,
+        "success",
+      );
       return created;
     },
     [mutateWorkspace, pushToast],
@@ -3596,15 +3610,24 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const deleteNoteNotebook = useCallback(
     (id: string) => {
       const nowIso = new Date().toISOString();
-      mutateWorkspace((prev) => ({
-        ...prev,
-        noteNotebooks: (prev.noteNotebooks ?? []).filter((nb) => nb.id !== id),
-        entries: prev.entries.map((e) =>
-          e.type === "note" && e.notebookId === id
-            ? { ...e, notebookId: null, updatedAt: nowIso }
-            : e,
-        ),
-      }));
+      mutateWorkspace((prev) => {
+        const currentNotebooks = prev.noteNotebooks ?? [];
+        const target = currentNotebooks.find((nb) => nb.id === id);
+        const fallbackParentId = target?.parentId ?? null;
+        return {
+          ...prev,
+          noteNotebooks: currentNotebooks
+            .filter((nb) => nb.id !== id)
+            .map((nb) =>
+              nb.parentId === id ? { ...nb, parentId: fallbackParentId } : nb,
+            ),
+          entries: prev.entries.map((e) =>
+            e.type === "note" && e.notebookId === id
+              ? { ...e, notebookId: fallbackParentId, updatedAt: nowIso }
+              : e,
+          ),
+        };
+      });
       pushToast("Notebook deleted (notes preserved)");
     },
     [mutateWorkspace, pushToast],

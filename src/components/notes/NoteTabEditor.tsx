@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Editor } from "@tiptap/react";
 import {
   Archive,
+  ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   BookOpen,
   Calendar,
@@ -9,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Columns2,
   Copy,
   Eye,
   GitBranch,
@@ -22,6 +25,7 @@ import {
   Pin,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -30,8 +34,9 @@ import { useEntryContent } from "../../lib/bodyStore";
 import {
   getNoteAncestorChain,
   getNoteDescendantIds,
+  getNotebookAncestorChain,
 } from "../../lib/noteGraphUtils";
-import type { BookNoteLink, Entry, ListItemNoteLink } from "../../types";
+import type { BookNoteLink, Entry, ListItemNoteLink, NoteNotebook } from "../../types";
 import {
   countWordsFromHtml,
   formatCompactDayHeading,
@@ -139,6 +144,16 @@ interface NoteTabEditorProps {
   allActiveNotes: Entry[];
   sidebarCollapsedDesktop: boolean;
   connOpenDesktop: boolean;
+  isSplitView?: boolean;
+  isSecondaryPane?: boolean;
+  canSplit?: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
+  onOpenQuickSwitcher?: () => void;
+  onToggleSplit?: () => void;
+  onCloseSplitPane?: () => void;
   onExpandDesktopSidebar: () => void;
   onToggleDesktopConnections: () => void;
   onOpenMobileConnections: () => void;
@@ -182,6 +197,16 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   allActiveNotes,
   sidebarCollapsedDesktop,
   connOpenDesktop,
+  isSplitView = false,
+  isSecondaryPane = false,
+  canSplit = false,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
+  onOpenQuickSwitcher,
+  onToggleSplit,
+  onCloseSplitPane,
   onExpandDesktopSidebar,
   onToggleDesktopConnections,
   onOpenMobileConnections,
@@ -638,13 +663,23 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     [allActiveNotes, note.id, descendantIds],
   );
 
+  const notebookMap = useMemo(() => {
+    const map = new Map<string, NoteNotebook>();
+    (workspace.noteNotebooks || []).forEach((nb) => map.set(nb.id, nb));
+    return map;
+  }, [workspace.noteNotebooks]);
+
   const activeNotebookObj = useMemo(
+    () => (notebookId ? notebookMap.get(notebookId) ?? null : null),
+    [notebookId, notebookMap],
+  );
+
+  const notebookAncestorChain = useMemo(
     () =>
-      notebookId
-        ? (workspace.noteNotebooks || []).find((nb) => nb.id === notebookId) ??
-          null
-        : null,
-    [notebookId, workspace.noteNotebooks],
+      activeNotebookObj
+        ? getNotebookAncestorChain(activeNotebookObj.id, notebookMap)
+        : [],
+    [activeNotebookObj, notebookMap],
   );
 
   const sortBreadcrumbNotes = useCallback((items: Entry[]) => {
@@ -1092,7 +1127,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         }}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          {sidebarCollapsedDesktop && (
+          {sidebarCollapsedDesktop && !isSecondaryPane && (
             <button
               type="button"
               onClick={onExpandDesktopSidebar}
@@ -1109,6 +1144,33 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             </button>
           )}
 
+          {!isSecondaryPane && (onGoBack || onGoForward) && (
+            <div className="hidden sm:inline-flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                disabled={!canGoBack}
+                onClick={onGoBack}
+                title="Back"
+                aria-label="Go back"
+                className="h-7 w-7 rounded-md inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={!canGoForward}
+                onClick={onGoForward}
+                title="Forward"
+                aria-label="Go forward"
+                className="h-7 w-7 rounded-md inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Navigable Ancestor Breadcrumb Trail (interactive chevrons + horizontal scroll on mobile) */}
           <nav
             ref={breadcrumbNavRef}
@@ -1119,6 +1181,35 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             className="flex items-center gap-0.5 text-xs min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
             style={{ color: "var(--text-muted)" }}
           >
+            {notebookAncestorChain.map((ancNb) => (
+              <React.Fragment key={ancNb.id}>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    setBreadcrumbMenu(null);
+                    if (debounceTimerRef.current) {
+                      window.clearTimeout(debounceTimerRef.current);
+                    }
+                    flushSave();
+                    onJumpToBrowserScope(
+                      { kind: "notebook", notebookId: ancNb.id },
+                      { newTab: e.ctrlKey || e.metaKey },
+                    );
+                  }}
+                  title={`Jump to ${ancNb.name} · Ctrl+Click to pin tab`}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 max-w-[130px]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <DynamicIcon
+                    name={resolveNotebookIconName(ancNb.icon)}
+                    className="w-3 h-3 shrink-0 opacity-80"
+                  />
+                  <span className="truncate">{ancNb.name}</span>
+                </button>
+                <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+              </React.Fragment>
+            ))}
+
             <button
               type="button"
               onClick={(e) => {
@@ -1355,47 +1446,112 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             </>
           )}
 
-          {/* Connection Map Toggle */}
-          <button
-            type="button"
-            onClick={onToggleDesktopConnections}
-            aria-pressed={connOpenDesktop}
-            title={
-              connOpenDesktop
-                ? "Hide connection map"
-                : "Show connection map (Tree & Graph)"
-            }
-            className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-            style={{
-              backgroundColor: connOpenDesktop
-                ? "var(--accent-soft)"
-                : "var(--bg-surface)",
-              borderColor: connOpenDesktop
-                ? "var(--accent)"
-                : "var(--border-subtle)",
-              color: connOpenDesktop
-                ? "var(--accent)"
-                : "var(--text-secondary)",
-            }}
-          >
-            <Network className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Connections</span>
-          </button>
+          {!isSecondaryPane && onOpenQuickSwitcher && (
+            <button
+              type="button"
+              onClick={onOpenQuickSwitcher}
+              title="Quick Switcher (Ctrl+K)"
+              aria-label="Open Quick Switcher"
+              className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={onOpenMobileConnections}
-            aria-label="Open connections map"
-            title="Connections map"
-            className="lg:hidden h-7 w-7 flex items-center justify-center rounded-lg border cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <Network className="w-3.5 h-3.5" />
-          </button>
+          {!isSecondaryPane && canSplit && onToggleSplit && (
+            <button
+              type="button"
+              onClick={onToggleSplit}
+              aria-pressed={isSplitView}
+              title={
+                isSplitView
+                  ? "Close Split View"
+                  : "Compare with another open tab (Split View)"
+              }
+              className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{
+                backgroundColor: isSplitView
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: isSplitView
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: isSplitView ? "var(--accent)" : "var(--text-secondary)",
+              }}
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Split</span>
+            </button>
+          )}
+
+          {isSecondaryPane && onCloseSplitPane && (
+            <button
+              type="button"
+              onClick={onCloseSplitPane}
+              title="Close Split Pane"
+              aria-label="Close Split Pane"
+              className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Close Split</span>
+            </button>
+          )}
+
+          {/* Connection Map Toggle */}
+          {!isSecondaryPane && (
+            <>
+              <button
+                type="button"
+                onClick={onToggleDesktopConnections}
+                aria-pressed={connOpenDesktop}
+                title={
+                  connOpenDesktop
+                    ? "Hide connection map"
+                    : "Show connection map (Tree & Graph)"
+                }
+                className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{
+                  backgroundColor: connOpenDesktop
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: connOpenDesktop
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: connOpenDesktop
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                <Network className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Connections</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenMobileConnections}
+                aria-label="Open connections map"
+                title="Connections map"
+                className="lg:hidden h-7 w-7 flex items-center justify-center rounded-lg border cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <Network className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
 
           <button
             type="button"

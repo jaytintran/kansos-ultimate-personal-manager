@@ -113,6 +113,72 @@ export function wouldCreateParentCycle(
   return descendants.has(proposedParentId);
 }
 
+export function buildNotebookChildrenMap(
+  notebooks: NoteNotebook[],
+): Map<string, NoteNotebook[]> {
+  const validIds = new Set(notebooks.map((nb) => nb.id));
+  const map = new Map<string, NoteNotebook[]>();
+  for (const nb of notebooks) {
+    const parentKey =
+      nb.parentId && validIds.has(nb.parentId) && nb.parentId !== nb.id
+        ? nb.parentId
+        : "__root__";
+    const list = map.get(parentKey) ?? [];
+    list.push(nb);
+    map.set(parentKey, list);
+  }
+  return map;
+}
+
+export function getNotebookAncestorChain(
+  notebookId: string,
+  notebookMap: Map<string, NoteNotebook>,
+): NoteNotebook[] {
+  const chain: NoteNotebook[] = [];
+  const seen = new Set<string>([notebookId]);
+  const self = notebookMap.get(notebookId);
+  let cursor = self?.parentId ? notebookMap.get(self.parentId) : undefined;
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    chain.unshift(cursor);
+    cursor = cursor.parentId ? notebookMap.get(cursor.parentId) : undefined;
+  }
+  return chain;
+}
+
+export function getNotebookDescendantIds(
+  rootId: string,
+  notebooks: NoteNotebook[],
+): Set<string> {
+  const descendants = new Set<string>();
+  let added = true;
+  while (added) {
+    added = false;
+    for (const nb of notebooks) {
+      if (
+        (nb.parentId === rootId || (nb.parentId && descendants.has(nb.parentId))) &&
+        nb.id !== rootId &&
+        !descendants.has(nb.id)
+      ) {
+        descendants.add(nb.id);
+        added = true;
+      }
+    }
+  }
+  return descendants;
+}
+
+export function wouldCreateNotebookCycle(
+  notebookId: string,
+  proposedParentId: string | null,
+  notebooks: NoteNotebook[],
+): boolean {
+  if (!proposedParentId) return false;
+  if (proposedParentId === notebookId) return true;
+  const descendants = getNotebookDescendantIds(notebookId, notebooks);
+  return descendants.has(proposedParentId);
+}
+
 export function extractAllNoteEdges(
   notes: Entry[],
   enabledKinds: Record<NoteConnectionKind, boolean>,

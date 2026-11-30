@@ -44,7 +44,9 @@ export interface NoteNotebook {
   id: string;
   name: string;
   icon: string;
+  parentId?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface BookNoteLink {
