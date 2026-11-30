@@ -11,9 +11,11 @@ import {
   getMarkRange,
   mergeAttributes,
   useEditor,
+  wrappingInputRule,
   type NodeViewProps,
 } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+import Blockquote from '@tiptap/extension-blockquote';
 import Placeholder from '@tiptap/extension-placeholder';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
@@ -47,6 +49,7 @@ import {
   Highlighter,
   Image as ImageIcon,
   Italic,
+  KeyboardOff,
   LayoutGrid,
   Lightbulb,
   Link2,
@@ -80,6 +83,7 @@ import {
   ImageEmbedNode,
   ToggleNode,
   WikiLinkNode,
+  markPendingToggleHeadingFocus,
 } from './notes/NoteTiptapExtensions';
 import {
   KansoTable,
@@ -263,6 +267,17 @@ const CustomCodeBlock = CodeBlock.extend({
   },
 });
 
+const CustomBlockquote = Blockquote.extend({
+  addInputRules() {
+    return [
+      wrappingInputRule({
+        find: /^\s*\|\s$/,
+        type: this.type,
+      }),
+    ];
+  },
+});
+
 const AiAnnotationMark = Mark.create({
   name: 'aiAnnotation',
   inclusive: false,
@@ -357,7 +372,7 @@ const SLASH_ITEMS: SlashItem[] = [
   {
     id: 'callout',
     label: 'Callout',
-    description: 'Highlighted note, insight, or caution box',
+    description: 'Highlighted box (type /callout + Space)',
     keywords: 'callout note tip warning highlight box info',
     icon: Lightbulb,
     action: (ed) =>
@@ -374,25 +389,26 @@ const SLASH_ITEMS: SlashItem[] = [
   {
     id: 'toggle',
     label: 'Toggle List',
-    description: 'Collapsible details block',
+    description: 'Collapsible block (type > + Space)',
     keywords: 'toggle collapse accordion details dropdown',
     icon: ChevronRight,
-    action: (ed) =>
-      ed
-        .chain()
+    action: (ed) => {
+      markPendingToggleHeadingFocus();
+      ed.chain()
         .focus()
         .insertContent({
           type: 'toggleBlock',
-          attrs: { summary: 'Toggle heading', open: true },
+          attrs: { summary: '', open: true },
           content: [{ type: 'paragraph' }],
         })
-        .run(),
+        .run();
+    },
   },
   {
     id: 'quote',
     label: 'Quote',
-    description: 'Editorial pull quote',
-    keywords: 'blockquote quote citation',
+    description: 'Distinct block quote (type | + Space)',
+    keywords: 'blockquote quote citation pipe',
     icon: Quote,
     action: (ed) => ed.chain().focus().toggleBlockquote().run(),
   },
@@ -696,6 +712,7 @@ function looksLikeMarkdown(text: string): boolean {
     /^[-*]\s+\S+/m.test(text) ||
     /^\d+\.\s+\S+/m.test(text) ||
     /^>\s+\S+/m.test(text) ||
+    /^\|\s+[^|\n]+$/m.test(text) ||
     /^```/m.test(text) ||
     /\*\*[^*]+\*\*/.test(text) ||
     /(?:^|[^![\\])\[[^[\]\n]+\]\([^\s)\n]+\)/.test(text) ||
@@ -1001,7 +1018,7 @@ function markdownToHtml(md: string): string {
       continue;
     }
 
-    const qMatch = trimmed.match(/^>\s?(.*)$/);
+    const qMatch = trimmed.match(/^>\s?(.*)$/) || (!trimmed.slice(1).includes('|') ? trimmed.match(/^\|\s+(.*)$/) : null);
     if (qMatch) {
       flushParagraph();
       closeList();
@@ -1504,6 +1521,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
+        blockquote: false,
         codeBlock: false,
         link: {
           openOnClick: false,
@@ -1523,6 +1541,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           },
         },
       }),
+      CustomBlockquote,
       MarkdownLinkInputExtension,
       CustomCodeBlock,
       Placeholder.configure({ placeholder }),
@@ -3728,9 +3747,14 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 interface TiptapThumbToolbarProps {
   editor: Editor | null;
   onDone: () => void;
+  dismissMode?: 'done' | 'keyboard';
 }
 
-export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({ editor, onDone }) => {
+export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
+  editor,
+  onDone,
+  dismissMode = 'done',
+}) => {
   const [, bump] = useState(0);
 
   useEffect(() => {
@@ -3880,18 +3904,19 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({ editor, 
           </ThumbBtn>
           <ThumbBtn
             active={editor?.isActive('toggleBlock')}
-            onAction={() =>
+            onAction={() => {
+              markPendingToggleHeadingFocus();
               editor
                 ?.chain()
                 .focus()
                 .insertContent({
                   type: 'toggleBlock',
-                  attrs: { summary: 'Toggle heading', open: true },
+                  attrs: { summary: '', open: true },
                   content: [{ type: 'paragraph' }],
                 })
-                .run()
-            }
-            label="Toggle list"
+                .run();
+            }}
+            label="Toggle list (> + Space)"
           >
             <ChevronRight className="w-4 h-4" />
           </ThumbBtn>
@@ -3949,17 +3974,38 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({ editor, 
           aria-hidden="true"
         />
 
-        <button
-          type="button"
-          onClick={onDone}
-          className="h-9 px-3.5 rounded-lg text-xs font-semibold shrink-0 transition-colors"
-          style={{
-            backgroundColor: 'var(--accent)',
-            color: 'var(--accent-fg)',
-          }}
-        >
-          Done
-        </button>
+        {dismissMode === 'keyboard' ? (
+          <button
+            type="button"
+            onClick={() => {
+              editor?.commands.blur();
+              if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+              }
+              onDone();
+            }}
+            title="Hide keyboard"
+            aria-label="Hide keyboard"
+            className="h-9 w-9 rounded-lg flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+            style={{
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <KeyboardOff className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onDone}
+            className="h-9 px-3.5 rounded-lg text-xs font-semibold shrink-0 transition-colors"
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            Done
+          </button>
+        )}
       </div>
     </div>
   );

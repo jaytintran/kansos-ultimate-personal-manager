@@ -1430,6 +1430,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
       {/* Mobile Thumb-Zone Bottom Formatting Toolbar */}
       <TiptapThumbToolbar
         editor={editorInstance}
+        dismissMode="keyboard"
         onDone={() => {
           editorInstance?.commands.blur();
           flushSave();

@@ -456,12 +456,18 @@
 }
 
 .kanso-tiptap .ProseMirror blockquote {
-  padding: 0.55rem 0.85rem;
-  margin: 0.7rem 0;
-  border-radius: 0.5rem;
-  background-color: var(--bg-surface-subtle);
-  color: var(--text-secondary);
+  padding: 0.7rem 1rem 0.7rem 1.05rem;
+  margin: 0.75rem 0;
+  border-radius: 0.625rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
+  border-left: 4px solid var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 7%, var(--bg-surface-subtle));
+  color: var(--text-primary);
   font-style: italic;
+}
+
+.kanso-tiptap .ProseMirror blockquote > p:last-child {
+  margin-bottom: 0;
 }
 
 .kanso-tiptap .ProseMirror code {
@@ -1072,10 +1078,13 @@
 }
 
 .kanso-timeline-preview blockquote {
-  margin: 0.2rem 0;
-  padding: 0.2rem 0.55rem;
-  border-radius: 0.35rem;
-  background-color: var(--bg-surface-subtle);
+  margin: 0.25rem 0;
+  padding: 0.3rem 0.65rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border-subtle));
+  border-left: 3px solid var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 6%, var(--bg-surface-subtle));
+  color: var(--text-primary);
   font-style: italic;
 }
 
@@ -1614,26 +1623,101 @@
   text-decoration-color: var(--accent);
 }
 
+.kanso-rich-content blockquote {
+  margin: 0.55rem 0;
+  padding: 0.55rem 0.85rem 0.55rem 0.9rem;
+  border-radius: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
+  border-left: 4px solid var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 7%, var(--bg-surface-subtle));
+  color: var(--text-primary);
+  font-style: italic;
+}
+
+.kanso-rich-content blockquote > p:last-child {
+  margin-bottom: 0;
+}
+
 .kanso-rich-content [data-type="callout"] {
-  margin: 0.4rem 0;
-  padding: 0.45rem 0.65rem;
-  border-radius: 0.5rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin: 0.5rem 0;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.625rem;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface-subtle);
+}
+
+.kanso-rich-content [data-type="callout"][data-tone="tip"] {
+  background-color: color-mix(in srgb, var(--success) 7%, var(--bg-surface-subtle));
+  border-color: color-mix(in srgb, var(--success) 24%, var(--border-subtle));
+}
+
+.kanso-rich-content [data-type="callout"][data-tone="important"] {
+  background-color: color-mix(in srgb, var(--accent) 8%, var(--bg-surface-subtle));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--border-subtle));
+}
+
+.kanso-rich-content [data-type="callout"][data-tone="warn"] {
+  background-color: color-mix(in srgb, var(--warning) 9%, var(--bg-surface-subtle));
+  border-color: color-mix(in srgb, var(--warning) 26%, var(--border-subtle));
+}
+
+.kanso-rich-content .kanso-rich-callout-icon {
+  flex: 0 0 auto;
+  line-height: 1.4;
+  font-size: 0.95rem;
+}
+
+.kanso-rich-content .kanso-rich-callout-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kanso-rich-content .kanso-rich-callout-body > p:last-child {
+  margin-bottom: 0;
 }
 
 .kanso-rich-content [data-type="toggle"] {
-  margin: 0.4rem 0;
-  padding: 0.35rem 0.6rem;
-  border-radius: 0.5rem;
+  margin: 0.45rem 0;
+  padding: 0.45rem 0.7rem;
+  border-radius: 0.625rem;
   border: 1px solid var(--border-subtle);
-  background-color: var(--bg-surface-subtle);
+  background-color: var(--bg-surface);
 }
 
 .kanso-rich-content .kanso-rich-toggle-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
   font-weight: 600;
   color: var(--text-primary);
-  margin-bottom: 0.15rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.kanso-rich-content .kanso-rich-toggle-caret {
+  color: var(--text-muted);
+  font-size: 0.85em;
+  width: 0.9rem;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.kanso-rich-content .kanso-rich-toggle-body {
+  margin-left: 0.4rem;
+  padding-left: 0.85rem;
+  padding-top: 0.3rem;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.kanso-rich-content [data-type="toggle"][data-open="false"] > .kanso-rich-toggle-body {
+  display: none;
+}
+
+.kanso-rich-content .kanso-rich-toggle-body > p:last-child {
+  margin-bottom: 0;
 }
 
 .kanso-rich-content .kanso-rich-bookmark-card,
@@ -1941,10 +2025,14 @@
 }
 
 .kanso-ai-prose blockquote {
-  border-left: 2px solid var(--border-strong);
-  padding-left: 0.85rem;
-  margin: 0.65rem 0;
-  color: var(--text-secondary);
+  padding: 0.65rem 1rem 0.65rem 1.05rem;
+  margin: 0.7rem 0;
+  border-radius: 0.625rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border-subtle));
+  border-left: 4px solid var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 7%, var(--bg-surface-subtle));
+  color: var(--text-primary);
+  font-style: italic;
 }
 
 .kanso-ai-prose hr {

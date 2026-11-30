@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  InputRule,
   Node,
   NodeViewContent,
   NodeViewProps,
@@ -7,6 +8,7 @@ import {
   ReactNodeViewRenderer,
   mergeAttributes,
 } from '@tiptap/react';
+import { TextSelection } from '@tiptap/pm/state';
 import CodeBlock from '@tiptap/extension-code-block';
 import {
   AlertTriangle,
@@ -97,7 +99,7 @@ const CalloutNodeView: React.FC<NodeViewProps> = ({ node, updateAttributes, edit
       className="my-3 rounded-xl border px-3.5 py-3 flex items-start gap-3 transition-colors"
       style={{
         backgroundColor: meta.tint,
-        borderColor: 'var(--border-subtle)',
+        borderColor: `color-mix(in srgb, ${meta.iconColor} 24%, var(--border-subtle))`,
       }}
     >
       <button
@@ -148,6 +150,88 @@ export const CalloutNode = Node.create({
     return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'callout' }), 0];
   },
 
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { selection } = this.editor.state;
+        if (!selection.empty) return false;
+        const { $from } = selection;
+        if ($from.parentOffset !== 0) return false;
+        for (let d = $from.depth; d > 0; d--) {
+          if ($from.node(d).type === this.type) {
+            const calloutNode = $from.node(d);
+            const firstBodyChild = calloutNode.firstChild;
+            if (
+              $from.index(d) === 0 &&
+              firstBodyChild &&
+              firstBodyChild.textContent.length === 0 &&
+              calloutNode.childCount === 1
+            ) {
+              return this.editor.commands.lift(this.name);
+            }
+            return false;
+          }
+        }
+        return false;
+      },
+    };
+  },
+
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /(?:^|\s)\/callout\s$/,
+        handler: ({ state, range, match }) => {
+          const $from = state.doc.resolve(range.from);
+          if ($from.parent.type.name !== 'paragraph') return null;
+          const codeMark = state.schema.marks.code;
+          if (codeMark && state.doc.rangeHasMark(range.from, range.to, codeMark)) {
+            return null;
+          }
+
+          const matchText = match[0];
+          const leadingOffset = matchText.startsWith('/') ? 0 : 1;
+          const tokenFrom = range.from + leadingOffset;
+
+          const parentStart = $from.before();
+          const parentEnd = $from.after();
+          const textBefore = state.doc.textBetween($from.start(), tokenFrom, ' ').trim();
+          const textAfter = state.doc.textBetween(range.to, parentEnd - 1, ' ').trim();
+
+          const calloutNode = this.type.create(
+            { tone: 'note', icon: '💡' },
+            textAfter
+              ? state.schema.nodes.paragraph.create(null, state.schema.text(textAfter))
+              : state.schema.nodes.paragraph.create()
+          );
+
+          if (!textBefore && $from.depth >= 1) {
+            const container = $from.node($from.depth - 1);
+            const idx = $from.index($from.depth - 1);
+            if (container.canReplaceWith(idx, idx + 1, this.type)) {
+              state.tr.replaceWith(parentStart, parentEnd, calloutNode);
+              state.tr.setSelection(
+                TextSelection.near(
+                  state.tr.doc.resolve(Math.min(parentStart + 2, state.tr.doc.content.size))
+                )
+              );
+              return;
+            }
+          }
+
+          state.tr.delete(tokenFrom, range.to);
+          const insertPos = Math.max(0, parentEnd - (range.to - tokenFrom));
+          state.tr.insert(insertPos, calloutNode);
+          state.tr.setSelection(
+            TextSelection.near(
+              state.tr.doc.resolve(Math.min(insertPos + 2, state.tr.doc.content.size))
+            )
+          );
+        },
+      }),
+    ];
+  },
+
   addNodeView() {
     return ReactNodeViewRenderer(CalloutNodeView);
   },
@@ -157,6 +241,12 @@ export const CalloutNode = Node.create({
 // 2. Toggle / Collapsible Block
 // ============================================================================
 
+let pendingToggleHeadingFocus = false;
+
+export function markPendingToggleHeadingFocus(): void {
+  pendingToggleHeadingFocus = true;
+}
+
 const ToggleNodeView: React.FC<NodeViewProps> = ({
   node,
   updateAttributes,
@@ -165,6 +255,16 @@ const ToggleNodeView: React.FC<NodeViewProps> = ({
 }) => {
   const isOpen = node.attrs.open !== false && node.attrs.open !== 'false';
   const summary = (node.attrs.summary as string) ?? '';
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (pendingToggleHeadingFocus && editor.isEditable) {
+      pendingToggleHeadingFocus = false;
+      window.requestAnimationFrame(() => {
+        inputRef.current?.focus();
+      });
+    }
+  }, [editor.isEditable]);
 
   const focusToggleBody = () => {
     if (!editor.isEditable || typeof getPos !== 'function') return;
@@ -174,12 +274,31 @@ const ToggleNodeView: React.FC<NodeViewProps> = ({
     }
   };
 
+  const unwrapToggleToParagraph = () => {
+    if (!editor.isEditable || typeof getPos !== 'function') return;
+    const pos = getPos();
+    if (typeof pos !== 'number') return;
+    const currentNode = editor.state.doc.nodeAt(pos);
+    if (!currentNode) return;
+    const { state, view } = editor;
+    const tr = state.tr;
+    if (currentNode.firstChild?.type.name === 'paragraph') {
+      tr.replaceWith(pos, pos + currentNode.nodeSize, currentNode.content);
+    } else {
+      tr.replaceWith(pos, pos + currentNode.nodeSize, state.schema.nodes.paragraph.create());
+    }
+    const targetPos = Math.min(pos + 1, tr.doc.content.size);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(targetPos)));
+    view.dispatch(tr);
+    view.focus();
+  };
+
   return (
     <NodeViewWrapper
       data-type="toggle"
       data-summary={summary}
       data-open={isOpen ? 'true' : 'false'}
-      className="my-2.5 rounded-xl border px-3 py-2"
+      className="my-2.5 rounded-xl border px-3 py-2 transition-colors"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
@@ -199,16 +318,28 @@ const ToggleNodeView: React.FC<NodeViewProps> = ({
           />
         </button>
         <input
+          ref={inputRef}
           type="text"
           readOnly={!editor.isEditable}
           value={summary}
           onChange={(e) => updateAttributes({ summary: e.target.value })}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' || e.key === 'ArrowDown') {
               e.preventDefault();
               e.stopPropagation();
               if (!isOpen) updateAttributes({ open: true });
               window.setTimeout(focusToggleBody, 0);
+              return;
+            }
+            if (
+              e.key === 'Backspace' &&
+              summary === '' &&
+              e.currentTarget.selectionStart === 0 &&
+              e.currentTarget.selectionEnd === 0
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              unwrapToggleToParagraph();
               return;
             }
             e.stopPropagation();
@@ -218,7 +349,10 @@ const ToggleNodeView: React.FC<NodeViewProps> = ({
           style={{ color: 'var(--text-primary)' }}
         />
       </div>
-      <div className={isOpen ? 'pl-7 pt-1.5 pb-0.5 kanso-toggle-body' : 'hidden'}>
+      <div
+        className={isOpen ? 'ml-3 pl-4 pt-1.5 pb-0.5 border-l kanso-toggle-body' : 'hidden'}
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
         <NodeViewContent />
       </div>
     </NodeViewWrapper>
@@ -234,9 +368,9 @@ export const ToggleNode = Node.create({
   addAttributes() {
     return {
       summary: {
-        default: 'Toggle details',
-        parseHTML: (el) => el.getAttribute('data-summary') || 'Toggle details',
-        renderHTML: (attrs) => ({ 'data-summary': attrs.summary || 'Toggle details' }),
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-summary') ?? '',
+        renderHTML: (attrs) => ({ 'data-summary': attrs.summary ?? '' }),
       },
       open: {
         default: true,
@@ -252,6 +386,80 @@ export const ToggleNode = Node.create({
 
   renderHTML({ HTMLAttributes }) {
     return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'toggle' }), 0];
+  },
+
+  addKeyboardShortcuts() {
+    return {
+      'Mod-Enter': () => {
+        const { state, view } = this.editor;
+        const { $from } = state.selection;
+        for (let d = $from.depth; d > 0; d--) {
+          if ($from.node(d).type === this.type) {
+            const afterToggle = $from.after(d);
+            const tr = state.tr.insert(afterToggle, state.schema.nodes.paragraph.create());
+            tr.setSelection(TextSelection.near(tr.doc.resolve(afterToggle + 1)));
+            view.dispatch(tr);
+            view.focus();
+            return true;
+          }
+        }
+        return false;
+      },
+    };
+  },
+
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /^\s*>\s$/,
+        handler: ({ state, range }) => {
+          const $from = state.doc.resolve(range.from);
+          if ($from.parent.type.name !== 'paragraph') return null;
+          const codeMark = state.schema.marks.code;
+          if (codeMark && state.doc.rangeHasMark(range.from, range.to, codeMark)) {
+            return null;
+          }
+
+          const parentStart = $from.before();
+          const parentEnd = $from.after();
+          const trailingText = state.doc.textBetween(range.to, parentEnd - 1, ' ').trim();
+          const shouldFocusHeading = !trailingText;
+
+          const toggleNode = this.type.create(
+            { summary: trailingText, open: true },
+            state.schema.nodes.paragraph.create()
+          );
+
+          if ($from.depth >= 1) {
+            const container = $from.node($from.depth - 1);
+            const parentIdx = $from.index($from.depth - 1);
+            if (container.canReplaceWith(parentIdx, parentIdx + 1, this.type)) {
+              if (shouldFocusHeading) markPendingToggleHeadingFocus();
+              state.tr.replaceWith(parentStart, parentEnd, toggleNode);
+              state.tr.setSelection(
+                TextSelection.near(
+                  state.tr.doc.resolve(Math.min(parentStart + 2, state.tr.doc.content.size))
+                )
+              );
+              return;
+            }
+            if (container.canReplaceWith(parentIdx + 1, parentIdx + 1, this.type)) {
+              if (shouldFocusHeading) markPendingToggleHeadingFocus();
+              state.tr.delete(range.from, range.to);
+              const insertPos = Math.max(0, parentEnd - (range.to - range.from));
+              state.tr.insert(insertPos, toggleNode);
+              state.tr.setSelection(
+                TextSelection.near(
+                  state.tr.doc.resolve(Math.min(insertPos + 2, state.tr.doc.content.size))
+                )
+              );
+              return;
+            }
+          }
+          return null;
+        },
+      }),
+    ];
   },
 
   addNodeView() {

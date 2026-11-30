@@ -2525,6 +2525,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
           <div ref={toolbarContainerRef} onClick={(e) => e.stopPropagation()}>
             <TiptapThumbToolbar
               editor={activeEditor}
+              dismissMode="keyboard"
               onDone={clearActiveTurnEditor}
             />
           </div>

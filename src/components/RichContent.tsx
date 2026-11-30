@@ -185,14 +185,63 @@ function processRichHtml(rawHtml: string): { html: string; hasTable: boolean } {
       }
     });
 
-    // Render clean preview summaries for custom Notion-like block nodes
-    doc.querySelectorAll('div[data-type="toggle"]').forEach((toggleEl) => {
-      const summary = (toggleEl.getAttribute('data-summary') || '').trim() || 'Toggle section';
-      const summaryEl = doc.createElement('div');
-      summaryEl.className = 'kanso-rich-toggle-summary';
-      summaryEl.textContent = `▸ ${summary}`;
-      toggleEl.insertBefore(summaryEl, toggleEl.firstChild);
+    // Render clean preview summaries & icons for custom Notion-like block nodes
+    const CALLOUT_FALLBACK_ICONS: Record<string, string> = {
+      note: '💡',
+      tip: '🌿',
+      important: '⚡',
+      warn: '⚠️',
+    };
+
+    Array.from(doc.querySelectorAll('div[data-type="callout"]')).forEach((calloutEl) => {
+      const tone = (calloutEl.getAttribute('data-tone') || 'note').trim();
+      const icon =
+        (calloutEl.getAttribute('data-icon') || '').trim() ||
+        CALLOUT_FALLBACK_ICONS[tone] ||
+        '💡';
+      const bodyEl = doc.createElement('div');
+      bodyEl.className = 'kanso-rich-callout-body';
+      while (calloutEl.firstChild) {
+        bodyEl.appendChild(calloutEl.firstChild);
+      }
+      const iconEl = doc.createElement('span');
+      iconEl.className = 'kanso-rich-callout-icon';
+      iconEl.setAttribute('aria-hidden', 'true');
+      iconEl.textContent = icon;
+      calloutEl.setAttribute('data-tone', tone);
+      calloutEl.appendChild(iconEl);
+      calloutEl.appendChild(bodyEl);
     });
+
+    Array.from(doc.querySelectorAll('div[data-type="toggle"]'))
+      .reverse()
+      .forEach((toggleEl) => {
+        const summary = (toggleEl.getAttribute('data-summary') || '').trim() || 'Toggle section';
+        const isOpen = toggleEl.getAttribute('data-open') !== 'false';
+        toggleEl.setAttribute('data-open', isOpen ? 'true' : 'false');
+
+        const bodyEl = doc.createElement('div');
+        bodyEl.className = 'kanso-rich-toggle-body';
+        while (toggleEl.firstChild) {
+          bodyEl.appendChild(toggleEl.firstChild);
+        }
+
+        const summaryEl = doc.createElement('div');
+        summaryEl.className = 'kanso-rich-toggle-summary';
+
+        const caretEl = doc.createElement('span');
+        caretEl.className = 'kanso-rich-toggle-caret';
+        caretEl.setAttribute('aria-hidden', 'true');
+        caretEl.textContent = isOpen ? '▾' : '▸';
+
+        const labelEl = doc.createElement('span');
+        labelEl.textContent = summary;
+
+        summaryEl.appendChild(caretEl);
+        summaryEl.appendChild(labelEl);
+        toggleEl.appendChild(summaryEl);
+        toggleEl.appendChild(bodyEl);
+      });
 
     doc.querySelectorAll('div[data-type="bookmark"]').forEach((bookmarkEl) => {
       const rawUrl = (bookmarkEl.getAttribute('data-url') || '').trim();
@@ -277,6 +326,24 @@ export const RichContent: React.FC<RichContentProps> = ({
       style={{ color: 'var(--text-secondary)' }}
       onClick={(e) => {
         const target = e.target as HTMLElement | null;
+        if (!fade) {
+          const toggleSummary = target?.closest('.kanso-rich-toggle-summary') as HTMLElement | null;
+          if (toggleSummary) {
+            const toggleEl = toggleSummary.closest('div[data-type="toggle"]') as HTMLElement | null;
+            if (toggleEl) {
+              e.preventDefault();
+              e.stopPropagation();
+              const currentlyOpen = toggleEl.getAttribute('data-open') !== 'false';
+              const nextOpen = !currentlyOpen;
+              toggleEl.setAttribute('data-open', nextOpen ? 'true' : 'false');
+              const caret = toggleSummary.querySelector('.kanso-rich-toggle-caret');
+              if (caret) {
+                caret.textContent = nextOpen ? '▾' : '▸';
+              }
+              return;
+            }
+          }
+        }
         const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
         const href = anchor?.getAttribute('href')?.trim() || '';
         const match = href.match(/^#ts=(\d+)$/i);
