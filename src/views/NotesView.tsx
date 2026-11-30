@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlignLeft,
   Archive,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   ArrowUpRight,
   BookOpen,
   Check,
@@ -12,6 +15,10 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
+  Columns3,
+  Eye,
+  EyeOff,
   FileText,
   FolderOpen,
   FolderPlus,
@@ -22,6 +29,7 @@ import {
   Library,
   Link2,
   ListChecks,
+  Lock,
   MoreHorizontal,
   MoreVertical,
   Network,
@@ -103,12 +111,41 @@ import {
   useNoteBodiesSearchCache,
 } from "../lib/bodyStore";
 
-type NoteSort = "custom" | "pinned" | "updated" | "created" | "title";
+type NoteSort =
+  | "custom"
+  | "pinned"
+  | "updated"
+  | "created"
+  | "title"
+  | "context"
+  | "tags"
+  | "words";
+type NoteSortDir = "asc" | "desc";
 type NotesViewMode = "grid" | "list";
 type NoteGroupBy = "none" | "date" | "notebook" | "tag";
+type TableColumnKey = "title" | "context" | "tags" | "words" | "updated";
+type NoteVisiblePropertyKey = "context" | "tags" | "words" | "updated" | "preview";
+
+interface NoteVisibleProperties {
+  context: boolean;
+  tags: boolean;
+  words: boolean;
+  updated: boolean;
+  preview: boolean;
+}
+
+const DEFAULT_VISIBLE_PROPS: NoteVisibleProperties = {
+  context: true,
+  tags: true,
+  words: true,
+  updated: true,
+  preview: true,
+};
 
 const SORT_STORAGE_KEY = "kanso_notes_sort_v1";
-const VIEW_MODE_STORAGE_KEY = "kanso_notes_view_mode_v1";
+const SORT_DIR_STORAGE_KEY = "kanso_notes_sort_dir_v1";
+const VIEW_MODE_BY_SCOPE_STORAGE_KEY = "kanso_notes_view_mode_by_scope_v1";
+const PROPS_VISIBILITY_BY_SCOPE_STORAGE_KEY = "kanso_notes_props_by_scope_v1";
 const GROUP_BY_BY_SCOPE_STORAGE_KEY = "kanso_notes_group_by_scope_v1";
 const ALL_NOTES_SHELF_COLLAPSED_KEY = "kanso_notes_all_shelf_collapsed_v1";
 const NOTEBOOK_INCLUDE_NESTED_KEY = "kanso_notes_include_nested_v1";
@@ -341,15 +378,43 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return "pinned";
     }
   });
-  const [viewMode, setViewMode] = useState<NotesViewMode>(() => {
+  const [sortDir, setSortDir] = useState<NoteSortDir>(() => {
     try {
-      const saved = localStorage.getItem(
-        VIEW_MODE_STORAGE_KEY,
-      ) as NotesViewMode | null;
-      return saved === "list" ? "list" : "grid";
+      const saved = localStorage.getItem(SORT_DIR_STORAGE_KEY);
+      if (saved === "asc" || saved === "desc") return saved;
+      const savedSort = localStorage.getItem(SORT_STORAGE_KEY);
+      return savedSort === "title" ? "asc" : "desc";
     } catch {
-      return "grid";
+      return "desc";
     }
+  });
+  const [viewModeByScope, setViewModeByScope] = useState<
+    Record<string, NotesViewMode>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(VIEW_MODE_BY_SCOPE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {
+      // Ignore
+    }
+    return {};
+  });
+  const [visiblePropsByScope, setVisiblePropsByScope] = useState<
+    Record<string, Partial<NoteVisibleProperties>>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(PROPS_VISIBILITY_BY_SCOPE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {
+      // Ignore
+    }
+    return {};
   });
   const [groupByByScope, setGroupByByScope] = useState<
     Record<string, NoteGroupBy>
@@ -393,6 +458,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const [breadcrumbMoreOpen, setBreadcrumbMoreOpen] = useState(false);
+  const [openColumnMenu, setOpenColumnMenu] = useState<{
+    tableKey: string;
+    col: TableColumnKey;
+  } | null>(null);
+  const [openTablePropsMenuKey, setOpenTablePropsMenuKey] = useState<
+    string | null
+  >(null);
   const displayPopoverRef = useRef<HTMLDivElement | null>(null);
   const headerMoreRef = useRef<HTMLDivElement | null>(null);
   const breadcrumbMoreRef = useRef<HTMLDivElement | null>(null);
@@ -574,11 +646,33 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   useEffect(() => {
     try {
-      localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode);
+      localStorage.setItem(SORT_DIR_STORAGE_KEY, sortDir);
     } catch {
       // Ignore
     }
-  }, [viewMode]);
+  }, [sortDir]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        VIEW_MODE_BY_SCOPE_STORAGE_KEY,
+        JSON.stringify(viewModeByScope),
+      );
+    } catch {
+      // Ignore
+    }
+  }, [viewModeByScope]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PROPS_VISIBILITY_BY_SCOPE_STORAGE_KEY,
+        JSON.stringify(visiblePropsByScope),
+      );
+    } catch {
+      // Ignore
+    }
+  }, [visiblePropsByScope]);
 
   useEffect(() => {
     try {
@@ -650,10 +744,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
       try {
         const savedSort = localStorage.getItem(SORT_STORAGE_KEY) as NoteSort | null;
         setSortBy(savedSort || "pinned");
-        const savedView = localStorage.getItem(
-          VIEW_MODE_STORAGE_KEY,
-        ) as NotesViewMode | null;
-        setViewMode(savedView === "list" ? "list" : "grid");
       } catch {
         // Ignore
       }
@@ -853,6 +943,65 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return scope;
   }, [activePinnedNotebook, activePinnedSmartKind, scope]);
 
+  const currentViewScopeKey = drilledParentId
+    ? `page:${drilledParentId}`
+    : effectiveScope.kind === "notebook"
+      ? `nb:${effectiveScope.notebookId}`
+      : `sv:${effectiveScope.kind}`;
+
+  const viewMode: NotesViewMode =
+    viewModeByScope[currentViewScopeKey] === "list" ? "list" : "grid";
+  const setViewMode = useCallback(
+    (next: NotesViewMode) => {
+      setViewModeByScope((prev) => ({
+        ...prev,
+        [currentViewScopeKey]: next,
+      }));
+    },
+    [currentViewScopeKey],
+  );
+
+  const visibleProps: NoteVisibleProperties = useMemo(() => {
+    const saved = visiblePropsByScope[currentViewScopeKey];
+    return {
+      context: saved?.context ?? DEFAULT_VISIBLE_PROPS.context,
+      tags: saved?.tags ?? DEFAULT_VISIBLE_PROPS.tags,
+      words: saved?.words ?? DEFAULT_VISIBLE_PROPS.words,
+      updated: saved?.updated ?? DEFAULT_VISIBLE_PROPS.updated,
+      preview: saved?.preview ?? DEFAULT_VISIBLE_PROPS.preview,
+    };
+  }, [visiblePropsByScope, currentViewScopeKey]);
+
+  const toggleVisibleProp = useCallback(
+    (propKey: NoteVisiblePropertyKey) => {
+      setVisiblePropsByScope((prev) => {
+        const current = prev[currentViewScopeKey] || {};
+        const currentVal = current[propKey] ?? DEFAULT_VISIBLE_PROPS[propKey];
+        return {
+          ...prev,
+          [currentViewScopeKey]: {
+            ...current,
+            [propKey]: !currentVal,
+          },
+        };
+      });
+    },
+    [currentViewScopeKey],
+  );
+
+  const resetVisibleProps = useCallback(() => {
+    setVisiblePropsByScope((prev) => {
+      if (!(currentViewScopeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[currentViewScopeKey];
+      return next;
+    });
+  }, [currentViewScopeKey]);
+
+  const hiddenPropsCount = (
+    ["context", "tags", "words", "updated", "preview"] as NoteVisiblePropertyKey[]
+  ).filter((k) => !visibleProps[k]).length;
+
   const currentGroupScopeKey =
     effectiveScope.kind === "notebook" ? "notebook" : effectiveScope.kind;
   const groupBy: NoteGroupBy =
@@ -1019,9 +1168,74 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const hasActiveSearchOrTag = Boolean(search.trim()) || selectedTag !== "all";
   const noteBodiesMap = useNoteBodiesSearchCache(Boolean(search.trim()));
 
+  const handleCycleColumnSort = useCallback(
+    (col: TableColumnKey) => {
+      const targetSort: NoteSort = col;
+      if (sortBy !== targetSort) {
+        setSortBy(targetSort);
+        setSortDir("asc");
+      } else if (sortDir === "asc") {
+        setSortDir("desc");
+      } else {
+        setSortBy("pinned");
+        setSortDir("desc");
+      }
+    },
+    [sortBy, sortDir],
+  );
+
+  const handleSetColumnSort = useCallback(
+    (col: TableColumnKey, dir: NoteSortDir) => {
+      if (sortBy === col && sortDir === dir) {
+        setSortBy("pinned");
+        setSortDir("desc");
+      } else {
+        setSortBy(col);
+        setSortDir(dir);
+      }
+    },
+    [sortBy, sortDir],
+  );
+
+  const getNoteContextSortLabel = useCallback(
+    (note: Entry): string => {
+      if (effectiveScope.kind === "book_notes") {
+        return note.bookLink?.locationLabel || "";
+      }
+      if (effectiveScope.kind === "notebook" && note.bookLink) {
+        const liveB = note.bookLink.bookId
+          ? bookById.get(note.bookLink.bookId) ?? null
+          : null;
+        const bTitle = liveB?.title || note.bookLink.bookTitle || "";
+        return `${bTitle} ${note.bookLink.locationLabel || ""}`.trim();
+      }
+      if (
+        effectiveScope.kind === "notebook" &&
+        (note.listItemLinks || []).length > 0
+      ) {
+        const firstLink = (note.listItemLinks || [])[0];
+        const liveItem = firstLink.listItemId
+          ? listItemById.get(firstLink.listItemId) ?? null
+          : null;
+        const liveList = liveItem
+          ? listById.get(liveItem.listId) ?? null
+          : firstLink.listId
+            ? listById.get(firstLink.listId) ?? null
+            : null;
+        const iTitle = liveItem?.title || firstLink.itemTitle || "";
+        const lTitle = liveList?.title || firstLink.listTitle || "";
+        return `${iTitle} ${lTitle}`.trim();
+      }
+      const nb = note.notebookId ? notebookMap.get(note.notebookId) : null;
+      return nb ? nb.name : "";
+    },
+    [effectiveScope.kind, bookById, listItemById, listById, notebookMap],
+  );
+
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
     const scopeIds = new Set(notesInScope.map((n) => n.id));
+    const dirMul = sortDir === "asc" ? 1 : -1;
 
     return notesInScope
       .filter((note) => {
@@ -1089,18 +1303,49 @@ export const NotesView: React.FC<NotesViewProps> = ({
             new Date(a.updatedAt || a.createdAt).getTime()
           );
         }
+        const aUpdated = new Date(a.updatedAt || a.createdAt).getTime();
+        const bUpdated = new Date(b.updatedAt || b.createdAt).getTime();
         if (sortBy === "updated") {
-          return (
-            new Date(b.updatedAt || b.createdAt).getTime() -
-            new Date(a.updatedAt || a.createdAt).getTime()
-          );
+          return (aUpdated - bUpdated) * dirMul || a.id.localeCompare(b.id);
         }
         if (sortBy === "created") {
-          return (
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-          );
+          const aCreated = new Date(a.createdAt).getTime();
+          const bCreated = new Date(b.createdAt).getTime();
+          return (aCreated - bCreated) * dirMul || a.id.localeCompare(b.id);
         }
-        return a.title.localeCompare(b.title);
+        if (sortBy === "words") {
+          const aWords =
+            typeof a.wordCount === "number"
+              ? a.wordCount
+              : countWordsFromHtml(getEffectiveEntryContent(a));
+          const bWords =
+            typeof b.wordCount === "number"
+              ? b.wordCount
+              : countWordsFromHtml(getEffectiveEntryContent(b));
+          return (aWords - bWords) * dirMul || bUpdated - aUpdated;
+        }
+        if (sortBy === "context") {
+          const aCtx = getNoteContextSortLabel(a);
+          const bCtx = getNoteContextSortLabel(b);
+          if (!aCtx && bCtx) return 1;
+          if (aCtx && !bCtx) return -1;
+          const cmp = aCtx.localeCompare(bCtx, undefined, { sensitivity: "base" });
+          return cmp !== 0 ? cmp * dirMul : bUpdated - aUpdated;
+        }
+        if (sortBy === "tags") {
+          const aTags = [...(a.tags || [])].sort().join(" ").toLowerCase();
+          const bTags = [...(b.tags || [])].sort().join(" ").toLowerCase();
+          if (!aTags && bTags) return 1;
+          if (aTags && !bTags) return -1;
+          const cmp = aTags.localeCompare(bTags, undefined, { sensitivity: "base" });
+          return cmp !== 0 ? cmp * dirMul : bUpdated - aUpdated;
+        }
+        const aTitle = a.title || "Untitled Note";
+        const bTitle = b.title || "Untitled Note";
+        const titleCmp = aTitle.localeCompare(bTitle, undefined, {
+          sensitivity: "base",
+        });
+        return titleCmp !== 0 ? titleCmp * dirMul : bUpdated - aUpdated;
       });
   }, [
     notesInScope,
@@ -1112,7 +1357,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
     drilledParentId,
     notebookIncludeNested,
     sortBy,
+    sortDir,
     customNoteOrderCompare,
+    getNoteContextSortLabel,
     listItemById,
     listById,
   ]);
@@ -2387,11 +2634,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
     };
   }, [notebookCardMenu]);
 
-  // Dismiss header/breadcrumb/display popovers on outside click / Escape
+  // Dismiss header/breadcrumb/display/table column popovers on outside click / Escape
   useEffect(() => {
-    if (!displayPopoverOpen && !headerMoreOpen && !breadcrumbMoreOpen) return;
+    if (
+      !displayPopoverOpen &&
+      !headerMoreOpen &&
+      !breadcrumbMoreOpen &&
+      !openColumnMenu &&
+      !openTablePropsMenuKey
+    ) {
+      return;
+    }
     const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
+      const target = e.target as Element | null;
       if (displayPopoverOpen && !displayPopoverRef.current?.contains(target)) {
         setDisplayPopoverOpen(false);
       }
@@ -2401,12 +2656,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (breadcrumbMoreOpen && !breadcrumbMoreRef.current?.contains(target)) {
         setBreadcrumbMoreOpen(false);
       }
+      if (
+        (openColumnMenu || openTablePropsMenuKey) &&
+        !target?.closest("[data-notes-table-menu]")
+      ) {
+        setOpenColumnMenu(null);
+        setOpenTablePropsMenuKey(null);
+      }
     };
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setDisplayPopoverOpen(false);
         setHeaderMoreOpen(false);
         setBreadcrumbMoreOpen(false);
+        setOpenColumnMenu(null);
+        setOpenTablePropsMenuKey(null);
       }
     };
     window.addEventListener("mousedown", onDown);
@@ -2415,7 +2679,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onEsc);
     };
-  }, [displayPopoverOpen, headerMoreOpen, breadcrumbMoreOpen]);
+  }, [
+    displayPopoverOpen,
+    headerMoreOpen,
+    breadcrumbMoreOpen,
+    openColumnMenu,
+    openTablePropsMenuKey,
+  ]);
+
+  useEffect(() => {
+    setOpenColumnMenu(null);
+    setOpenTablePropsMenuKey(null);
+  }, [currentViewScopeKey, viewMode]);
 
   // Track horizontal overflow scroll state for Notebooks shelf
   const updateShelfScrollState = useCallback(() => {
@@ -3638,6 +3913,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   ? 1
                   : 0) +
                 (sortBy !== "pinned" ? 1 : 0) +
+                (hiddenPropsCount > 0 ? 1 : 0) +
                 (selectionMode || selectedNoteIds.size > 0 ? 1 : 0);
 
               return (
@@ -3681,7 +3957,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
                   {displayPopoverOpen && (
                     <div
-                      className="fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 bottom-3 sm:bottom-auto sm:top-full sm:mt-1.5 sm:w-[304px] max-h-[75dvh] overflow-y-auto rounded-xl border p-3 space-y-3 z-50"
+                      className="fixed sm:absolute inset-x-3 sm:inset-x-auto sm:right-0 bottom-3 sm:bottom-auto sm:top-full sm:mt-1.5 sm:w-[312px] max-h-[75dvh] overflow-y-auto rounded-xl border p-3 space-y-3 z-50"
                       style={{
                         backgroundColor: "var(--bg-elevated)",
                         borderColor: "var(--border-strong)",
@@ -3702,6 +3978,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               setSelectedTag("all");
                               setGroupBy(defaultGroup);
                               setSortBy("pinned");
+                              setSortDir("desc");
+                              resetVisibleProps();
                               clearSelection();
                             }}
                             className="text-[11px] font-medium hover:underline cursor-pointer"
@@ -3829,7 +4107,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           </div>
                         )}
 
-                      {/* Sort By + Drag Order Toggle */}
+                      {/* Sort By + Direction + Drag Order Toggle */}
                       <div className="space-y-1">
                         <label
                           htmlFor="notes-sort-by"
@@ -3842,7 +4120,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           <select
                             id="notes-sort-by"
                             value={sortBy}
-                            onChange={(e) => setSortBy(e.target.value as NoteSort)}
+                            onChange={(e) => {
+                              const next = e.target.value as NoteSort;
+                              setSortBy(next);
+                              if (
+                                next === "title" ||
+                                next === "context" ||
+                                next === "tags"
+                              ) {
+                                setSortDir("asc");
+                              } else if (next !== "custom") {
+                                setSortDir("desc");
+                              }
+                            }}
                             className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
                             style={{
                               backgroundColor: "var(--bg-surface)",
@@ -3852,10 +4142,39 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           >
                             <option value="custom">Custom Order</option>
                             <option value="pinned">Pinned First</option>
-                            <option value="updated">Recently Updated</option>
-                            <option value="created">Recently Created</option>
-                            <option value="title">Title A–Z</option>
+                            <option value="updated">Updated Date</option>
+                            <option value="created">Created Date</option>
+                            <option value="title">Page Title</option>
+                            <option value="context">Notebook / Context</option>
+                            <option value="tags">Tags</option>
+                            <option value="words">Word Count</option>
                           </select>
+                          {sortBy !== "custom" && sortBy !== "pinned" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSortDir((d) => (d === "asc" ? "desc" : "asc"))
+                              }
+                              title={
+                                sortDir === "asc"
+                                  ? "Ascending (click to switch to descending)"
+                                  : "Descending (click to switch to ascending)"
+                              }
+                              aria-label="Toggle sort direction"
+                              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                              style={{
+                                backgroundColor: "var(--accent-soft)",
+                                borderColor: "var(--accent)",
+                                color: "var(--accent)",
+                              }}
+                            >
+                              {sortDir === "asc" ? (
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -3885,6 +4204,117 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           >
                             <GripVertical className="w-3.5 h-3.5" />
                           </button>
+                        </div>
+                      </div>
+
+                      {/* Properties Hide / Unhide Manager (Unified for Grid & Table) */}
+                      <div
+                        className="pt-2 border-t space-y-1.5"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Properties
+                          </span>
+                          {hiddenPropsCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={resetVisibleProps}
+                              className="text-[11px] font-medium hover:underline cursor-pointer"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              Show all
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-0.5">
+                          <div
+                            className="h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs opacity-65 select-none"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <FileText className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">Page Title</span>
+                            </span>
+                            <Lock
+                              className="w-3 h-3 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          </div>
+                          {(
+                            [
+                              {
+                                key: "context",
+                                label: "Notebook / Context",
+                                icon: FolderOpen,
+                              },
+                              { key: "tags", label: "Tags", icon: Tag },
+                              {
+                                key: "words",
+                                label: "Word count",
+                                icon: FileText,
+                              },
+                              {
+                                key: "updated",
+                                label: "Updated date",
+                                icon: Clock,
+                              },
+                              {
+                                key: "preview",
+                                label: "Card preview",
+                                icon: AlignLeft,
+                                hint: "Grid",
+                              },
+                            ] as Array<{
+                              key: NoteVisiblePropertyKey;
+                              label: string;
+                              icon: React.ComponentType<{ className?: string }>;
+                              hint?: string;
+                            }>
+                          ).map(({ key, label, icon: PropIcon, hint }) => {
+                            const isShown = visibleProps[key];
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => toggleVisibleProp(key)}
+                                aria-pressed={isShown}
+                                className="w-full h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                style={{
+                                  color: isShown
+                                    ? "var(--text-primary)"
+                                    : "var(--text-muted)",
+                                }}
+                              >
+                                <span className="inline-flex items-center gap-2 min-w-0">
+                                  <PropIcon className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">{label}</span>
+                                  {hint && (
+                                    <span
+                                      className="text-[10px] shrink-0"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      {hint}
+                                    </span>
+                                  )}
+                                </span>
+                                {isShown ? (
+                                  <Eye
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    style={{ color: "var(--accent)" }}
+                                  />
+                                ) : (
+                                  <EyeOff
+                                    className="w-3.5 h-3.5 shrink-0 opacity-55"
+                                    style={{ color: "var(--text-muted)" }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -4502,86 +4932,448 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         )}
                       </div>
 
-                      {cachedHtml ? (
-                        <RichContent
-                          html={cachedHtml}
-                          className="line-clamp-6 text-xs"
-                        />
-                      ) : note.contentPreview ? (
-                        <p
-                          className="line-clamp-6 text-xs leading-relaxed"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          {note.contentPreview}
-                        </p>
-                      ) : (
-                        <p
-                          className="text-xs italic"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Empty note...
-                        </p>
-                      )}
+                      {visibleProps.preview &&
+                        (cachedHtml ? (
+                          <RichContent
+                            html={cachedHtml}
+                            className="line-clamp-6 text-xs"
+                          />
+                        ) : note.contentPreview ? (
+                          <p
+                            className="line-clamp-6 text-xs leading-relaxed"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            {note.contentPreview}
+                          </p>
+                        ) : (
+                          <p
+                            className="text-xs italic"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Empty note...
+                          </p>
+                        ))}
                     </div>
 
-                    <div className="space-y-1.5 min-w-0">
+                    {(() => {
+                      const footerItems: React.ReactNode[] = [];
+                      if (visibleProps.updated) {
+                        footerItems.push(<span key="updated">{updatedDay}</span>);
+                      }
+                      if (visibleProps.words) {
+                        footerItems.push(<span key="words">{words}w</span>);
+                      }
+                      if (
+                        visibleProps.context &&
+                        effectiveScope.kind === "all" &&
+                        noteNotebook
+                      ) {
+                        footerItems.push(
+                          <span key="ctx">{noteNotebook.name}</span>,
+                        );
+                      }
+                      if (visibleProps.tags && note.tags.length > 0) {
+                        footerItems.push(
+                          <span key="tags">
+                            {note.tags.map((t) => `#${t}`).join(" ")}
+                          </span>,
+                        );
+                      }
+                      const hasQuote = Boolean(listGroupContext?.quote);
+                      if (!hasQuote && footerItems.length === 0) return null;
+                      return (
+                        <div className="space-y-1.5 min-w-0">
+                          {hasQuote && (
+                            <blockquote
+                              className="border-l-2 pl-2 text-[11px] italic line-clamp-2"
+                              style={{
+                                borderColor: "var(--accent)",
+                                color: "var(--text-secondary)",
+                              }}
+                            >
+                              “{listGroupContext?.quote}”
+                            </blockquote>
+                          )}
 
-                    {listGroupContext?.quote && (
-                      <blockquote
-                        className="border-l-2 pl-2 text-[11px] italic line-clamp-2"
-                        style={{
-                          borderColor: "var(--accent)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        “{listGroupContext.quote}”
-                      </blockquote>
-                    )}
-
-                    {/* Unified Bottom Hairline Monospace Metadata Footer */}
-                    <div
-                      className="pt-2 border-t text-[11px] font-mono tabular-nums truncate"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-muted)",
-                      }}
-                    >
-                      <span>{updatedDay}</span>
-                      <span> · {words}w</span>
-                      {effectiveScope.kind === "all" && noteNotebook && (
-                        <span> · {noteNotebook.name}</span>
-                      )}
-                      {note.tags.length > 0 && (
-                        <span> · {note.tags.map((t) => `#${t}`).join(" ")}</span>
-                      )}
-                    </div>
-                    </div>
+                          {footerItems.length > 0 && (
+                            <div
+                              className="pt-2 border-t text-[11px] font-mono tabular-nums truncate"
+                              style={{
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-muted)",
+                              }}
+                            >
+                              {footerItems.map((item, idx) => (
+                                <React.Fragment key={idx}>
+                                  {idx > 0 && <span> · </span>}
+                                  {item}
+                                </React.Fragment>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </article>
               );
             };
 
-            const renderTableHeader = (secondColLabel = "Notebook") => (
-              <div
-                className="h-8 px-3 border-b flex items-center gap-3 text-[11px] font-medium select-none"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                <div className="flex-1 min-w-0">Page</div>
-                <div className="hidden md:block w-[184px] shrink-0">
-                  {secondColLabel}
+            const renderTableHeader = (
+              secondColLabel = "Notebook",
+              tableKey = "main",
+            ) => {
+              const renderSortableCol = (
+                colKey: TableColumnKey,
+                label: string,
+                wrapperClass: string,
+                align: "left" | "right" = "left",
+              ) => {
+                const isSorted = sortBy === colKey;
+                const isMenuOpen =
+                  openColumnMenu?.tableKey === tableKey &&
+                  openColumnMenu.col === colKey;
+                const hideable = colKey !== "title";
+
+                return (
+                  <div
+                    data-notes-table-menu
+                    className={`relative ${wrapperClass}`}
+                  >
+                    <div
+                      className={`inline-flex items-center gap-1 max-w-full ${
+                        align === "right" ? "justify-end w-full" : ""
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenTablePropsMenuKey(null);
+                          setOpenColumnMenu((prev) =>
+                            prev?.tableKey === tableKey && prev.col === colKey
+                              ? null
+                              : { tableKey, col: colKey },
+                          );
+                        }}
+                        aria-expanded={isMenuOpen}
+                        title={`Sort or manage ${label} column`}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 -mx-1.5 rounded hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer truncate"
+                        style={{
+                          color:
+                            isSorted || isMenuOpen
+                              ? "var(--text-primary)"
+                              : "var(--text-muted)",
+                        }}
+                      >
+                        <span className="truncate">{label}</span>
+                      </button>
+                      {isSorted && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCycleColumnSort(colKey);
+                          }}
+                          title="Click to cycle sort (Asc → Desc → Pinned)"
+                          aria-label={`Cycle sort for ${label}`}
+                          className="h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          {sortDir === "asc" ? (
+                            <ArrowUp className="w-3 h-3" />
+                          ) : (
+                            <ArrowDown className="w-3 h-3" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {isMenuOpen && (
+                      <div
+                        className={`absolute top-full mt-1.5 w-48 rounded-xl border p-1 z-40 ${
+                          align === "right" ? "right-0" : "left-0"
+                        }`}
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-strong)",
+                          boxShadow: "var(--shadow-popover)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSetColumnSort(colKey, "asc");
+                            setOpenColumnMenu(null);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                          style={{
+                            color:
+                              isSorted && sortDir === "asc"
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <ArrowUp className="w-3.5 h-3.5" />
+                            <span>Sort ascending</span>
+                          </span>
+                          {isSorted && sortDir === "asc" && (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSetColumnSort(colKey, "desc");
+                            setOpenColumnMenu(null);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                          style={{
+                            color:
+                              isSorted && sortDir === "desc"
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <ArrowDown className="w-3.5 h-3.5" />
+                            <span>Sort descending</span>
+                          </span>
+                          {isSorted && sortDir === "desc" && (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        {isSorted && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSortBy("pinned");
+                              setSortDir("desc");
+                              setOpenColumnMenu(null);
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <Pin className="w-3.5 h-3.5" />
+                            <span>Reset to Pinned First</span>
+                          </button>
+                        )}
+                        {hideable && (
+                          <>
+                            <div
+                              className="my-1 border-t"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                toggleVisibleProp(
+                                  colKey as NoteVisiblePropertyKey,
+                                );
+                                setOpenColumnMenu(null);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              <EyeOff className="w-3.5 h-3.5" />
+                              <span>Hide column</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+
+              const isPropsMenuOpen = openTablePropsMenuKey === tableKey;
+
+              return (
+                <div
+                  className="h-8 px-3 rounded-t-[11px] border-b flex items-center gap-3 text-[11px] font-medium select-none"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  {renderSortableCol("title", "Page", "flex-1 min-w-0", "left")}
+                  {visibleProps.context &&
+                    renderSortableCol(
+                      "context",
+                      secondColLabel,
+                      "hidden md:flex items-center w-[184px] shrink-0",
+                      "left",
+                    )}
+                  {visibleProps.tags &&
+                    renderSortableCol(
+                      "tags",
+                      "Tags",
+                      "hidden lg:flex items-center w-[150px] shrink-0",
+                      "left",
+                    )}
+                  {visibleProps.words &&
+                    renderSortableCol(
+                      "words",
+                      "Words",
+                      "hidden xl:flex items-center justify-end w-[72px] shrink-0",
+                      "right",
+                    )}
+                  {visibleProps.updated &&
+                    renderSortableCol(
+                      "updated",
+                      "Updated",
+                      "flex items-center justify-end w-[92px] shrink-0",
+                      "right",
+                    )}
+                  <div
+                    data-notes-table-menu
+                    className="relative w-[56px] shrink-0 flex items-center justify-end"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenColumnMenu(null);
+                        setOpenTablePropsMenuKey((prev) =>
+                          prev === tableKey ? null : tableKey,
+                        );
+                      }}
+                      aria-expanded={isPropsMenuOpen}
+                      aria-label="Manage properties"
+                      title="Show or hide properties"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                      style={{
+                        color:
+                          isPropsMenuOpen || hiddenPropsCount > 0
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        backgroundColor: isPropsMenuOpen
+                          ? "var(--accent-soft)"
+                          : "transparent",
+                      }}
+                    >
+                      <Columns3 className="w-3.5 h-3.5" />
+                    </button>
+
+                    {isPropsMenuOpen && (
+                      <div
+                        className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border p-2.5 space-y-1.5 z-40"
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-strong)",
+                          boxShadow: "var(--shadow-popover)",
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span
+                            className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Properties
+                          </span>
+                          {hiddenPropsCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={resetVisibleProps}
+                              className="text-[11px] font-medium hover:underline cursor-pointer"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              Show all
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-0.5">
+                          <div
+                            className="h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs opacity-65 select-none"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <FileText className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">Page Title</span>
+                            </span>
+                            <Lock
+                              className="w-3 h-3 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          </div>
+                          {(
+                            [
+                              {
+                                key: "context",
+                                label: secondColLabel,
+                                icon: FolderOpen,
+                              },
+                              { key: "tags", label: "Tags", icon: Tag },
+                              {
+                                key: "words",
+                                label: "Word count",
+                                icon: FileText,
+                              },
+                              {
+                                key: "updated",
+                                label: "Updated date",
+                                icon: Clock,
+                              },
+                              {
+                                key: "preview",
+                                label: "Card preview",
+                                icon: AlignLeft,
+                                hint: "Grid",
+                              },
+                            ] as Array<{
+                              key: NoteVisiblePropertyKey;
+                              label: string;
+                              icon: React.ComponentType<{ className?: string }>;
+                              hint?: string;
+                            }>
+                          ).map(({ key, label, icon: PropIcon, hint }) => {
+                            const isShown = visibleProps[key];
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => toggleVisibleProp(key)}
+                                aria-pressed={isShown}
+                                className="w-full h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                style={{
+                                  color: isShown
+                                    ? "var(--text-primary)"
+                                    : "var(--text-muted)",
+                                }}
+                              >
+                                <span className="inline-flex items-center gap-2 min-w-0">
+                                  <PropIcon className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">{label}</span>
+                                  {hint && (
+                                    <span
+                                      className="text-[10px] shrink-0"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      {hint}
+                                    </span>
+                                  )}
+                                </span>
+                                {isShown ? (
+                                  <Eye
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    style={{ color: "var(--accent)" }}
+                                  />
+                                ) : (
+                                  <EyeOff
+                                    className="w-3.5 h-3.5 shrink-0 opacity-55"
+                                    style={{ color: "var(--text-muted)" }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="hidden lg:block w-[150px] shrink-0">Tags</div>
-                <div className="hidden xl:block w-[64px] shrink-0 text-right">
-                  Words
-                </div>
-                <div className="w-[84px] shrink-0 text-right">Updated</div>
-                <div className="w-[56px] shrink-0" aria-hidden="true" />
-              </div>
-            );
+              );
+            };
 
             type TableSecondColMode =
               | "notebook"
@@ -4933,6 +5725,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   </div>
 
                   {/* Column 2: Notebook / Book Location / Book+Page / List Item+List */}
+                  {visibleProps.context && (
                   <div className="hidden md:flex items-center w-[184px] shrink-0 min-w-0">
                     {secondColMode === "book_title_page" && note.bookLink ? (
                       (() => {
@@ -5107,8 +5900,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       </span>
                     )}
                   </div>
+                  )}
 
                   {/* Column 3: Tags (unboxed zero-pill style) */}
+                  {visibleProps.tags && (
                   <div className="hidden lg:flex items-center gap-1.5 w-[150px] shrink-0 overflow-hidden">
                     {note.tags && note.tags.length > 0 ? (
                       note.tags.slice(0, 3).map((tag) => (
@@ -5139,22 +5934,27 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       </span>
                     )}
                   </div>
+                  )}
 
                   {/* Column 4: Words */}
+                  {visibleProps.words && (
                   <span
-                    className="hidden xl:block w-[64px] shrink-0 text-right text-[11px] font-mono tabular-nums"
+                    className="hidden xl:block w-[72px] shrink-0 text-right text-[11px] font-mono tabular-nums"
                     style={{ color: "var(--text-muted)" }}
                   >
                     {words}w
                   </span>
+                  )}
 
                   {/* Column 5: Updated */}
+                  {visibleProps.updated && (
                   <span
-                    className="w-[84px] shrink-0 text-right text-[11px] font-mono tabular-nums"
+                    className="w-[92px] shrink-0 text-right text-[11px] font-mono tabular-nums"
                     style={{ color: "var(--text-muted)" }}
                   >
                     {updatedDay}
                   </span>
+                  )}
 
                   {/* Column 6: Quick Row Actions */}
                   <div
@@ -5782,15 +6582,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             </div>
                           ) : (
                             <div
-                              className="rounded-xl border overflow-hidden"
+                              className="rounded-xl border"
                               style={{
                                 backgroundColor: "var(--bg-surface)",
                                 borderColor: "var(--border-subtle)",
                               }}
                             >
-                              {renderTableHeader("Notebook")}
+                              {renderTableHeader("Notebook", `list:${group.key}`)}
                               <div
-                                className="divide-y"
+                                className="divide-y rounded-b-[11px] overflow-hidden"
                                 style={{ borderColor: "var(--border-subtle)" }}
                               >
                                 {slice.map(({ note, quote }) =>
@@ -6038,15 +6838,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             </div>
                           ) : (
                             <div
-                              className="rounded-xl border overflow-hidden"
+                              className="rounded-xl border"
                               style={{
                                 backgroundColor: "var(--bg-surface)",
                                 borderColor: "var(--border-subtle)",
                               }}
                             >
-                              {renderTableHeader("Location")}
+                              {renderTableHeader("Location", `book:${group.key}`)}
                               <div
-                                className="divide-y"
+                                className="divide-y rounded-b-[11px] overflow-hidden"
                                 style={{ borderColor: "var(--border-subtle)" }}
                               >
                                 {slice.map((note) => renderListRow(note, true))}
@@ -6306,15 +7106,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             </div>
                           ) : (
                             <div
-                              className="rounded-xl border overflow-hidden"
+                              className="rounded-xl border"
                               style={{
                                 backgroundColor: "var(--bg-surface)",
                                 borderColor: "var(--border-subtle)",
                               }}
                             >
-                              {renderTableHeader("Notebook")}
+                              {renderTableHeader("Notebook", `main:${sec.key}`)}
                               <div
-                                className="divide-y"
+                                className="divide-y rounded-b-[11px] overflow-hidden"
                                 style={{ borderColor: "var(--border-subtle)" }}
                               >
                                 {slice.map((note) => renderListRow(note, false))}
@@ -6481,15 +7281,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                 </div>
                               ) : (
                                 <div
-                                  className="rounded-xl border overflow-hidden"
+                                  className="rounded-xl border"
                                   style={{
                                     backgroundColor: "var(--bg-surface)",
                                     borderColor: "var(--border-subtle)",
                                   }}
                                 >
-                                  {renderTableHeader("Book & Page")}
+                                  {renderTableHeader("Book & Page", "nb-book")}
                                   <div
-                                    className="divide-y"
+                                    className="divide-y rounded-b-[11px] overflow-hidden"
                                     style={{ borderColor: "var(--border-subtle)" }}
                                   >
                                     {nbBookSlice.map((note) =>
@@ -6548,15 +7348,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                 </div>
                               ) : (
                                 <div
-                                  className="rounded-xl border overflow-hidden"
+                                  className="rounded-xl border"
                                   style={{
                                     backgroundColor: "var(--bg-surface)",
                                     borderColor: "var(--border-subtle)",
                                   }}
                                 >
-                                  {renderTableHeader("List Item & List")}
+                                  {renderTableHeader("List Item & List", "nb-list")}
                                   <div
-                                    className="divide-y"
+                                    className="divide-y rounded-b-[11px] overflow-hidden"
                                     style={{ borderColor: "var(--border-subtle)" }}
                                   >
                                     {nbListSlice.map((note) =>
