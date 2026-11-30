@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
   Circle,
-  GripVertical,
   MoreVertical,
   Play,
   Plus,
@@ -219,26 +218,45 @@ export const FocusView: React.FC<FocusViewProps> = ({
   // X-Active drag & drop reorder state
   const activeDragXIdRef = useRef<string | null>(null);
   const xRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const touchHoldTimerRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{
+    entryId: string;
+    startX: number;
+    startY: number;
+    pointerId: number;
+    element: HTMLDivElement;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
   const [draggingXId, setDraggingXId] = useState<string | null>(null);
   const [xDropTarget, setXDropTarget] = useState<{
     entryId: string;
     position: "before" | "after";
   } | null>(null);
 
+  const clearTouchHoldTimer = useCallback(() => {
+    if (touchHoldTimerRef.current !== null) {
+      window.clearTimeout(touchHoldTimerRef.current);
+      touchHoldTimerRef.current = null;
+    }
+    touchStartRef.current = null;
+  }, []);
+
   const clearXDragState = useCallback(() => {
+    clearTouchHoldTimer();
     activeDragXIdRef.current = null;
     setDraggingXId(null);
     setXDropTarget(null);
-  }, []);
+  }, [clearTouchHoldTimer]);
 
   useEffect(() => {
     window.addEventListener("dragend", clearXDragState);
     window.addEventListener("drop", clearXDragState);
     return () => {
+      clearTouchHoldTimer();
       window.removeEventListener("dragend", clearXDragState);
       window.removeEventListener("drop", clearXDragState);
     };
-  }, [clearXDragState]);
+  }, [clearXDragState, clearTouchHoldTimer]);
 
   const customEntryOrderCompare = useCallback((a: Entry, b: Entry) => {
     const aOrder =
@@ -910,13 +928,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
                         borderColor: "var(--border-subtle)",
                       }}
                     >
-                          {xActiveTasks.map((entry, idx) => {
+                          {xActiveTasks.map((entry) => {
                             const isBeingDragged = draggingXId === entry.id;
                             const isDropTarget =
                               xDropTarget?.entryId === entry.id;
                             const isFocused = focusedEntryId === entry.id;
                             const hasTags = entry.tags.length > 0;
-                            const slotLabel = String(idx + 1).padStart(2, "0");
 
                             return (
                               <div
@@ -929,10 +946,17 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                 onDoubleClick={() =>
                                   onOpenDetail({ mode: "task", id: entry.id })
                                 }
+                                onClickCapture={(e) => {
+                                  if (suppressNextClickRef.current) {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    suppressNextClickRef.current = false;
+                                  }
+                                }}
                                 onDragStart={(e) => {
                                   if (
                                     e.target instanceof HTMLElement &&
-                                    e.target.closest("input, textarea")
+                                    e.target.closest("button, input, textarea, a")
                                   ) {
                                     e.preventDefault();
                                     return;
@@ -1012,8 +1036,113 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                     position,
                                   );
                                 }}
+                                onPointerDown={(e) => {
+                                  if (e.pointerType === "mouse") return;
+                                  if (xActiveTasks.length <= 1) return;
+                                  if (
+                                    e.target instanceof HTMLElement &&
+                                    e.target.closest("button, input, textarea, a")
+                                  ) {
+                                    return;
+                                  }
+                                  clearTouchHoldTimer();
+                                  const rowEl = e.currentTarget;
+                                  const pointerId = e.pointerId;
+                                  touchStartRef.current = {
+                                    entryId: entry.id,
+                                    startX: e.clientX,
+                                    startY: e.clientY,
+                                    pointerId,
+                                    element: rowEl,
+                                  };
+                                  touchHoldTimerRef.current = window.setTimeout(
+                                    () => {
+                                      touchHoldTimerRef.current = null;
+                                      const start = touchStartRef.current;
+                                      if (!start || start.entryId !== entry.id) {
+                                        return;
+                                      }
+                                      activeDragXIdRef.current = entry.id;
+                                      suppressNextClickRef.current = true;
+                                      setDraggingXId(entry.id);
+                                      setXDropTarget(null);
+                                      try {
+                                        start.element.setPointerCapture(
+                                          start.pointerId,
+                                        );
+                                      } catch {
+                                        // Ignore if pointer capture is unavailable
+                                      }
+                                      if (
+                                        typeof navigator !== "undefined" &&
+                                        typeof navigator.vibrate === "function"
+                                      ) {
+                                        navigator.vibrate(15);
+                                      }
+                                    },
+                                    280,
+                                  );
+                                }}
+                                onPointerMove={(e) => {
+                                  if (e.pointerType === "mouse") return;
+                                  const start = touchStartRef.current;
+                                  if (
+                                    draggingXId !== entry.id &&
+                                    start?.entryId === entry.id
+                                  ) {
+                                    const dist = Math.hypot(
+                                      e.clientX - start.startX,
+                                      e.clientY - start.startY,
+                                    );
+                                    if (dist > 8) {
+                                      clearTouchHoldTimer();
+                                    }
+                                    return;
+                                  }
+                                  if (draggingXId !== entry.id) return;
+                                  e.preventDefault();
+                                  setXDropTarget(
+                                    resolveXTouchDrop(e.clientY, entry.id),
+                                  );
+                                }}
+                                onPointerUp={(e) => {
+                                  if (e.pointerType === "mouse") return;
+                                  clearTouchHoldTimer();
+                                  if (draggingXId === entry.id) {
+                                    const resolved =
+                                      resolveXTouchDrop(
+                                        e.clientY,
+                                        entry.id,
+                                      ) ?? xDropTarget;
+                                    clearXDragState();
+                                    if (
+                                      resolved &&
+                                      resolved.entryId !== entry.id
+                                    ) {
+                                      handleReorderXActive(
+                                        entry.id,
+                                        resolved.entryId,
+                                        resolved.position,
+                                      );
+                                    }
+                                    window.setTimeout(() => {
+                                      suppressNextClickRef.current = false;
+                                    }, 120);
+                                  }
+                                }}
+                                onPointerCancel={() => {
+                                  clearXDragState();
+                                  suppressNextClickRef.current = false;
+                                }}
                                 onContextMenu={(e) => {
                                   e.preventDefault();
+                                  if (
+                                    draggingXId === entry.id ||
+                                    suppressNextClickRef.current
+                                  ) {
+                                    return;
+                                  }
+                                  clearTouchHoldTimer();
                                   onOpenContextMenu(
                                     { kind: "entry", entry },
                                     e,
@@ -1022,8 +1151,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                 className={`relative group flex items-center gap-2.5 px-3.5 ${
                                   hasTags || entry.scheduledAt ? "py-3" : "py-2.5"
                                 } transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+                                  xActiveTasks.length > 1
+                                    ? "lg:cursor-grab lg:active:cursor-grabbing"
+                                    : ""
+                                } ${
                                   isBeingDragged
-                                    ? "opacity-45 bg-[var(--accent-soft)]"
+                                    ? "touch-none select-none opacity-60 bg-[var(--accent-soft)] shadow-sm"
                                     : ""
                                 }`}
                                 style={{
@@ -1038,76 +1171,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                     : undefined,
                                 }}
                               >
-                                {/* Drag grip + Numbered Slot 01, 02, 03 */}
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <div
-                                    role="button"
-                                    tabIndex={0}
-                                    aria-label={`Reorder ${entry.title}`}
-                                    title="Drag to reorder"
-                                    onClick={(e) => e.stopPropagation()}
-                                    onPointerDown={(e) => {
-                                      if (e.pointerType === "mouse") return;
-                                      if (xActiveTasks.length <= 1) return;
-                                      e.stopPropagation();
-                                      e.currentTarget.setPointerCapture(
-                                        e.pointerId,
-                                      );
-                                      activeDragXIdRef.current = entry.id;
-                                      setDraggingXId(entry.id);
-                                      setXDropTarget(null);
-                                    }}
-                                    onPointerMove={(e) => {
-                                      if (
-                                        e.pointerType === "mouse" ||
-                                        draggingXId !== entry.id
-                                      ) {
-                                        return;
-                                      }
-                                      setXDropTarget(
-                                        resolveXTouchDrop(e.clientY, entry.id),
-                                      );
-                                    }}
-                                    onPointerUp={(e) => {
-                                      if (e.pointerType === "mouse") return;
-                                      e.stopPropagation();
-                                      if (draggingXId === entry.id) {
-                                        const resolved =
-                                          resolveXTouchDrop(
-                                            e.clientY,
-                                            entry.id,
-                                          ) ?? xDropTarget;
-                                        clearXDragState();
-                                        if (
-                                          resolved &&
-                                          resolved.entryId !== entry.id
-                                        ) {
-                                          handleReorderXActive(
-                                            entry.id,
-                                            resolved.entryId,
-                                            resolved.position,
-                                          );
-                                        }
-                                      } else {
-                                        clearXDragState();
-                                      }
-                                    }}
-                                    onPointerCancel={clearXDragState}
-                                    className="touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0"
-                                  >
-                                    <GripVertical className="w-3.5 h-3.5" />
-                                  </div>
-                                  <span
-                                    className="w-5 text-[11px] font-mono tabular-nums font-semibold"
-                                    style={{
-                                      color: isFocused
-                                        ? "var(--accent)"
-                                        : "var(--text-muted)",
-                                    }}
-                                  >
-                                    {slotLabel}
-                                  </span>
-                                </div>
 
                                 <button
                                   type="button"
