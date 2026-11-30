@@ -19,8 +19,6 @@ import {
   Highlighter,
   Link2,
   ListTree,
-  Maximize2,
-  Minimize2,
   MoreHorizontal,
   Network,
   PanelLeftOpen,
@@ -31,7 +29,6 @@ import {
   Sparkles,
   Star,
   Trash2,
-  Type,
   Undo2,
   Upload,
   X,
@@ -78,9 +75,12 @@ import {
   updateAnnotationColorInHtml,
   wrapQuoteInHtmlWithMark,
 } from "./aiVaultUiUtils";
-
-export type AiReaderWidth = "normal" | "wide";
-export type AiReaderFont = "sans" | "serif" | "mono";
+import {
+  buildReaderTypographyStyle,
+  DEFAULT_AI_VAULT_DISPLAY_PREFS,
+  type ReaderDisplayPrefs,
+} from "../../utils/readerDisplayPrefs";
+import { ReaderDisplayPopover } from "../ReaderDisplayPopover";
 
 interface AiVaultReaderProps {
   chat: AiChatRecord;
@@ -92,15 +92,13 @@ interface AiVaultReaderProps {
   inspectorTab: AiInspectorTab;
   connMode: AiConnectionMode;
   outlineMode: AiOutlineMode;
-  readerWidth: AiReaderWidth;
-  readerFont: AiReaderFont;
+  displayPrefs: ReaderDisplayPrefs;
   onExpandDesktopSidebar: () => void;
   onToggleInspectorDesktop: () => void;
   onInspectorTabChange: (tab: AiInspectorTab) => void;
   onConnModeChange: (mode: AiConnectionMode) => void;
   onToggleOutlineMode: () => void;
-  onReaderWidthChange: (width: AiReaderWidth) => void;
-  onReaderFontChange: (font: AiReaderFont) => void;
+  onDisplayPrefsChange: (next: ReaderDisplayPrefs) => void;
   onUpdateChatMeta: (
     chatId: string,
     patch: Partial<Omit<AiChatRecord, "id" | "createdAt">>,
@@ -180,15 +178,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   inspectorTab,
   connMode,
   outlineMode,
-  readerWidth,
-  readerFont,
+  displayPrefs,
   onExpandDesktopSidebar,
   onToggleInspectorDesktop,
   onInspectorTabChange,
   onConnModeChange,
   onToggleOutlineMode,
-  onReaderWidthChange,
-  onReaderFontChange,
+  onDisplayPrefsChange,
   onUpdateChatMeta,
   onToggleNoteLink,
   onToggleBookLink,
@@ -223,7 +219,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   const pendingFocusTurnIdRef = useRef<string | null>(null);
 
   // Header & inline property popovers
-  const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [openRoleMenuTurnId, setOpenRoleMenuTurnId] = useState<string | null>(null);
@@ -307,30 +302,47 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
   // Dismiss popovers on outside click
   useEffect(() => {
-    if (
-      !displayPopoverOpen &&
-      !moreMenuOpen &&
-      !openRoleMenuTurnId &&
-      !editingProp
-    ) {
+    if (!moreMenuOpen && !openRoleMenuTurnId && !editingProp) {
       return;
     }
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest("[data-ai-popover-root]")) return;
-      setDisplayPopoverOpen(false);
       setMoreMenuOpen(false);
       setOpenRoleMenuTurnId(null);
       setEditingProp(null);
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [
-    displayPopoverOpen,
-    moreMenuOpen,
-    openRoleMenuTurnId,
-    editingProp,
-  ]);
+  }, [moreMenuOpen, openRoleMenuTurnId, editingProp]);
+
+  // Exit active turn editing cleanly when clicking outside the active editor
+  useEffect(() => {
+    if (!activeTurnId) return;
+    const handleOutsideEditorMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const activeTurnEl = target.closest(
+        `[data-ai-turn-id="${activeTurnId}"]`,
+      );
+      if (activeTurnEl && target.closest(".ProseMirror")) return;
+      if (toolbarContainerRef.current?.contains(target)) return;
+      if (
+        target.closest(
+          "[data-tiptap-popover], .tippy-box, [data-radix-popper-content-wrapper]",
+        )
+      ) {
+        return;
+      }
+      if (target.closest("[data-ai-turn-id]") && target.closest(".ProseMirror")) {
+        return;
+      }
+      clearActiveTurnEditor();
+    };
+    document.addEventListener("mousedown", handleOutsideEditorMouseDown);
+    return () =>
+      document.removeEventListener("mousedown", handleOutsideEditorMouseDown);
+  }, [activeTurnId, clearActiveTurnEditor]);
 
   const persistBody = useCallback(
     (
@@ -1008,12 +1020,10 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   const linkedCount =
     (chat.linkedNoteIds?.length || 0) + (chat.linkedBookIds?.length || 0);
   const inspectorCount = linkedCount + annotations.length;
-  const fontFamilyStyle =
-    readerFont === "serif"
-      ? "var(--font-serif, Georgia, serif)"
-      : readerFont === "mono"
-        ? "var(--kanso-font-mono, ui-monospace, monospace)"
-        : "inherit";
+  const readerTypographyStyle = useMemo(
+    () => buildReaderTypographyStyle(displayPrefs, "ai"),
+    [displayPrefs],
+  );
 
   useEffect(() => {
     if (!turnHandlersRef) return;
@@ -1236,165 +1246,40 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 <Columns2 className="w-3.5 h-3.5" />
               </button>
             )}
-            {/* Display Aa Popover */}
-            <div className="relative" data-ai-popover-root>
-              <button
-                type="button"
-                onClick={() => {
-                  setDisplayPopoverOpen((v) => !v);
-                  setMoreMenuOpen(false);
-                }}
-                title="Display typography & layout"
-                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                style={{
-                  backgroundColor: displayPopoverOpen
-                    ? "var(--accent-soft)"
-                    : "transparent",
-                  borderColor: displayPopoverOpen
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: displayPopoverOpen
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-                }}
-              >
-                <Type className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Display</span>
-              </button>
-
-              {displayPopoverOpen && (
-                <div
-                  className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border p-3 space-y-3 z-40 text-xs"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  <div className="space-y-1.5">
-                    <div
-                      className="text-[11px] font-medium"
-                      style={{ color: "var(--text-muted)" }}
+            {/* T Display Popover */}
+            <ReaderDisplayPopover
+              prefs={displayPrefs}
+              defaults={DEFAULT_AI_VAULT_DISPLAY_PREFS}
+              onChange={onDisplayPrefsChange}
+              onReset={() => onDisplayPrefsChange({ ...DEFAULT_AI_VAULT_DISPLAY_PREFS })}
+              showTurnSpacing
+              buttonHeightClass="h-8"
+              onOpenChange={(isOpen) => {
+                if (isOpen) setMoreMenuOpen(false);
+              }}
+              extraFooter={
+                turns.length > 0 ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleAllCollapsed("collapse-prompts")}
+                      className="text-[11px] hover:underline cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
                     >
-                      Font Family
-                    </div>
-                    <div
-                      className="grid grid-cols-3 gap-1 p-0.5 rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        borderColor: "var(--border-subtle)",
-                      }}
+                      Collapse prompts
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleAllCollapsed("expand")}
+                      className="text-[11px] hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
                     >
-                      {(["sans", "serif", "mono"] as AiReaderFont[]).map(
-                        (f) => (
-                          <button
-                            key={f}
-                            type="button"
-                            onClick={() => onReaderFontChange(f)}
-                            className="py-1 rounded-md text-[11px] font-medium capitalize cursor-pointer"
-                            style={{
-                              backgroundColor:
-                                readerFont === f
-                                  ? "var(--bg-surface)"
-                                  : "transparent",
-                              color:
-                                readerFont === f
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                            }}
-                          >
-                            {f}
-                          </button>
-                        ),
-                      )}
-                    </div>
+                      Expand all
+                    </button>
                   </div>
-
-                  <div className="space-y-1.5">
-                    <div
-                      className="text-[11px] font-medium"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Reading Width
-                    </div>
-                    <div
-                      className="grid grid-cols-2 gap-1 p-0.5 rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onReaderWidthChange("normal")}
-                        className="py-1 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
-                        style={{
-                          backgroundColor:
-                            readerWidth === "normal"
-                              ? "var(--bg-surface)"
-                              : "transparent",
-                          color:
-                            readerWidth === "normal"
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                        }}
-                      >
-                        <Minimize2 className="w-3 h-3" />
-                        <span>Focused</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onReaderWidthChange("wide")}
-                        className="py-1 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
-                        style={{
-                          backgroundColor:
-                            readerWidth === "wide"
-                              ? "var(--bg-surface)"
-                              : "transparent",
-                          color:
-                            readerWidth === "wide"
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                        }}
-                      >
-                        <Maximize2 className="w-3 h-3" />
-                        <span>Wide</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {turns.length > 0 && (
-                    <div
-                      className="pt-2 border-t flex items-center justify-between gap-2"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          toggleAllCollapsed("collapse-prompts");
-                          setDisplayPopoverOpen(false);
-                        }}
-                        className="text-[11px] hover:underline cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        Collapse prompts
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          toggleAllCollapsed("expand");
-                          setDisplayPopoverOpen(false);
-                        }}
-                        className="text-[11px] hover:underline cursor-pointer"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        Expand all
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+                ) : undefined
+              }
+            />
 
             {/* Unified Inspector Toggle */}
             <button
@@ -1435,7 +1320,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 type="button"
                 onClick={() => {
                   setMoreMenuOpen((v) => !v);
-                  setDisplayPopoverOpen(false);
                 }}
                 aria-label="Conversation actions"
                 title="More actions"
@@ -1594,10 +1478,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         >
           <div className="flex items-start justify-center gap-6">
             <div
-              className={`w-full transition-[max-width] duration-200 ${
-                readerWidth === "wide" ? "max-w-[1000px]" : "max-w-[740px]"
-              }`}
-              style={{ fontFamily: fontFamilyStyle }}
+              className="kanso-ai-reader-surface w-full transition-[max-width] duration-200"
+              style={{
+                maxWidth: `${displayPrefs.pageWidth}px`,
+                ...readerTypographyStyle,
+              }}
             >
               {/* Title + Quiet Notion-Style Inline Property Strip */}
               <div className="mb-7 space-y-2.5">
@@ -2041,7 +1926,10 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               )}
 
               {/* Calm Editorial Dialogue Turns */}
-              <div className="space-y-5 pb-12">
+              <div
+                className="flex flex-col pb-12"
+                style={{ gap: `${displayPrefs.turnSpacing}px` }}
+              >
                 {turns.map((turn, idx) => {
                   const isUser = turn.role === "user";
                   const isPersonalNote = turn.role === "note";
@@ -2265,25 +2153,8 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                           )}
                         </div>
 
-                        {/* Clean 3-Control Hover Strip (Done + Copy MD + More Menu) */}
+                        {/* Clean 2-Control Hover Strip (Copy MD + More Menu) */}
                         <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                          {isActive && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                clearActiveTurnEditor();
-                              }}
-                              className="h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              style={{
-                                backgroundColor: "var(--accent)",
-                                color: "var(--accent-fg)",
-                              }}
-                            >
-                              <Check className="w-3 h-3" />
-                              <span>Done</span>
-                            </button>
-                          )}
 
                           <button
                             type="button"

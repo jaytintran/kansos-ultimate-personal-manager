@@ -58,11 +58,12 @@ import {
   parseAiVaultScopeTabKey,
 } from "../components/ai-vault/AiVaultTabStrip";
 import { AiVaultQuickSwitcherModal } from "../components/ai-vault/AiVaultQuickSwitcherModal";
+import { AiVaultReader } from "../components/ai-vault/AiVaultReader";
 import {
-  AiVaultReader,
-  type AiReaderFont,
-  type AiReaderWidth,
-} from "../components/ai-vault/AiVaultReader";
+  DEFAULT_AI_VAULT_DISPLAY_PREFS,
+  migrateLegacyAiDisplayPrefs,
+  type ReaderDisplayPrefs,
+} from "../utils/readerDisplayPrefs";
 import {
   AiVaultImportModal,
   type ImportedAiChatPayload,
@@ -95,8 +96,7 @@ interface AiVaultPrefs {
   displayMode: AiVaultDisplayMode;
   sortKey: AiVaultSortKey;
   groupBy: AiVaultGroupBy;
-  readerWidth: AiReaderWidth;
-  readerFont: AiReaderFont;
+  displayPrefs: ReaderDisplayPrefs;
   outlineMode: AiOutlineMode;
   inspectorOpenDesktop: boolean;
   inspectorTab: AiInspectorTab;
@@ -114,8 +114,7 @@ const DEFAULT_PREFS: AiVaultPrefs = {
   displayMode: "grid",
   sortKey: "updated",
   groupBy: "none",
-  readerWidth: "normal",
-  readerFont: "sans",
+  displayPrefs: { ...DEFAULT_AI_VAULT_DISPLAY_PREFS },
   outlineMode: "full",
   inspectorOpenDesktop: false,
   inspectorTab: "outline",
@@ -134,6 +133,8 @@ function loadPrefs(): AiVaultPrefs {
     const parsed = JSON.parse(raw) as Partial<AiVaultPrefs> & {
       connOpenDesktop?: boolean;
       activeTabId?: string | null;
+      readerFont?: "sans" | "serif" | "mono";
+      readerWidth?: "normal" | "wide";
     };
     const candidateActiveTabKey =
       parsed.activeTabKey !== undefined
@@ -142,6 +143,7 @@ function loadPrefs(): AiVaultPrefs {
     return {
       ...DEFAULT_PREFS,
       ...parsed,
+      displayPrefs: migrateLegacyAiDisplayPrefs(parsed),
       pinnedScopeKeys: Array.isArray(parsed.pinnedScopeKeys)
         ? parsed.pinnedScopeKeys
         : [],
@@ -2248,8 +2250,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 inspectorTab={prefs.inspectorTab}
                 connMode={prefs.connMode}
                 outlineMode={prefs.outlineMode}
-                readerWidth={prefs.readerWidth}
-                readerFont={prefs.readerFont}
+                displayPrefs={prefs.displayPrefs}
                 isSplitView={Boolean(splitChat)}
                 canSplit={openChats.length >= 2}
                 canGoBack={canGoBack}
@@ -2278,8 +2279,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     outlineMode: p.outlineMode === "full" ? "compact" : "full",
                   }))
                 }
-                onReaderWidthChange={(readerWidth) => updatePrefs({ readerWidth })}
-                onReaderFontChange={(readerFont) => updatePrefs({ readerFont })}
+                onDisplayPrefsChange={(displayPrefs) =>
+                  updatePrefs({ displayPrefs })
+                }
                 onUpdateChatMeta={updateAiChat}
                 onToggleNoteLink={(noteId) =>
                   toggleAiChatNoteLink(activeChat.id, noteId)
@@ -2320,8 +2322,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   inspectorTab={prefs.inspectorTab}
                   connMode={prefs.connMode}
                   outlineMode={prefs.outlineMode}
-                  readerWidth={prefs.readerWidth}
-                  readerFont={prefs.readerFont}
+                  displayPrefs={prefs.displayPrefs}
                   isSplitView={true}
                   isSecondaryPane={true}
                   onSelectScope={handleSelectScope}
@@ -2338,11 +2339,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       outlineMode: p.outlineMode === "full" ? "compact" : "full",
                     }))
                   }
-                  onReaderWidthChange={(readerWidth) =>
-                    updatePrefs({ readerWidth })
-                  }
-                  onReaderFontChange={(readerFont) =>
-                    updatePrefs({ readerFont })
+                  onDisplayPrefsChange={(displayPrefs) =>
+                    updatePrefs({ displayPrefs })
                   }
                   onUpdateChatMeta={updateAiChat}
                   onToggleNoteLink={(noteId) =>

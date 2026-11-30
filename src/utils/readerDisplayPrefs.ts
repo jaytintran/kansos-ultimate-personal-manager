@@ -1,0 +1,244 @@
+import type React from "react";
+
+export type ReaderFontFamily = "sans" | "serif" | "mono";
+export type ReaderHeadingWeight = 500 | 600 | 700;
+export type ReaderDisplayPresetId = "compact" | "balanced" | "editorial";
+
+export interface ReaderDisplayPrefs {
+  fontFamily: ReaderFontFamily;
+  fontSize: number; // px (13..22)
+  lineHeight: number; // unitless (1.35..2.1)
+  letterSpacing: number; // em (-0.03..0.05)
+  headingScale: number; // multiplier (0.85..1.35)
+  headingWeight: ReaderHeadingWeight; // 500 | 600 | 700
+  headingTopSpacing: number; // multiplier (0.6..1.6)
+  paragraphGap: number; // rem (0.25..1.25)
+  turnSpacing: number; // px (8..36) — used in AI Vault conversation turns
+  pageWidth: number; // px (560..1080)
+}
+
+export const NOTES_DISPLAY_PREFS_STORAGE_KEY = "kanso_notes_display_prefs_v1";
+export const NOTES_DISPLAY_PREFS_SYNC_EVENT =
+  "kanso:notes-display-prefs-change";
+
+export const DEFAULT_AI_VAULT_DISPLAY_PREFS: ReaderDisplayPrefs = {
+  fontFamily: "sans",
+  fontSize: 16,
+  lineHeight: 1.72,
+  letterSpacing: 0,
+  headingScale: 1,
+  headingWeight: 700,
+  headingTopSpacing: 1,
+  paragraphGap: 0.55,
+  turnSpacing: 20,
+  pageWidth: 740,
+};
+
+export const DEFAULT_NOTES_DISPLAY_PREFS: ReaderDisplayPrefs = {
+  fontFamily: "sans",
+  fontSize: 16,
+  lineHeight: 1.72,
+  letterSpacing: 0,
+  headingScale: 1,
+  headingWeight: 700,
+  headingTopSpacing: 1,
+  paragraphGap: 0.55,
+  turnSpacing: 20,
+  pageWidth: 768,
+};
+
+export interface ReaderDisplayPreset {
+  id: ReaderDisplayPresetId;
+  label: string;
+  values: Omit<ReaderDisplayPrefs, "fontFamily" | "pageWidth">;
+}
+
+export const READER_DISPLAY_PRESETS: ReaderDisplayPreset[] = [
+  {
+    id: "compact",
+    label: "Compact",
+    values: {
+      fontSize: 14,
+      lineHeight: 1.5,
+      letterSpacing: -0.005,
+      headingScale: 0.9,
+      headingWeight: 600,
+      headingTopSpacing: 0.75,
+      paragraphGap: 0.35,
+      turnSpacing: 12,
+    },
+  },
+  {
+    id: "balanced",
+    label: "Balanced",
+    values: {
+      fontSize: 16,
+      lineHeight: 1.72,
+      letterSpacing: 0,
+      headingScale: 1,
+      headingWeight: 700,
+      headingTopSpacing: 1,
+      paragraphGap: 0.55,
+      turnSpacing: 20,
+    },
+  },
+  {
+    id: "editorial",
+    label: "Editorial",
+    values: {
+      fontSize: 18,
+      lineHeight: 1.85,
+      letterSpacing: 0.005,
+      headingScale: 1.15,
+      headingWeight: 700,
+      headingTopSpacing: 1.25,
+      paragraphGap: 0.8,
+      turnSpacing: 28,
+    },
+  },
+];
+
+function clampNum(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+export function sanitizeReaderDisplayPrefs(
+  raw: Partial<ReaderDisplayPrefs> | null | undefined,
+  defaults: ReaderDisplayPrefs,
+): ReaderDisplayPrefs {
+  if (!raw || typeof raw !== "object") return { ...defaults };
+  const fontFamily: ReaderFontFamily =
+    raw.fontFamily === "serif" || raw.fontFamily === "mono" || raw.fontFamily === "sans"
+      ? raw.fontFamily
+      : defaults.fontFamily;
+  const headingWeight: ReaderHeadingWeight =
+    raw.headingWeight === 500 || raw.headingWeight === 600 || raw.headingWeight === 700
+      ? raw.headingWeight
+      : defaults.headingWeight;
+
+  return {
+    fontFamily,
+    fontSize: Math.round(clampNum(raw.fontSize, 13, 22, defaults.fontSize)),
+    lineHeight: Number(clampNum(raw.lineHeight, 1.35, 2.1, defaults.lineHeight).toFixed(2)),
+    letterSpacing: Number(clampNum(raw.letterSpacing, -0.03, 0.05, defaults.letterSpacing).toFixed(3)),
+    headingScale: Number(clampNum(raw.headingScale, 0.85, 1.35, defaults.headingScale).toFixed(2)),
+    headingWeight,
+    headingTopSpacing: Number(clampNum(raw.headingTopSpacing, 0.6, 1.6, defaults.headingTopSpacing).toFixed(2)),
+    paragraphGap: Number(clampNum(raw.paragraphGap, 0.25, 1.25, defaults.paragraphGap).toFixed(2)),
+    turnSpacing: Math.round(clampNum(raw.turnSpacing, 8, 36, defaults.turnSpacing)),
+    pageWidth: Math.round(clampNum(raw.pageWidth, 560, 1080, defaults.pageWidth)),
+  };
+}
+
+export function migrateLegacyAiDisplayPrefs(legacy: {
+  displayPrefs?: Partial<ReaderDisplayPrefs>;
+  readerFont?: "sans" | "serif" | "mono";
+  readerWidth?: "normal" | "wide";
+}): ReaderDisplayPrefs {
+  if (legacy.displayPrefs) {
+    return sanitizeReaderDisplayPrefs(
+      legacy.displayPrefs,
+      DEFAULT_AI_VAULT_DISPLAY_PREFS,
+    );
+  }
+  return sanitizeReaderDisplayPrefs(
+    {
+      fontFamily: legacy.readerFont ?? DEFAULT_AI_VAULT_DISPLAY_PREFS.fontFamily,
+      pageWidth:
+        legacy.readerWidth === "wide"
+          ? 1000
+          : DEFAULT_AI_VAULT_DISPLAY_PREFS.pageWidth,
+    },
+    DEFAULT_AI_VAULT_DISPLAY_PREFS,
+  );
+}
+
+export function detectDisplayPreset(
+  prefs: ReaderDisplayPrefs,
+): ReaderDisplayPresetId | null {
+  for (const preset of READER_DISPLAY_PRESETS) {
+    const v = preset.values;
+    if (
+      prefs.fontSize === v.fontSize &&
+      Math.abs(prefs.lineHeight - v.lineHeight) < 0.005 &&
+      Math.abs(prefs.letterSpacing - v.letterSpacing) < 0.001 &&
+      Math.abs(prefs.headingScale - v.headingScale) < 0.005 &&
+      prefs.headingWeight === v.headingWeight &&
+      Math.abs(prefs.headingTopSpacing - v.headingTopSpacing) < 0.005 &&
+      Math.abs(prefs.paragraphGap - v.paragraphGap) < 0.005 &&
+      prefs.turnSpacing === v.turnSpacing
+    ) {
+      return preset.id;
+    }
+  }
+  return null;
+}
+
+export function loadNotesDisplayPrefs(): ReaderDisplayPrefs {
+  try {
+    const raw = localStorage.getItem(NOTES_DISPLAY_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_NOTES_DISPLAY_PREFS };
+    return sanitizeReaderDisplayPrefs(
+      JSON.parse(raw) as Partial<ReaderDisplayPrefs>,
+      DEFAULT_NOTES_DISPLAY_PREFS,
+    );
+  } catch {
+    return { ...DEFAULT_NOTES_DISPLAY_PREFS };
+  }
+}
+
+export function saveNotesDisplayPrefs(prefs: ReaderDisplayPrefs): ReaderDisplayPrefs {
+  const sanitized = sanitizeReaderDisplayPrefs(prefs, DEFAULT_NOTES_DISPLAY_PREFS);
+  try {
+    localStorage.setItem(
+      NOTES_DISPLAY_PREFS_STORAGE_KEY,
+      JSON.stringify(sanitized),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<ReaderDisplayPrefs>(NOTES_DISPLAY_PREFS_SYNC_EVENT, {
+        detail: sanitized,
+      }),
+    );
+  }
+  return sanitized;
+}
+
+export function resolveReaderFontFamilyCss(
+  fontFamily: ReaderFontFamily,
+  mode: "ai" | "notes",
+): string {
+  if (fontFamily === "serif") {
+    return "var(--kanso-font-serif, 'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif)";
+  }
+  if (fontFamily === "mono") {
+    return "var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace)";
+  }
+  if (mode === "notes") {
+    return "var(--kanso-font-notes, var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif))";
+  }
+  return "var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif)";
+}
+
+export function buildReaderTypographyStyle(
+  prefs: ReaderDisplayPrefs,
+  mode: "ai" | "notes",
+): React.CSSProperties {
+  return {
+    "--kanso-reader-font-family": resolveReaderFontFamilyCss(
+      prefs.fontFamily,
+      mode,
+    ),
+    "--kanso-reader-font-size": `${prefs.fontSize}px`,
+    "--kanso-reader-line-height": String(prefs.lineHeight),
+    "--kanso-reader-letter-spacing": `${prefs.letterSpacing}em`,
+    "--kanso-reader-para-gap": `${prefs.paragraphGap}rem`,
+    "--kanso-reader-heading-scale": String(prefs.headingScale),
+    "--kanso-reader-heading-weight": String(prefs.headingWeight),
+    "--kanso-reader-heading-top": String(prefs.headingTopSpacing),
+  } as React.CSSProperties;
+}

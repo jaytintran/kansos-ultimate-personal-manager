@@ -2063,3 +2063,137 @@ mark[data-annotation-id].kanso-mark-active {
   outline-offset: 1px;
 }
 
+/* ============================================================================
+   T Display Typography Variables (AI Vault Reader & Notes View Editor)
+   ============================================================================ */
+
+.kanso-ai-reader-surface .kanso-ai-prose,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror {
+  font-family: var(--kanso-reader-font-family, inherit);
+  font-size: var(--kanso-reader-font-size, 1rem);
+  line-height: var(--kanso-reader-line-height, 1.72);
+  letter-spacing: var(--kanso-reader-letter-spacing, 0em);
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose h1,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror h1 {
+  font-family: var(--kanso-reader-font-family, inherit);
+  font-size: calc(var(--kanso-reader-font-size, 16px) * 1.35 * var(--kanso-reader-heading-scale, 1));
+  font-weight: var(--kanso-reader-heading-weight, 700);
+  margin-top: calc(1.25rem * var(--kanso-reader-heading-top, 1));
+  margin-bottom: calc(0.5rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose h2,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror h2 {
+  font-family: var(--kanso-reader-font-family, inherit);
+  font-size: calc(var(--kanso-reader-font-size, 16px) * 1.15 * var(--kanso-reader-heading-scale, 1));
+  font-weight: var(--kanso-reader-heading-weight, 700);
+  margin-top: calc(1.1rem * var(--kanso-reader-heading-top, 1));
+  margin-bottom: calc(0.45rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose h3,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror h3 {
+  font-family: var(--kanso-reader-font-family, inherit);
+  font-size: calc(var(--kanso-reader-font-size, 16px) * 1.03 * var(--kanso-reader-heading-scale, 1));
+  font-weight: var(--kanso-reader-heading-weight, 600);
+  margin-top: calc(0.9rem * var(--kanso-reader-heading-top, 1));
+  margin-bottom: calc(0.35rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose > h1:first-child,
+.kanso-ai-reader-surface .kanso-ai-prose > h2:first-child,
+.kanso-ai-reader-surface .kanso-ai-prose > h3:first-child,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror > h1:first-child,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror > h2:first-child,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror > h3:first-child {
+  margin-top: 0;
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose p,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror p {
+  margin-top: calc(var(--kanso-reader-para-gap, 0.55rem) * 0.55);
+  margin-bottom: var(--kanso-reader-para-gap, 0.55rem);
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose p:first-child,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror > p:first-child {
+  margin-top: 0;
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose p:last-child,
+.kanso-ai-reader-surface .kanso-tiptap.kanso-tiptap-compact .ProseMirror > p:last-child {
+  margin-bottom: 0;
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose ul,
+.kanso-ai-reader-surface .kanso-ai-prose ol,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror ul:not([data-type="taskList"]),
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror ol {
+  margin-top: calc(var(--kanso-reader-para-gap, 0.55rem) * 0.8);
+  margin-bottom: var(--kanso-reader-para-gap, 0.55rem);
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose blockquote,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror blockquote {
+  margin-top: var(--kanso-reader-para-gap, 0.55rem);
+  margin-bottom: var(--kanso-reader-para-gap, 0.55rem);
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror {
+  font-family: var(--kanso-reader-font-family, inherit);
+  font-size: var(--kanso-reader-font-size, 1rem);
+  line-height: var(--kanso-reader-line-height, 1.72);
+  letter-spacing: var(--kanso-reader-letter-spacing, 0em);
+}
+
+.kanso-note-editor-surface[data-reader-font="serif"] .kanso-notion-editor .ProseMirror h1,
+.kanso-note-editor-surface[data-reader-font="serif"] .kanso-notion-editor .ProseMirror h2,
+.kanso-note-editor-surface[data-reader-font="serif"] .kanso-notion-editor .ProseMirror h3,
+.kanso-note-editor-surface[data-reader-font="mono"] .kanso-notion-editor .ProseMirror h1,
+.kanso-note-editor-surface[data-reader-font="mono"] .kanso-notion-editor .ProseMirror h2,
+.kanso-note-editor-surface[data-reader-font="mono"] .kanso-notion-editor .ProseMirror h3 {
+  font-family: var(--kanso-reader-font-family, inherit);
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror h1 {
+  font-size: calc(var(--kanso-reader-font-size, 16px) * 1.875 * var(--kanso-reader-heading-scale, 1));
+  font-weight: var(--kanso-reader-heading-weight, 700);
+  margin-top: calc(2rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror h2 {
+  font-size: calc(var(--kanso-reader-font-size, 16px) * 1.475 * var(--kanso-reader-heading-scale, 1));
+  font-weight: var(--kanso-reader-heading-weight, 700);
+  margin-top: calc(1.75rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror h3 {
+  font-size: calc(var(--kanso-reader-font-size, 16px) * 1.225 * var(--kanso-reader-heading-scale, 1));
+  font-weight: var(--kanso-reader-heading-weight, 700);
+  margin-top: calc(1.35rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror > h1:first-child,
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror > h2:first-child,
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror > h3:first-child {
+  margin-top: 0.25rem;
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror p {
+  margin-bottom: var(--kanso-reader-para-gap, 0.55rem);
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror ul:not([data-type="taskList"]),
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror ol,
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror ul[data-type="taskList"] {
+  margin-bottom: var(--kanso-reader-para-gap, 0.6rem);
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror blockquote {
+  margin-top: var(--kanso-reader-para-gap, 0.65rem);
+  margin-bottom: var(--kanso-reader-para-gap, 0.65rem);
+}
+
+

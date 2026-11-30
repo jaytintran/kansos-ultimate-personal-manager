@@ -59,6 +59,16 @@ import {
   type DesktopTocMode,
   type TocHeadingItem,
 } from "./NoteFloatingToc";
+import { ReaderDisplayPopover } from "../ReaderDisplayPopover";
+import {
+  buildReaderTypographyStyle,
+  DEFAULT_NOTES_DISPLAY_PREFS,
+  loadNotesDisplayPrefs,
+  NOTES_DISPLAY_PREFS_SYNC_EVENT,
+  resolveReaderFontFamilyCss,
+  saveNotesDisplayPrefs,
+  type ReaderDisplayPrefs,
+} from "../../utils/readerDisplayPrefs";
 
 const PROPS_OPEN_STORAGE_KEY = "kanso_note_tab_props_open_v1";
 const TOC_VISIBLE_DESKTOP_STORAGE_KEY = "kanso_note_tab_toc_visible_v1";
@@ -261,6 +271,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   );
   const [fullWidth, setFullWidth] = useState<boolean>(() =>
     loadNoteFullWidthPref(note.id),
+  );
+  const [displayPrefs, setDisplayPrefs] = useState<ReaderDisplayPrefs>(
+    loadNotesDisplayPrefs,
   );
   const [tableBreakoutPx, setTableBreakoutPx] = useState<number>(0);
   const [mobileTocOpen, setMobileTocOpen] = useState(false);
@@ -953,7 +966,10 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       const horizontalPad = 80; // lg:px-10
       const rightReserve = hasExpandedDesktopToc ? 236 : 44;
       const available = Math.max(0, w - horizontalPad - rightReserve);
-      const extraPerSide = Math.max(0, Math.floor((available - 768) / 2));
+      const extraPerSide = Math.max(
+        0,
+        Math.floor((available - displayPrefs.pageWidth) / 2),
+      );
       setTableBreakoutPx(Math.min(180, extraPerSide));
     };
 
@@ -968,7 +984,27 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       if (ro) ro.disconnect();
       window.removeEventListener("resize", computeBreakout);
     };
-  }, [fullWidth, hasExpandedDesktopToc]);
+  }, [fullWidth, hasExpandedDesktopToc, displayPrefs.pageWidth]);
+
+  useEffect(() => {
+    const handleSync = (e: Event) => {
+      const next = (e as CustomEvent<ReaderDisplayPrefs>).detail;
+      if (next) setDisplayPrefs(next);
+    };
+    window.addEventListener(NOTES_DISPLAY_PREFS_SYNC_EVENT, handleSync);
+    return () =>
+      window.removeEventListener(NOTES_DISPLAY_PREFS_SYNC_EVENT, handleSync);
+  }, []);
+
+  const handleDisplayPrefsChange = useCallback((next: ReaderDisplayPrefs) => {
+    const saved = saveNotesDisplayPrefs(next);
+    setDisplayPrefs(saved);
+  }, []);
+
+  const noteTypographyStyle = useMemo(
+    () => buildReaderTypographyStyle(displayPrefs, "notes"),
+    [displayPrefs],
+  );
 
   const handleJumpToHeading = useCallback(
     (item: TocHeadingItem) => {
@@ -1553,6 +1589,17 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             </>
           )}
 
+          <ReaderDisplayPopover
+            prefs={displayPrefs}
+            defaults={DEFAULT_NOTES_DISPLAY_PREFS}
+            onChange={handleDisplayPrefsChange}
+            onReset={() =>
+              handleDisplayPrefsChange({ ...DEFAULT_NOTES_DISPLAY_PREFS })
+            }
+            widthOverriddenLabel={fullWidth ? "Full width" : undefined}
+            buttonHeightClass="h-7"
+          />
+
           <button
             type="button"
             onClick={() => setFullWidth((w) => !w)}
@@ -1684,22 +1731,29 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
 
         <div
           ref={canvasScrollRef}
+          data-reader-font={displayPrefs.fontFamily}
           style={
             {
               "--kanso-table-breakout": `${tableBreakoutPx}px`,
+              ...noteTypographyStyle,
             } as React.CSSProperties
           }
-          className={`kanso-note-canvas ${
+          className={`kanso-note-canvas kanso-note-editor-surface ${
             fullWidth ? "kanso-note-full-width" : ""
           } flex-1 min-h-0 overflow-y-auto overscroll-none px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24 lg:pb-12`}
         >
           <div
+            style={
+              fullWidth
+                ? undefined
+                : { maxWidth: `${displayPrefs.pageWidth}px` }
+            }
             className={`${
               fullWidth
                 ? `w-full max-w-6xl mx-auto ${
                     hasExpandedDesktopToc ? "lg:pr-[236px]" : ""
                   }`
-                : "max-w-3xl mx-auto"
+                : "w-full mx-auto"
             } space-y-5 transition-[max-width] duration-150`}
           >
           {/* Stacked Editorial Page Icon + Full-Width Auto-Growing Display Title */}
@@ -1747,7 +1801,16 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               }}
               placeholder="Untitled Note"
               className="w-full bg-transparent font-display text-2xl sm:text-[1.85rem] font-bold tracking-tight leading-snug resize-none outline-none overflow-hidden placeholder:opacity-35"
-              style={{ color: "var(--text-primary)" }}
+              style={{
+                color: "var(--text-primary)",
+                fontFamily:
+                  displayPrefs.fontFamily === "sans"
+                    ? undefined
+                    : resolveReaderFontFamilyCss(
+                        displayPrefs.fontFamily,
+                        "notes",
+                      ),
+              }}
             />
           </div>
 
