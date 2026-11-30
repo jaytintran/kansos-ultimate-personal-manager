@@ -3,7 +3,6 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
-  Folder,
   FolderPlus,
   Hash,
   Inbox,
@@ -15,7 +14,6 @@ import {
   Tag,
   Trash2,
   Upload,
-  X,
 } from "lucide-react";
 import type { ContextMenuRecord } from "../../types";
 import type {
@@ -56,14 +54,16 @@ interface AiVaultSidebarProps {
   chats: AiChatRecord[];
   folders: AiChatFolder[];
   scope: AiVaultScope;
+  isScopeActiveOnCanvas?: boolean;
   width: number;
   mode?: "sidebar" | "workspaceTab";
   isCollapsedDesktop: boolean;
-  isMobileDrawerOpen: boolean;
+  expandedFolders?: Record<string, boolean>;
+  onToggleExpandFolder?: (folderId: string) => void;
   onWidthChange: (width: number) => void;
   onCollapseDesktop: () => void;
-  onCloseMobileDrawer: () => void;
   onSelectScope: (scope: AiVaultScope) => void;
+  onPinScopeTab?: (scope: AiVaultScope) => void;
   onCreateFolder: (parentId: string | null) => void;
   onEditFolder: (folder: AiChatFolder) => void;
   onDeleteFolder: (folder: AiChatFolder) => void;
@@ -85,14 +85,16 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   chats,
   folders,
   scope,
+  isScopeActiveOnCanvas = true,
   width,
   mode = "sidebar",
   isCollapsedDesktop,
-  isMobileDrawerOpen,
+  expandedFolders: expandedFoldersProp,
+  onToggleExpandFolder,
   onWidthChange,
   onCollapseDesktop,
-  onCloseMobileDrawer,
   onSelectScope,
+  onPinScopeTab,
   onCreateFolder,
   onEditFolder,
   onDeleteFolder,
@@ -102,7 +104,25 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   onNewChat,
   onOpenImport,
 }) => {
-  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const [internalExpandedFolders, setInternalExpandedFolders] = useState<
+    Record<string, boolean>
+  >({});
+  const expandedFolders = expandedFoldersProp ?? internalExpandedFolders;
+
+  const toggleExpandFolder = useCallback(
+    (folderId: string, currentExpanded: boolean) => {
+      if (onToggleExpandFolder) {
+        onToggleExpandFolder(folderId);
+      } else {
+        setInternalExpandedFolders((prev) => ({
+          ...prev,
+          [folderId]: !currentExpanded,
+        }));
+      }
+    },
+    [onToggleExpandFolder],
+  );
+
   const [sectionsCollapsed, setSectionsCollapsed] = useState<{
     models: boolean;
     topics: boolean;
@@ -118,7 +138,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   const sortedFolders = useMemo(
     () =>
       [...folders].sort(
-        (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name),
+        (a, b) =>
+          (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+          a.name.localeCompare(b.name),
       ),
     [folders],
   );
@@ -159,7 +181,8 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
       { platform: AiPlatform; modelName: string; count: number }
     >();
     for (const c of chats) {
-      const modelName = (c.model || "").trim() || AI_PLATFORM_META[c.platform].label;
+      const modelName =
+        (c.model || "").trim() || AI_PLATFORM_META[c.platform].label;
       const key = `${c.platform}::${modelName}`;
       const cur = map.get(key);
       if (cur) cur.count += 1;
@@ -217,7 +240,10 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
       if (!resizingRef.current) return;
       const next = Math.max(
         215,
-        Math.min(340, resizingRef.current.startWidth + (ev.clientX - resizingRef.current.startX)),
+        Math.min(
+          340,
+          resizingRef.current.startWidth + (ev.clientX - resizingRef.current.startX),
+        ),
       );
       onWidthChange(next);
     };
@@ -230,6 +256,16 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
     window.addEventListener("pointerup", onUp);
   };
 
+  const handleScopeClick = (e: React.MouseEvent, targetScope: AiVaultScope) => {
+    if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
+      e.preventDefault();
+      e.stopPropagation();
+      onPinScopeTab(targetScope);
+      return;
+    }
+    onSelectScope(targetScope);
+  };
+
   const renderFolderBranch = (
     parentId: string | null,
     depth: number,
@@ -240,7 +276,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
       const subKids = childrenByParent.get(folder.id) || [];
       const hasKids = subKids.length > 0;
       const isExpanded = expandedFolders[folder.id] ?? true;
-      const active = isSameAiVaultScope(scope, { kind: "folder", folderId: folder.id });
+      const folderScope: AiVaultScope = { kind: "folder", folderId: folder.id };
+      const active =
+        isScopeActiveOnCanvas && isSameAiVaultScope(scope, folderScope);
       const count = folderDirectCounts.get(folder.id) || 0;
       const isDropInside =
         dropState?.targetId === folder.id &&
@@ -286,7 +324,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             }}
             onDragLeave={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                setDropState((prev) => (prev?.targetId === folder.id ? null : prev));
+                setDropState((prev) =>
+                  prev?.targetId === folder.id ? null : prev,
+                );
               }
             }}
             onDrop={(e) => {
@@ -334,14 +374,13 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 if (!hasKids) return;
-                setExpandedFolders((prev) => ({
-                  ...prev,
-                  [folder.id]: !isExpanded,
-                }));
+                toggleExpandFolder(folder.id, isExpanded);
               }}
               aria-label={isExpanded ? "Collapse folder" : "Expand folder"}
               className={`w-4 h-4 flex items-center justify-center rounded shrink-0 ${
-                hasKids ? "opacity-75 hover:opacity-100 cursor-pointer" : "opacity-0 pointer-events-none"
+                hasKids
+                  ? "opacity-75 hover:opacity-100 cursor-pointer"
+                  : "opacity-0 pointer-events-none"
               }`}
               style={{ color: "var(--text-muted)" }}
             >
@@ -354,10 +393,8 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                onSelectScope({ kind: "folder", folderId: folder.id });
-                if (isMobile) onCloseMobileDrawer();
-              }}
+              onClick={(e) => handleScopeClick(e, folderScope)}
+              title={`${folder.name} (Ctrl+Click to pin as tab)`}
               className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
             >
               <NotePageIcon
@@ -435,10 +472,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
           {onOpenImport && (
             <button
               type="button"
-              onClick={() => {
-                onOpenImport();
-                if (isMobile) onCloseMobileDrawer();
-              }}
+              onClick={onOpenImport}
               title="Import Markdown / JSON transcript"
               aria-label="Import transcript"
               className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
@@ -450,10 +484,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
           {onNewChat && (
             <button
               type="button"
-              onClick={() => {
-                onNewChat();
-                if (isMobile) onCloseMobileDrawer();
-              }}
+              onClick={onNewChat}
               title="New blank AI thread"
               aria-label="New AI thread"
               className="h-7 px-1.5 flex items-center gap-1 rounded-md text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
@@ -463,17 +494,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <span>New</span>
             </button>
           )}
-          {isMobile ? (
-            <button
-              type="button"
-              onClick={onCloseMobileDrawer}
-              aria-label="Close AI Vault drawer"
-              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)]"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <X className="w-4 h-4" />
-            </button>
-          ) : (
+          {!isMobile && (
             <button
               type="button"
               onClick={onCollapseDesktop}
@@ -517,19 +538,21 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               scopeItem: AiVaultScope;
               label: string;
               count: number;
-              icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+              icon: React.ComponentType<{
+                className?: string;
+                style?: React.CSSProperties;
+              }>;
               allowChatDrop?: boolean;
             }>
           ).map(({ scopeItem, label, count, icon: Icon, allowChatDrop }) => {
-            const active = isSameAiVaultScope(scope, scopeItem);
+            const active =
+              isScopeActiveOnCanvas && isSameAiVaultScope(scope, scopeItem);
             return (
               <button
                 key={label}
                 type="button"
-                onClick={() => {
-                  onSelectScope(scopeItem);
-                  if (isMobile) onCloseMobileDrawer();
-                }}
+                title={`${label} (Ctrl+Click to pin as tab)`}
+                onClick={(e) => handleScopeClick(e, scopeItem)}
                 onDragOver={
                   allowChatDrop && !isMobile
                     ? (e) => {
@@ -559,13 +582,17 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                 <span className="flex items-center gap-2 min-w-0">
                   <Icon
                     className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+                    style={{
+                      color: active ? "var(--accent)" : "var(--text-muted)",
+                    }}
                   />
                   <span className="truncate">{label}</span>
                 </span>
                 <span
                   className="text-[11px] font-mono tabular-nums"
-                  style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+                  style={{
+                    color: active ? "var(--accent)" : "var(--text-muted)",
+                  }}
                 >
                   {count}
                 </span>
@@ -608,7 +635,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <span>Create folder</span>
             </button>
           ) : (
-            <div className="space-y-0.5">{renderFolderBranch(null, 0, isMobile)}</div>
+            <div className="space-y-0.5">
+              {renderFolderBranch(null, 0, isMobile)}
+            </div>
           )}
         </div>
 
@@ -618,7 +647,10 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             <button
               type="button"
               onClick={() =>
-                setSectionsCollapsed((prev) => ({ ...prev, models: !prev.models }))
+                setSectionsCollapsed((prev) => ({
+                  ...prev,
+                  models: !prev.models,
+                }))
               }
               className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
             >
@@ -630,9 +662,15 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                 <span>Models</span>
               </span>
               {sectionsCollapsed.models ? (
-                <ChevronRight className="w-3 h-3" style={{ color: "var(--text-muted)" }} />
+                <ChevronRight
+                  className="w-3 h-3"
+                  style={{ color: "var(--text-muted)" }}
+                />
               ) : (
-                <ChevronDown className="w-3 h-3" style={{ color: "var(--text-muted)" }} />
+                <ChevronDown
+                  className="w-3 h-3"
+                  style={{ color: "var(--text-muted)" }}
+                />
               )}
             </button>
 
@@ -644,19 +682,20 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     platform: m.platform,
                     modelName: m.modelName,
                   };
-                  const active = isSameAiVaultScope(scope, s);
+                  const active =
+                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   const dot = AI_PLATFORM_META[m.platform].dotColor;
                   return (
                     <button
                       key={`${m.platform}::${m.modelName}`}
                       type="button"
-                      onClick={() => {
-                        onSelectScope(s);
-                        if (isMobile) onCloseMobileDrawer();
-                      }}
+                      title={`${m.modelName} (Ctrl+Click to pin as tab)`}
+                      onClick={(e) => handleScopeClick(e, s)}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
-                        backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                        backgroundColor: active
+                          ? "var(--accent-soft)"
+                          : "transparent",
                         color: active ? "var(--accent)" : "var(--text-secondary)",
                       }}
                     >
@@ -665,11 +704,15 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: dot }}
                         />
-                        <span className="truncate font-medium">{m.modelName}</span>
+                        <span className="truncate font-medium">
+                          {m.modelName}
+                        </span>
                       </span>
                       <span
                         className="text-[11px] font-mono tabular-nums"
-                        style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+                        style={{
+                          color: active ? "var(--accent)" : "var(--text-muted)",
+                        }}
                       >
                         {m.count}
                       </span>
@@ -687,7 +730,10 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             <button
               type="button"
               onClick={() =>
-                setSectionsCollapsed((prev) => ({ ...prev, topics: !prev.topics }))
+                setSectionsCollapsed((prev) => ({
+                  ...prev,
+                  topics: !prev.topics,
+                }))
               }
               className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
             >
@@ -699,9 +745,15 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                 <span>Topics</span>
               </span>
               {sectionsCollapsed.topics ? (
-                <ChevronRight className="w-3 h-3" style={{ color: "var(--text-muted)" }} />
+                <ChevronRight
+                  className="w-3 h-3"
+                  style={{ color: "var(--text-muted)" }}
+                />
               ) : (
-                <ChevronDown className="w-3 h-3" style={{ color: "var(--text-muted)" }} />
+                <ChevronDown
+                  className="w-3 h-3"
+                  style={{ color: "var(--text-muted)" }}
+                />
               )}
             </button>
 
@@ -709,26 +761,31 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <div className="space-y-0.5">
                 {topicGroups.map((t) => {
                   const s: AiVaultScope = { kind: "topic", topic: t.topic };
-                  const active = isSameAiVaultScope(scope, s);
+                  const active =
+                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   return (
                     <button
                       key={t.topic}
                       type="button"
-                      onClick={() => {
-                        onSelectScope(s);
-                        if (isMobile) onCloseMobileDrawer();
-                      }}
+                      title={`${t.topic} (Ctrl+Click to pin as tab)`}
+                      onClick={(e) => handleScopeClick(e, s)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         onOpenContextMenu(
-                          { kind: "ai_chat_topic", topic: t.topic, count: t.count },
+                          {
+                            kind: "ai_chat_topic",
+                            topic: t.topic,
+                            count: t.count,
+                          },
                           e,
                         );
                       }}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
-                        backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                        backgroundColor: active
+                          ? "var(--accent-soft)"
+                          : "transparent",
                         color: active ? "var(--accent)" : "var(--text-secondary)",
                       }}
                     >
@@ -738,7 +795,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       </span>
                       <span
                         className="text-[11px] font-mono tabular-nums"
-                        style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+                        style={{
+                          color: active ? "var(--accent)" : "var(--text-muted)",
+                        }}
                       >
                         {t.count}
                       </span>
@@ -756,7 +815,10 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             <button
               type="button"
               onClick={() =>
-                setSectionsCollapsed((prev) => ({ ...prev, tags: !prev.tags }))
+                setSectionsCollapsed((prev) => ({
+                  ...prev,
+                  tags: !prev.tags,
+                }))
               }
               className="w-full px-2 flex items-center justify-between text-left cursor-pointer"
             >
@@ -768,9 +830,15 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                 <span>Tags</span>
               </span>
               {sectionsCollapsed.tags ? (
-                <ChevronRight className="w-3 h-3" style={{ color: "var(--text-muted)" }} />
+                <ChevronRight
+                  className="w-3 h-3"
+                  style={{ color: "var(--text-muted)" }}
+                />
               ) : (
-                <ChevronDown className="w-3 h-3" style={{ color: "var(--text-muted)" }} />
+                <ChevronDown
+                  className="w-3 h-3"
+                  style={{ color: "var(--text-muted)" }}
+                />
               )}
             </button>
 
@@ -778,15 +846,14 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <div className="space-y-0.5">
                 {tagGroups.map((t) => {
                   const s: AiVaultScope = { kind: "tag", tag: t.tag };
-                  const active = isSameAiVaultScope(scope, s);
+                  const active =
+                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   return (
                     <button
                       key={t.tag}
                       type="button"
-                      onClick={() => {
-                        onSelectScope(s);
-                        if (isMobile) onCloseMobileDrawer();
-                      }}
+                      title={`#${t.tag} (Ctrl+Click to pin as tab)`}
+                      onClick={(e) => handleScopeClick(e, s)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -797,7 +864,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       }}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
-                        backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                        backgroundColor: active
+                          ? "var(--accent-soft)"
+                          : "transparent",
                         color: active ? "var(--accent)" : "var(--text-secondary)",
                       }}
                     >
@@ -807,7 +876,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       </span>
                       <span
                         className="text-[11px] font-mono tabular-nums"
-                        style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+                        style={{
+                          color: active ? "var(--accent)" : "var(--text-muted)",
+                        }}
                       >
                         {t.count}
                       </span>
@@ -832,7 +903,6 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
 
   return (
     <>
-      {/* Desktop Resizable Sidebar */}
       {!isCollapsedDesktop && (
         <aside
           aria-label="AI Vault sidebar"
@@ -850,22 +920,6 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             className="w-1 hover:w-1.5 cursor-col-resize absolute top-0 bottom-0 right-0 z-20 transition-colors hover:bg-[var(--accent)]/40"
           />
         </aside>
-      )}
-
-      {/* Mobile Slide-Over Folder Drawer */}
-      {isMobileDrawerOpen && (
-        <div
-          className="fixed inset-0 z-50 lg:hidden flex bg-black/50 backdrop-blur-[1px] overscroll-none"
-          onClick={onCloseMobileDrawer}
-        >
-          <div
-            className="w-[min(84vw,300px)] h-full pt-safe pb-safe border-r overflow-hidden"
-            style={{ borderColor: "var(--border-strong)" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {sidebarBody(true)}
-          </div>
-        </div>
       )}
     </>
   );

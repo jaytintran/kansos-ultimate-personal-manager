@@ -1,22 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowRight,
   Brain,
   Check,
+  CheckSquare,
+  ChevronRight,
   Code2,
   Columns2,
   Download,
   ExternalLink,
   FileText,
-  FolderOpen,
   LayoutGrid,
   List,
   MessageSquareText,
   MoreHorizontal,
   PanelLeftOpen,
+  Pin,
   Plus,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Star,
   Trash2,
   Upload,
@@ -38,13 +43,21 @@ import type {
   AiPlatform,
   AiVaultContextHandlers,
   AiVaultJumpRequest,
+  AiVaultScope,
 } from "../types/aiVault";
 import type { BookNoteLink, ContextMenuRecord } from "../types";
 import {
   AiVaultSidebar,
-  type AiVaultScope,
+  isSameAiVaultScope,
+  serializeAiVaultScope,
 } from "../components/ai-vault/AiVaultSidebar";
-import { AiVaultTabStrip } from "../components/ai-vault/AiVaultTabStrip";
+import {
+  AiVaultTabStrip,
+  isAiVaultScopeTabKey,
+  makeAiVaultScopeTabKey,
+  parseAiVaultScopeTabKey,
+} from "../components/ai-vault/AiVaultTabStrip";
+import { AiVaultQuickSwitcherModal } from "../components/ai-vault/AiVaultQuickSwitcherModal";
 import {
   AiVaultReader,
   type AiReaderFont,
@@ -66,26 +79,33 @@ import {
   getAiFolderDescendantIds,
 } from "../components/ai-vault/aiVaultUiUtils";
 import { NotePageIcon, SHARED_ICON_CATALOG } from "../components/IconLibrary";
+import { addDaysToKey, getTodayKey, toLocalDateKey } from "../utils/date";
 
 const AI_VAULT_PREFS_KEY = "kanso_ai_vault_prefs_v1";
+const CHAT_DRAG_MIME = "application/x-kanso-ai-chat-id";
 
 type AiVaultDisplayMode = "grid" | "table" | "split";
 type AiVaultSortKey = "updated" | "chatDate" | "turns" | "title";
 type AiVaultSearchScope = "all" | "prompts" | "replies";
+type AiVaultGroupBy = "none" | "date" | "folder" | "platform" | "topic" | "tag";
 
 interface AiVaultPrefs {
   sidebarWidth: number;
   sidebarCollapsedDesktop: boolean;
   displayMode: AiVaultDisplayMode;
   sortKey: AiVaultSortKey;
+  groupBy: AiVaultGroupBy;
   readerWidth: AiReaderWidth;
   readerFont: AiReaderFont;
   outlineMode: AiOutlineMode;
   inspectorOpenDesktop: boolean;
   inspectorTab: AiInspectorTab;
   connMode: AiConnectionMode;
+  pinnedScopeKeys: string[];
   openTabIds: string[];
-  activeTabId: string | null;
+  activeTabKey: string | null;
+  splitChatId: string | null;
+  expandedFolders: Record<string, boolean>;
 }
 
 const DEFAULT_PREFS: AiVaultPrefs = {
@@ -93,14 +113,18 @@ const DEFAULT_PREFS: AiVaultPrefs = {
   sidebarCollapsedDesktop: false,
   displayMode: "grid",
   sortKey: "updated",
+  groupBy: "none",
   readerWidth: "normal",
   readerFont: "sans",
   outlineMode: "full",
   inspectorOpenDesktop: false,
   inspectorTab: "outline",
   connMode: "tree",
+  pinnedScopeKeys: [],
   openTabIds: [],
-  activeTabId: null,
+  activeTabKey: null,
+  splitChatId: null,
+  expandedFolders: {},
 };
 
 function loadPrefs(): AiVaultPrefs {
@@ -109,10 +133,26 @@ function loadPrefs(): AiVaultPrefs {
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<AiVaultPrefs> & {
       connOpenDesktop?: boolean;
+      activeTabId?: string | null;
     };
-    const merged: AiVaultPrefs = {
+    const candidateActiveTabKey =
+      parsed.activeTabKey !== undefined
+        ? parsed.activeTabKey
+        : parsed.activeTabId ?? null;
+    return {
       ...DEFAULT_PREFS,
       ...parsed,
+      pinnedScopeKeys: Array.isArray(parsed.pinnedScopeKeys)
+        ? parsed.pinnedScopeKeys
+        : [],
+      openTabIds: Array.isArray(parsed.openTabIds) ? parsed.openTabIds : [],
+      activeTabKey: candidateActiveTabKey,
+      splitChatId: parsed.splitChatId ?? null,
+      groupBy: parsed.groupBy ?? "none",
+      expandedFolders:
+        parsed.expandedFolders && typeof parsed.expandedFolders === "object"
+          ? parsed.expandedFolders
+          : {},
       inspectorOpenDesktop:
         typeof parsed.inspectorOpenDesktop === "boolean"
           ? parsed.inspectorOpenDesktop
@@ -120,9 +160,33 @@ function loadPrefs(): AiVaultPrefs {
             ? parsed.connOpenDesktop
             : DEFAULT_PREFS.inspectorOpenDesktop,
     };
-    return merged;
   } catch {
     return DEFAULT_PREFS;
+  }
+}
+
+interface NavSnapshot {
+  key: string;
+  scope: AiVaultScope;
+  activeTabKey: string | null;
+}
+
+function getScopeLabel(scope: AiVaultScope, folders: AiChatFolder[]): string {
+  switch (scope.kind) {
+    case "all":
+      return "All AI Chats";
+    case "favorites":
+      return "Favorites";
+    case "unfiled":
+      return "Unfiled";
+    case "folder":
+      return folders.find((f) => f.id === scope.folderId)?.name || "Folder";
+    case "model":
+      return scope.modelName;
+    case "topic":
+      return `# ${scope.topic}`;
+    case "tag":
+      return `#${scope.tag}`;
   }
 }
 
@@ -228,7 +292,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
   const [prefs, setPrefs] = useState<AiVaultPrefs>(loadPrefs);
   const [scope, setScope] = useState<AiVaultScope>({ kind: "all" });
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [isWorkspaceTab, setIsWorkspaceTab] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -238,6 +301,19 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [onlyAnnotated, setOnlyAnnotated] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const filterPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [focusedRowIndex, setFocusedRowIndex] = useState(-1);
+
+  // Multi-select bulk actions
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const lastSelectedIdRef = useRef<string | null>(null);
+
+  // Drag-to-file folder shelf state
+  const [dropTargetFolderId, setDropTargetFolderId] = useState<string | null>(
+    null,
+  );
 
   // Local IndexedDB bodies cache for full-text search & split preview
   const [bodiesById, setBodiesById] = useState<Map<string, AiChatBodyRecord>>(
@@ -271,13 +347,15 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [confirmDelete, setConfirmDelete] = useState<
     | { kind: "chat"; chat: AiChatRecord }
     | { kind: "folder"; folder: AiChatFolder }
+    | { kind: "bulk_chats"; chatIds: string[] }
     | null
   >(null);
 
   const updatePrefs = useCallback(
     (patch: Partial<AiVaultPrefs> | ((prev: AiVaultPrefs) => AiVaultPrefs)) => {
       setPrefs((prev) => {
-        const next = typeof patch === "function" ? patch(prev) : { ...prev, ...patch };
+        const next =
+          typeof patch === "function" ? patch(prev) : { ...prev, ...patch };
         try {
           localStorage.setItem(AI_VAULT_PREFS_KEY, JSON.stringify(next));
         } catch {
@@ -326,9 +404,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setFilterPopoverOpen(false);
-      }
+      if (e.key === "Escape") setFilterPopoverOpen(false);
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("touchstart", onDown);
@@ -341,6 +417,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   }, [filterPopoverOpen]);
 
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats]);
+  const folderById = useMemo(
+    () => new Map(folders.map((f) => [f.id, f])),
+    [folders],
+  );
+
   const openChats = useMemo(
     () =>
       prefs.openTabIds
@@ -348,19 +429,287 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         .filter((c): c is AiChatRecord => Boolean(c)),
     [prefs.openTabIds, chatById],
   );
-  const activeChat = useMemo(
-    () => (prefs.activeTabId ? chatById.get(prefs.activeTabId) ?? null : null),
-    [prefs.activeTabId, chatById],
+
+  const activeChat = useMemo(() => {
+    if (!prefs.activeTabKey || isAiVaultScopeTabKey(prefs.activeTabKey)) {
+      return null;
+    }
+    return chatById.get(prefs.activeTabKey) ?? null;
+  }, [prefs.activeTabKey, chatById]);
+
+  const splitChat = useMemo(() => {
+    if (!activeChat || !prefs.splitChatId || prefs.splitChatId === activeChat.id) {
+      return null;
+    }
+    if (!prefs.openTabIds.includes(prefs.splitChatId)) return null;
+    return chatById.get(prefs.splitChatId) ?? null;
+  }, [activeChat, prefs.splitChatId, prefs.openTabIds, chatById]);
+
+  // Effective scope shown on the main canvas (either a pinned scope tab or current sidebar scope)
+  const pinnedTabScope = useMemo(
+    () => parseAiVaultScopeTabKey(prefs.activeTabKey),
+    [prefs.activeTabKey],
   );
 
+  const displayScope = useMemo<AiVaultScope>(() => {
+    if (pinnedTabScope) {
+      if (
+        pinnedTabScope.kind === "folder" &&
+        !folderById.has(pinnedTabScope.folderId)
+      ) {
+        return scope;
+      }
+      return pinnedTabScope;
+    }
+    return scope;
+  }, [pinnedTabScope, folderById, scope]);
+
+  // Navigation history (Back / Forward)
+  const [navHistory, setNavHistory] = useState<NavSnapshot[]>(() => [
+    {
+      key: `${serializeAiVaultScope(scope)}|${prefs.activeTabKey ?? ""}`,
+      scope,
+      activeTabKey: prefs.activeTabKey,
+    },
+  ]);
+  const [navHistoryIdx, setNavHistoryIdx] = useState(0);
+  const isRestoringHistoryRef = useRef(false);
+
+  useEffect(() => {
+    if (isRestoringHistoryRef.current) {
+      isRestoringHistoryRef.current = false;
+      return;
+    }
+    const snapKey = `${serializeAiVaultScope(scope)}|${prefs.activeTabKey ?? ""}`;
+    setNavHistory((prev) => {
+      const current = prev[navHistoryIdx];
+      if (current && current.key === snapKey) return prev;
+      const sliced = prev.slice(0, navHistoryIdx + 1);
+      const next = [
+        ...sliced,
+        { key: snapKey, scope, activeTabKey: prefs.activeTabKey },
+      ].slice(-30);
+      setNavHistoryIdx(next.length - 1);
+      return next;
+    });
+  }, [scope, prefs.activeTabKey, navHistoryIdx]);
+
+  const canGoBack = navHistoryIdx > 0;
+  const canGoForward = navHistoryIdx < navHistory.length - 1;
+
+  const handleGoBack = useCallback(() => {
+    if (navHistoryIdx <= 0) return;
+    const targetIdx = navHistoryIdx - 1;
+    const snap = navHistory[targetIdx];
+    if (!snap) return;
+    isRestoringHistoryRef.current = true;
+    setNavHistoryIdx(targetIdx);
+    setScope(snap.scope);
+    setIsWorkspaceTab(false);
+    updatePrefs((prev) => {
+      const validTab =
+        snap.activeTabKey &&
+        (isAiVaultScopeTabKey(snap.activeTabKey) ||
+          prev.openTabIds.includes(snap.activeTabKey))
+          ? snap.activeTabKey
+          : null;
+      return { ...prev, activeTabKey: validTab };
+    });
+  }, [navHistoryIdx, navHistory, updatePrefs]);
+
+  const handleGoForward = useCallback(() => {
+    if (navHistoryIdx >= navHistory.length - 1) return;
+    const targetIdx = navHistoryIdx + 1;
+    const snap = navHistory[targetIdx];
+    if (!snap) return;
+    isRestoringHistoryRef.current = true;
+    setNavHistoryIdx(targetIdx);
+    setScope(snap.scope);
+    setIsWorkspaceTab(false);
+    updatePrefs((prev) => {
+      const validTab =
+        snap.activeTabKey &&
+        (isAiVaultScopeTabKey(snap.activeTabKey) ||
+          prev.openTabIds.includes(snap.activeTabKey))
+          ? snap.activeTabKey
+          : null;
+      return { ...prev, activeTabKey: validTab };
+    });
+  }, [navHistoryIdx, navHistory, updatePrefs]);
+
+  // Auto-expand ancestor folders when active conversation tab changes
+  useEffect(() => {
+    if (!activeChat?.folderId) return;
+    const ancestors = getAiFolderBreadcrumb(folders, activeChat.folderId);
+    if (ancestors.length === 0) return;
+    updatePrefs((prev) => {
+      let changed = false;
+      const nextExpanded = { ...prev.expandedFolders };
+      for (const f of ancestors) {
+        if (nextExpanded[f.id] === false) {
+          nextExpanded[f.id] = true;
+          changed = true;
+        }
+      }
+      return changed ? { ...prev, expandedFolders: nextExpanded } : prev;
+    });
+  }, [activeChat?.id, activeChat?.folderId, folders, updatePrefs]);
+
+  // Reset multi-select when changing canvas scope
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    lastSelectedIdRef.current = null;
+    setFocusedRowIndex(-1);
+  }, [displayScope]);
+
+  // Global Ctrl+K / Cmd+K Quick Switcher shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setQuickSwitcherOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const openChatTab = useCallback(
-    (chatId: string) => {
+    (chatId: string, options?: { activate?: boolean }) => {
+      const shouldActivate = options?.activate !== false;
       updatePrefs((prev) => {
         const nextTabs = prev.openTabIds.includes(chatId)
           ? prev.openTabIds
           : [...prev.openTabIds, chatId].slice(-12);
-        return { ...prev, openTabIds: nextTabs, activeTabId: chatId };
+        return {
+          ...prev,
+          openTabIds: nextTabs,
+          activeTabKey: shouldActivate ? chatId : prev.activeTabKey,
+          splitChatId:
+            shouldActivate && prev.splitChatId === chatId
+              ? null
+              : prev.splitChatId,
+        };
       });
+      if (shouldActivate) {
+        setIsWorkspaceTab(false);
+      } else {
+        pushToast("Opened in background tab", "neutral");
+      }
+    },
+    [updatePrefs, pushToast],
+  );
+
+  const handleSelectScope = useCallback(
+    (nextScope: AiVaultScope) => {
+      setScope(nextScope);
+      setIsWorkspaceTab(false);
+      updatePrefs({ activeTabKey: null });
+    },
+    [updatePrefs],
+  );
+
+  const handlePinScopeTab = useCallback(
+    (targetScope: AiVaultScope) => {
+      const tabKey = makeAiVaultScopeTabKey(targetScope);
+      setIsWorkspaceTab(false);
+      updatePrefs((prev) => {
+        const nextPinned = prev.pinnedScopeKeys.includes(tabKey)
+          ? prev.pinnedScopeKeys
+          : [...prev.pinnedScopeKeys, tabKey].slice(-8);
+        return {
+          ...prev,
+          pinnedScopeKeys: nextPinned,
+          activeTabKey: tabKey,
+        };
+      });
+      pushToast(`Pinned "${getScopeLabel(targetScope, folders)}" tab`, "success");
+    },
+    [updatePrefs, folders, pushToast],
+  );
+
+  const handleCloseTab = useCallback(
+    (tabKey: string) => {
+      if (isAiVaultScopeTabKey(tabKey)) {
+        updatePrefs((prev) => {
+          const remainingPinned = prev.pinnedScopeKeys.filter(
+            (k) => k !== tabKey,
+          );
+          let nextActive = prev.activeTabKey;
+          if (prev.activeTabKey === tabKey) {
+            nextActive =
+              remainingPinned[remainingPinned.length - 1] ??
+              prev.openTabIds[prev.openTabIds.length - 1] ??
+              null;
+          }
+          return {
+            ...prev,
+            pinnedScopeKeys: remainingPinned,
+            activeTabKey: nextActive,
+          };
+        });
+        return;
+      }
+
+      updatePrefs((prev) => {
+        const remaining = prev.openTabIds.filter((id) => id !== tabKey);
+        const nextActive =
+          prev.activeTabKey === tabKey
+            ? remaining[remaining.length - 1] ??
+              prev.pinnedScopeKeys[prev.pinnedScopeKeys.length - 1] ??
+              null
+            : prev.activeTabKey;
+        const nextSplit =
+          prev.splitChatId === tabKey ? null : prev.splitChatId;
+        return {
+          ...prev,
+          openTabIds: remaining,
+          activeTabKey: nextActive,
+          splitChatId: nextSplit,
+        };
+      });
+    },
+    [updatePrefs],
+  );
+
+  const handleToggleSplitChat = useCallback(
+    (targetChatId?: string) => {
+      updatePrefs((prev) => {
+        if (!targetChatId) {
+          if (prev.splitChatId) return { ...prev, splitChatId: null };
+          const activeId =
+            prev.activeTabKey && !isAiVaultScopeTabKey(prev.activeTabKey)
+              ? prev.activeTabKey
+              : null;
+          const otherId = prev.openTabIds.find((id) => id !== activeId) ?? null;
+          return { ...prev, splitChatId: otherId };
+        }
+        const nextTabs = prev.openTabIds.includes(targetChatId)
+          ? prev.openTabIds
+          : [...prev.openTabIds, targetChatId].slice(-12);
+        const activeId =
+          prev.activeTabKey && !isAiVaultScopeTabKey(prev.activeTabKey)
+            ? prev.activeTabKey
+            : null;
+        if (!activeId) {
+          return {
+            ...prev,
+            openTabIds: nextTabs,
+            activeTabKey: targetChatId,
+            splitChatId: null,
+          };
+        }
+        if (activeId === targetChatId) {
+          return { ...prev, openTabIds: nextTabs, splitChatId: null };
+        }
+        return {
+          ...prev,
+          openTabIds: nextTabs,
+          splitChatId: prev.splitChatId === targetChatId ? null : targetChatId,
+        };
+      });
+      setIsWorkspaceTab(false);
     },
     [updatePrefs],
   );
@@ -374,7 +723,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
   // Global Cmd/Ctrl+V clipboard paste on AI Vault Home -> open importer pre-populated
   useEffect(() => {
-    if (activeChat || importModalState.open || folderModal || confirmDelete) {
+    if (
+      activeChat ||
+      importModalState.open ||
+      folderModal ||
+      confirmDelete ||
+      quickSwitcherOpen
+    ) {
       return;
     }
     const handleGlobalPaste = (e: ClipboardEvent) => {
@@ -410,7 +765,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     };
     window.addEventListener("paste", handleGlobalPaste);
     return () => window.removeEventListener("paste", handleGlobalPaste);
-  }, [activeChat, importModalState.open, folderModal, confirmDelete]);
+  }, [
+    activeChat,
+    importModalState.open,
+    folderModal,
+    confirmDelete,
+    quickSwitcherOpen,
+  ]);
 
   // Zero-friction blank draft thread creation
   const handleCreateBlankChatInFolder = useCallback(
@@ -419,17 +780,17 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       const targetFolderId =
         explicitFolderId !== undefined
           ? explicitFolderId
-          : scope.kind === "folder"
-            ? scope.folderId
+          : displayScope.kind === "folder"
+            ? displayScope.folderId
             : null;
       const created = addAiChat({
         title: "Untitled AI Chat",
         platform: "chatgpt",
         model: "",
-        topic: scope.kind === "topic" ? scope.topic : "",
+        topic: displayScope.kind === "topic" ? displayScope.topic : "",
         folderId: targetFolderId,
-        tags: scope.kind === "tag" ? [scope.tag] : [],
-        favorite: scope.kind === "favorites",
+        tags: displayScope.kind === "tag" ? [displayScope.tag] : [],
+        favorite: displayScope.kind === "favorites",
         sourceUrl: "",
         chatDate: today,
         turnCount: 0,
@@ -451,7 +812,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       emitSyncBodyDirty("ai", created.id);
       openChatTab(created.id);
     },
-    [addAiChat, scope, openChatTab],
+    [addAiChat, displayScope, openChatTab],
   );
 
   const handleCreateBlankChat = useCallback(
@@ -477,55 +838,127 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [],
   );
 
-  const scopeTitle = useMemo(() => {
-    switch (scope.kind) {
-      case "all":
-        return "All AI Chats";
-      case "favorites":
-        return "Favorites";
-      case "unfiled":
-        return "Unfiled";
-      case "folder":
-        return (
-          folders.find((f) => f.id === scope.folderId)?.name || "Folder"
-        );
-      case "model":
-        return scope.modelName;
-      case "topic":
-        return `# ${scope.topic}`;
-      case "tag":
-        return `#${scope.tag}`;
+  const scopeTitle = useMemo(
+    () => getScopeLabel(displayScope, folders),
+    [displayScope, folders],
+  );
+
+  const scopeFolderBreadcrumb = useMemo(() => {
+    if (displayScope.kind !== "folder") return [];
+    return getAiFolderBreadcrumb(folders, displayScope.folderId);
+  }, [displayScope, folders]);
+
+  const isCurrentScopePinned = useMemo(() => {
+    const key = makeAiVaultScopeTabKey(displayScope);
+    return prefs.pinnedScopeKeys.includes(key);
+  }, [displayScope, prefs.pinnedScopeKeys]);
+
+  // Folder Cards Shelf stats & matching folders
+  const folderStatsById = useMemo(() => {
+    const map = new Map<
+      string,
+      { recursiveCount: number; directCount: number; subfolderCount: number; latestDate: string | null }
+    >();
+    const childCounts = new Map<string, number>();
+    for (const f of folders) {
+      if (f.parentId) {
+        childCounts.set(f.parentId, (childCounts.get(f.parentId) || 0) + 1);
+      }
     }
-  }, [scope, folders]);
+    for (const f of folders) {
+      const descIds = getAiFolderDescendantIds(folders, f.id);
+      let recursiveCount = 0;
+      let directCount = 0;
+      let latest: string | null = null;
+      for (const c of chats) {
+        if (c.folderId && descIds.has(c.folderId)) {
+          recursiveCount += 1;
+          if (c.folderId === f.id) directCount += 1;
+          const d = c.updatedAt || c.chatDate || c.createdAt;
+          if (!latest || d > latest) latest = d;
+        }
+      }
+      map.set(f.id, {
+        recursiveCount,
+        directCount,
+        subfolderCount: childCounts.get(f.id) || 0,
+        latestDate: latest,
+      });
+    }
+    return map;
+  }, [folders, chats]);
+
+  const folderShelfItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const sortFolders = (arr: AiChatFolder[]) =>
+      [...arr].sort(
+        (a, b) =>
+          (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+          a.name.localeCompare(b.name),
+      );
+
+    if (q) {
+      return sortFolders(
+        folders.filter((f) => {
+          const crumb = getAiFolderBreadcrumb(folders, f.id)
+            .map((x) => x.name)
+            .join(" / ")
+            .toLowerCase();
+          return f.name.toLowerCase().includes(q) || crumb.includes(q);
+        }),
+      );
+    }
+
+    if (displayScope.kind === "all") {
+      return sortFolders(folders.filter((f) => !f.parentId));
+    }
+
+    if (displayScope.kind === "folder") {
+      return sortFolders(
+        folders.filter((f) => f.parentId === displayScope.folderId),
+      );
+    }
+
+    return [];
+  }, [folders, displayScope, searchQuery]);
 
   const filteredChats = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const folderIdsInScope =
-      scope.kind === "folder"
-        ? getAiFolderDescendantIds(folders, scope.folderId)
+      displayScope.kind === "folder"
+        ? getAiFolderDescendantIds(folders, displayScope.folderId)
         : null;
 
     const list = chats.filter((chat) => {
-      if (scope.kind === "favorites" && !chat.favorite) return false;
-      if (scope.kind === "unfiled" && chat.folderId) return false;
+      if (displayScope.kind === "favorites" && !chat.favorite) return false;
+      if (displayScope.kind === "unfiled" && chat.folderId) return false;
       if (
-        scope.kind === "folder" &&
+        displayScope.kind === "folder" &&
         folderIdsInScope &&
         (!chat.folderId || !folderIdsInScope.has(chat.folderId))
       ) {
         return false;
       }
-      if (scope.kind === "model") {
+      if (displayScope.kind === "model") {
         const chatModel =
           (chat.model || "").trim() || AI_PLATFORM_META[chat.platform].label;
-        if (chat.platform !== scope.platform || chatModel !== scope.modelName) {
+        if (
+          chat.platform !== displayScope.platform ||
+          chatModel !== displayScope.modelName
+        ) {
           return false;
         }
       }
-      if (scope.kind === "topic" && (chat.topic || "").trim() !== scope.topic) {
+      if (
+        displayScope.kind === "topic" &&
+        (chat.topic || "").trim() !== displayScope.topic
+      ) {
         return false;
       }
-      if (scope.kind === "tag" && !(chat.tags || []).includes(scope.tag)) {
+      if (
+        displayScope.kind === "tag" &&
+        !(chat.tags || []).includes(displayScope.tag)
+      ) {
         return false;
       }
 
@@ -580,7 +1013,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   }, [
     chats,
     folders,
-    scope,
+    displayScope,
     platformFilter,
     onlyWithCode,
     onlyAnnotated,
@@ -589,6 +1022,164 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     bodiesById,
     prefs.sortKey,
   ]);
+
+  // Grouping for Grid & Quiet Ledger views
+  const groupedChats = useMemo(() => {
+    if (prefs.groupBy === "none") return null;
+    const todayKey = getTodayKey();
+    const yesterdayKey = addDaysToKey(todayKey, -1);
+    const weekAgoKey = addDaysToKey(todayKey, -7);
+
+    const groups = new Map<string, AiChatRecord[]>();
+    const add = (label: string, chat: AiChatRecord) => {
+      const arr = groups.get(label) || [];
+      arr.push(chat);
+      groups.set(label, arr);
+    };
+
+    for (const c of filteredChats) {
+      if (prefs.groupBy === "date") {
+        const dk = toLocalDateKey(c.chatDate || c.createdAt);
+        if (dk >= todayKey) add("Today", c);
+        else if (dk >= yesterdayKey) add("Yesterday", c);
+        else if (dk >= weekAgoKey) add("Last 7 Days", c);
+        else add("Earlier", c);
+      } else if (prefs.groupBy === "folder") {
+        const fname = c.folderId
+          ? getAiFolderBreadcrumb(folders, c.folderId)
+              .map((f) => f.name)
+              .join(" / ") || "Unfiled"
+          : "Unfiled";
+        add(fname, c);
+      } else if (prefs.groupBy === "platform") {
+        const pLabel = AI_PLATFORM_META[c.platform]?.label || "Other";
+        add(pLabel, c);
+      } else if (prefs.groupBy === "topic") {
+        add((c.topic || "").trim() || "No Topic", c);
+      } else if (prefs.groupBy === "tag") {
+        const primary = c.tags?.[0]?.trim();
+        add(primary ? `#${primary}` : "Untagged", c);
+      }
+    }
+
+    return Array.from(groups.entries()).map(([label, items]) => ({
+      label,
+      items,
+    }));
+  }, [filteredChats, prefs.groupBy, folders]);
+
+  // Flat row order matching rendered Quiet Ledger list for Arrow/Enter navigation
+  const ledgerRenderSections = useMemo(() => {
+    if (groupedChats) {
+      return groupedChats.map((g) => ({
+        header: g.label,
+        items: g.items,
+        isStarredHeader: false,
+      }));
+    }
+    const starred = filteredChats.filter((c) => c.favorite);
+    const regular = filteredChats.filter((c) => !c.favorite);
+    if (starred.length > 0 && regular.length > 0) {
+      return [
+        { header: "Starred", items: starred, isStarredHeader: true },
+        { header: "All Threads", items: regular, isStarredHeader: false },
+      ];
+    }
+    return [{ header: null as string | null, items: filteredChats, isStarredHeader: false }];
+  }, [groupedChats, filteredChats]);
+
+  const orderedVisibleChats = useMemo(
+    () => ledgerRenderSections.flatMap((s) => s.items),
+    [ledgerRenderSections],
+  );
+
+  // Keyboard navigation in Quiet Ledger mode
+  useEffect(() => {
+    if (
+      activeChat ||
+      isWorkspaceTab ||
+      prefs.displayMode !== "table" ||
+      quickSwitcherOpen ||
+      importModalState.open ||
+      folderModal ||
+      confirmDelete
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (orderedVisibleChats.length === 0) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setFocusedRowIndex((prev) =>
+          prev < orderedVisibleChats.length - 1 ? prev + 1 : 0,
+        );
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setFocusedRowIndex((prev) =>
+          prev > 0 ? prev - 1 : orderedVisibleChats.length - 1,
+        );
+      } else if (e.key === "Enter" && focusedRowIndex >= 0) {
+        const picked = orderedVisibleChats[focusedRowIndex];
+        if (picked) {
+          e.preventDefault();
+          openChatTab(picked.id, { activate: !(e.ctrlKey || e.metaKey) });
+        }
+      } else if (e.key === "Escape" && focusedRowIndex >= 0) {
+        setFocusedRowIndex(-1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeChat,
+    isWorkspaceTab,
+    prefs.displayMode,
+    quickSwitcherOpen,
+    importModalState.open,
+    folderModal,
+    confirmDelete,
+    orderedVisibleChats,
+    focusedRowIndex,
+    openChatTab,
+  ]);
+
+  // Multi-select helpers
+  const toggleChatSelection = useCallback(
+    (chatId: string, shiftKey: boolean) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (shiftKey && lastSelectedIdRef.current) {
+          const idxA = orderedVisibleChats.findIndex(
+            (c) => c.id === lastSelectedIdRef.current,
+          );
+          const idxB = orderedVisibleChats.findIndex((c) => c.id === chatId);
+          if (idxA !== -1 && idxB !== -1) {
+            const [lo, hi] = idxA <= idxB ? [idxA, idxB] : [idxB, idxA];
+            for (let i = lo; i <= hi; i += 1) {
+              next.add(orderedVisibleChats[i].id);
+            }
+            return next;
+          }
+        }
+        if (next.has(chatId)) next.delete(chatId);
+        else next.add(chatId);
+        return next;
+      });
+      lastSelectedIdRef.current = chatId;
+    },
+    [orderedVisibleChats],
+  );
 
   // Keep split preview selection synchronized
   const effectivePreviewChat = useMemo(() => {
@@ -791,6 +1382,36 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [bodiesById, pushToast],
   );
 
+  const handleBulkExportMarkdown = useCallback(async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const sections: string[] = [];
+    for (const id of ids) {
+      const chat = chatById.get(id);
+      if (!chat) continue;
+      const body = bodiesById.get(id) || (await aiVaultDb.getBody(id));
+      const turns = body?.turns || [];
+      const annotations = body?.annotations || [];
+      sections.push(exportAiChatToMarkdown(chat, turns, annotations));
+    }
+    if (sections.length === 0) return;
+    const blob = new Blob([sections.join("\n\n---\n\n")], {
+      type: "text/markdown;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `kanso-ai-vault-export-${new Date().toISOString().slice(0, 10)}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    pushToast(
+      `Exported ${sections.length} conversation${sections.length === 1 ? "" : "s"}`,
+      "success",
+    );
+  }, [selectedIds, chatById, bodiesById, pushToast]);
+
   const handleCopyChatMarkdownFromHome = useCallback(
     async (chat: AiChatRecord) => {
       const body = bodiesById.get(chat.id) || (await aiVaultDb.getBody(chat.id));
@@ -877,7 +1498,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   useEffect(() => {
     if (!contextHandlersRef) return;
     contextHandlersRef.current = {
-      openChatTab,
+      openChatTab: (chatId) => openChatTab(chatId, { activate: true }),
+      toggleSplitChat: (chatId) => handleToggleSplitChat(chatId),
+      pinScopeTab: handlePinScopeTab,
       appendMarkdown: (chat) => {
         setReimportChat(null);
         setAppendChat(chat);
@@ -895,11 +1518,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       requestDeleteChat: (chat) => {
         setConfirmDelete({ kind: "chat", chat });
       },
-      selectScope: (nextScope) => {
-        setScope(nextScope);
-        updatePrefs({ activeTabId: null });
-        setMobileDrawerOpen(false);
-      },
+      selectScope: handleSelectScope,
       createFolder: (parentId) => {
         setFolderModal({
           mode: "create",
@@ -947,10 +1566,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   }, [
     contextHandlersRef,
     openChatTab,
+    handleToggleSplitChat,
+    handlePinScopeTab,
+    handleSelectScope,
     handleSendChatToNoteFromHome,
     handleExportChatMarkdownFromHome,
     handleCopyChatMarkdownFromHome,
-    updatePrefs,
     handleCreateBlankChatInFolder,
     handleRenameTopic,
     handleRemoveTopic,
@@ -990,11 +1611,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     pushToast("Exported AI Vault backup JSON", "success");
   };
 
-  const folderById = useMemo(
-    () => new Map(folders.map((f) => [f.id, f])),
-    [folders],
-  );
-
   const iconChoices = useMemo(
     () => SHARED_ICON_CATALOG.slice(0, 14).map((i) => i.key),
     [],
@@ -1003,7 +1619,452 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const activeFilterCount =
     (platformFilter !== "all" ? 1 : 0) +
     (onlyWithCode ? 1 : 0) +
-    (onlyAnnotated ? 1 : 0);
+    (onlyAnnotated ? 1 : 0) +
+    (prefs.groupBy !== "none" ? 1 : 0);
+
+  const isMultiSelectActive = selectionMode || selectedIds.size > 0;
+  const allSelectedStarred =
+    selectedIds.size > 0 &&
+    Array.from(selectedIds).every((id) => chatById.get(id)?.favorite);
+
+  // Horizontal scrollable Folder Cards Shelf
+  const renderFoldersShelf = () => {
+    if (folderShelfItems.length === 0) return null;
+    const isSearching = Boolean(searchQuery.trim());
+    const heading = isSearching
+      ? "Matching Folders"
+      : displayScope.kind === "folder"
+        ? "Subfolders"
+        : "Folders";
+
+    return (
+      <section className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {heading}
+            </h2>
+            <span
+              className="text-[11px] font-mono tabular-nums"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {folderShelfItems.length}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setFolderModal({
+                mode: "create",
+                parentId:
+                  displayScope.kind === "folder" ? displayScope.folderId : null,
+                name: "",
+                icon: "Folder",
+              })
+            }
+            className="text-[11px] font-medium hover:underline cursor-pointer inline-flex items-center gap-1"
+            style={{ color: "var(--accent)" }}
+          >
+            <Plus className="w-3 h-3" />
+            <span>New Folder</span>
+          </button>
+        </div>
+
+        <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+          {folderShelfItems.map((folder) => {
+            const stats = folderStatsById.get(folder.id) ?? {
+              recursiveCount: 0,
+              directCount: 0,
+              subfolderCount: 0,
+              latestDate: null,
+            };
+            const crumb = getAiFolderBreadcrumb(folders, folder.id);
+            const ancestorPath =
+              crumb.length > 1
+                ? crumb
+                    .slice(0, -1)
+                    .map((f) => f.name)
+                    .join(" / ")
+                : null;
+            const isDropTarget = dropTargetFolderId === folder.id;
+
+            return (
+              <div
+                key={folder.id}
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault();
+                    handlePinScopeTab({ kind: "folder", folderId: folder.id });
+                  } else {
+                    handleSelectScope({ kind: "folder", folderId: folder.id });
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleSelectScope({ kind: "folder", folderId: folder.id });
+                  }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onOpenContextMenu({ kind: "ai_chat_folder", folder }, e);
+                }}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes(CHAT_DRAG_MIME)) {
+                    e.preventDefault();
+                    setDropTargetFolderId(folder.id);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDropTargetFolderId((prev) =>
+                      prev === folder.id ? null : prev,
+                    );
+                  }
+                }}
+                onDrop={(e) => {
+                  const chatId = e.dataTransfer.getData(CHAT_DRAG_MIME);
+                  setDropTargetFolderId(null);
+                  if (!chatId) return;
+                  e.preventDefault();
+                  updateAiChat(chatId, { folderId: folder.id });
+                  pushToast(`Moved to "${folder.name}"`, "success");
+                }}
+                title={`${folder.name} (Click to open · Ctrl+Click to pin tab · Drop thread to file)`}
+                className="group w-[204px] shrink-0 rounded-xl border px-3 py-2.5 flex flex-col justify-between gap-2 transition-colors hover:border-[var(--accent)] cursor-pointer text-left"
+                style={{
+                  backgroundColor: isDropTarget
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: isDropTarget
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <NotePageIcon
+                      icon={folder.icon}
+                      fallback="Folder"
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <span className="text-xs font-semibold truncate group-hover:text-[var(--accent)] transition-colors">
+                      {folder.name}
+                    </span>
+                  </div>
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {stats.recursiveCount}
+                  </span>
+                </div>
+
+                <div
+                  className="flex items-center justify-between gap-2 text-[11px] truncate"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <span className="truncate">
+                    {isSearching && ancestorPath
+                      ? ancestorPath
+                      : stats.subfolderCount > 0
+                        ? `${stats.subfolderCount} subfolder${stats.subfolderCount === 1 ? "" : "s"}`
+                        : "Folder"}
+                  </span>
+                  {stats.latestDate && (
+                    <span className="font-mono tabular-nums shrink-0">
+                      {formatAiChatDate(stats.latestDate)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
+  // Grid Card renderer
+  const renderGridCard = (chat: AiChatRecord) => {
+    const pInfo = AI_PLATFORM_META[chat.platform] || AI_PLATFORM_META.other;
+    const folderName = chat.folderId ? folderById.get(chat.folderId)?.name : null;
+    const snippet = searchQuery.trim()
+      ? extractSearchSnippet(bodiesById.get(chat.id), searchQuery, searchScope)
+      : null;
+    const isSelected = selectedIds.has(chat.id);
+
+    return (
+      <div
+        key={chat.id}
+        draggable={!isMultiSelectActive}
+        onDragStart={(e) => {
+          if (isMultiSelectActive) return;
+          e.dataTransfer.setData(CHAT_DRAG_MIME, chat.id);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        onClick={(e) => {
+          if (isMultiSelectActive || e.shiftKey) {
+            e.preventDefault();
+            toggleChatSelection(chat.id, e.shiftKey);
+            return;
+          }
+          openChatTab(chat.id, { activate: !(e.ctrlKey || e.metaKey) });
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenContextMenu({ kind: "ai_chat", chat }, e);
+        }}
+        className="relative group rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors hover:border-[var(--accent)] cursor-pointer"
+        style={{
+          backgroundColor: isSelected
+            ? "color-mix(in srgb, var(--accent-soft) 55%, var(--bg-surface))"
+            : "var(--bg-surface)",
+          borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+        }}
+      >
+        <div className="space-y-2">
+          {/* Unboxed Metadata Row */}
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span
+              className="inline-flex items-center gap-1.5 font-medium truncate"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {isMultiSelectActive && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleChatSelection(chat.id, e.shiftKey);
+                  }}
+                  aria-label={isSelected ? "Deselect thread" : "Select thread"}
+                  className="mr-0.5 cursor-pointer"
+                  style={{
+                    color: isSelected ? "var(--accent)" : "var(--text-muted)",
+                  }}
+                >
+                  {isSelected ? (
+                    <CheckSquare className="w-3.5 h-3.5" />
+                  ) : (
+                    <Square className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: pInfo.dotColor }}
+              />
+              <span className="truncate">{chat.model || pInfo.label}</span>
+              <span style={{ color: "var(--text-muted)" }}>·</span>
+              <span
+                className="font-mono tabular-nums shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {chat.turnCount} turns
+              </span>
+            </span>
+
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateAiChat(chat.id, { favorite: !chat.favorite });
+                }}
+                aria-label="Toggle favorite"
+                className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              >
+                <Star
+                  className={`w-3.5 h-3.5 ${
+                    chat.favorite
+                      ? "fill-amber-400 text-amber-400"
+                      : "opacity-35 group-hover:opacity-100"
+                  }`}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenContextMenu({ kind: "ai_chat", chat }, e);
+                }}
+                aria-label="Conversation actions"
+                className="h-6 w-6 flex items-center justify-center rounded-md opacity-60 group-hover:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <h3 className="font-display text-[15px] font-semibold leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors">
+            {chat.title || "Untitled AI Chat"}
+          </h3>
+
+          {snippet ? (
+            <p
+              className="text-xs leading-relaxed line-clamp-3"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <HighlightedSnippet text={snippet} query={searchQuery} />
+            </p>
+          ) : chat.previewPrompt ? (
+            <p
+              className="text-xs leading-relaxed line-clamp-3"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {chat.previewPrompt}
+            </p>
+          ) : (
+            <p
+              className="text-xs italic"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Blank draft — click to write or paste turns
+            </p>
+          )}
+        </div>
+
+        <div
+          className="pt-2 border-t flex items-center justify-between gap-2 text-[11px]"
+          style={{
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-muted)",
+          }}
+        >
+          <span className="truncate font-mono">
+            {[
+              chat.topic,
+              folderName,
+              ...chat.tags.slice(0, 3).map((t) => `#${t}`),
+            ]
+              .filter(Boolean)
+              .join(" · ") || pInfo.label}
+          </span>
+
+          <span className="font-mono tabular-nums shrink-0">
+            {formatAiChatDate(chat.chatDate || chat.createdAt)}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  // Compact 38px Quiet Ledger Row (matches Notes & Lists Quiet Ledger aesthetic; actions live in context menu)
+  const renderQuietLedgerRow = (chat: AiChatRecord, flatIndex: number) => {
+    const pInfo = AI_PLATFORM_META[chat.platform] || AI_PLATFORM_META.other;
+    const folderName = chat.folderId ? folderById.get(chat.folderId)?.name : null;
+    const isKeyboardFocused = focusedRowIndex === flatIndex;
+    const isSelected = selectedIds.has(chat.id);
+    const snippet = searchQuery.trim()
+      ? extractSearchSnippet(bodiesById.get(chat.id), searchQuery, searchScope)
+      : null;
+
+    return (
+      <div
+        key={chat.id}
+        role="button"
+        tabIndex={0}
+        draggable={!isMultiSelectActive}
+        onDragStart={(e) => {
+          if (isMultiSelectActive) return;
+          e.dataTransfer.setData(CHAT_DRAG_MIME, chat.id);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+        onClick={(e) => {
+          if (isMultiSelectActive || e.shiftKey) {
+            e.preventDefault();
+            toggleChatSelection(chat.id, e.shiftKey);
+            return;
+          }
+          openChatTab(chat.id, { activate: !(e.ctrlKey || e.metaKey) });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openChatTab(chat.id, { activate: !(e.ctrlKey || e.metaKey) });
+          }
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenContextMenu({ kind: "ai_chat", chat }, e);
+        }}
+        title={snippet ? `${chat.title}\n${snippet}` : chat.title || "Untitled AI Chat"}
+        className="h-[38px] px-3 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer select-none"
+        style={{
+          backgroundColor: isSelected
+            ? "color-mix(in srgb, var(--accent-soft) 65%, transparent)"
+            : isKeyboardFocused
+              ? "var(--bg-surface-subtle)"
+              : "transparent",
+          outline: isKeyboardFocused ? "1px solid var(--accent)" : undefined,
+        }}
+      >
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          {isMultiSelectActive && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleChatSelection(chat.id, e.shiftKey);
+              }}
+              aria-label={isSelected ? "Deselect thread" : "Select thread"}
+              className="shrink-0 cursor-pointer"
+              style={{
+                color: isSelected ? "var(--accent)" : "var(--text-muted)",
+              }}
+            >
+              {isSelected ? (
+                <CheckSquare className="w-3.5 h-3.5" />
+              ) : (
+                <Square className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ backgroundColor: pInfo.dotColor }}
+            title={chat.model || pInfo.label}
+          />
+          <span className="text-[13px] font-medium truncate">
+            {chat.title || "Untitled AI Chat"}
+          </span>
+          {chat.sourceUrl && (
+            <ExternalLink
+              className="w-3 h-3 shrink-0 opacity-40"
+              aria-hidden="true"
+            />
+          )}
+        </div>
+
+        <div
+          className="flex items-center gap-3 text-[11px] shrink-0"
+          style={{ color: "var(--text-muted)" }}
+        >
+          {folderName && (
+            <span className="hidden md:inline truncate max-w-[140px]">
+              {folderName}
+            </span>
+          )}
+          <span className="font-mono tabular-nums shrink-0">
+            {chat.turnCount}t
+          </span>
+          <span className="hidden sm:inline font-mono tabular-nums w-[72px] text-right shrink-0">
+            {formatAiChatDate(chat.chatDate || chat.createdAt)}
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -1013,17 +2074,24 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       <AiVaultSidebar
         chats={chats}
         folders={folders}
-        scope={scope}
+        scope={displayScope}
+        isScopeActiveOnCanvas={!activeChat}
         width={prefs.sidebarWidth}
         isCollapsedDesktop={prefs.sidebarCollapsedDesktop}
-        isMobileDrawerOpen={mobileDrawerOpen}
+        expandedFolders={prefs.expandedFolders}
+        onToggleExpandFolder={(folderId) =>
+          updatePrefs((prev) => ({
+            ...prev,
+            expandedFolders: {
+              ...prev.expandedFolders,
+              [folderId]: !(prev.expandedFolders[folderId] ?? true),
+            },
+          }))
+        }
         onWidthChange={(w) => updatePrefs({ sidebarWidth: w })}
         onCollapseDesktop={() => updatePrefs({ sidebarCollapsedDesktop: true })}
-        onCloseMobileDrawer={() => setMobileDrawerOpen(false)}
-        onSelectScope={(s) => {
-          setScope(s);
-          updatePrefs({ activeTabId: null });
-        }}
+        onSelectScope={handleSelectScope}
+        onPinScopeTab={handlePinScopeTab}
         onCreateFolder={(parentId) =>
           setFolderModal({
             mode: "create",
@@ -1056,34 +2124,37 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
         <AiVaultTabStrip
+          pinnedScopeKeys={prefs.pinnedScopeKeys}
           openChats={openChats}
-          activeTabId={activeChat ? activeChat.id : null}
+          foldersById={folderById}
+          activeTabKey={prefs.activeTabKey}
+          splitChatId={splitChat?.id ?? null}
           isWorkspaceActive={isWorkspaceTab}
-          homeTabLabel={scopeTitle}
           onSelectWorkspace={() => setIsWorkspaceTab(true)}
-          onSelectHome={() => {
+          onSelectTab={(tabKey) => {
             setIsWorkspaceTab(false);
-            updatePrefs({ activeTabId: null });
+            if (isAiVaultScopeTabKey(tabKey)) {
+              updatePrefs({ activeTabKey: tabKey });
+            } else {
+              openChatTab(tabKey, { activate: true });
+            }
           }}
-          onSelectTab={(chatId) => {
-            setIsWorkspaceTab(false);
-            openChatTab(chatId);
-          }}
-          onCloseTab={(chatId) => {
-            updatePrefs((prev) => {
-              const remaining = prev.openTabIds.filter((id) => id !== chatId);
-              const nextActive =
-                prev.activeTabId === chatId
-                  ? remaining[remaining.length - 1] ?? null
-                  : prev.activeTabId;
-              return { ...prev, openTabIds: remaining, activeTabId: nextActive };
-            });
-          }}
+          onCloseTab={handleCloseTab}
           onCloseOtherTabs={(keepId) =>
-            updatePrefs({ openTabIds: [keepId], activeTabId: keepId })
+            updatePrefs({
+              openTabIds: [keepId],
+              activeTabKey: keepId,
+              splitChatId: null,
+            })
           }
           onCloseAllTabs={() =>
-            updatePrefs({ openTabIds: [], activeTabId: null })
+            updatePrefs((prev) => ({
+              ...prev,
+              openTabIds: [],
+              activeTabKey:
+                prev.pinnedScopeKeys[prev.pinnedScopeKeys.length - 1] ?? null,
+              splitChatId: null,
+            }))
           }
           onReorderTabs={(draggedId, targetId, position) => {
             updatePrefs((prev) => {
@@ -1098,6 +2169,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             setIsWorkspaceTab(false);
             void handleCreateBlankChat();
           }}
+          onToggleSplitChat={(chatId) => handleToggleSplitChat(chatId)}
         />
 
         {isWorkspaceTab ? (
@@ -1105,18 +2177,24 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             mode="workspaceTab"
             chats={chats}
             folders={folders}
-            scope={scope}
+            scope={displayScope}
+            isScopeActiveOnCanvas={!activeChat}
             width={prefs.sidebarWidth}
             isCollapsedDesktop={prefs.sidebarCollapsedDesktop}
-            isMobileDrawerOpen={false}
+            expandedFolders={prefs.expandedFolders}
+            onToggleExpandFolder={(folderId) =>
+              updatePrefs((prev) => ({
+                ...prev,
+                expandedFolders: {
+                  ...prev.expandedFolders,
+                  [folderId]: !(prev.expandedFolders[folderId] ?? true),
+                },
+              }))
+            }
             onWidthChange={(w) => updatePrefs({ sidebarWidth: w })}
             onCollapseDesktop={() => updatePrefs({ sidebarCollapsedDesktop: true })}
-            onCloseMobileDrawer={() => setIsWorkspaceTab(false)}
-            onSelectScope={(s) => {
-              setScope(s);
-              setIsWorkspaceTab(false);
-              updatePrefs({ activeTabId: null });
-            }}
+            onSelectScope={handleSelectScope}
+            onPinScopeTab={handlePinScopeTab}
             onCreateFolder={(parentId) =>
               setFolderModal({
                 mode: "create",
@@ -1153,65 +2231,149 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             }}
           />
         ) : activeChat ? (
-          <AiVaultReader
-            key={activeChat.id}
-            chat={activeChat}
-            folders={folders}
-            allNotes={allNotes}
-            allBooks={allBooks}
-            sidebarCollapsedDesktop={prefs.sidebarCollapsedDesktop}
-            inspectorOpenDesktop={prefs.inspectorOpenDesktop}
-            inspectorTab={prefs.inspectorTab}
-            connMode={prefs.connMode}
-            outlineMode={prefs.outlineMode}
-            readerWidth={prefs.readerWidth}
-            readerFont={prefs.readerFont}
-            onExpandDesktopSidebar={() =>
-              updatePrefs({ sidebarCollapsedDesktop: false })
-            }
-            onToggleInspectorDesktop={() =>
-              updatePrefs((p) => ({
-                ...p,
-                inspectorOpenDesktop: !p.inspectorOpenDesktop,
-              }))
-            }
-            onInspectorTabChange={(inspectorTab) =>
-              updatePrefs({ inspectorTab, inspectorOpenDesktop: true })
-            }
-            onConnModeChange={(connMode) => updatePrefs({ connMode })}
-            onToggleOutlineMode={() =>
-              updatePrefs((p) => ({
-                ...p,
-                outlineMode: p.outlineMode === "full" ? "compact" : "full",
-              }))
-            }
-            onReaderWidthChange={(readerWidth) => updatePrefs({ readerWidth })}
-            onReaderFontChange={(readerFont) => updatePrefs({ readerFont })}
-            onUpdateChatMeta={updateAiChat}
-            onToggleNoteLink={(noteId) =>
-              toggleAiChatNoteLink(activeChat.id, noteId)
-            }
-            onToggleBookLink={(bookId) =>
-              toggleAiChatBookLink(activeChat.id, bookId)
-            }
-            onSendToNote={handleSendToNote}
-            onDeleteChat={(c) => setConfirmDelete({ kind: "chat", chat: c })}
-            onRequestRepopulate={(c) => {
-              setAppendChat(null);
-              setReimportChat(c);
-              setImportModalState({ open: true, mode: "paste" });
-            }}
-            onRequestAppendModal={(c) => {
-              setReimportChat(null);
-              setAppendChat(c);
-              setImportModalState({ open: true, mode: "paste" });
-            }}
-            onJumpToNote={onJumpToNote}
-            onJumpToBookLocation={onJumpToBookLocation}
-            onOpenContextMenu={onOpenContextMenu}
-            turnHandlersRef={turnHandlersRef}
-            onNotify={pushToast}
-          />
+          <div
+            className={`flex-1 min-h-0 flex ${
+              splitChat ? "lg:grid lg:grid-cols-2 lg:divide-x lg:divide-[var(--border-subtle)]" : ""
+            } overflow-hidden`}
+          >
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+              <AiVaultReader
+                key={activeChat.id}
+                chat={activeChat}
+                folders={folders}
+                allNotes={allNotes}
+                allBooks={allBooks}
+                sidebarCollapsedDesktop={prefs.sidebarCollapsedDesktop}
+                inspectorOpenDesktop={prefs.inspectorOpenDesktop}
+                inspectorTab={prefs.inspectorTab}
+                connMode={prefs.connMode}
+                outlineMode={prefs.outlineMode}
+                readerWidth={prefs.readerWidth}
+                readerFont={prefs.readerFont}
+                isSplitView={Boolean(splitChat)}
+                canSplit={openChats.length >= 2}
+                canGoBack={canGoBack}
+                canGoForward={canGoForward}
+                onGoBack={handleGoBack}
+                onGoForward={handleGoForward}
+                onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
+                onToggleSplit={() => handleToggleSplitChat()}
+                onSelectScope={handleSelectScope}
+                onExpandDesktopSidebar={() =>
+                  updatePrefs({ sidebarCollapsedDesktop: false })
+                }
+                onToggleInspectorDesktop={() =>
+                  updatePrefs((p) => ({
+                    ...p,
+                    inspectorOpenDesktop: !p.inspectorOpenDesktop,
+                  }))
+                }
+                onInspectorTabChange={(inspectorTab) =>
+                  updatePrefs({ inspectorTab, inspectorOpenDesktop: true })
+                }
+                onConnModeChange={(connMode) => updatePrefs({ connMode })}
+                onToggleOutlineMode={() =>
+                  updatePrefs((p) => ({
+                    ...p,
+                    outlineMode: p.outlineMode === "full" ? "compact" : "full",
+                  }))
+                }
+                onReaderWidthChange={(readerWidth) => updatePrefs({ readerWidth })}
+                onReaderFontChange={(readerFont) => updatePrefs({ readerFont })}
+                onUpdateChatMeta={updateAiChat}
+                onToggleNoteLink={(noteId) =>
+                  toggleAiChatNoteLink(activeChat.id, noteId)
+                }
+                onToggleBookLink={(bookId) =>
+                  toggleAiChatBookLink(activeChat.id, bookId)
+                }
+                onSendToNote={handleSendToNote}
+                onDeleteChat={(c) => setConfirmDelete({ kind: "chat", chat: c })}
+                onRequestRepopulate={(c) => {
+                  setAppendChat(null);
+                  setReimportChat(c);
+                  setImportModalState({ open: true, mode: "paste" });
+                }}
+                onRequestAppendModal={(c) => {
+                  setReimportChat(null);
+                  setAppendChat(c);
+                  setImportModalState({ open: true, mode: "paste" });
+                }}
+                onJumpToNote={onJumpToNote}
+                onJumpToBookLocation={onJumpToBookLocation}
+                onOpenContextMenu={onOpenContextMenu}
+                turnHandlersRef={turnHandlersRef}
+                onNotify={pushToast}
+              />
+            </div>
+
+            {splitChat && (
+              <div className="hidden lg:flex min-w-0 min-h-0 flex-col overflow-hidden">
+                <AiVaultReader
+                  key={`split-${splitChat.id}`}
+                  chat={splitChat}
+                  folders={folders}
+                  allNotes={allNotes}
+                  allBooks={allBooks}
+                  sidebarCollapsedDesktop={false}
+                  inspectorOpenDesktop={false}
+                  inspectorTab={prefs.inspectorTab}
+                  connMode={prefs.connMode}
+                  outlineMode={prefs.outlineMode}
+                  readerWidth={prefs.readerWidth}
+                  readerFont={prefs.readerFont}
+                  isSplitView={true}
+                  isSecondaryPane={true}
+                  onSelectScope={handleSelectScope}
+                  onCloseSplitPane={() => updatePrefs({ splitChatId: null })}
+                  onExpandDesktopSidebar={() => {}}
+                  onToggleInspectorDesktop={() => {}}
+                  onInspectorTabChange={(inspectorTab) =>
+                    updatePrefs({ inspectorTab })
+                  }
+                  onConnModeChange={(connMode) => updatePrefs({ connMode })}
+                  onToggleOutlineMode={() =>
+                    updatePrefs((p) => ({
+                      ...p,
+                      outlineMode: p.outlineMode === "full" ? "compact" : "full",
+                    }))
+                  }
+                  onReaderWidthChange={(readerWidth) =>
+                    updatePrefs({ readerWidth })
+                  }
+                  onReaderFontChange={(readerFont) =>
+                    updatePrefs({ readerFont })
+                  }
+                  onUpdateChatMeta={updateAiChat}
+                  onToggleNoteLink={(noteId) =>
+                    toggleAiChatNoteLink(splitChat.id, noteId)
+                  }
+                  onToggleBookLink={(bookId) =>
+                    toggleAiChatBookLink(splitChat.id, bookId)
+                  }
+                  onSendToNote={handleSendToNote}
+                  onDeleteChat={(c) =>
+                    setConfirmDelete({ kind: "chat", chat: c })
+                  }
+                  onRequestRepopulate={(c) => {
+                    setAppendChat(null);
+                    setReimportChat(c);
+                    setImportModalState({ open: true, mode: "paste" });
+                  }}
+                  onRequestAppendModal={(c) => {
+                    setReimportChat(null);
+                    setAppendChat(c);
+                    setImportModalState({ open: true, mode: "paste" });
+                  }}
+                  onJumpToNote={onJumpToNote}
+                  onJumpToBookLocation={onJumpToBookLocation}
+                  onOpenContextMenu={onOpenContextMenu}
+                  turnHandlersRef={turnHandlersRef}
+                  onNotify={pushToast}
+                />
+              </div>
+            )}
+          </div>
         ) : (
           <div
             className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
@@ -1242,7 +2404,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               <div
                 className="absolute inset-3 z-40 rounded-2xl border-2 border-dashed flex flex-col items-center justify-center gap-2 pointer-events-none backdrop-blur-[2px]"
                 style={{
-                  backgroundColor: "color-mix(in srgb, var(--bg-canvas) 88%, transparent)",
+                  backgroundColor:
+                    "color-mix(in srgb, var(--bg-canvas) 88%, transparent)",
                   borderColor: "var(--accent)",
                 }}
               >
@@ -1266,20 +2429,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             >
               <header className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => setMobileDrawerOpen(true)}
-                    aria-label="Open AI Vault folders"
-                    className="lg:hidden h-8 w-8 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] shrink-0"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <FolderOpen className="w-4 h-4" />
-                  </button>
-
                   {prefs.sidebarCollapsedDesktop && (
                     <button
                       type="button"
@@ -1299,16 +2448,114 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     </button>
                   )}
 
-                  <div className="flex items-baseline gap-2.5 min-w-0">
-                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight truncate">
-                      {scopeTitle}
-                    </h1>
-                    <span
-                      className="text-xs font-mono tabular-nums shrink-0"
-                      style={{ color: "var(--text-muted)" }}
+                  <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canGoBack}
+                      onClick={handleGoBack}
+                      title="Back"
+                      aria-label="Back"
+                      className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
                     >
-                      {filteredChats.length}
-                    </span>
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canGoForward}
+                      onClick={handleGoForward}
+                      title="Forward"
+                      aria-label="Forward"
+                      className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="min-w-0 space-y-0.5">
+                    {/* Interactive Breadcrumb Trail */}
+                    {displayScope.kind !== "all" && (
+                      <nav
+                        aria-label="Scope breadcrumb"
+                        className="flex items-center gap-1 text-[11px] min-w-0 truncate"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectScope({ kind: "all" })}
+                          className="hover:underline cursor-pointer shrink-0"
+                        >
+                          All AI Chats
+                        </button>
+                        {displayScope.kind === "folder" &&
+                          scopeFolderBreadcrumb.slice(0, -1).map((f) => (
+                            <React.Fragment key={f.id}>
+                              <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSelectScope({
+                                    kind: "folder",
+                                    folderId: f.id,
+                                  })
+                                }
+                                className="truncate max-w-[140px] hover:underline cursor-pointer"
+                              >
+                                {f.name}
+                              </button>
+                            </React.Fragment>
+                          ))}
+                        <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                        <span
+                          className="truncate font-medium"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {scopeTitle}
+                        </span>
+                      </nav>
+                    )}
+
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight truncate">
+                        {scopeTitle}
+                      </h1>
+                      <span
+                        className="text-xs font-mono tabular-nums shrink-0"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {filteredChats.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const key = makeAiVaultScopeTabKey(displayScope);
+                          if (isCurrentScopePinned) {
+                            handleCloseTab(key);
+                          } else {
+                            handlePinScopeTab(displayScope);
+                          }
+                        }}
+                        title={
+                          isCurrentScopePinned
+                            ? "Unpin scope tab"
+                            : "Pin scope as tab"
+                        }
+                        aria-label={
+                          isCurrentScopePinned
+                            ? "Unpin scope tab"
+                            : "Pin scope as tab"
+                        }
+                        className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                        style={{
+                          color: isCurrentScopePinned
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        <Pin className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -1359,7 +2606,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 </div>
               </header>
 
-              {/* Streamlined Search Bar + Filter/Sort Popover + Display Switcher */}
+              {/* Streamlined Search Bar + Quick Switcher + Filter/Sort + Select + Display Switcher */}
               <div className="flex flex-wrap items-center gap-2">
                 <div
                   className="flex-1 min-w-[220px] h-8 pl-2.5 pr-1 rounded-lg border flex items-center gap-2"
@@ -1376,7 +2623,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search titles, prompts, replies, code, tags..."
+                    placeholder="Search folders, titles, prompts, replies, code, tags..."
                     className="flex-1 min-w-0 bg-transparent text-xs outline-none"
                   />
                   {searchQuery && (
@@ -1409,7 +2656,23 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </select>
                 </div>
 
-                {/* Filter & Sort Popover */}
+                {/* Quick Switcher Button */}
+                <button
+                  type="button"
+                  onClick={() => setQuickSwitcherOpen(true)}
+                  title="Quick Switcher (Ctrl+K)"
+                  className="hidden md:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <kbd className="text-[10px] font-mono">⌘K</kbd>
+                </button>
+
+                {/* Filter, Group & Sort Popover */}
                 <div className="relative" ref={filterPopoverRef}>
                   <button
                     type="button"
@@ -1431,7 +2694,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     }}
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>Filter &amp; Sort</span>
+                    <span className="hidden sm:inline">View &amp; Filter</span>
                     {activeFilterCount > 0 && (
                       <span className="text-[10.5px] font-mono tabular-nums">
                         ({activeFilterCount})
@@ -1534,6 +2797,35 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                           className="block text-[11px] font-semibold uppercase tracking-wider"
                           style={{ color: "var(--text-muted)" }}
                         >
+                          Group By
+                        </label>
+                        <select
+                          value={prefs.groupBy}
+                          onChange={(e) =>
+                            updatePrefs({
+                              groupBy: e.target.value as AiVaultGroupBy,
+                            })
+                          }
+                          className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <option value="none">No Grouping</option>
+                          <option value="date">Date</option>
+                          <option value="folder">Folder</option>
+                          <option value="platform">Platform</option>
+                          <option value="topic">Topic</option>
+                          <option value="tag">Tag</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          className="block text-[11px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
                           Sort By
                         </label>
                         <select
@@ -1561,18 +2853,55 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             setPlatformFilter("all");
                             setOnlyWithCode(false);
                             setOnlyAnnotated(false);
+                            updatePrefs({ groupBy: "none" });
                           }}
                           className="w-full h-7 rounded-lg text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          Reset filters
+                          Reset filters &amp; grouping
                         </button>
                       )}
                     </div>
                   )}
                 </div>
 
-                {/* Display Mode Toggle: Cards | List | Split Preview */}
+                {/* Multi-select Toggle Button */}
+                {prefs.displayMode !== "split" && filteredChats.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isMultiSelectActive) {
+                        setSelectionMode(false);
+                        setSelectedIds(new Set());
+                        lastSelectedIdRef.current = null;
+                      } else {
+                        setSelectionMode(true);
+                      }
+                    }}
+                    title={
+                      isMultiSelectActive
+                        ? "Exit multi-select"
+                        : "Select multiple threads"
+                    }
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: isMultiSelectActive
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: isMultiSelectActive
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: isMultiSelectActive
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Select</span>
+                  </button>
+                )}
+
+                {/* Display Mode Toggle: Cards | Quiet | Split Preview */}
                 <div
                   className="inline-flex items-center p-0.5 rounded-lg border shrink-0"
                   style={{
@@ -1603,8 +2932,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   <button
                     type="button"
                     onClick={() => updatePrefs({ displayMode: "table" })}
-                    aria-label="List view"
-                    title="List"
+                    aria-label="Quiet list view"
+                    title="Quiet List"
                     className="h-6 px-2 flex items-center gap-1 rounded-md text-[11px] font-medium cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor:
@@ -1618,7 +2947,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     }}
                   >
                     <List className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">List</span>
+                    <span className="hidden md:inline">Quiet</span>
                   </button>
                   <button
                     type="button"
@@ -1642,6 +2971,160 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Multi-Select Bulk Action Bar */}
+              {isMultiSelectActive && (
+                <div
+                  className="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-strong)",
+                  }}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-semibold tabular-nums">
+                      {selectedIds.size} selected
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedIds(
+                          new Set(orderedVisibleChats.map((c) => c.id)),
+                        )
+                      }
+                      className="text-[11px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      Select all ({orderedVisibleChats.length})
+                    </button>
+                    {selectedIds.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        className="text-[11px] hover:underline cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value=""
+                      disabled={selectedIds.size === 0}
+                      onChange={(e) => {
+                        const targetFolderId =
+                          e.target.value === "__unfiled__" ? null : e.target.value;
+                        selectedIds.forEach((id) =>
+                          updateAiChat(id, { folderId: targetFolderId }),
+                        );
+                        pushToast(
+                          `Moved ${selectedIds.size} thread${selectedIds.size === 1 ? "" : "s"}`,
+                          "success",
+                        );
+                        setSelectedIds(new Set());
+                        setSelectionMode(false);
+                      }}
+                      aria-label="Move selected threads to folder"
+                      className="h-7 px-2 rounded-lg border text-[11px] outline-none disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <option value="" disabled>
+                        Move to folder...
+                      </option>
+                      <option value="__unfiled__">Unfiled</option>
+                      {folders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {getAiFolderBreadcrumb(folders, f.id)
+                            .map((x) => x.name)
+                            .join(" / ")}
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={selectedIds.size === 0}
+                      onClick={() => {
+                        const nextFav = !allSelectedStarred;
+                        selectedIds.forEach((id) =>
+                          updateAiChat(id, { favorite: nextFav }),
+                        );
+                        pushToast(
+                          nextFav
+                            ? `Starred ${selectedIds.size} threads`
+                            : `Unstarred ${selectedIds.size} threads`,
+                          "success",
+                        );
+                      }}
+                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <Star
+                        className={`w-3 h-3 ${
+                          allSelectedStarred ? "fill-amber-400 text-amber-400" : ""
+                        }`}
+                      />
+                      <span>{allSelectedStarred ? "Unstar" : "Star"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={selectedIds.size === 0}
+                      onClick={() => void handleBulkExportMarkdown()}
+                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Export .md</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={selectedIds.size === 0}
+                      onClick={() =>
+                        setConfirmDelete({
+                          kind: "bulk_chats",
+                          chatIds: Array.from(selectedIds),
+                        })
+                      }
+                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--danger)",
+                      }}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Delete</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectionMode(false);
+                        setSelectedIds(new Set());
+                        lastSelectedIdRef.current = null;
+                      }}
+                      aria-label="Exit selection mode"
+                      className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Active Filter Indicators (only shown when active) */}
               {activeFilterCount > 0 && (
@@ -1689,12 +3172,27 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       <X className="w-3 h-3" />
                     </button>
                   )}
+                  {prefs.groupBy !== "none" && (
+                    <button
+                      type="button"
+                      onClick={() => updatePrefs({ groupBy: "none" })}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border hover:bg-[var(--bg-surface-hover)] cursor-pointer capitalize"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span>Group: {prefs.groupBy}</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setPlatformFilter("all");
                       setOnlyWithCode(false);
                       setOnlyAnnotated(false);
+                      updatePrefs({ groupBy: "none" });
                     }}
                     className="text-[11px] hover:underline cursor-pointer"
                     style={{ color: "var(--text-muted)" }}
@@ -1705,8 +3203,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               )}
             </div>
 
-            {/* Body: Split Preview vs Scrollable Cards/List */}
-            {filteredChats.length === 0 ? (
+            {/* Body: Split Preview vs Scrollable Cards/Quiet Ledger */}
+            {filteredChats.length === 0 && folderShelfItems.length === 0 ? (
               <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-8">
                 <div
                   className="max-w-lg mx-auto my-8 rounded-2xl border p-8 text-center space-y-4"
@@ -2080,7 +3578,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 )}
               </div>
             ) : (
-              <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 space-y-5">
                 {/* Quick Drop / Paste Strip */}
                 <div
                   className="rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -2119,320 +3617,94 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </div>
                 </div>
 
-                {prefs.displayMode === "grid" ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 pb-12">
-                    {filteredChats.map((chat) => {
-                      const pInfo =
-                        AI_PLATFORM_META[chat.platform] || AI_PLATFORM_META.other;
-                      const folderName = chat.folderId
-                        ? folderById.get(chat.folderId)?.name
-                        : null;
-                      const snippet = searchQuery.trim()
-                        ? extractSearchSnippet(
-                            bodiesById.get(chat.id),
-                            searchQuery,
-                            searchScope,
-                          )
-                        : null;
+                {/* Horizontal Folder Cards Shelf */}
+                {renderFoldersShelf()}
 
-                      return (
-                        <div
-                          key={chat.id}
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData(
-                              "application/x-kanso-ai-chat-id",
-                              chat.id,
-                            );
-                            e.dataTransfer.effectAllowed = "move";
-                          }}
-                          onClick={() => openChatTab(chat.id)}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onOpenContextMenu({ kind: "ai_chat", chat }, e);
-                          }}
-                          className="relative group rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors hover:border-[var(--accent)] cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <div className="space-y-2">
-                            {/* Unboxed Metadata Row */}
-                            <div className="flex items-center justify-between gap-2 text-[11px]">
-                              <span
-                                className="inline-flex items-center gap-1.5 font-medium truncate"
-                                style={{ color: "var(--text-secondary)" }}
-                              >
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: pInfo.dotColor }}
-                                />
-                                <span className="truncate">
-                                  {chat.model || pInfo.label}
-                                </span>
-                                <span style={{ color: "var(--text-muted)" }}>·</span>
-                                <span
-                                  className="font-mono tabular-nums shrink-0"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  {chat.turnCount} turns
-                                </span>
-                              </span>
-
-                              <div className="flex items-center gap-0.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    updateAiChat(chat.id, {
-                                      favorite: !chat.favorite,
-                                    });
-                                  }}
-                                  aria-label="Toggle favorite"
-                                  className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                                >
-                                  <Star
-                                    className={`w-3.5 h-3.5 ${
-                                      chat.favorite
-                                        ? "fill-amber-400 text-amber-400"
-                                        : "opacity-35 group-hover:opacity-100"
-                                    }`}
-                                  />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onOpenContextMenu({ kind: "ai_chat", chat }, e);
-                                  }}
-                                  aria-label="Conversation actions"
-                                  className="h-6 w-6 flex items-center justify-center rounded-md opacity-60 group-hover:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  <MoreHorizontal className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-
-                            <h3 className="font-display text-[15px] font-semibold leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors">
-                              {chat.title || "Untitled AI Chat"}
-                            </h3>
-
-                            {snippet ? (
-                              <p
-                                className="text-xs leading-relaxed line-clamp-3"
-                                style={{ color: "var(--text-secondary)" }}
-                              >
-                                <HighlightedSnippet text={snippet} query={searchQuery} />
-                              </p>
-                            ) : chat.previewPrompt ? (
-                              <p
-                                className="text-xs leading-relaxed line-clamp-3"
-                                style={{ color: "var(--text-secondary)" }}
-                              >
-                                {chat.previewPrompt}
-                              </p>
-                            ) : (
-                              <p
-                                className="text-xs italic"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                Blank draft — click to write or paste turns
-                              </p>
-                            )}
-                          </div>
-
-                          <div
-                            className="pt-2 border-t flex items-center justify-between gap-2 text-[11px]"
-                            style={{
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--text-muted)",
-                            }}
-                          >
-                            <span className="truncate font-mono">
-                              {[
-                                chat.topic,
-                                folderName,
-                                ...chat.tags.slice(0, 3).map((t) => `#${t}`),
-                              ]
-                                .filter(Boolean)
-                                .join(" · ") || pInfo.label}
-                            </span>
-
-                            <span className="font-mono tabular-nums shrink-0">
-                              {formatAiChatDate(chat.chatDate || chat.createdAt)}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
+                {filteredChats.length === 0 ? (
                   <div
-                    className="rounded-xl border overflow-x-auto mb-12"
+                    className="rounded-xl border px-4 py-6 text-center text-xs"
                     style={{
-                      backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
                     }}
                   >
-                    <table className="w-full border-collapse text-xs">
-                      <thead>
-                        <tr
-                          className="border-b text-left text-[11px]"
-                          style={{
-                            backgroundColor: "var(--bg-surface-subtle)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          <th className="py-2.5 px-3 font-semibold">Title</th>
-                          <th className="py-2.5 px-3 font-semibold">Model</th>
-                          <th className="py-2.5 px-3 font-semibold hidden md:table-cell">
-                            Topic &amp; Tags
-                          </th>
-                          <th className="py-2.5 px-3 font-semibold text-right">
-                            Turns
-                          </th>
-                          <th className="py-2.5 px-3 font-semibold hidden sm:table-cell text-right">
-                            Date
-                          </th>
-                          <th className="py-2.5 px-2 w-24" />
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-subtle)]">
-                        {filteredChats.map((chat) => {
-                          const pInfo =
-                            AI_PLATFORM_META[chat.platform] ||
-                            AI_PLATFORM_META.other;
-                          const snippet = searchQuery.trim()
-                            ? extractSearchSnippet(
-                                bodiesById.get(chat.id),
-                                searchQuery,
-                                searchScope,
-                              )
-                            : null;
-                          return (
-                            <tr
-                              key={chat.id}
-                              onClick={() => openChatTab(chat.id)}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                onOpenContextMenu({ kind: "ai_chat", chat }, e);
-                              }}
-                              className="group hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    No conversations match this view yet.
+                  </div>
+                ) : prefs.displayMode === "grid" ? (
+                  groupedChats ? (
+                    <div className="space-y-6 pb-12">
+                      {groupedChats.map((group) => (
+                        <section key={group.label} className="space-y-2.5">
+                          <div className="flex items-center gap-2">
+                            <h3
+                              className="text-[11px] font-semibold uppercase tracking-wider"
+                              style={{ color: "var(--text-muted)" }}
                             >
-                              <td className="py-2.5 px-3 max-w-[340px]">
-                                <div className="flex items-center gap-2 min-w-0 font-medium">
-                                  <span className="truncate">
-                                    {chat.title || "Untitled AI Chat"}
-                                  </span>
-                                  {chat.sourceUrl && (
-                                    <ExternalLink
-                                      className="w-3 h-3 shrink-0 opacity-45"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                </div>
-                                {snippet && (
-                                  <div
-                                    className="text-[11px] truncate mt-0.5"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    <HighlightedSnippet
-                                      text={snippet}
-                                      query={searchQuery}
-                                    />
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-3 whitespace-nowrap">
-                                <span className="inline-flex items-center gap-1.5">
-                                  <span
-                                    className="w-2 h-2 rounded-full shrink-0"
-                                    style={{ backgroundColor: pInfo.dotColor }}
-                                  />
-                                  <span>{chat.model || pInfo.label}</span>
-                                </span>
-                              </td>
-                              <td
-                                className="py-2.5 px-3 hidden md:table-cell max-w-[240px] truncate font-mono text-[11px]"
+                              {group.label}
+                            </h3>
+                            <span
+                              className="text-[11px] font-mono tabular-nums"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {group.items.length}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                            {group.items.map(renderGridCard)}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 pb-12">
+                      {filteredChats.map(renderGridCard)}
+                    </div>
+                  )
+                ) : (
+                  /* Quiet Ledger Mode */
+                  <div className="space-y-5 pb-12">
+                    {(() => {
+                      let runningFlatIdx = 0;
+                      return ledgerRenderSections.map((section, sIdx) => (
+                        <section
+                          key={section.header ?? `section-${sIdx}`}
+                          className="space-y-1.5"
+                        >
+                          {section.header && (
+                            <div className="flex items-center gap-2 px-1">
+                              {section.isStarredHeader && (
+                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                              )}
+                              <h3
+                                className="text-[11px] font-semibold uppercase tracking-wider"
                                 style={{ color: "var(--text-muted)" }}
                               >
-                                {[
-                                  chat.topic,
-                                  ...chat.tags.slice(0, 3).map((t) => `#${t}`),
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ") || "—"}
-                              </td>
-                              <td
-                                className="py-2.5 px-3 text-right font-mono tabular-nums"
-                                style={{ color: "var(--text-secondary)" }}
-                              >
-                                {chat.turnCount}
-                              </td>
-                              <td
-                                className="py-2.5 px-3 hidden sm:table-cell text-right font-mono tabular-nums"
+                                {section.header}
+                              </h3>
+                              <span
+                                className="text-[11px] font-mono tabular-nums"
                                 style={{ color: "var(--text-muted)" }}
                               >
-                                {formatAiChatDate(chat.chatDate || chat.createdAt)}
-                              </td>
-                              <td className="py-2.5 px-2">
-                                <div className="flex items-center justify-end gap-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      void handleSendChatToNoteFromHome(chat);
-                                    }}
-                                    title="Send to Note"
-                                    aria-label="Send to Note"
-                                    className="h-6 w-6 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
-                                    style={{ color: "var(--text-secondary)" }}
-                                  >
-                                    <FileText className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      updateAiChat(chat.id, {
-                                        favorite: !chat.favorite,
-                                      });
-                                    }}
-                                    aria-label="Toggle favorite"
-                                    className="h-6 w-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] cursor-pointer"
-                                  >
-                                    <Star
-                                      className={`w-3.5 h-3.5 ${
-                                        chat.favorite
-                                          ? "fill-amber-400 text-amber-400"
-                                          : "opacity-45"
-                                      }`}
-                                    />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onOpenContextMenu({ kind: "ai_chat", chat }, e);
-                                    }}
-                                    aria-label="Conversation actions"
-                                    className="h-6 w-6 flex items-center justify-center rounded opacity-65 group-hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    <MoreHorizontal className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                                {section.items.length}
+                              </span>
+                            </div>
+                          )}
+                          <div
+                            className="border-y divide-y divide-[var(--border-subtle)]"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              backgroundColor: "var(--bg-canvas)",
+                            }}
+                          >
+                            {section.items.map((chat) => {
+                              const idx = runningFlatIdx;
+                              runningFlatIdx += 1;
+                              return renderQuietLedgerRow(chat, idx);
+                            })}
+                          </div>
+                        </section>
+                      ));
+                    })()}
                   </div>
                 )}
               </div>
@@ -2441,11 +3713,23 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         )}
       </div>
 
+      <AiVaultQuickSwitcherModal
+        open={quickSwitcherOpen}
+        onClose={() => setQuickSwitcherOpen(false)}
+        chats={chats}
+        folders={folders}
+        onSelectScope={handleSelectScope}
+        onPinScopeTab={handlePinScopeTab}
+        onOpenChatTab={openChatTab}
+      />
+
       {importModalState.open && (
         <AiVaultImportModal
           open={importModalState.open}
           folders={folders}
-          defaultFolderId={scope.kind === "folder" ? scope.folderId : null}
+          defaultFolderId={
+            displayScope.kind === "folder" ? displayScope.folderId : null
+          }
           initialMode={importModalState.mode}
           initialPasteText={importModalState.pasteText}
           initialFiles={importModalState.files}
@@ -2641,7 +3925,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             <h2 className="text-sm font-semibold">
               {confirmDelete.kind === "chat"
                 ? "Delete AI Conversation?"
-                : "Delete Folder?"}
+                : confirmDelete.kind === "bulk_chats"
+                  ? `Delete ${confirmDelete.chatIds.length} Conversations?`
+                  : "Delete Folder?"}
             </h2>
             <p
               className="text-xs leading-relaxed"
@@ -2649,7 +3935,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             >
               {confirmDelete.kind === "chat"
                 ? `"${confirmDelete.chat.title || "Untitled AI Chat"}" and its transcript will be permanently removed.`
-                : `Folder "${confirmDelete.folder.name}" will be removed. Conversations inside it will become Unfiled.`}
+                : confirmDelete.kind === "bulk_chats"
+                  ? `These ${confirmDelete.chatIds.length} selected conversations and their transcripts will be permanently removed.`
+                  : `Folder "${confirmDelete.folder.name}" will be removed. Conversations inside it will become Unfiled.`}
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -2664,26 +3952,80 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 type="button"
                 onClick={() => {
                   if (confirmDelete.kind === "chat") {
-                    deleteAiChat(confirmDelete.chat.id);
+                    const deletedId = confirmDelete.chat.id;
+                    deleteAiChat(deletedId);
                     updatePrefs((prev) => {
                       const remaining = prev.openTabIds.filter(
-                        (id) => id !== confirmDelete.chat.id,
+                        (id) => id !== deletedId,
                       );
                       const nextActive =
-                        prev.activeTabId === confirmDelete.chat.id
-                          ? remaining[remaining.length - 1] ?? null
-                          : prev.activeTabId;
+                        prev.activeTabKey === deletedId
+                          ? remaining[remaining.length - 1] ??
+                            prev.pinnedScopeKeys[prev.pinnedScopeKeys.length - 1] ??
+                            null
+                          : prev.activeTabKey;
+                      const nextSplit =
+                        prev.splitChatId === deletedId ? null : prev.splitChatId;
                       return {
                         ...prev,
                         openTabIds: remaining,
-                        activeTabId: nextActive,
+                        activeTabKey: nextActive,
+                        splitChatId: nextSplit,
                       };
                     });
+                  } else if (confirmDelete.kind === "bulk_chats") {
+                    const deletedSet = new Set(confirmDelete.chatIds);
+                    confirmDelete.chatIds.forEach((id) => deleteAiChat(id));
+                    updatePrefs((prev) => {
+                      const remaining = prev.openTabIds.filter(
+                        (id) => !deletedSet.has(id),
+                      );
+                      const nextActive =
+                        prev.activeTabKey && deletedSet.has(prev.activeTabKey)
+                          ? remaining[remaining.length - 1] ??
+                            prev.pinnedScopeKeys[prev.pinnedScopeKeys.length - 1] ??
+                            null
+                          : prev.activeTabKey;
+                      const nextSplit =
+                        prev.splitChatId && deletedSet.has(prev.splitChatId)
+                          ? null
+                          : prev.splitChatId;
+                      return {
+                        ...prev,
+                        openTabIds: remaining,
+                        activeTabKey: nextActive,
+                        splitChatId: nextSplit,
+                      };
+                    });
+                    setSelectedIds(new Set());
+                    setSelectionMode(false);
+                    pushToast(
+                      `Deleted ${confirmDelete.chatIds.length} conversations`,
+                      "neutral",
+                    );
                   } else {
-                    deleteAiChatFolder(confirmDelete.folder.id);
+                    const folderId = confirmDelete.folder.id;
+                    deleteAiChatFolder(folderId);
+                    const folderKey = makeAiVaultScopeTabKey({
+                      kind: "folder",
+                      folderId,
+                    });
+                    updatePrefs((prev) => {
+                      const remainingPinned = prev.pinnedScopeKeys.filter(
+                        (k) => k !== folderKey,
+                      );
+                      return {
+                        ...prev,
+                        pinnedScopeKeys: remainingPinned,
+                        activeTabKey:
+                          prev.activeTabKey === folderKey
+                            ? null
+                            : prev.activeTabKey,
+                      };
+                    });
                     if (
                       scope.kind === "folder" &&
-                      scope.folderId === confirmDelete.folder.id
+                      scope.folderId === folderId
                     ) {
                       setScope({ kind: "all" });
                     }

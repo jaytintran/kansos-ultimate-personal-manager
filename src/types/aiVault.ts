@@ -109,6 +109,8 @@ export type AiVaultScope =
 
 export interface AiVaultContextHandlers {
   openChatTab: (chatId: string) => void;
+  toggleSplitChat?: (chatId: string) => void;
+  pinScopeTab?: (scope: AiVaultScope) => void;
   appendMarkdown: (chat: AiChatRecord) => void;
   sendChatToNote: (chat: AiChatRecord) => void;
   exportChatMarkdown: (chat: AiChatRecord) => void;

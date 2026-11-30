@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor } from "@tiptap/react";
 import {
+  ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   BookOpen,
   Calendar,
@@ -19,6 +21,7 @@ import {
   PanelTop,
   Play,
   RefreshCw,
+  Search,
   Trash2,
   Type,
   X,
@@ -157,6 +160,16 @@ interface ListItemTabEditorProps {
   lists: ListCollection[];
   sidebarCollapsedDesktop: boolean;
   linkedPaneOpenDesktop: boolean;
+  isSplitView?: boolean;
+  isSecondaryPane?: boolean;
+  canSplit?: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
+  onOpenQuickSwitcher?: () => void;
+  onToggleSplit?: () => void;
+  onCloseSplitPane?: () => void;
   onExpandDesktopSidebar: () => void;
   onToggleDesktopLinkedPane: () => void;
   onSelectParentListHome: (listId: string) => void;
@@ -171,6 +184,16 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   lists,
   sidebarCollapsedDesktop,
   linkedPaneOpenDesktop,
+  isSplitView = false,
+  isSecondaryPane = false,
+  canSplit = false,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
+  onOpenQuickSwitcher,
+  onToggleSplit,
+  onCloseSplitPane,
   onExpandDesktopSidebar,
   onToggleDesktopLinkedPane,
   onSelectParentListHome,
@@ -681,7 +704,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
         }}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          {sidebarCollapsedDesktop && (
+          {!isSecondaryPane && sidebarCollapsedDesktop && (
             <button
               type="button"
               onClick={onExpandDesktopSidebar}
@@ -696,6 +719,33 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             >
               <PanelLeftOpen className="w-3.5 h-3.5" />
             </button>
+          )}
+
+          {!isSecondaryPane && (onGoBack || onGoForward) && (
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={onGoBack}
+                disabled={!canGoBack}
+                title="Back"
+                aria-label="Go back"
+                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onGoForward}
+                disabled={!canGoForward}
+                title="Forward"
+                aria-label="Go forward"
+                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
 
           <nav
@@ -851,6 +901,62 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             >
               <PanelRight className="w-3.5 h-3.5" />
               <span>Linked</span>
+            </button>
+          )}
+
+          {!isSecondaryPane && onOpenQuickSwitcher && (
+            <button
+              type="button"
+              onClick={onOpenQuickSwitcher}
+              title="Quick Switcher (Ctrl+K)"
+              aria-label="Quick Switcher"
+              className="h-7 px-2 rounded-lg border text-[11px] font-medium hidden sm:inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer mr-0.5"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <Search className="w-3 h-3" />
+              <span className="font-mono text-[10px]">Ctrl+K</span>
+            </button>
+          )}
+
+          {!isSecondaryPane && canSplit && onToggleSplit && (
+            <button
+              type="button"
+              onClick={onToggleSplit}
+              title={isSplitView ? "Close Split View" : "Compare in Split View"}
+              aria-label="Toggle Split View"
+              aria-pressed={isSplitView}
+              className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors cursor-pointer mr-0.5"
+              style={{
+                backgroundColor: isSplitView
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: isSplitView
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: isSplitView
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+              }}
+            >
+              <Columns2 className="w-3.5 h-3.5" />
+              <span>Split</span>
+            </button>
+          )}
+
+          {isSecondaryPane && onCloseSplitPane && (
+            <button
+              type="button"
+              onClick={onCloseSplitPane}
+              title="Close split pane"
+              aria-label="Close split pane"
+              className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           )}
 

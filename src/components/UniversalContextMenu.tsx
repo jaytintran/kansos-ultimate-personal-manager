@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Columns2,
   Copy,
   Download,
   Edit3,
@@ -22,6 +23,7 @@ import {
   Merge,
   PanelTop,
   Pencil,
+  Pin,
   Plus,
   Scissors,
   Sparkles,
@@ -610,6 +612,21 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
                 </button>
               )}
 
+              {aiHandlers?.toggleSplitChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.toggleSplitChat?.(freshAiChat.id);
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Columns2 className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+                  <span>Open in Split View</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -753,6 +770,20 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
                   <span>Open Folder</span>
                 </button>
               )}
+              {aiHandlers?.pinScopeTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.pinScopeTab?.({ kind: 'folder', folderId: freshAiFolder.id });
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Pin className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Pin as Tab</span>
+                </button>
+              )}
               {aiHandlers && (
                 <button
                   type="button"
@@ -834,6 +865,20 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
                   <span>Filter by Topic</span>
                 </button>
               )}
+              {aiHandlers?.pinScopeTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.pinScopeTab?.({ kind: 'topic', topic: record.topic });
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Pin className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Pin as Tab</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -896,6 +941,20 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
                 >
                   <Tag className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
                   <span>Filter by Tag</span>
+                </button>
+              )}
+              {aiHandlers?.pinScopeTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    aiHandlers.pinScopeTab?.({ kind: 'tag', tag: record.tag });
+                    onClose();
+                  }}
+                  className={btnCls}
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Pin className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Pin as Tab</span>
                 </button>
               )}
               <button

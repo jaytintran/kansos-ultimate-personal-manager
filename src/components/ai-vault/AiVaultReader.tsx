@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import {
+  ArrowLeft,
+  ArrowRight,
   BookMarked,
   Brain,
   Check,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
+  Columns2,
   Copy,
   Download,
   ExternalLink,
@@ -24,6 +27,7 @@ import {
   PanelRight,
   Plus,
   Scissors,
+  Search,
   Sparkles,
   Star,
   Trash2,
@@ -53,6 +57,7 @@ import type {
   AiPlatform,
   AiTurnRole,
   AiVaultContextHandlers,
+  AiVaultScope,
 } from "../../types/aiVault";
 import type {
   BookNoteLink,
@@ -116,6 +121,17 @@ interface AiVaultReaderProps {
   onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
   turnHandlersRef?: React.MutableRefObject<Partial<AiVaultContextHandlers> | null>;
   onNotify: (message: string, tone?: "success" | "error" | "neutral") => void;
+  isSplitView?: boolean;
+  isSecondaryPane?: boolean;
+  canSplit?: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
+  onOpenQuickSwitcher?: () => void;
+  onToggleSplit?: () => void;
+  onCloseSplitPane?: () => void;
+  onSelectScope?: (scope: AiVaultScope) => void;
 }
 
 function makeTurnId(): string {
@@ -185,6 +201,17 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onOpenContextMenu,
   turnHandlersRef,
   onNotify,
+  isSplitView = false,
+  isSecondaryPane = false,
+  canSplit = false,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
+  onOpenQuickSwitcher,
+  onToggleSplit,
+  onCloseSplitPane,
+  onSelectScope,
 }) => {
   const [body, setBody] = useState<AiChatBodyRecord | null>(null);
   const [bodyLoaded, setBodyLoaded] = useState(false);
@@ -1058,9 +1085,9 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Left Zone: Sidebar Toggle + Breadcrumb + Favorite */}
+          {/* Left Zone: Sidebar Toggle + History + Breadcrumb + Favorite */}
           <div className="flex items-center gap-2 min-w-0">
-            {sidebarCollapsedDesktop && (
+            {sidebarCollapsedDesktop && !isSecondaryPane && (
               <button
                 type="button"
                 onClick={onExpandDesktopSidebar}
@@ -1074,6 +1101,33 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               >
                 <PanelLeftOpen className="w-4 h-4" />
               </button>
+            )}
+
+            {!isSecondaryPane && (onGoBack || onGoForward) && (
+              <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={!canGoBack}
+                  onClick={onGoBack}
+                  title="Back"
+                  aria-label="Back"
+                  className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canGoForward}
+                  onClick={onGoForward}
+                  title="Forward"
+                  aria-label="Forward"
+                  className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             )}
 
             <button
@@ -1094,17 +1148,44 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             </button>
 
             <div
-              className="flex items-center gap-1.5 text-xs min-w-0 truncate"
+              className="flex items-center gap-1 text-xs min-w-0 truncate"
               style={{ color: "var(--text-muted)" }}
             >
-              <span className="hidden sm:inline shrink-0">
-                {folderBreadcrumb.length > 0
-                  ? folderBreadcrumb.map((f) => f.name).join(" / ")
-                  : "Unfiled"}
-              </span>
-              <span className="hidden sm:inline shrink-0" aria-hidden="true">
-                /
-              </span>
+              {folderBreadcrumb.length > 0 ? (
+                folderBreadcrumb.map((folder) => (
+                  <React.Fragment key={folder.id}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSelectScope?.({ kind: "folder", folderId: folder.id })
+                      }
+                      className="hidden sm:inline truncate max-w-[130px] hover:underline cursor-pointer shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                      title={`Open folder ${folder.name}`}
+                    >
+                      {folder.name}
+                    </button>
+                    <span className="hidden sm:inline shrink-0" aria-hidden="true">
+                      /
+                    </span>
+                  </React.Fragment>
+                ))
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onSelectScope?.({ kind: "unfiled" })}
+                    className="hidden sm:inline hover:underline cursor-pointer shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                    title="Open Unfiled chats"
+                  >
+                    Unfiled
+                  </button>
+                  <span className="hidden sm:inline shrink-0" aria-hidden="true">
+                    /
+                  </span>
+                </>
+              )}
               <span
                 className="font-medium truncate"
                 style={{ color: "var(--text-secondary)" }}
@@ -1114,8 +1195,47 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             </div>
           </div>
 
-          {/* Right Zone: Display Popover, Inspector Toggle, More Menu */}
+          {/* Right Zone: Quick Switcher, Split View, Display Popover, Inspector Toggle, More Menu */}
           <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenQuickSwitcher && !isSecondaryPane && (
+              <button
+                type="button"
+                onClick={onOpenQuickSwitcher}
+                title="Quick Switcher (Ctrl+K)"
+                aria-label="Quick Switcher"
+                className="hidden md:inline-flex h-8 px-2 rounded-lg border text-xs items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <Search className="w-3.5 h-3.5" />
+                <kbd className="text-[10px] font-mono">⌘K</kbd>
+              </button>
+            )}
+
+            {onToggleSplit && canSplit && !isSecondaryPane && (
+              <button
+                type="button"
+                onClick={onToggleSplit}
+                title={isSplitView ? "Close Split View" : "Open Split View"}
+                aria-label={isSplitView ? "Close Split View" : "Open Split View"}
+                className="hidden lg:inline-flex h-8 px-2 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: isSplitView
+                    ? "var(--accent-soft)"
+                    : "transparent",
+                  borderColor: isSplitView
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: isSplitView
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+              </button>
+            )}
             {/* Display Aa Popover */}
             <div className="relative" data-ai-popover-root>
               <button
@@ -1443,6 +1563,22 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 </div>
               )}
             </div>
+
+            {isSecondaryPane && onCloseSplitPane && (
+              <button
+                type="button"
+                onClick={onCloseSplitPane}
+                title="Close Split View"
+                aria-label="Close Split View"
+                className="h-8 w-8 flex items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </header>
 

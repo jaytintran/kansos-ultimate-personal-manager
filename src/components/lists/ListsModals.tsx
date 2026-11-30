@@ -16,7 +16,7 @@ import type {
 import { formatCompactDayHeading, getEntryDayKey, toLocalDateKey } from "../../utils/date";
 
 export type ListsViewMode = "stacked" | "grid" | "compact" | "board";
-export type ListsGroupBy = "tag" | "status" | "sublist" | "none";
+export type ListsGroupBy = "tag" | "status" | "sublist" | "date" | "none";
 export type ListsSortMode = "custom" | "newest" | "oldest" | "title";
 
 /* ================= 1. SAFE DELETE LIST MODAL ================= */
@@ -563,16 +563,17 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           >
             Layout
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { id: "stacked", label: "Rows" },
+                { id: "stacked", label: "Quiet" },
                 { id: "grid", label: "Cards" },
-                { id: "compact", label: "Compact" },
                 { id: "board", label: "Board" },
               ] as { id: ListsViewMode; label: string }[]
             ).map((opt) => {
-              const active = viewMode === opt.id;
+              const active =
+                viewMode === opt.id ||
+                (opt.id === "stacked" && viewMode === "compact");
               return (
                 <button
                   key={opt.id}
@@ -681,6 +682,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
             >
               {hasSublists && <option value="sublist">Sublist</option>}
               <option value="status">Status</option>
+              <option value="date">Date</option>
               <option value="tag">Tag</option>
               <option value="none">None</option>
             </select>
@@ -708,6 +710,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
               {hasSublists && groupBy !== "sublist" && (
                 <option value="sublist">Sublist</option>
               )}
+              {groupBy !== "date" && <option value="date">Date</option>}
               {groupBy !== "tag" && <option value="tag">Tag</option>}
               {groupBy !== "status" && <option value="status">Status</option>}
             </select>

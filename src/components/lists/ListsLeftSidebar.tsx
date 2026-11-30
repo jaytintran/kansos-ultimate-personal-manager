@@ -6,6 +6,7 @@ import {
   FolderPlus,
   PanelLeftClose,
   Pencil,
+  Pin,
   Plus,
   Search,
   Trash2,
@@ -14,6 +15,7 @@ import {
 import { ListIcon as CollectionIcon } from "../IconLibrary";
 import { buildListTreeIndex, wouldCreateListCycle } from "../../lib/listTree";
 import type { ListCollection, ListItemStatus } from "../../types";
+import { makeListTabKey, makeSmartStatusTabKey } from "./ListsTabStrip";
 
 export const DEFAULT_LISTS_SIDEBAR_WIDTH = 252;
 export const MIN_LISTS_SIDEBAR_WIDTH = 200;
@@ -42,11 +44,13 @@ export interface ListsWorkspaceTreeProps {
     }
   >;
   scope: ListsSidebarScope;
+  isScopeActiveOnCanvas?: boolean;
   sectionsCollapsed: { smart: boolean; lists: boolean };
   expandedListIds: Record<string, boolean>;
   onToggleExpandList: (listId: string) => void;
   onToggleSection: (section: "smart" | "lists") => void;
   onSelectScope: (scope: ListsSidebarScope) => void;
+  onPinScopeTab?: (tabKey: string) => void;
   onCreateList: () => void;
   onCreateSublist: (parentList: ListCollection) => void;
   onEditList: (list: ListCollection) => void;
@@ -80,11 +84,13 @@ const ListsWorkspaceTreeBody: React.FC<
   statusOrder,
   statusMeta,
   scope,
+  isScopeActiveOnCanvas = true,
   sectionsCollapsed,
   expandedListIds,
   onToggleExpandList,
   onToggleSection,
   onSelectScope,
+  onPinScopeTab,
   onCreateList,
   onCreateSublist,
   onEditList,
@@ -111,9 +117,15 @@ const ListsWorkspaceTreeBody: React.FC<
     string | null
   >(null);
 
-  // Right-click context menu for sidebar list rows
+  // Right-click context menu for sidebar list & smart rows
   const [listRowContextMenu, setListRowContextMenu] = useState<{
     list: ListCollection;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [smartRowContextMenu, setSmartRowContextMenu] = useState<{
+    status: ListItemStatus;
+    label: string;
     x: number;
     y: number;
   } | null>(null);
@@ -205,7 +217,8 @@ const ListsWorkspaceTreeBody: React.FC<
       ? children.length > 0
       : Boolean(expandedListIds[list.id]);
 
-    const active = scope.kind === "list" && scope.listId === list.id;
+    const active =
+      isScopeActiveOnCanvas && scope.kind === "list" && scope.listId === list.id;
     const totalCount = listItemCounts.get(list.id) || 0;
     const directCount = directListItemCounts?.get(list.id) ?? totalCount;
     const accentHex = list.color || "#4f46e5";
@@ -356,7 +369,13 @@ const ListsWorkspaceTreeBody: React.FC<
 
           <button
             type="button"
-            onClick={() => onSelectScope({ kind: "list", listId: list.id })}
+            onClick={(e) => {
+              if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
+                onPinScopeTab(makeListTabKey(list.id));
+                return;
+              }
+              onSelectScope({ kind: "list", listId: list.id });
+            }}
             className="flex-1 min-w-0 flex items-center gap-2 py-0.5 text-left cursor-pointer"
             title={
               hasChildren
@@ -518,7 +537,10 @@ const ListsWorkspaceTreeBody: React.FC<
                 {filteredSmartStatuses.map((st) => {
                   const sm = statusMeta[st];
                   const Icon = sm.icon;
-                  const active = scope.kind === "smart" && scope.status === st;
+                  const active =
+                    isScopeActiveOnCanvas &&
+                    scope.kind === "smart" &&
+                    scope.status === st;
                   const dropKey = `smart:${st}`;
                   const isItemDropHover = itemDropHighlightKey === dropKey;
 
@@ -526,6 +548,16 @@ const ListsWorkspaceTreeBody: React.FC<
                     <button
                       key={st}
                       type="button"
+                      onContextMenu={(e) => {
+                        if (!onPinScopeTab) return;
+                        e.preventDefault();
+                        setSmartRowContextMenu({
+                          status: st,
+                          label: sm.label,
+                          x: e.clientX,
+                          y: e.clientY,
+                        });
+                      }}
                       onDragOver={(e) => {
                         if (
                           !e.dataTransfer.types.includes(
@@ -563,7 +595,13 @@ const ListsWorkspaceTreeBody: React.FC<
                         e.preventDefault();
                         onChangeItemStatus(itemId, st);
                       }}
-                      onClick={() => onSelectScope({ kind: "smart", status: st })}
+                      onClick={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
+                          onPinScopeTab(makeSmartStatusTabKey(st));
+                          return;
+                        }
+                        onSelectScope({ kind: "smart", status: st });
+                      }}
                       className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
                         isTab
                           ? "px-3 py-2 text-[13px]"
@@ -724,6 +762,21 @@ const ListsWorkspaceTreeBody: React.FC<
               <ExternalLink className="w-3.5 h-3.5 opacity-75" />
               <span>Open List</span>
             </button>
+            {onPinScopeTab && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = listRowContextMenu.list;
+                  setListRowContextMenu(null);
+                  onPinScopeTab(makeListTabKey(target.id));
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Pin className="w-3.5 h-3.5 opacity-75" />
+                <span>Pin as Tab</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -763,6 +816,80 @@ const ListsWorkspaceTreeBody: React.FC<
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete List</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sidebar Smart View Right-Click Context Menu */}
+      {smartRowContextMenu && (
+        <div
+          className="fixed inset-0 z-[80]"
+          onClick={() => setSmartRowContextMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setSmartRowContextMenu(null);
+          }}
+        >
+          <div
+            className="fixed w-44 rounded-xl border p-1 space-y-0.5"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left:
+                typeof window !== "undefined"
+                  ? Math.min(
+                      Math.max(12, smartRowContextMenu.x),
+                      window.innerWidth - 190,
+                    )
+                  : smartRowContextMenu.x,
+              top:
+                typeof window !== "undefined"
+                  ? Math.min(
+                      Math.max(12, smartRowContextMenu.y),
+                      window.innerHeight - 110,
+                    )
+                  : smartRowContextMenu.y,
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            <div
+              className="px-2.5 py-1 text-[11px] font-semibold truncate border-b mb-0.5"
+              style={{
+                color: "var(--text-muted)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              {smartRowContextMenu.label}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const st = smartRowContextMenu.status;
+                setSmartRowContextMenu(null);
+                onSelectScope({ kind: "smart", status: st });
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+              <span>Open View</span>
+            </button>
+            {onPinScopeTab && (
+              <button
+                type="button"
+                onClick={() => {
+                  const st = smartRowContextMenu.status;
+                  setSmartRowContextMenu(null);
+                  onPinScopeTab(makeSmartStatusTabKey(st));
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Pin className="w-3.5 h-3.5 opacity-75" />
+                <span>Pin as Tab</span>
+              </button>
+            )}
           </div>
         </div>
       )}

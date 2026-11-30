@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Calendar,
   Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Circle,
   Clock,
@@ -24,9 +27,9 @@ import {
   PanelRight,
   PauseCircle,
   Pencil,
+  Pin,
   Play,
   Plus,
-  Rows3,
   Search,
   SlidersHorizontal,
   Square,
@@ -47,7 +50,15 @@ import {
 } from "../lib/bodyStore";
 import { ListItemInspector } from "../components/lists/ListItemInspector";
 import { ListItemTabEditor } from "../components/lists/ListItemTabEditor";
-import { ListsTabStrip } from "../components/lists/ListsTabStrip";
+import { ListsQuickSwitcherModal } from "../components/lists/ListsQuickSwitcherModal";
+import {
+  isListsScopeTabKey,
+  ListsTabStrip,
+  makeListTabKey,
+  makeSmartStatusTabKey,
+  parseListTabKey,
+  parseSmartStatusTabKey,
+} from "../components/lists/ListsTabStrip";
 import { TargetListPickerModal } from "../components/lists/TargetListPickerModal";
 import { DeleteListItemsConfirmModal } from "../components/lists/DeleteListItemsConfirmModal";
 import {
@@ -57,10 +68,6 @@ import {
   KanbanColumnDef,
   ListKanbanBoard,
 } from "../components/lists/ListKanbanBoard";
-import {
-  SublistFilterValue,
-  SublistTabStrip,
-} from "../components/lists/SublistTabStrip";
 import {
   buildListTreeIndex,
   computeRecursiveListCounts,
@@ -147,8 +154,10 @@ interface ListsWorkspaceState {
   contextTab: ContextPaneTab;
   rightPaneMode: RightPaneMode;
   selectedItemId: string | null;
+  pinnedScopeKeys: string[];
   openTabIds: string[];
-  activeTabId: string | null;
+  activeTabKey: string | null;
+  splitItemId: string | null;
   collapsedGroups: Record<string, boolean>;
   droppedCollapsed: boolean;
   perListLayout: Record<string, LayoutConfig>;
@@ -156,7 +165,6 @@ interface ListsWorkspaceState {
   sidebarCollapsedDesktop: boolean;
   sidebarSectionsCollapsed: { smart: boolean; lists: boolean };
   expandedListIds: Record<string, boolean>;
-  sublistFilterByScope: Record<string, SublistFilterValue>;
   boardByByScope: Record<string, "status" | "sublist">;
 }
 
@@ -230,17 +238,23 @@ function getScopeStorageKey(scope: ListsScope): string {
   return scope.kind === "smart" ? `smart:${scope.status}` : `list:${scope.listId}`;
 }
 
+function normalizeListsViewMode(mode: unknown): ListsViewMode {
+  if (mode === "grid" || mode === "board") return mode;
+  return "stacked";
+}
+
 function loadGlobalPrefs(): LayoutConfig & { splitOpen: boolean } {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw) {
+      const parsed = JSON.parse(raw);
       return {
-        viewMode: "stacked",
         groupBy: "status",
         thenBy: "none",
         sortBy: "custom",
         splitOpen: true,
-        ...JSON.parse(raw),
+        ...parsed,
+        viewMode: normalizeListsViewMode(parsed?.viewMode),
       };
     }
   } catch {
@@ -268,8 +282,10 @@ function loadLocalWorkspaceState(
     contextTab: "notes",
     rightPaneMode: "inspector",
     selectedItemId: null,
+    pinnedScopeKeys: [],
     openTabIds: [],
-    activeTabId: null,
+    activeTabKey: null,
+    splitItemId: null,
     collapsedGroups: {},
     droppedCollapsed: true,
     perListLayout: {},
@@ -277,7 +293,6 @@ function loadLocalWorkspaceState(
     sidebarCollapsedDesktop: false,
     sidebarSectionsCollapsed: { smart: false, lists: false },
     expandedListIds: {},
-    sublistFilterByScope: {},
     boardByByScope: {},
   };
 
@@ -285,7 +300,9 @@ function loadLocalWorkspaceState(
   try {
     const raw = localStorage.getItem(LOCAL_WORKSPACE_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<ListsWorkspaceState>;
+    const parsed = JSON.parse(raw) as Partial<ListsWorkspaceState> & {
+      activeTabId?: string | null;
+    };
     const validScope =
       parsed.scope &&
       ((parsed.scope.kind === "list" && typeof parsed.scope.listId === "string") ||
@@ -303,6 +320,17 @@ function loadLocalWorkspaceState(
           )
         : DEFAULT_LISTS_SIDEBAR_WIDTH;
 
+    const pinnedScopeKeys = Array.isArray(parsed.pinnedScopeKeys)
+      ? Array.from(
+          new Set(
+            parsed.pinnedScopeKeys.filter(
+              (key): key is string =>
+                typeof key === "string" && isListsScopeTabKey(key),
+            ),
+          ),
+        )
+      : [];
+
     const openTabIds = Array.isArray(parsed.openTabIds)
       ? Array.from(
           new Set(
@@ -312,18 +340,36 @@ function loadLocalWorkspaceState(
           ),
         )
       : [];
-    const activeTabId =
-      typeof parsed.activeTabId === "string" &&
-      openTabIds.includes(parsed.activeTabId)
-        ? parsed.activeTabId
+
+    const candidateTabKey =
+      typeof parsed.activeTabKey === "string"
+        ? parsed.activeTabKey
+        : typeof parsed.activeTabId === "string"
+          ? parsed.activeTabId
+          : null;
+
+    const activeTabKey =
+      candidateTabKey &&
+      (openTabIds.includes(candidateTabKey) ||
+        pinnedScopeKeys.includes(candidateTabKey))
+        ? candidateTabKey
+        : null;
+
+    const splitItemId =
+      typeof parsed.splitItemId === "string" &&
+      openTabIds.includes(parsed.splitItemId) &&
+      parsed.splitItemId !== activeTabKey
+        ? parsed.splitItemId
         : null;
 
     return {
       ...defaults,
       ...parsed,
       scope: validScope,
+      pinnedScopeKeys,
       openTabIds,
-      activeTabId,
+      activeTabKey,
+      splitItemId,
       sidebarWidth: rawWidth,
       sidebarCollapsedDesktop: Boolean(parsed.sidebarCollapsedDesktop),
       sidebarSectionsCollapsed:
@@ -345,11 +391,6 @@ function loadLocalWorkspaceState(
       expandedListIds:
         parsed.expandedListIds && typeof parsed.expandedListIds === "object"
           ? parsed.expandedListIds
-          : {},
-      sublistFilterByScope:
-        parsed.sublistFilterByScope &&
-        typeof parsed.sublistFilterByScope === "object"
-          ? parsed.sublistFilterByScope
           : {},
       boardByByScope:
         parsed.boardByByScope && typeof parsed.boardByByScope === "object"
@@ -674,11 +715,28 @@ export const ListsView: React.FC<ListsViewProps> = ({
     null,
   );
 
-  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
-  const [quickJumpQuery, setQuickJumpQuery] = useState("");
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [focusedRowIndex, setFocusedRowIndex] = useState(-1);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [isWorkspaceTab, setIsWorkspaceTab] = useState(false);
   const [targetListPickerOpen, setTargetListPickerOpen] = useState(false);
+  const shelfRef = useRef<HTMLDivElement | null>(null);
+  const [shelfScrollState, setShelfScrollState] = useState<{
+    left: boolean;
+    right: boolean;
+  }>({ left: false, right: false });
+  const [shelfDropListId, setShelfDropListId] = useState<string | null>(null);
+
+  const [navHistory, setNavHistory] = useState<
+    { scope: ListsScope; tabKey: string | null }[]
+  >(() => [{ scope: localState.scope, tabKey: localState.activeTabKey }]);
+  const [navHistoryIndex, setNavHistoryIndex] = useState(0);
+  const isRestoringHistoryRef = useRef(false);
+  const [shelfContextMenu, setShelfContextMenu] = useState<{
+    list: ListCollection;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const [smartAddTargetListId, setSmartAddTargetListId] = useState<string>(
     () => activeLists[0]?.id || "",
@@ -756,7 +814,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       openTabIds: prev.openTabIds.includes(targetItem.id)
         ? prev.openTabIds
         : [...prev.openTabIds, targetItem.id],
-      activeTabId: targetItem.id,
+      activeTabKey: targetItem.id,
     }));
     setIsWorkspaceTab(false);
   }, [listItemJumpRequest, workspace.listItems, pushToast]);
@@ -806,37 +864,59 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
   }, [activeLists, localState.scope, smartAddTargetListId]);
 
-  // Reconcile selectedItemId and open tabs if items are deleted
+  // Reconcile selectedItemId, pinned scopes, and open tabs if items or lists are deleted
   useEffect(() => {
-    const existing = new Set(workspace.listItems.map((i) => i.id));
+    const existingItems = new Set(workspace.listItems.map((i) => i.id));
+    const existingLists = new Set(activeLists.map((l) => l.id));
     setLocalState((prev) => {
       const nextSelected =
-        prev.selectedItemId && !existing.has(prev.selectedItemId)
+        prev.selectedItemId && !existingItems.has(prev.selectedItemId)
           ? null
           : prev.selectedItemId;
-      const filteredTabs = prev.openTabIds.filter((id) => existing.has(id));
-      let nextActive = prev.activeTabId;
-      if (prev.activeTabId && !existing.has(prev.activeTabId)) {
-        const prevIdx = prev.openTabIds.indexOf(prev.activeTabId);
-        nextActive = filteredTabs[prevIdx] ?? filteredTabs[prevIdx - 1] ?? null;
-      } else if (nextActive && !filteredTabs.includes(nextActive)) {
-        nextActive = null;
+      const filteredPinned = prev.pinnedScopeKeys.filter((k) => {
+        const lid = parseListTabKey(k);
+        if (lid) return existingLists.has(lid);
+        return Boolean(parseSmartStatusTabKey(k));
+      });
+      const filteredTabs = prev.openTabIds.filter((id) => existingItems.has(id));
+      let nextActive = prev.activeTabKey;
+      if (nextActive) {
+        if (isListsScopeTabKey(nextActive)) {
+          if (!filteredPinned.includes(nextActive)) {
+            nextActive = null;
+          }
+        } else if (!existingItems.has(nextActive)) {
+          const prevIdx = prev.openTabIds.indexOf(nextActive);
+          nextActive = filteredTabs[prevIdx] ?? filteredTabs[prevIdx - 1] ?? null;
+        }
       }
+      const nextSplit =
+        prev.splitItemId &&
+        existingItems.has(prev.splitItemId) &&
+        filteredTabs.includes(prev.splitItemId) &&
+        prev.splitItemId !== nextActive
+          ? prev.splitItemId
+          : null;
+
       if (
         nextSelected === prev.selectedItemId &&
+        filteredPinned.length === prev.pinnedScopeKeys.length &&
         filteredTabs.length === prev.openTabIds.length &&
-        nextActive === prev.activeTabId
+        nextActive === prev.activeTabKey &&
+        nextSplit === prev.splitItemId
       ) {
         return prev;
       }
       return {
         ...prev,
         selectedItemId: nextSelected,
+        pinnedScopeKeys: filteredPinned,
         openTabIds: filteredTabs,
-        activeTabId: nextActive,
+        activeTabKey: nextActive,
+        splitItemId: nextSplit,
       };
     });
-  }, [workspace.listItems]);
+  }, [workspace.listItems, activeLists]);
 
   // Prune stale selectedIds when items disappear
   useEffect(() => {
@@ -866,10 +946,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const activeTabItem = useMemo(
     () =>
-      localState.activeTabId
-        ? listItemById.get(localState.activeTabId) ?? null
+      localState.activeTabKey && !isListsScopeTabKey(localState.activeTabKey)
+        ? listItemById.get(localState.activeTabKey) ?? null
         : null,
-    [localState.activeTabId, listItemById],
+    [localState.activeTabKey, listItemById],
+  );
+
+  const splitTabItem = useMemo(
+    () =>
+      localState.splitItemId &&
+      activeTabItem &&
+      localState.splitItemId !== activeTabItem.id
+        ? listItemById.get(localState.splitItemId) ?? null
+        : null,
+    [localState.splitItemId, activeTabItem, listItemById],
   );
 
   const activeTabItemList = useMemo(
@@ -891,6 +981,24 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [activeLists, workspace.listItems],
   );
 
+  // Auto-expand ancestor lists in the sidebar whenever an individual item tab becomes active
+  useEffect(() => {
+    if (!activeTabItem) return;
+    const ancestors = getListAncestors(activeTabItem.listId, listTreeIndex.byId);
+    if (ancestors.length <= 1) return;
+    setLocalState((prev) => {
+      let changed = false;
+      const nextExpanded = { ...prev.expandedListIds };
+      for (let i = 0; i < ancestors.length - 1; i++) {
+        if (!nextExpanded[ancestors[i].id]) {
+          nextExpanded[ancestors[i].id] = true;
+          changed = true;
+        }
+      }
+      return changed ? { ...prev, expandedListIds: nextExpanded } : prev;
+    });
+  }, [activeTabItem, listTreeIndex.byId]);
+
   const scope = localState.scope;
   const isSmartScope = scope.kind === "smart";
   const currentList =
@@ -899,6 +1007,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       : null;
   const linkedContextList = activeTabItem ? activeTabItemList : currentList;
   const scopeKey = getScopeStorageKey(scope);
+  const isScopeActiveOnCanvas = !activeTabItem;
 
   const currentAncestors = useMemo(
     () =>
@@ -915,31 +1024,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
   const hasSublists = directSublists.length > 0;
 
-  const activeSublistFilter: SublistFilterValue = useMemo(() => {
-    if (!currentList || directSublists.length === 0) return "all";
-    const saved = localState.sublistFilterByScope[scopeKey];
-    if (!saved || saved === "all" || saved === "direct") return saved || "all";
-    return directSublists.some((s) => s.id === saved) ? saved : "all";
-  }, [currentList, directSublists, localState.sublistFilterByScope, scopeKey]);
-
-  const focusedSublist = useMemo(
-    () =>
-      activeSublistFilter !== "all" && activeSublistFilter !== "direct"
-        ? directSublists.find((s) => s.id === activeSublistFilter) || null
-        : null,
-    [activeSublistFilter, directSublists],
-  );
-
-  const effectiveBaseList = focusedSublist || currentList;
-  const effectiveBaseDirectSublists = useMemo(
-    () =>
-      effectiveBaseList
-        ? listTreeIndex.childrenMap.get(effectiveBaseList.id) || []
-        : [],
-    [effectiveBaseList, listTreeIndex.childrenMap],
-  );
-  const effectiveHasSublists =
-    effectiveBaseDirectSublists.length > 0 && activeSublistFilter !== "direct";
+  const effectiveBaseList = currentList;
+  const effectiveBaseDirectSublists = directSublists;
+  const effectiveHasSublists = hasSublists;
 
   const activeLayout: LayoutConfig = useMemo(() => {
     const saved = localState.perListLayout[scopeKey];
@@ -950,14 +1037,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         : prefs.groupBy;
     if (!saved) {
       return {
-        viewMode: prefs.viewMode,
+        viewMode: normalizeListsViewMode(prefs.viewMode),
         groupBy: defaultGroup,
         thenBy: isSmartScope ? "none" : prefs.thenBy,
         sortBy: prefs.sortBy,
       };
     }
     return {
-      viewMode: saved.viewMode || "stacked",
+      viewMode: normalizeListsViewMode(saved.viewMode),
       groupBy: saved.groupBy || defaultGroup,
       thenBy: saved.thenBy || "none",
       sortBy: saved.sortBy || "custom",
@@ -1084,12 +1171,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const scopedListIdSet = useMemo(() => {
     if (scope.kind !== "list") return null;
-    if (activeSublistFilter === "direct") {
-      return new Set([scope.listId]);
-    }
-    const baseId = focusedSublist ? focusedSublist.id : scope.listId;
-    return new Set(getDescendantListIds(baseId, listTreeIndex.childrenMap));
-  }, [scope, activeSublistFilter, focusedSublist, listTreeIndex.childrenMap]);
+    return new Set(getDescendantListIds(scope.listId, listTreeIndex.childrenMap));
+  }, [scope, listTreeIndex.childrenMap]);
 
   const scopeItemsAll = useMemo(() => {
     if (scope.kind === "smart") {
@@ -1326,6 +1409,24 @@ export const ListsView: React.FC<ListsViewProps> = ({
           }
         }
         return groups;
+      }
+      if (by === "date") {
+        const map = new Map<string, ListItem[]>();
+        for (const item of items) {
+          const dayKey = toLocalDateKey(
+            item.scheduledAt || item.updatedAt || item.createdAt,
+          );
+          const arr = map.get(dayKey) || [];
+          arr.push(item);
+          map.set(dayKey, arr);
+        }
+        return Array.from(map.entries())
+          .sort(([a], [b]) => b.localeCompare(a))
+          .map(([dayKey, arr]) => ({
+            key: `date:${dayKey}`,
+            label: formatCompactDayHeading(dayKey),
+            items: arr,
+          }));
       }
       // by === 'tag'
       const map = new Map<string, ListItem[]>();
@@ -1673,17 +1774,181 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [renderedItemOrder, isSingleColumnForElement, isSmartScope, effectiveGroupBy],
   );
 
-  // Tab management handlers
+  // Navigation History + Tab & Pinning Handlers
+  const pushNavHistory = useCallback(
+    (nextScope: ListsScope, nextTabKey: string | null) => {
+      if (isRestoringHistoryRef.current) return;
+      setNavHistory((prev) => {
+        const cur = prev[navHistoryIndex];
+        if (
+          cur &&
+          cur.tabKey === nextTabKey &&
+          cur.scope.kind === nextScope.kind &&
+          (cur.scope.kind === "smart" && nextScope.kind === "smart"
+            ? cur.scope.status === nextScope.status
+            : cur.scope.kind === "list" && nextScope.kind === "list"
+              ? cur.scope.listId === nextScope.listId
+              : false)
+        ) {
+          return prev;
+        }
+        const trimmed = prev.slice(0, navHistoryIndex + 1);
+        const updated = [
+          ...trimmed,
+          { scope: nextScope, tabKey: nextTabKey },
+        ].slice(-30);
+        setNavHistoryIndex(updated.length - 1);
+        return updated;
+      });
+    },
+    [navHistoryIndex],
+  );
+
+  const canGoBack = navHistoryIndex > 0;
+  const canGoForward = navHistoryIndex < navHistory.length - 1;
+
+  const applyNavEntry = useCallback(
+    (entry: { scope: ListsScope; tabKey: string | null }) => {
+      isRestoringHistoryRef.current = true;
+      setLocalState((prev) => {
+        const nextOpenTabs =
+          entry.tabKey &&
+          !isListsScopeTabKey(entry.tabKey) &&
+          listItemById.has(entry.tabKey) &&
+          !prev.openTabIds.includes(entry.tabKey)
+            ? [...prev.openTabIds, entry.tabKey]
+            : prev.openTabIds;
+        return {
+          ...prev,
+          scope: entry.scope,
+          activeTabKey: entry.tabKey,
+          openTabIds: nextOpenTabs,
+        };
+      });
+      setIsWorkspaceTab(false);
+      window.setTimeout(() => {
+        isRestoringHistoryRef.current = false;
+      }, 0);
+    },
+    [listItemById],
+  );
+
+  const handleGoBack = useCallback(() => {
+    if (!canGoBack) return;
+    const nextIdx = navHistoryIndex - 1;
+    setNavHistoryIndex(nextIdx);
+    applyNavEntry(navHistory[nextIdx]);
+  }, [canGoBack, navHistoryIndex, navHistory, applyNavEntry]);
+
+  const handleGoForward = useCallback(() => {
+    if (!canGoForward) return;
+    const nextIdx = navHistoryIndex + 1;
+    setNavHistoryIndex(nextIdx);
+    applyNavEntry(navHistory[nextIdx]);
+  }, [canGoForward, navHistoryIndex, navHistory, applyNavEntry]);
+
+  const handlePinScopeTab = useCallback(
+    (tabKey: string) => {
+      const listId = parseListTabKey(tabKey);
+      const smartSt = parseSmartStatusTabKey(tabKey);
+      if (!listId && !smartSt) return;
+      const targetScope: ListsScope = listId
+        ? { kind: "list", listId }
+        : { kind: "smart", status: smartSt! };
+
+      setLocalState((prev) => ({
+        ...prev,
+        pinnedScopeKeys: prev.pinnedScopeKeys.includes(tabKey)
+          ? prev.pinnedScopeKeys
+          : [...prev.pinnedScopeKeys, tabKey],
+        scope: targetScope,
+        activeTabKey: tabKey,
+      }));
+      setIsWorkspaceTab(false);
+      pushNavHistory(targetScope, tabKey);
+    },
+    [pushNavHistory],
+  );
+
   const handleOpenItemTab = useCallback(
-    (itemId: string) => {
+    (
+      itemId: string,
+      options?: { newTab?: boolean; activate?: boolean },
+    ) => {
       if (!listItemById.has(itemId)) return;
+      const activate = options?.activate ?? true;
       setLocalState((prev) => ({
         ...prev,
         openTabIds: prev.openTabIds.includes(itemId)
           ? prev.openTabIds
           : [...prev.openTabIds, itemId],
-        activeTabId: itemId,
+        activeTabKey: activate ? itemId : prev.activeTabKey,
+        splitItemId:
+          activate && prev.splitItemId === itemId ? null : prev.splitItemId,
       }));
+      if (activate) {
+        setIsWorkspaceTab(false);
+        pushNavHistory(localState.scope, itemId);
+      }
+    },
+    [listItemById, localState.scope, pushNavHistory],
+  );
+
+  const handleSelectTabKey = useCallback(
+    (tabKey: string) => {
+      const listId = parseListTabKey(tabKey);
+      const smartSt = parseSmartStatusTabKey(tabKey);
+      if (listId || smartSt) {
+        const nextScope: ListsScope = listId
+          ? { kind: "list", listId }
+          : { kind: "smart", status: smartSt! };
+        setLocalState((prev) => ({
+          ...prev,
+          scope: nextScope,
+          activeTabKey: tabKey,
+          splitItemId: null,
+        }));
+        setIsWorkspaceTab(false);
+        pushNavHistory(nextScope, tabKey);
+      } else {
+        handleOpenItemTab(tabKey, { activate: true });
+      }
+    },
+    [handleOpenItemTab, pushNavHistory],
+  );
+
+  const handleToggleSplitItem = useCallback(
+    (itemId: string) => {
+      if (!listItemById.has(itemId)) return;
+      setLocalState((prev) => {
+        if (prev.splitItemId === itemId) {
+          return { ...prev, splitItemId: null };
+        }
+        const nextOpenTabs = prev.openTabIds.includes(itemId)
+          ? prev.openTabIds
+          : [...prev.openTabIds, itemId];
+        if (!prev.activeTabKey || isListsScopeTabKey(prev.activeTabKey)) {
+          return {
+            ...prev,
+            openTabIds: nextOpenTabs,
+            activeTabKey: itemId,
+            splitItemId: null,
+          };
+        }
+        if (prev.activeTabKey === itemId) {
+          const other = nextOpenTabs.find((id) => id !== itemId) ?? null;
+          return {
+            ...prev,
+            openTabIds: nextOpenTabs,
+            splitItemId: other,
+          };
+        }
+        return {
+          ...prev,
+          openTabIds: nextOpenTabs,
+          splitItemId: itemId,
+        };
+      });
       setIsWorkspaceTab(false);
     },
     [listItemById],
@@ -1702,19 +1967,38 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [listItemById, handleOpenItemTab],
   );
 
-  const handleCloseItemTab = useCallback((itemId: string) => {
+  const handleCloseTabKey = useCallback((tabKey: string) => {
+    if (isListsScopeTabKey(tabKey)) {
+      setLocalState((prev) => {
+        const nextPinned = prev.pinnedScopeKeys.filter((k) => k !== tabKey);
+        const nextActive = prev.activeTabKey === tabKey ? null : prev.activeTabKey;
+        return {
+          ...prev,
+          pinnedScopeKeys: nextPinned,
+          activeTabKey: nextActive,
+        };
+      });
+      setIsWorkspaceTab(false);
+      return;
+    }
+
     setLocalState((prev) => {
-      const idx = prev.openTabIds.indexOf(itemId);
+      const idx = prev.openTabIds.indexOf(tabKey);
       if (idx === -1) return prev;
-      const nextTabs = prev.openTabIds.filter((id) => id !== itemId);
-      let nextActive = prev.activeTabId;
-      if (prev.activeTabId === itemId) {
+      const nextTabs = prev.openTabIds.filter((id) => id !== tabKey);
+      let nextActive = prev.activeTabKey;
+      if (prev.activeTabKey === tabKey) {
         nextActive = nextTabs[idx] ?? nextTabs[idx - 1] ?? null;
       }
+      const nextSplit =
+        prev.splitItemId === tabKey || prev.splitItemId === nextActive
+          ? null
+          : prev.splitItemId;
       return {
         ...prev,
         openTabIds: nextTabs,
-        activeTabId: nextActive,
+        activeTabKey: nextActive,
+        splitItemId: nextSplit,
       };
     });
     setIsWorkspaceTab(false);
@@ -1724,7 +2008,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setLocalState((prev) => ({
       ...prev,
       openTabIds: prev.openTabIds.includes(keepItemId) ? [keepItemId] : [],
-      activeTabId: prev.openTabIds.includes(keepItemId) ? keepItemId : null,
+      activeTabKey: prev.openTabIds.includes(keepItemId) ? keepItemId : null,
+      splitItemId: null,
     }));
     setIsWorkspaceTab(false);
   }, []);
@@ -1733,7 +2018,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setLocalState((prev) => ({
       ...prev,
       openTabIds: [],
-      activeTabId: null,
+      activeTabKey:
+        prev.activeTabKey && isListsScopeTabKey(prev.activeTabKey)
+          ? prev.activeTabKey
+          : null,
+      splitItemId: null,
     }));
     setIsWorkspaceTab(false);
   }, []);
@@ -1780,7 +2069,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
       setLocalState((prev) => ({
         ...prev,
         openTabIds: [...prev.openTabIds, created.id],
-        activeTabId: created.id,
+        activeTabKey: created.id,
+        splitItemId: null,
       }));
       setIsWorkspaceTab(false);
     },
@@ -1945,29 +2235,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
           nextExpanded[ancCursor] = true;
           ancCursor = listTreeIndex.byId.get(ancCursor)?.parentId ?? null;
         }
-        const stayingInParent =
-          targetParentId &&
-          prev.scope.kind === "list" &&
-          prev.scope.listId === targetParentId;
-        if (stayingInParent) {
-          const parentScopeKey = `list:${targetParentId}`;
-          return {
-            ...prev,
-            expandedListIds: nextExpanded,
-            sublistFilterByScope: {
-              ...prev.sublistFilterByScope,
-              [parentScopeKey]: created.id,
-            },
-            activeTabId: null,
-          };
-        }
         return {
           ...prev,
           expandedListIds: nextExpanded,
           scope: { kind: "list", listId: created.id },
           statusFilter: "all",
           tagFilter: "all",
-          activeTabId: null,
+          activeTabKey: null,
         };
       });
       setIsWorkspaceTab(false);
@@ -2080,8 +2354,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         if (!targetListId) return;
         handleQuickAddListItem(targetListId, rawText, scope.status);
       } else {
-        const targetListId =
-          col.listId || focusedSublist?.id || scope.listId;
+        const targetListId = col.listId || scope.listId;
         const targetStatus: ListItemStatus =
           col.status ||
           (localState.statusFilter === "all" ? "inbox" : localState.statusFilter);
@@ -2093,7 +2366,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
       smartAddTargetListId,
       activeLists,
       handleQuickAddListItem,
-      focusedSublist,
       localState.statusFilter,
     ],
   );
@@ -2199,84 +2471,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
         )}
       </div>
     );
-  };
-
-  const renderDueDateChip = (item: ListItem) => {
-    if (!item.scheduledAt) return null;
-    const dueKey = toLocalDateKey(item.scheduledAt);
-    const isOverdue =
-      dueKey < todayKey &&
-      item.status !== "done" &&
-      item.status !== "dropped";
-
-    return (
-      <span
-        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-mono tabular-nums shrink-0"
-        style={{
-          color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
-        }}
-        title={`Due Date: ${formatCompactDayHeading(dueKey)}`}
-      >
-        <Calendar className="w-3 h-3 opacity-80" />
-        <span>{formatCompactDayHeading(dueKey)}</span>
-      </span>
-    );
-  };
-
-  const renderSourceListBadge = (item: ListItem) => {
-    const srcList = listById.get(item.listId);
-    if (!srcList) return null;
-
-    if (isSmartScope) {
-      const badgeColor = srcList.color || "#4f46e5";
-      return (
-        <span
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium max-w-[140px] truncate shrink-0"
-          style={{
-            backgroundColor: `${badgeColor}18`,
-            color: badgeColor,
-          }}
-          title={`From list: ${srcList.title}`}
-        >
-          <CollectionIcon name={srcList.icon} className="w-2.5 h-2.5 shrink-0" />
-          <span className="truncate">{srcList.title}</span>
-        </span>
-      );
-    }
-
-    if (
-      currentList &&
-      effectiveHasSublists &&
-      effectiveGroupBy !== "sublist" &&
-      activeLayout.viewMode !== "board"
-    ) {
-      if (item.listId === effectiveBaseList?.id) {
-        return (
-          <span
-            className="inline-flex items-center text-[11px] font-medium shrink-0"
-            style={{ color: "var(--text-muted)" }}
-            title={`Directly in ${effectiveBaseList.title}`}
-          >
-            Direct
-          </span>
-        );
-      }
-      const badgeColor = srcList.color || "#4f46e5";
-      return (
-        <span
-          className="inline-flex items-center gap-1 text-[11px] font-medium max-w-[130px] truncate shrink-0"
-          style={{ color: badgeColor }}
-          title={`In sublist: ${srcList.title}`}
-        >
-          <CollectionIcon name={srcList.icon} className="w-2.5 h-2.5 shrink-0" />
-          <span className="truncate" style={{ color: "var(--text-secondary)" }}>
-            {srcList.title}
-          </span>
-        </span>
-      );
-    }
-
-    return null;
   };
 
   const makeCommonDragHandlers = (item: ListItem) => ({
@@ -2618,15 +2812,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
     );
   };
 
-  // Stacked (2-row Quiet) & Compact (1-line dense) row renderer
+  // Quiet Ledger Row Renderer (38px single-line hairline rows; actions via context menu)
   const renderItemRow = (item: ListItem) => {
     if (activeLayout.viewMode === "grid") {
       return renderCard(item, false);
     }
 
-    const isCompact = activeLayout.viewMode === "compact";
+    const rowIdx = renderedItemOrder.findIndex((i) => i.id === item.id);
+    const isKeyboardFocused =
+      focusedRowIndex >= 0 && rowIdx === focusedRowIndex;
     const isDone = item.status === "done";
-    const itemTags = item.tags || [];
     const isBeingDragged = draggingItemId === item.id;
     const isDropTarget = itemDropTarget?.itemId === item.id;
     const isSelectedForEdit =
@@ -2634,33 +2829,41 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const isChecked = selectedIds.has(item.id);
     const showCheckbox = selectionMode || selectedIds.size > 0;
     const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
-    const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
-    const resumeLabel = ytCourseInfo
-      ? formatCourseResumeLabel(courseProgressMap[item.id], item.status)
-      : null;
-    const hasDue = Boolean(item.scheduledAt);
     const srcList = listById.get(item.listId);
-    const showsSublistChip =
+    const showsListLabel =
       isSmartScope ||
       Boolean(
         currentList &&
           effectiveHasSublists &&
-          effectiveGroupBy !== "sublist",
+          effectiveGroupBy !== "sublist" &&
+          item.listId !== currentList.id,
       );
-    const sublistChipLabel = showsSublistChip
-      ? isSmartScope
-        ? srcList?.title
-        : item.listId === effectiveBaseList?.id
-          ? "Direct"
-          : srcList?.title
-      : null;
+    const listLabel = showsListLabel ? srcList?.title || null : null;
+    const domainLabel = validUrl ? formatUrlDisplayLabel(item.url!) : null;
+    const metaLabel =
+      listLabel && domainLabel
+        ? `${listLabel} · ${domainLabel}`
+        : listLabel || domainLabel;
+
+    const statusMeta = STATUS_META[item.status] || STATUS_META.inbox;
+    const StatusIcon = statusMeta.icon;
+
+    const dueKey = item.scheduledAt
+      ? toLocalDateKey(item.scheduledAt)
+      : toLocalDateKey(item.updatedAt || item.createdAt);
+    const isOverdue =
+      Boolean(item.scheduledAt) &&
+      dueKey < todayKey &&
+      item.status !== "done" &&
+      item.status !== "dropped";
+    const dateLabel = formatCompactDayHeading(dueKey);
 
     const dragHandle = isCustomSort && (
       <div
         role="button"
         tabIndex={0}
         aria-label={`Reorder ${item.title}`}
-        title="Drag to reorder or change status"
+        title="Drag to reorder"
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => {
           if (e.pointerType === "mouse") return;
@@ -2699,149 +2902,30 @@ export const ListsView: React.FC<ListsViewProps> = ({
           }
         }}
         onPointerCancel={clearAllDragStates}
-        className={`touch-none select-none flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0 ${
-          isCompact ? "w-6 h-7 -ml-1" : "w-7 h-7 -ml-1"
-        }`}
+        className="touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0"
       >
         <GripVertical className="w-3.5 h-3.5" />
       </div>
     );
 
-    if (isCompact) {
-      return (
-        <div
-          key={item.id}
-          {...makeCommonDragHandlers(item)}
-          onClick={() => handleOpenItem(item)}
-          onDoubleClick={(e) => {
-            if (selectionMode || selectedIds.size > 0) return;
-            e.stopPropagation();
-            handleOpenItemTab(item.id);
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            onOpenContextMenu({ kind: "list_item", item }, e);
-          }}
-          style={{
-            backgroundColor: isChecked
-              ? "var(--accent-soft)"
-              : isSelectedForEdit
-                ? "var(--bg-surface-subtle)"
-                : undefined,
-            boxShadow: isDropTarget
-              ? itemDropTarget.position === "before"
-                ? "inset 0 2.5px 0 var(--accent)"
-                : "inset 0 -2.5px 0 var(--accent)"
-              : undefined,
-          }}
-          className={`group relative flex items-center gap-2 px-2 -mx-2 rounded-lg cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]/75 py-1.5 ${
-            isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-          } ${
-            isBeingDragged
-              ? "opacity-50 bg-[var(--accent-soft)]"
-              : isDone
-                ? "opacity-[0.58]"
-                : ""
-          }`}
-        >
-          {(showCheckbox || isChecked) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleItemSelection(item.id);
-              }}
-              aria-label={isChecked ? "Deselect item" : "Select item"}
-              className="h-6 w-5 flex items-center justify-center rounded shrink-0 cursor-pointer transition-opacity"
-              style={{
-                color: isChecked ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              {isChecked ? (
-                <CheckSquare className="w-3.5 h-3.5" />
-              ) : (
-                <Square className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
-          {dragHandle}
-          {renderStatusButton(item)}
-
-          <div className="flex-1 min-w-0">
-            <span
-              className={`text-sm font-medium leading-snug truncate block ${
-                isDone ? "line-through" : ""
-              }`}
-              style={{ color: "var(--text-primary)" }}
-            >
-              {item.title}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {renderSourceListBadge(item)}
-            {ytCourseInfo ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handlePlayYouTubeItem(item.id);
-                }}
-                className="h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--accent)" }}
-                title="Play course video"
-              >
-                <Play className="w-3 h-3" />
-              </button>
-            ) : validUrl ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openExternalUrlSafely(item.url!);
-                }}
-                className="h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--accent)" }}
-                title={`Open ${validUrl}`}
-              >
-                <ExternalLink className="w-3 h-3" />
-              </button>
-            ) : null}
-            {renderDueDateChip(item)}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenContextMenu({ kind: "list_item", item }, e);
-              }}
-              className="h-7 w-7 flex items-center justify-center rounded-md shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-              aria-label="Item actions"
-            >
-              <MoreVertical className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    const hasRow2Metadata =
-      Boolean(item.subtitle) ||
-      Boolean(sublistChipLabel) ||
-      itemTags.length > 0 ||
-      Boolean(resumeLabel) ||
-      hasDue;
-
     return (
       <div
         key={item.id}
         {...makeCommonDragHandlers(item)}
-        onClick={() => handleOpenItem(item)}
+        onClick={(e) => {
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            handleOpenItemTab(item.id, { activate: false });
+            return;
+          }
+          setFocusedRowIndex(rowIdx);
+          handleOpenItem(item);
+        }}
         onDoubleClick={(e) => {
           if (selectionMode || selectedIds.size > 0) return;
           e.stopPropagation();
-          handleOpenItemTab(item.id);
+          handleOpenItemTab(item.id, { activate: true });
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -2850,196 +2934,85 @@ export const ListsView: React.FC<ListsViewProps> = ({
         style={{
           backgroundColor: isChecked
             ? "var(--accent-soft)"
-            : isSelectedForEdit
+            : isSelectedForEdit || isKeyboardFocused
               ? "var(--bg-surface-subtle)"
               : undefined,
           boxShadow: isDropTarget
             ? itemDropTarget.position === "before"
               ? "inset 0 2.5px 0 var(--accent)"
               : "inset 0 -2.5px 0 var(--accent)"
-            : undefined,
+            : isKeyboardFocused
+              ? "inset 0 0 0 1px var(--border-strong)"
+              : undefined,
         }}
-        className={`group relative flex flex-col gap-1.5 px-2.5 -mx-2 rounded-lg cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]/75 py-2.5 ${
+        className={`group relative flex items-center gap-2.5 h-[38px] px-2 -mx-2 rounded-md cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]/75 ${
           isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
         } ${
           isBeingDragged
             ? "opacity-50 bg-[var(--accent-soft)]"
             : isDone
-              ? "opacity-[0.58]"
+              ? "opacity-[0.55]"
               : ""
         }`}
       >
-        {/* Row 1: Status + Title (wraps up to 2 lines) + Clean Action Triggers */}
-        <div className="flex items-start gap-2 min-w-0">
-          {(showCheckbox || isChecked) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleItemSelection(item.id);
-              }}
-              aria-label={isChecked ? "Deselect item" : "Select item"}
-              className="h-6 w-5 flex items-center justify-center rounded shrink-0 cursor-pointer transition-opacity mt-0.5"
-              style={{
-                color: isChecked ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              {isChecked ? (
-                <CheckSquare className="w-3.5 h-3.5" />
-              ) : (
-                <Square className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
-          {dragHandle}
-
-          <div className="pt-0.5 shrink-0">{renderStatusButton(item)}</div>
-
-          <div className="flex-1 min-w-0 pt-0.5">
-            <span
-              className={`block text-sm font-medium leading-snug line-clamp-2 ${
-                isDone ? "line-through" : ""
-              }`}
-              style={{ color: "var(--text-primary)" }}
-            >
-              {item.title}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {ytCourseInfo ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handlePlayYouTubeItem(item.id);
-                }}
-                title="Play video in Study Tab"
-                aria-label="Play course video"
-                className="h-8 sm:h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--accent)",
-                }}
-              >
-                <Play className="w-3 h-3 shrink-0" />
-                <span>Play</span>
-              </button>
-            ) : validUrl ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openExternalUrlSafely(item.url!);
-                }}
-                title={`Open ${validUrl}`}
-                aria-label={`Open ${validUrl} in new tab`}
-                className="h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--accent)",
-                }}
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenContextMenu({ kind: "list_item", item }, e);
-              }}
-              className="h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-md shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-              aria-label="Item actions"
-            >
-              <MoreVertical className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Row 2: Subtle Bordered Metadata Chips (Provider/Channel, Sublist, Tags, Saved Resume) */}
-        {hasRow2Metadata && (
-          <div className="pl-8 flex flex-wrap items-center gap-1.5 min-w-0">
-            {item.subtitle && (
-              <span
-                className="inline-flex items-center px-1.5 py-0.5 rounded-md border text-[11px] leading-tight max-w-[220px] truncate"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-                title={item.subtitle}
-              >
-                {item.subtitle}
-              </span>
+        {(showCheckbox || isChecked) && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleItemSelection(item.id);
+            }}
+            aria-label={isChecked ? "Deselect item" : "Select item"}
+            className="h-5 w-5 flex items-center justify-center rounded shrink-0 cursor-pointer"
+            style={{
+              color: isChecked ? "var(--accent)" : "var(--text-muted)",
+            }}
+          >
+            {isChecked ? (
+              <CheckSquare className="w-3.5 h-3.5" />
+            ) : (
+              <Square className="w-3.5 h-3.5" />
             )}
-
-            {sublistChipLabel && (
-              <span
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] leading-tight max-w-[160px] truncate"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {srcList && sublistChipLabel !== "Direct" && (
-                  <CollectionIcon
-                    name={srcList.icon}
-                    className="w-2.5 h-2.5 shrink-0"
-                    style={{ color: srcList.color || "#4f46e5" }}
-                  />
-                )}
-                <span className="truncate">{sublistChipLabel}</span>
-              </span>
-            )}
-
-            {resumeLabel && (
-              <span
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] font-mono tabular-nums leading-tight"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--accent)",
-                }}
-              >
-                <Clock className="w-2.5 h-2.5 shrink-0" />
-                <span>{resumeLabel}</span>
-              </span>
-            )}
-
-            {itemTags.map((t) => (
-              <span
-                key={t}
-                className="inline-flex items-center px-1.5 py-0.5 rounded-md border text-[11px] font-mono leading-tight"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                #{t}
-              </span>
-            ))}
-
-            {hasDue && (
-              <span
-                className="inline-flex items-center rounded-md border"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                {renderDueDateChip(item)}
-              </span>
-            )}
-          </div>
+          </button>
         )}
+
+        {dragHandle}
+
+        <StatusIcon
+          className="w-3.5 h-3.5 shrink-0"
+          style={{ color: statusMeta.color }}
+        />
+
+        <span
+          className={`flex-1 min-w-0 text-[13.5px] font-medium truncate ${
+            isDone ? "line-through" : ""
+          }`}
+          style={{ color: "var(--text-primary)" }}
+          title={item.title}
+        >
+          {item.title}
+        </span>
+
+        <div className="flex items-center gap-3 shrink-0 text-[11.5px]">
+          {metaLabel && (
+            <span
+              className="hidden sm:inline max-w-[180px] truncate"
+              style={{ color: "var(--text-muted)" }}
+              title={metaLabel}
+            >
+              {metaLabel}
+            </span>
+          )}
+          <span
+            className="font-mono tabular-nums"
+            style={{
+              color: isOverdue ? "var(--danger)" : "var(--text-muted)",
+            }}
+            title={item.scheduledAt ? `Due: ${dateLabel}` : `Updated: ${dateLabel}`}
+          >
+            {dateLabel}
+          </span>
+        </div>
       </div>
     );
   };
@@ -3234,23 +3207,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     );
   };
 
-  const quickJumpSmartItems = useMemo(() => {
-    const q = quickJumpQuery.trim().toLowerCase();
-    return STATUS_ORDER.filter((st) =>
-      !q ? true : STATUS_META[st].label.toLowerCase().includes(q),
-    );
-  }, [quickJumpQuery]);
-
-  const quickJumpLists = useMemo(() => {
-    const q = quickJumpQuery.trim().toLowerCase();
-    return flattenedLists.filter((node) =>
-      !q
-        ? true
-        : node.list.title.toLowerCase().includes(q) ||
-          node.pathLabel.toLowerCase().includes(q),
-    );
-  }, [flattenedLists, quickJumpQuery]);
-
   const activeSmartMeta =
     scope.kind === "smart" ? STATUS_META[scope.status] : null;
   const SmartHeaderIcon = activeSmartMeta?.icon;
@@ -3275,7 +3231,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ...prev,
           expandedListIds: nextExpanded,
           scope: nextScope,
-          activeTabId: null,
+          activeTabKey: null,
+          splitItemId: null,
           statusFilter: nextScope.kind === "list" ? "all" : prev.statusFilter,
           tagFilter: "all",
           subTab: nextScope.kind === "smart" ? "items" : prev.subTab,
@@ -3284,175 +3241,487 @@ export const ListsView: React.FC<ListsViewProps> = ({
       setSelectedIds(new Set());
       setSelectionMode(false);
       setIsWorkspaceTab(false);
+      setFocusedRowIndex(-1);
+      pushNavHistory(nextScope, null);
     },
-    [listTreeIndex.byId],
+    [listTreeIndex.byId, pushNavHistory],
   );
 
-  const renderQuickJumpButton = () => (
-    <div className="relative shrink-0">
-      <button
-        type="button"
-        onClick={() => {
-          setQuickJumpOpen((o) => !o);
-          setQuickJumpQuery("");
-        }}
-        title="Quick jump to any smart view or list"
-        aria-label="Quick jump to smart view or list"
-        aria-expanded={quickJumpOpen}
-        className="h-8 px-2 sm:px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-        style={{
-          backgroundColor: quickJumpOpen
-            ? "var(--accent-soft)"
-            : "var(--bg-surface)",
-          borderColor: quickJumpOpen ? "var(--accent)" : "var(--border-subtle)",
-          color: quickJumpOpen ? "var(--accent)" : "var(--text-secondary)",
-        }}
-      >
-        <Search className="w-3.5 h-3.5" />
-        <span className="hidden xl:inline">Jump</span>
-        <ChevronDown className="w-3 h-3 opacity-75" />
-      </button>
+  // Global Ctrl+K Quick Switcher & Quiet-row Keyboard Navigation
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setQuickSwitcherOpen((o) => !o);
+        return;
+      }
 
-      {quickJumpOpen && (
-        <>
+      if (
+        quickSwitcherOpen ||
+        listModal ||
+        deleteTargetList ||
+        pendingBulkDeleteIds ||
+        attachModalKind ||
+        targetListPickerOpen ||
+        isWorkspaceTab ||
+        activeTabItem ||
+        activeLayout.viewMode !== "stacked" ||
+        renderedItemOrder.length === 0
+      ) {
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setFocusedRowIndex((idx) =>
+          Math.min(renderedItemOrder.length - 1, idx + 1),
+        );
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setFocusedRowIndex((idx) => Math.max(0, idx - 1));
+      } else if (e.key === "Enter" && focusedRowIndex >= 0) {
+        const item = renderedItemOrder[focusedRowIndex];
+        if (item) {
+          e.preventDefault();
+          handleOpenItem(item);
+        }
+      } else if (e.key === "Escape" && focusedRowIndex >= 0) {
+        setFocusedRowIndex(-1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    quickSwitcherOpen,
+    listModal,
+    deleteTargetList,
+    pendingBulkDeleteIds,
+    attachModalKind,
+    targetListPickerOpen,
+    isWorkspaceTab,
+    activeTabItem,
+    activeLayout.viewMode,
+    renderedItemOrder,
+    focusedRowIndex,
+    handleOpenItem,
+  ]);
+
+  // Horizontal Shelf Items: child sub-lists inside parent list, matching root lists inside Smart Status, or all matching lists during search
+  const listLastActivityByListId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of workspace.listItems) {
+      const ts = item.updatedAt || item.createdAt;
+      const cur = map.get(item.listId);
+      if (!cur || ts > cur) map.set(item.listId, ts);
+    }
+    return map;
+  }, [workspace.listItems]);
+
+  const listsShelfItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      return flattenedLists
+        .filter(
+          (n) =>
+            n.list.title.toLowerCase().includes(q) ||
+            n.pathLabel.toLowerCase().includes(q),
+        )
+        .map((n) => ({
+          list: n.list,
+          pathLabel: n.depth > 0 ? n.pathLabel : null,
+          count: listItemCountsByCollection.get(n.list.id) || 0,
+        }));
+    }
+
+    if (scope.kind === "list" && directSublists.length > 0) {
+      return directSublists.map((sub) => ({
+        list: sub,
+        pathLabel: null,
+        count: listItemCountsByCollection.get(sub.id) || 0,
+      }));
+    }
+
+    if (scope.kind === "smart") {
+      const matchingListIds = new Set(
+        workspace.listItems
+          .filter((i) => i.status === scope.status)
+          .map((i) => i.listId),
+      );
+      const rootLists = listTreeIndex.rootLists;
+      return rootLists
+        .filter((root) => {
+          const descendants = getDescendantListIds(
+            root.id,
+            listTreeIndex.childrenMap,
+          );
+          return descendants.some((id) => matchingListIds.has(id));
+        })
+        .map((root) => {
+          const descendants = new Set(
+            getDescendantListIds(root.id, listTreeIndex.childrenMap),
+          );
+          const count = workspace.listItems.filter(
+            (i) => i.status === scope.status && descendants.has(i.listId),
+          ).length;
+          return { list: root, pathLabel: null, count };
+        });
+    }
+
+    return [];
+  }, [
+    search,
+    flattenedLists,
+    listItemCountsByCollection,
+    scope,
+    directSublists,
+    workspace.listItems,
+    listTreeIndex.rootLists,
+    listTreeIndex.childrenMap,
+  ]);
+
+  const syncShelfScrollState = useCallback(() => {
+    const el = shelfRef.current;
+    if (!el) {
+      setShelfScrollState({ left: false, right: false });
+      return;
+    }
+    setShelfScrollState({
+      left: el.scrollLeft > 4,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
+    });
+  }, []);
+
+  useEffect(() => {
+    syncShelfScrollState();
+  }, [listsShelfItems.length, syncShelfScrollState]);
+
+  const renderListsShelf = () => {
+    if (listsShelfItems.length === 0) return null;
+    const shelfHeading = search.trim()
+      ? `Matching Lists (${listsShelfItems.length})`
+      : scope.kind === "smart"
+        ? `Lists with ${activeSmartMeta?.label || "Items"}`
+        : `Sub-lists (${listsShelfItems.length})`;
+
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="text-[11px] font-semibold uppercase tracking-wider"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {shelfHeading}
+          </span>
+          <div className="flex items-center gap-1">
+            {currentList && !search.trim() && (
+              <button
+                type="button"
+                onClick={() => openCreateSublistModal(currentList)}
+                className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+                title={`New sub-list inside ${currentList.title}`}
+              >
+                <Plus className="w-3 h-3" />
+                <span>Sub-list</span>
+              </button>
+            )}
+            {(shelfScrollState.left || shelfScrollState.right) && (
+              <div className="hidden sm:flex items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={!shelfScrollState.left}
+                  onClick={() =>
+                    shelfRef.current?.scrollBy({ left: -240, behavior: "smooth" })
+                  }
+                  aria-label="Scroll lists left"
+                  className="h-6 w-6 flex items-center justify-center rounded-md disabled:opacity-30 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!shelfScrollState.right}
+                  onClick={() =>
+                    shelfRef.current?.scrollBy({ left: 240, behavior: "smooth" })
+                  }
+                  aria-label="Scroll lists right"
+                  className="h-6 w-6 flex items-center justify-center rounded-md disabled:opacity-30 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div
+          ref={shelfRef}
+          onScroll={syncShelfScrollState}
+          className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1"
+        >
+          {listsShelfItems.map(({ list, pathLabel, count }) => {
+            const listColor = list.color || "#4f46e5";
+            const childCount = (listTreeIndex.childrenMap.get(list.id) || []).length;
+            const lastTs = listLastActivityByListId.get(list.id);
+            const isDropHover = shelfDropListId === list.id;
+
+            return (
+              <div
+                key={list.id}
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault();
+                    handlePinScopeTab(makeListTabKey(list.id));
+                    return;
+                  }
+                  handleSelectScope({ kind: "list", listId: list.id });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleSelectScope({ kind: "list", listId: list.id });
+                  }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setShelfContextMenu({
+                    list,
+                    x: e.clientX,
+                    y: e.clientY,
+                  });
+                }}
+                onDragOver={(e) => {
+                  if (
+                    !e.dataTransfer.types.includes(
+                      "application/x-kanso-list-item-id",
+                    )
+                  ) {
+                    return;
+                  }
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  setShelfDropListId(list.id);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setShelfDropListId((prev) =>
+                      prev === list.id ? null : prev,
+                    );
+                  }
+                }}
+                onDrop={(e) => {
+                  if (
+                    !e.dataTransfer.types.includes(
+                      "application/x-kanso-list-item-id",
+                    )
+                  ) {
+                    return;
+                  }
+                  const itemId =
+                    e.dataTransfer.getData("application/x-kanso-list-item-id") ||
+                    activeDragItemIdRef.current;
+                  setShelfDropListId(null);
+                  clearAllDragStates();
+                  if (!itemId) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleMoveItemToList(itemId, list.id);
+                }}
+                className="shrink-0 w-[196px] rounded-xl border px-3 py-2.5 flex flex-col justify-between gap-2 cursor-pointer transition-colors hover:border-[var(--border-strong)]"
+                style={{
+                  backgroundColor: isDropHover
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: isDropHover
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span
+                    className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: `${listColor}1a`,
+                      color: listColor,
+                    }}
+                  >
+                    <CollectionIcon name={list.icon} className="w-3.5 h-3.5" />
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {count}
+                  </span>
+                </div>
+
+                <div className="min-w-0">
+                  <div
+                    className="text-[13px] font-semibold truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {list.title}
+                  </div>
+                  <div
+                    className="text-[11px] truncate flex items-center gap-1.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {pathLabel ? (
+                      <span className="truncate">{pathLabel}</span>
+                    ) : childCount > 0 ? (
+                      <span className="font-mono tabular-nums">
+                        {childCount} {childCount === 1 ? "sub-list" : "sub-lists"}
+                      </span>
+                    ) : lastTs ? (
+                      <span className="font-mono tabular-nums">
+                        {formatCompactDayHeading(toLocalDateKey(lastTs))}
+                      </span>
+                    ) : (
+                      <span>Empty</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {shelfContextMenu && (
           <div
-            className="fixed inset-0 z-30"
-            onClick={() => setQuickJumpOpen(false)}
-          />
-          <div
-            className="absolute right-0 top-10 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border overflow-hidden flex flex-col max-h-[65dvh]"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-strong)",
-              boxShadow: "var(--shadow-popover)",
+            className="fixed inset-0 z-[80]"
+            onClick={() => setShelfContextMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setShelfContextMenu(null);
             }}
           >
             <div
-              className="p-2 border-b flex items-center gap-1.5"
-              style={{ borderColor: "var(--border-subtle)" }}
+              className="fixed w-48 rounded-xl border p-1 space-y-0.5"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                left:
+                  typeof window !== "undefined"
+                    ? Math.min(
+                        Math.max(12, shelfContextMenu.x),
+                        window.innerWidth - 204,
+                      )
+                    : shelfContextMenu.x,
+                top:
+                  typeof window !== "undefined"
+                    ? Math.min(
+                        Math.max(12, shelfContextMenu.y),
+                        window.innerHeight - 196,
+                      )
+                    : shelfContextMenu.y,
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
             >
-              <Search
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              />
-              <input
-                type="text"
-                value={quickJumpQuery}
-                onChange={(e) => setQuickJumpQuery(e.target.value)}
-                placeholder="Jump to list or status..."
-                autoFocus
-                className="flex-1 min-w-0 bg-transparent text-xs outline-none"
+              <div
+                className="px-2.5 py-1 text-[11px] font-semibold truncate border-b mb-0.5"
+                style={{
+                  color: "var(--text-muted)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                {shelfContextMenu.list.title}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = shelfContextMenu.list;
+                  setShelfContextMenu(null);
+                  handleSelectScope({ kind: "list", listId: target.id });
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                 style={{ color: "var(--text-primary)" }}
-              />
-            </div>
-            <div className="overflow-y-auto p-1.5 space-y-2">
-              {quickJumpSmartItems.length > 0 && (
-                <div className="space-y-0.5">
-                  <div
-                    className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Across All Lists
-                  </div>
-                  {quickJumpSmartItems.map((st) => {
-                    const sm = STATUS_META[st];
-                    const Icon = sm.icon;
-                    const active = scope.kind === "smart" && scope.status === st;
-                    return (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => {
-                          handleSelectScope({ kind: "smart", status: st });
-                          setQuickJumpOpen(false);
-                        }}
-                        className="w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: active
-                            ? "var(--accent)"
-                            : "var(--text-primary)",
-                        }}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <Icon
-                            className="w-3.5 h-3.5 shrink-0"
-                            style={{ color: sm.color }}
-                          />
-                          <span className="truncate">{sm.label}</span>
-                        </span>
-                        <span
-                          className="font-mono text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {globalStatusCounts[st]}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {quickJumpLists.length > 0 && (
-                <div className="space-y-0.5">
-                  <div
-                    className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Lists
-                  </div>
-                  {quickJumpLists.map((node) => {
-                    const list = node.list;
-                    const active =
-                      scope.kind === "list" && scope.listId === list.id;
-                    const color = list.color || "#4f46e5";
-                    return (
-                      <button
-                        key={list.id}
-                        type="button"
-                        onClick={() => {
-                          handleSelectScope({ kind: "list", listId: list.id });
-                          setQuickJumpOpen(false);
-                        }}
-                        title={node.pathLabel}
-                        className="w-full pr-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          paddingLeft: `${8 + Math.min(node.depth, 4) * 12}px`,
-                          backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: active
-                            ? "var(--accent)"
-                            : "var(--text-primary)",
-                        }}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <CollectionIcon
-                            name={list.icon}
-                            className="w-3.5 h-3.5 shrink-0"
-                            style={{ color }}
-                          />
-                          <span className="truncate">{list.title}</span>
-                        </span>
-                        <span
-                          className="font-mono tabular-nums text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {listItemCountsByCollection.get(list.id) || 0}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              >
+                <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                <span>Open List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = shelfContextMenu.list;
+                  setShelfContextMenu(null);
+                  handlePinScopeTab(makeListTabKey(target.id));
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Pin className="w-3.5 h-3.5 opacity-75" />
+                <span>Pin as Tab</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = shelfContextMenu.list;
+                  setShelfContextMenu(null);
+                  openCreateSublistModal(target);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <FolderPlus className="w-3.5 h-3.5 opacity-75" />
+                <span>New Sublist</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = shelfContextMenu.list;
+                  setShelfContextMenu(null);
+                  setListModal({
+                    mode: "edit",
+                    list: target,
+                    title: target.title,
+                    icon: target.icon,
+                    color: target.color || LIST_COLORS[0],
+                    listType: target.listType || "custom",
+                    parentId: target.parentId ?? null,
+                  });
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Pencil className="w-3.5 h-3.5 opacity-75" />
+                <span>Rename / Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = shelfContextMenu.list;
+                  setShelfContextMenu(null);
+                  setDeleteTargetList(target);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--danger)" }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete List</span>
+              </button>
             </div>
           </div>
-        </>
-      )}
-    </div>
-  );
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -3468,6 +3737,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         statusOrder={STATUS_ORDER}
         statusMeta={STATUS_META}
         scope={scope}
+        isScopeActiveOnCanvas={isScopeActiveOnCanvas}
         sidebarWidth={localState.sidebarWidth}
         isCollapsedDesktop={localState.sidebarCollapsedDesktop}
         sectionsCollapsed={localState.sidebarSectionsCollapsed}
@@ -3500,6 +3770,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           setLocalState((prev) => ({ ...prev, sidebarWidth: w }))
         }
         onSelectScope={handleSelectScope}
+        onPinScopeTab={handlePinScopeTab}
         onCreateList={openCreateListModal}
         onCreateSublist={openCreateSublistModal}
         onEditList={(list) =>
@@ -3524,36 +3795,21 @@ export const ListsView: React.FC<ListsViewProps> = ({
       {/* Main Lists Workspace Column */}
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
       <ListsTabStrip
+        pinnedScopeKeys={localState.pinnedScopeKeys}
         openItems={openTabItems}
         listsById={listById}
         statusMeta={STATUS_META}
-        activeTabId={activeTabItem ? activeTabItem.id : null}
+        activeTabKey={localState.activeTabKey}
+        splitItemId={splitTabItem?.id ?? null}
         isWorkspaceActive={isWorkspaceTab}
-        homeTabLabel={
-          currentList
-            ? currentList.title
-            : activeSmartMeta
-              ? activeSmartMeta.label
-              : "Lists"
-        }
-        homeTabIcon={currentList ? currentList.icon : "ListChecks"}
-        homeTabColor={
-          currentList
-            ? currentList.color || "#4f46e5"
-            : activeSmartMeta?.color
-        }
-        homeSmartIcon={SmartHeaderIcon}
         onSelectWorkspace={() => setIsWorkspaceTab(true)}
-        onSelectHome={() => {
-          setIsWorkspaceTab(false);
-          setLocalState((prev) => ({ ...prev, activeTabId: null }));
-        }}
-        onSelectTab={handleOpenItemTab}
-        onCloseTab={handleCloseItemTab}
+        onSelectTab={handleSelectTabKey}
+        onCloseTab={handleCloseTabKey}
         onCloseOtherTabs={handleCloseOtherItemTabs}
         onCloseAllTabs={handleCloseAllItemTabs}
         onReorderTabs={handleReorderItemTabs}
         onOpenTargetListPicker={() => setTargetListPickerOpen(true)}
+        onToggleSplitItem={handleToggleSplitItem}
       />
 
       {/* ================= PINNED TOP CHROME (Home View Only) ================= */}
@@ -3561,12 +3817,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
       <div className="shrink-0 relative z-20">
         {/* Row 1: Unified Compact View Header */}
         <header
-          className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 pb-3 border-b"
+          className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-3.5 pb-3 border-b"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           {currentList ? (
             <>
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
                 {/* Desktop Collapsed Sidebar Reopen */}
                 {localState.sidebarCollapsedDesktop && (
                   <button
@@ -3590,6 +3846,32 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </button>
                 )}
 
+                {/* Back / Forward Navigation */}
+                <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!canGoBack}
+                    onClick={handleGoBack}
+                    title="Back"
+                    aria-label="Go back"
+                    className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoForward}
+                    onClick={handleGoForward}
+                    title="Forward"
+                    aria-label="Go forward"
+                    className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
                 <span
                   className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
                   style={{
@@ -3603,32 +3885,37 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   />
                 </span>
                 <div className="min-w-0">
-                  {currentAncestors.length > 1 && (
-                    <nav
-                      aria-label="List hierarchy breadcrumb"
-                      className="flex items-center gap-1 text-[11px] min-w-0 mb-0.5"
-                      style={{ color: "var(--text-muted)" }}
+                  <nav
+                    aria-label="List hierarchy breadcrumb"
+                    className="flex items-center gap-1 text-[11px] min-w-0 mb-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSelectScope({ kind: "smart", status: "inbox" })
+                      }
+                      className="hover:underline cursor-pointer shrink-0"
                     >
-                      {currentAncestors.slice(0, -1).map((anc, idx) => (
-                        <React.Fragment key={anc.id}>
-                          {idx > 0 && (
-                            <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleSelectScope({ kind: "list", listId: anc.id })
-                            }
-                            className="hover:underline truncate max-w-[140px] cursor-pointer"
-                            style={{ color: "var(--text-secondary)" }}
-                            title={`Open ${anc.title}`}
-                          >
-                            {anc.title}
-                          </button>
-                        </React.Fragment>
-                      ))}
-                    </nav>
-                  )}
+                      Lists
+                    </button>
+                    {currentAncestors.slice(0, -1).map((anc) => (
+                      <React.Fragment key={anc.id}>
+                        <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSelectScope({ kind: "list", listId: anc.id })
+                          }
+                          className="hover:underline truncate max-w-[140px] cursor-pointer"
+                          style={{ color: "var(--text-secondary)" }}
+                          title={`Open ${anc.title}`}
+                        >
+                          {anc.title}
+                        </button>
+                      </React.Fragment>
+                    ))}
+                  </nav>
                   <div className="flex items-baseline gap-2.5 min-w-0">
                     <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
                       {currentList.title}
@@ -3645,7 +3932,49 @@ export const ListsView: React.FC<ListsViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {renderQuickJumpButton()}
+                <button
+                  type="button"
+                  onClick={() => setQuickSwitcherOpen(true)}
+                  title="Quick Switcher (Ctrl+K)"
+                  aria-label="Quick Switcher"
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline font-mono text-[10px] opacity-70">
+                    Ctrl+K
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePinScopeTab(makeListTabKey(currentList.id))}
+                  title="Pin list as tab"
+                  aria-label="Pin list as tab"
+                  className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{
+                    backgroundColor: localState.pinnedScopeKeys.includes(
+                      makeListTabKey(currentList.id),
+                    )
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: localState.pinnedScopeKeys.includes(
+                      makeListTabKey(currentList.id),
+                    )
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: localState.pinnedScopeKeys.includes(
+                      makeListTabKey(currentList.id),
+                    )
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <Pin className="w-3.5 h-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => openCreateSublistModal(currentList)}
@@ -3655,10 +3984,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     borderColor: "var(--border-subtle)",
                     color: "var(--text-secondary)",
                   }}
-                  title={`New sublist inside ${currentList.title}`}
+                  title={`New sub-list inside ${currentList.title}`}
                 >
                   <FolderPlus className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">Sublist</span>
+                  <span className="hidden xl:inline">Sub-list</span>
                 </button>
                 <button
                   type="button"
@@ -3731,7 +4060,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </>
           ) : activeSmartMeta && SmartHeaderIcon ? (
             <>
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
                 {/* Desktop Collapsed Sidebar Reopen */}
                 {localState.sidebarCollapsedDesktop && (
                   <button
@@ -3754,6 +4083,31 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     <PanelLeftOpen className="w-4 h-4" />
                   </button>
                 )}
+
+                <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!canGoBack}
+                    onClick={handleGoBack}
+                    title="Back"
+                    aria-label="Go back"
+                    className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canGoForward}
+                    onClick={handleGoForward}
+                    title="Forward"
+                    aria-label="Go forward"
+                    className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
                 <span
                   className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
@@ -3779,7 +4133,53 @@ export const ListsView: React.FC<ListsViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {renderQuickJumpButton()}
+                <button
+                  type="button"
+                  onClick={() => setQuickSwitcherOpen(true)}
+                  title="Quick Switcher (Ctrl+K)"
+                  aria-label="Quick Switcher"
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline font-mono text-[10px] opacity-70">
+                    Ctrl+K
+                  </span>
+                </button>
+                {scope.kind === "smart" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handlePinScopeTab(makeSmartStatusTabKey(scope.status))
+                    }
+                    title="Pin smart view as tab"
+                    aria-label="Pin smart view as tab"
+                    className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{
+                      backgroundColor: localState.pinnedScopeKeys.includes(
+                        makeSmartStatusTabKey(scope.status),
+                      )
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: localState.pinnedScopeKeys.includes(
+                        makeSmartStatusTabKey(scope.status),
+                      )
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: localState.pinnedScopeKeys.includes(
+                        makeSmartStatusTabKey(scope.status),
+                      )
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -3833,7 +4233,23 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 </h1>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {renderQuickJumpButton()}
+                <button
+                  type="button"
+                  onClick={() => setQuickSwitcherOpen(true)}
+                  title="Quick Switcher (Ctrl+K)"
+                  aria-label="Quick Switcher"
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline font-mono text-[10px] opacity-70">
+                    Ctrl+K
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={openCreateListModal}
@@ -3994,37 +4410,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </div>
           </div>
         )}
-
-        {/* Row 4: Sublist Tab Strip (shown for parent lists with sublists; >10 groups 7th+ into dropdown) */}
-        {currentList && directSublists.length > 0 && (
-          <SublistTabStrip
-            parentList={currentList}
-            sublists={directSublists}
-            activeFilter={activeSublistFilter}
-            allCount={listCounts.totalCounts.get(currentList.id) || 0}
-            directCount={listCounts.directCounts.get(currentList.id) || 0}
-            sublistCounts={listCounts.totalCounts}
-            onSelectFilter={(next) =>
-              setLocalState((prev) => ({
-                ...prev,
-                subTab: "items",
-                sublistFilterByScope: {
-                  ...prev.sublistFilterByScope,
-                  [scopeKey]: next,
-                },
-              }))
-            }
-            onFocusSublist={(sublistId) =>
-              handleSelectScope({ kind: "list", listId: sublistId })
-            }
-            onCreateSublist={() => openCreateSublistModal(currentList)}
-            onDropItemOnList={handleMoveItemToList}
-            activeDragItemIdRef={activeDragItemIdRef}
-            onClearAllDragStates={clearAllDragStates}
-          />
-        )}
-
-        {/* Row 5: Search/Filters/Select Bar (All Lists Scopes: Smart Views & Regular Lists) */}
         {(currentList || isSmartScope) &&
           (splitVisible || localState.subTab === "items") && (
             <div
@@ -4093,7 +4478,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   )}
                 </button>
 
-                {/* Desktop View Mode: Stacked / Grid / Compact / Board */}
+                {/* Desktop View Mode: Quiet Ledger / Grid Cards / Kanban Board */}
                 <div
                   className="hidden lg:inline-flex items-center h-8 p-0.5 rounded-lg border"
                   style={{
@@ -4103,9 +4488,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 >
                   {(
                     [
-                      { id: "stacked", icon: ListIcon, label: "Quiet rows" },
+                      { id: "stacked", icon: ListIcon, label: "Quiet ledger" },
                       { id: "grid", icon: LayoutGrid, label: "Grid cards" },
-                      { id: "compact", icon: Rows3, label: "Compact rows" },
                       { id: "board", icon: Columns3, label: "Kanban board" },
                     ] as {
                       id: ListsViewMode;
@@ -4190,6 +4574,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         <option value="sublist">Group: Sublist</option>
                       )}
                       <option value="status">Group: Status</option>
+                      <option value="date">Group: Date</option>
                       <option value="tag">Group: Tag</option>
                       <option value="none">Group: None</option>
                     </select>
@@ -4217,6 +4602,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           )}
                         {effectiveGroupBy !== "tag" && (
                           <option value="tag">Then: Tag</option>
+                        )}
+                        {effectiveGroupBy !== "date" && (
+                          <option value="date">Then: Date</option>
                         )}
                         {effectiveGroupBy !== "status" && (
                           <option value="status">Then: Status</option>
@@ -4334,6 +4722,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           statusOrder={STATUS_ORDER}
           statusMeta={STATUS_META}
           scope={scope}
+          isScopeActiveOnCanvas={isScopeActiveOnCanvas}
           sectionsCollapsed={localState.sidebarSectionsCollapsed}
           expandedListIds={localState.expandedListIds}
           onToggleExpandList={(listId) =>
@@ -4355,6 +4744,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             }))
           }
           onSelectScope={handleSelectScope}
+          onPinScopeTab={handlePinScopeTab}
           onCreateList={openCreateListModal}
           onCreateSublist={openCreateSublistModal}
           onEditList={(list) =>
@@ -4377,29 +4767,82 @@ export const ListsView: React.FC<ListsViewProps> = ({
         />
       ) : activeTabItem ? (
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          <ListItemTabEditor
-            key={activeTabItem.id}
-            item={activeTabItem}
-            lists={activeLists}
-            sidebarCollapsedDesktop={localState.sidebarCollapsedDesktop}
-            linkedPaneOpenDesktop={prefs.splitOpen}
-            onExpandDesktopSidebar={() =>
-              setLocalState((prev) => ({
-                ...prev,
-                sidebarCollapsedDesktop: false,
-              }))
-            }
-            onToggleDesktopLinkedPane={() =>
-              setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
-            }
-            onSelectParentListHome={(targetListId) =>
-              handleSelectScope({ kind: "list", listId: targetListId })
-            }
-            playLaunchRequest={studyPlayLaunchRequest}
-            onJumpToBookLocation={onJumpToBookLocation}
-            onJumpToNote={onJumpToNote}
-            onItemDeleted={handleCloseItemTab}
-          />
+          <div
+            className={`flex-1 min-w-0 min-h-0 flex overflow-hidden ${
+              splitTabItem
+                ? "grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-subtle)]"
+                : ""
+            }`}
+          >
+            <ListItemTabEditor
+              key={activeTabItem.id}
+              item={activeTabItem}
+              lists={activeLists}
+              sidebarCollapsedDesktop={localState.sidebarCollapsedDesktop}
+              linkedPaneOpenDesktop={prefs.splitOpen}
+              isSplitView={Boolean(splitTabItem)}
+              canSplit={openTabItems.length > 1 || Boolean(splitTabItem)}
+              canGoBack={canGoBack}
+              canGoForward={canGoForward}
+              onGoBack={handleGoBack}
+              onGoForward={handleGoForward}
+              onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
+              onToggleSplit={() => {
+                if (splitTabItem) {
+                  setLocalState((prev) => ({ ...prev, splitItemId: null }));
+                } else {
+                  const other = openTabItems.find(
+                    (it) => it.id !== activeTabItem.id,
+                  );
+                  if (other) {
+                    setLocalState((prev) => ({ ...prev, splitItemId: other.id }));
+                  }
+                }
+              }}
+              onExpandDesktopSidebar={() =>
+                setLocalState((prev) => ({
+                  ...prev,
+                  sidebarCollapsedDesktop: false,
+                }))
+              }
+              onToggleDesktopLinkedPane={() =>
+                setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
+              }
+              onSelectParentListHome={(targetListId) =>
+                handleSelectScope({ kind: "list", listId: targetListId })
+              }
+              playLaunchRequest={studyPlayLaunchRequest}
+              onJumpToBookLocation={onJumpToBookLocation}
+              onJumpToNote={onJumpToNote}
+              onItemDeleted={handleCloseTabKey}
+            />
+
+            {splitTabItem && (
+              <ListItemTabEditor
+                key={`split:${splitTabItem.id}`}
+                item={splitTabItem}
+                lists={activeLists}
+                sidebarCollapsedDesktop={false}
+                linkedPaneOpenDesktop={prefs.splitOpen}
+                isSplitView
+                isSecondaryPane
+                onCloseSplitPane={() =>
+                  setLocalState((prev) => ({ ...prev, splitItemId: null }))
+                }
+                onExpandDesktopSidebar={() => {}}
+                onToggleDesktopLinkedPane={() =>
+                  setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
+                }
+                onSelectParentListHome={(targetListId) =>
+                  handleSelectScope({ kind: "list", listId: targetListId })
+                }
+                playLaunchRequest={studyPlayLaunchRequest}
+                onJumpToBookLocation={onJumpToBookLocation}
+                onJumpToNote={onJumpToNote}
+                onItemDeleted={handleCloseTabKey}
+              />
+            )}
+          </div>
 
           {/* DESKTOP RIGHT SPLIT PANE (Item Tab Active: Inspector hidden, Linked Notes & Events toggleable) */}
           {splitVisible && linkedContextList && (
@@ -4580,6 +5023,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             {/* TRACKED ITEMS */}
             {(splitVisible || localState.subTab === "items") && (
               <>
+                {renderListsShelf()}
 
                 {/* Quiet Course Progress Summary Bar */}
                 {isCoursesScope && courseProgressStats && courseProgressStats.total > 0 && (
@@ -5416,11 +5860,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       : activeLists[0]?.id || ""
                     : savedListTarget && listById.has(savedListTarget)
                       ? savedListTarget
-                      : activeSublistFilter === "direct" && currentList
-                        ? currentList.id
-                        : focusedSublist
-                          ? focusedSublist.id
-                          : currentList?.id || activeLists[0]?.id || "";
+                      : currentList?.id || activeLists[0]?.id || "";
 
                 const resolvedCaptureStatus: ListItemStatus =
                   captureStatusByScope[scopeKey] ??
@@ -5811,12 +6251,31 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isDesktop={isDesktop}
         lists={activeLists}
         listItemCounts={listItemCountsByCollection}
-        defaultListId={
-          focusedSublist?.id ?? currentList?.id ?? activeTabItem?.listId ?? null
-        }
+        defaultListId={currentList?.id ?? activeTabItem?.listId ?? null}
         onClose={() => setTargetListPickerOpen(false)}
         onSelectList={handleCreateItemTabInList}
         onCreateList={openCreateListModal}
+      />
+
+      {/* Quick Switcher (Ctrl+K) */}
+      <ListsQuickSwitcherModal
+        open={quickSwitcherOpen}
+        onClose={() => setQuickSwitcherOpen(false)}
+        lists={activeLists}
+        items={workspace.listItems}
+        statusOrder={STATUS_ORDER}
+        statusMeta={STATUS_META}
+        globalStatusCounts={globalStatusCounts}
+        listItemCounts={listItemCountsByCollection}
+        onSelectScope={handleSelectScope}
+        onPinScopeTab={(targetScope) =>
+          handlePinScopeTab(
+            targetScope.kind === "list"
+              ? makeListTabKey(targetScope.listId)
+              : makeSmartStatusTabKey(targetScope.status),
+          )
+        }
+        onOpenItemTab={handleOpenItemTab}
       />
 
       {/* Mobile Slide-Up Filter & Layout Sheet */}
