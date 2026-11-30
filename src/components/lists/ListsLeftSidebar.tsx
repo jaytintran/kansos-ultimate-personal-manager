@@ -134,8 +134,10 @@ const ListsWorkspaceTreeBody: React.FC<
 
   const filteredSmartStatuses = useMemo(() => {
     if (!normalizedSearch) return statusOrder;
-    return statusOrder.filter((st) =>
-      statusMeta[st].label.toLowerCase().includes(normalizedSearch),
+    return statusOrder.filter(
+      (st) =>
+        statusMeta[st].label.toLowerCase().includes(normalizedSearch) ||
+        statusMeta[st].chipLabel.toLowerCase().includes(normalizedSearch),
     );
   }, [normalizedSearch, statusOrder, statusMeta]);
 
@@ -533,7 +535,7 @@ const ListsWorkspaceTreeBody: React.FC<
             </button>
 
             {!sectionsCollapsed.smart && (
-              <div className={isTab ? "space-y-1" : "space-y-0.5"}>
+              <div className="grid grid-cols-2 gap-1">
                 {filteredSmartStatuses.map((st) => {
                   const sm = statusMeta[st];
                   const Icon = sm.icon;
@@ -602,45 +604,41 @@ const ListsWorkspaceTreeBody: React.FC<
                         }
                         onSelectScope({ kind: "smart", status: st });
                       }}
-                      className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                      className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                         isTab
-                          ? "px-3 py-2 text-[13px]"
-                          : "px-2 py-1.5 text-xs"
+                          ? "px-2.5 py-2 rounded-lg text-xs"
+                          : "min-h-[28px] px-2 py-1 rounded-[5px] text-[12px]"
                       } ${isItemDropHover ? "ring-1 ring-[var(--accent)]" : ""}`}
                       style={{
                         backgroundColor: isItemDropHover
                           ? "var(--accent-soft)"
-                          : active
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color: active
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
+                          : "transparent",
+                        color:
+                          active || isItemDropHover
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
                       }}
                       title={`View all ${sm.label} items · Drop item here to mark ${sm.label}`}
                     >
-                      <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="flex items-center gap-1.5 min-w-0">
                         <Icon
-                          className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-                          style={{ color: sm.color }}
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{
+                            color:
+                              active || isItemDropHover
+                                ? "var(--accent)"
+                                : sm.color,
+                          }}
                         />
                         <span
-                          className={`truncate ${active ? "font-semibold" : "font-medium"}`}
-                          style={{
-                            color: active
-                              ? "var(--text-primary)"
-                              : "var(--text-secondary)",
-                          }}
+                          className={`truncate ${
+                            active ? "font-semibold" : "font-medium"
+                          }`}
                         >
-                          {sm.label}
+                          {sm.chipLabel}
                         </span>
                       </span>
-                      <span
-                        className="font-mono tabular-nums text-[11px] shrink-0"
-                        style={{
-                          color: active ? "var(--accent)" : "var(--text-muted)",
-                        }}
-                      >
+                      <span className="font-mono tabular-nums text-[10.5px] opacity-75 shrink-0">
                         {globalStatusCounts[st]}
                       </span>
                     </button>

@@ -69,6 +69,10 @@ import {
   saveNotesDisplayPrefs,
   type ReaderDisplayPrefs,
 } from "../../utils/readerDisplayPrefs";
+import {
+  NotebookPropertyPicker,
+  ParentPagePropertyPicker,
+} from "./NoteLocationPickers";
 
 const PROPS_OPEN_STORAGE_KEY = "kanso_note_tab_props_open_v1";
 const TOC_VISIBLE_DESKTOP_STORAGE_KEY = "kanso_note_tab_toc_visible_v1";
@@ -1924,78 +1928,51 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 <PropertyRow
                   icon={<BookOpen className="w-3.5 h-3.5" />}
                   label="Notebook"
+                  alignTop
                 >
-                  <select
-                    value={notebookId || ""}
-                    onChange={(e) => setNotebookId(e.target.value || null)}
-                    className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                    style={{
-                      color: notebookId
-                        ? "var(--text-primary)"
-                        : "var(--text-muted)",
-                    }}
-                  >
-                    <option
-                      value=""
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        color: "var(--text-primary)",
+                  <div className="-mx-1 px-1">
+                    <NotebookPropertyPicker
+                      notebooks={workspace.noteNotebooks || []}
+                      selectedNotebookId={notebookId}
+                      emptyLabel="No notebook"
+                      onSelectNotebook={(nextNbId) => {
+                        setNotebookId(nextNbId);
+                        if (parentId) {
+                          const parent = allActiveNotes.find(
+                            (n) => n.id === parentId,
+                          );
+                          if (!parent || (parent.notebookId ?? null) !== nextNbId) {
+                            setParentId(null);
+                          }
+                        }
                       }}
-                    >
-                      No notebook
-                    </option>
-                    {(workspace.noteNotebooks || []).map((nb) => (
-                      <option
-                        key={nb.id}
-                        value={nb.id}
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          color: "var(--text-primary)",
-                        }}
-                      >
-                        {nb.name}
-                      </option>
-                    ))}
-                  </select>
+                    />
+                  </div>
                 </PropertyRow>
 
                 {/* Parent Page */}
                 <PropertyRow
                   icon={<GitBranch className="w-3.5 h-3.5" />}
                   label="Parent Page"
+                  alignTop
                 >
-                  <select
-                    value={parentId || ""}
-                    onChange={(e) => setParentId(e.target.value || null)}
-                    className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-                    style={{
-                      color: parentId
-                        ? "var(--text-primary)"
-                        : "var(--text-muted)",
-                    }}
-                  >
-                    <option
-                      value=""
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        color: "var(--text-primary)",
+                  <div className="-mx-1 px-1">
+                    <ParentPagePropertyPicker
+                      candidateNotes={availableParentNotes}
+                      notebooks={workspace.noteNotebooks || []}
+                      currentNotebookId={notebookId}
+                      selectedParentId={parentId}
+                      emptyLabel="Top-level page"
+                      onSelectParent={(parentNote) => {
+                        if (!parentNote) {
+                          setParentId(null);
+                          return;
+                        }
+                        setParentId(parentNote.id);
+                        setNotebookId(parentNote.notebookId ?? null);
                       }}
-                    >
-                      Top-level page
-                    </option>
-                    {availableParentNotes.map((pn) => (
-                      <option
-                        key={pn.id}
-                        value={pn.id}
-                        style={{
-                          backgroundColor: "var(--bg-elevated)",
-                          color: "var(--text-primary)",
-                        }}
-                      >
-                        {pn.title || "Untitled Note"}
-                      </option>
-                    ))}
-                  </select>
+                    />
+                  </div>
                 </PropertyRow>
 
                 {/* Timeline sync */}

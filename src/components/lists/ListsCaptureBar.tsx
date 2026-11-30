@@ -7,6 +7,7 @@ import {
   CornerDownLeft,
   Hash,
   Inbox,
+  Leaf,
   Link2,
   PauseCircle,
   Slash,
@@ -66,7 +67,7 @@ const QUICK_STATUS_OPTIONS: {
 ];
 
 const EXTRA_SMART_STATUS_OPTIONS: Record<
-  "done" | "dropped",
+  "done" | "evergreen" | "dropped",
   {
     id: ListItemStatus;
     label: string;
@@ -82,6 +83,12 @@ const EXTRA_SMART_STATUS_OPTIONS: Record<
     label: "Done",
     icon: CheckCircle2,
     color: "var(--success)",
+  },
+  evergreen: {
+    id: "evergreen",
+    label: "Evergreen",
+    icon: Leaf,
+    color: "var(--evergreen)",
   },
   dropped: {
     id: "dropped",
@@ -262,7 +269,7 @@ export const ListsCaptureBar: React.FC<ListsCaptureBarProps> = ({
   };
 
   const visibleStatusOptions = useMemo(() => {
-    if (status === "done" || status === "dropped") {
+    if (status === "done" || status === "evergreen" || status === "dropped") {
       return [...QUICK_STATUS_OPTIONS, EXTRA_SMART_STATUS_OPTIONS[status]];
     }
     return QUICK_STATUS_OPTIONS;

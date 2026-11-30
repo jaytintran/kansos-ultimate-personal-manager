@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Clock,
   Inbox,
+  Leaf,
   PauseCircle,
   Plus,
   XCircle,
@@ -28,6 +29,7 @@ const STATUS_ICON_MAP: Record<
   inbox: Inbox,
   processing: Clock,
   done: CheckCircle2,
+  evergreen: Leaf,
   "maybe-later": PauseCircle,
   dropped: XCircle,
 };

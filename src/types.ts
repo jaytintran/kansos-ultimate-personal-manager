@@ -188,6 +188,7 @@ export type ListItemStatus =
   | "inbox"
   | "processing"
   | "done"
+  | "evergreen"
   | "maybe-later"
   | "dropped";
 export type ListCollectionType = "projects" | "books" | "courses" | "custom";

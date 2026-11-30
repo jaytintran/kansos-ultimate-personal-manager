@@ -1554,6 +1554,64 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [filteredNotes, allNotes, customNoteOrderCompare, reorderNoteEntries],
   );
 
+  const handleReorderNoteSibling = useCallback(
+    (
+      draggedId: string,
+      targetNoteId: string,
+      position: "before" | "after",
+    ) => {
+      if (!draggedId || !targetNoteId || draggedId === targetNoteId) return;
+      const draggedNote = noteById.get(draggedId);
+      const targetNote = noteById.get(targetNoteId);
+      if (!draggedNote || !targetNote) return;
+
+      const targetParentId = targetNote.parentId ?? null;
+      const targetNotebookId = targetNote.notebookId ?? null;
+      if (
+        targetParentId &&
+        wouldCreateParentCycle(draggedId, targetParentId, allNotes)
+      ) {
+        pushToast("Cannot move a note inside its own sub-page", "neutral");
+        return;
+      }
+
+      if (
+        (draggedNote.parentId ?? null) !== targetParentId ||
+        (draggedNote.notebookId ?? null) !== targetNotebookId
+      ) {
+        updateEntry(draggedId, {
+          parentId: targetParentId,
+          notebookId: targetNotebookId,
+        });
+      }
+
+      const globalSorted = [...allNotes].sort(customNoteOrderCompare);
+      const remaining = globalSorted.filter((n) => n.id !== draggedId);
+      const targetIndex = remaining.findIndex((n) => n.id === targetNoteId);
+      if (targetIndex === -1) return;
+
+      const insertIndex = position === "before" ? targetIndex : targetIndex + 1;
+      const nextGlobal = [
+        ...remaining.slice(0, insertIndex),
+        draggedNote,
+        ...remaining.slice(insertIndex),
+      ];
+      const sortOrderById: Record<string, number> = {};
+      nextGlobal.forEach((n, idx) => {
+        sortOrderById[n.id] = idx;
+      });
+      reorderNoteEntries(sortOrderById);
+    },
+    [
+      noteById,
+      allNotes,
+      customNoteOrderCompare,
+      updateEntry,
+      reorderNoteEntries,
+      pushToast,
+    ],
+  );
+
   const requestDeleteOrArchiveNote = useCallback(
     (note: Entry, action: "delete" | "archive") => {
       const descendants = getNoteDescendantIds(note.id, allNotes);
@@ -2140,6 +2198,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onNestNoteUnderParent={handleNestNoteUnderParent}
         onMoveNoteToNotebook={handleMoveNoteToNotebook}
         onReorderNotebook={reorderNoteNotebooks}
+        onReorderNoteSibling={handleReorderNoteSibling}
       />
 
       {/* Center Notes Studio Canvas */}
@@ -2222,6 +2281,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             onNestNoteUnderParent={handleNestNoteUnderParent}
             onMoveNoteToNotebook={handleMoveNoteToNotebook}
             onReorderNotebook={reorderNoteNotebooks}
+            onReorderNoteSibling={handleReorderNoteSibling}
           />
         ) : activeTabNote ? (
           splitTabNote ? (

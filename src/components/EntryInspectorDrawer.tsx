@@ -20,6 +20,7 @@ const LIST_STATUSES: { id: ListItemStatus; label: string }[] = [
   { id: 'inbox', label: 'Inbox' },
   { id: 'processing', label: 'Processing' },
   { id: 'done', label: 'Done' },
+  { id: 'evergreen', label: 'Evergreen' },
   { id: 'maybe-later', label: 'Maybe Later' },
   { id: 'dropped', label: 'Dropped' },
 ];

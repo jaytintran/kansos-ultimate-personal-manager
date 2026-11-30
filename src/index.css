@@ -38,6 +38,7 @@
   --spine-line: #dfd7cc;
   --danger: #dc2626;
   --success: #15803d;
+  --evergreen: #0f766e;
   --warning: #b45309;
   --shadow-popover: 0 12px 32px -8px rgba(28, 25, 23, 0.14), 0 2px 6px rgba(28, 25, 23, 0.06);
 }
@@ -60,6 +61,7 @@
   --spine-line: #36302a;
   --danger: #f87171;
   --success: #4ade80;
+  --evergreen: #2dd4bf;
   --warning: #fbbf24;
   --shadow-popover: 0 14px 36px -8px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
 }
@@ -83,6 +85,7 @@
   --spine-line: #cfd6ef;
   --danger: #e11d48;
   --success: #059669;
+  --evergreen: #0d9488;
   --warning: #d97706;
   --shadow-popover: 0 12px 32px -8px rgba(15, 18, 34, 0.14), 0 2px 6px rgba(15, 18, 34, 0.06);
 }
@@ -105,6 +108,7 @@
   --spine-line: #273352;
   --danger: #fb7185;
   --success: #34d399;
+  --evergreen: #2dd4bf;
   --warning: #fbbf24;
   --shadow-popover: 0 16px 40px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(34, 211, 238, 0.14);
 }
@@ -128,6 +132,7 @@
   --spine-line: #cecec2;
   --danger: #dc2626;
   --success: #0d9488;
+  --evergreen: #059669;
   --warning: #ca8a04;
   --shadow-popover: 0 12px 30px -8px rgba(20, 20, 23, 0.16), 0 2px 6px rgba(20, 20, 23, 0.08);
 }
@@ -150,6 +155,7 @@
   --spine-line: #342f4a;
   --danger: #fb7185;
   --success: #2dd4bf;
+  --evergreen: #34d399;
   --warning: #facc15;
   --shadow-popover: 0 16px 40px -8px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(250, 204, 21, 0.16);
 }
@@ -173,6 +179,7 @@
   --spine-line: #cad5e2;
   --danger: #bf616a;
   --success: #4c8c64;
+  --evergreen: #2c7a7b;
   --warning: #b88435;
   --shadow-popover: 0 12px 32px -8px rgba(27, 38, 52, 0.13), 0 2px 6px rgba(27, 38, 52, 0.05);
 }
@@ -195,6 +202,7 @@
   --spine-line: #3b475c;
   --danger: #e07a84;
   --success: #8fbc99;
+  --evergreen: #4fd1c5;
   --warning: #ebcb8b;
   --shadow-popover: 0 16px 38px -8px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.3);
 }
@@ -218,6 +226,7 @@
   --spine-line: #c2d8ca;
   --danger: #dc2626;
   --success: #047857;
+  --evergreen: #0f766e;
   --warning: #b45309;
   --shadow-popover: 0 12px 32px -8px rgba(16, 36, 27, 0.13), 0 2px 6px rgba(16, 36, 27, 0.05);
 }
@@ -240,6 +249,7 @@
   --spine-line: #284439;
   --danger: #f87171;
   --success: #34d399;
+  --evergreen: #2dd4bf;
   --warning: #fbbf24;
   --shadow-popover: 0 16px 38px -8px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.35);
 }

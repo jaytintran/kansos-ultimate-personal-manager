@@ -20,6 +20,7 @@ import {
   GripVertical,
   Inbox,
   LayoutGrid,
+  Leaf,
   Link2,
   List as ListIcon,
   MoreVertical,
@@ -212,6 +213,12 @@ const STATUS_META: Record<
     color: "var(--success)",
     icon: CheckCircle2,
   },
+  evergreen: {
+    label: "Evergreen",
+    chipLabel: "Evergreen",
+    color: "var(--evergreen)",
+    icon: Leaf,
+  },
   "maybe-later": {
     label: "Maybe Later",
     chipLabel: "Later",
@@ -230,6 +237,7 @@ const STATUS_ORDER: ListItemStatus[] = [
   "inbox",
   "processing",
   "done",
+  "evergreen",
   "maybe-later",
   "dropped",
 ];
@@ -1160,6 +1168,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       inbox: 0,
       processing: 0,
       done: 0,
+      evergreen: 0,
       "maybe-later": 0,
       dropped: 0,
     };
@@ -1187,6 +1196,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       inbox: 0,
       processing: 0,
       done: 0,
+      evergreen: 0,
       "maybe-later": 0,
       dropped: 0,
     };

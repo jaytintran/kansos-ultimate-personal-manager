@@ -54,6 +54,7 @@ const STATUS_OPTIONS: { id: ListItemStatus; label: string }[] = [
   { id: "inbox", label: "Inbox" },
   { id: "processing", label: "In Progress" },
   { id: "done", label: "Completed" },
+  { id: "evergreen", label: "Evergreen" },
   { id: "maybe-later", label: "Maybe Later" },
   { id: "dropped", label: "Dropped" },
 ];

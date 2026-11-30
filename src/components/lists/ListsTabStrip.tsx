@@ -38,6 +38,7 @@ export function parseSmartStatusTabKey(
     st === "inbox" ||
     st === "processing" ||
     st === "done" ||
+    st === "evergreen" ||
     st === "maybe-later" ||
     st === "dropped"
   ) {
