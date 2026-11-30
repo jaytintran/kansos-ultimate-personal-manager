@@ -103,6 +103,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [colorFilter, setColorFilter] = useState<number | null>(null);
+  const [completedOpen, setCompletedOpen] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1174,62 +1175,74 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
         </div>
       )}
 
-      {/* Completed tasks in this custom tab */}
+      {/* Completed tasks in this custom tab (also unified in Today → Completed) */}
       {completedEntries.length > 0 && (
         <div className="space-y-2 pt-2">
-          <div
-            className="text-xs font-semibold"
+          <button
+            type="button"
+            onClick={() => setCompletedOpen((prev) => !prev)}
+            className="flex items-center gap-2 text-xs font-semibold hover:opacity-85 cursor-pointer"
             style={{ color: "var(--text-muted)" }}
+            aria-expanded={completedOpen}
           >
-            Completed ({completedEntries.length})
-          </div>
-          <div
-            className="rounded-2xl border divide-y overflow-hidden"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            {completedEntries.map((entry) => (
-              <div
-                key={entry.id}
-                onClick={() => onOpenDetail({ mode: "task", id: entry.id })}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  onOpenContextMenu({ kind: "entry", entry }, e);
-                }}
-                className="flex items-center gap-3 px-3.5 py-2.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleCompleted(entry.id);
+            <CheckCircle2
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--success)" }}
+            />
+            <span>Completed in {tab.name} ({completedEntries.length})</span>
+            <span className="font-normal text-[11px]">
+              · {completedOpen ? "Hide" : "Show"} (also in Today → Completed)
+            </span>
+          </button>
+          {completedOpen && (
+            <div
+              className="rounded-2xl border divide-y overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              {completedEntries.map((entry) => (
+                <div
+                  key={entry.id}
+                  onClick={() => onOpenDetail({ mode: "task", id: entry.id })}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    onOpenContextMenu({ kind: "entry", entry }, e);
                   }}
-                  className="h-5 w-5 flex items-center justify-center shrink-0 cursor-pointer"
-                  style={{ color: "var(--success)" }}
-                  aria-label="Reopen task"
+                  className="flex items-center gap-3 px-3.5 py-2.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                  style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  <CheckCircle2 className="w-4.5 h-4.5" />
-                </button>
-                <span
-                  className="text-sm line-through truncate flex-1"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {entry.title}
-                </span>
-                {entry.completedAt && (
-                  <span
-                    className="text-[11px] font-mono tabular-nums"
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleCompleted(entry.id);
+                    }}
+                    className="h-5 w-5 flex items-center justify-center shrink-0 cursor-pointer"
                     style={{ color: "var(--success)" }}
+                    aria-label="Reopen task"
                   >
-                    Done {formatTime(entry.completedAt, timeFormat)}
+                    <CheckCircle2 className="w-4.5 h-4.5" />
+                  </button>
+                  <span
+                    className="text-sm line-through truncate flex-1"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {entry.title}
                   </span>
-                )}
-              </div>
-            ))}
-          </div>
+                  {entry.completedAt && (
+                    <span
+                      className="text-[11px] font-mono tabular-nums"
+                      style={{ color: "var(--success)" }}
+                    >
+                      Done {formatTime(entry.completedAt, timeFormat)}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

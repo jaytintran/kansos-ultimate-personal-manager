@@ -831,6 +831,9 @@ interface WorkspaceContextValue {
     options?: { tabId?: string; swapOutEntryId?: string },
   ) => { ok: boolean; reason?: "capacity" | "not_found" };
   clearFocusDayFromView: (dateKey: string) => void;
+  clearAllFocusFromView: () => void;
+  deleteFocusDayEntries: (dateKey: string) => void;
+  deleteAllFocusCompletedEntries: () => void;
   addTimelineEntry: (
     type: EntryType,
     rawText: string,
@@ -2584,32 +2587,70 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace, pushToast],
   );
 
+  const isFocusCompletedEntry = useCallback((entry: Entry): boolean => {
+    if (!entry.completed || entry.archived || entry.noteStatus === "archived") {
+      return false;
+    }
+    return (
+      entry.focusBucket !== null ||
+      entry.source === "focus-anchor" ||
+      entry.source === "focus-active" ||
+      entry.source === "custom-tab"
+    );
+  }, []);
+
   const clearFocusDayFromView = useCallback(
     (dateKey: string) => {
       const nowIso = new Date().toISOString();
+      let clearedCount = 0;
       mutateWorkspace((prev) => ({
         ...prev,
         entries: prev.entries.map((entry) => {
-          if (!entry.completed) return entry;
-          const belongsToFocus =
-            entry.focusBucket !== null ||
-            entry.source === "focus-anchor" ||
-            entry.source === "focus-active";
-          if (!belongsToFocus) return entry;
+          if (!isFocusCompletedEntry(entry)) return entry;
           const dayKey = getEntryDayKey(entry);
           if (dayKey !== dateKey) return entry;
+          clearedCount += 1;
           return {
             ...entry,
             source: "timeline",
             focusBucket: null,
+            tabId: null,
             updatedAt: nowIso,
           };
         }),
       }));
-      pushToast("Cleared from Focus View (kept in Timeline)");
+      if (clearedCount > 0) {
+        pushToast(
+          `Cleared ${clearedCount} ${clearedCount === 1 ? "item" : "items"} from Focus View (kept in Timeline)`,
+        );
+      }
     },
-    [mutateWorkspace, pushToast],
+    [isFocusCompletedEntry, mutateWorkspace, pushToast],
   );
+
+  const clearAllFocusFromView = useCallback(() => {
+    const nowIso = new Date().toISOString();
+    let clearedCount = 0;
+    mutateWorkspace((prev) => ({
+      ...prev,
+      entries: prev.entries.map((entry) => {
+        if (!isFocusCompletedEntry(entry)) return entry;
+        clearedCount += 1;
+        return {
+          ...entry,
+          source: "timeline",
+          focusBucket: null,
+          tabId: null,
+          updatedAt: nowIso,
+        };
+      }),
+    }));
+    if (clearedCount > 0) {
+      pushToast(
+        `Cleared ${clearedCount} ${clearedCount === 1 ? "item" : "items"} from Focus View (kept in Timeline)`,
+      );
+    }
+  }, [isFocusCompletedEntry, mutateWorkspace, pushToast]);
 
   const addTimelineEntry = useCallback(
     (
@@ -2878,7 +2919,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         nextCompleted &&
         (target.focusBucket !== null ||
           target.source === "focus-anchor" ||
-          target.source === "focus-active")
+          target.source === "focus-active" ||
+          target.source === "custom-tab")
       ) {
         pushToast(
           `Completed at ${formatTime(nowIso, currentWs.settings.timeFormat)}`,
@@ -2956,13 +2998,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [setEventAttendance],
   );
 
-  const deleteEntry = useCallback(
-    (id: string) => {
+  const deleteEntriesBatch = useCallback(
+    (ids: string[]): number => {
+      if (ids.length === 0) return 0;
       const nowIso = new Date().toISOString();
       const deletedIds: string[] = [];
       mutateWorkspace((prev) => {
         // Cascade to child sub-notes (parentId hierarchy)
-        const doomedIds = new Set<string>([id]);
+        const doomedIds = new Set<string>(ids);
         let added = true;
         while (added) {
           added = false;
@@ -3033,9 +3076,46 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         for (const doomedId of deletedIds) deleteCachedNoteBody(doomedId);
         void noteBodiesDb.deleteBodies(deletedIds);
       });
+      return ids.length;
     },
     [mutateWorkspace],
   );
+
+  const deleteEntry = useCallback(
+    (id: string) => {
+      deleteEntriesBatch([id]);
+    },
+    [deleteEntriesBatch],
+  );
+
+  const deleteFocusDayEntries = useCallback(
+    (dateKey: string) => {
+      const targetIds = latestWorkspaceRef.current.entries
+        .filter((e) => isFocusCompletedEntry(e) && getEntryDayKey(e) === dateKey)
+        .map((e) => e.id);
+      const count = deleteEntriesBatch(targetIds);
+      if (count > 0) {
+        pushToast(
+          `Deleted ${count} completed ${count === 1 ? "entry" : "entries"}`,
+          "neutral",
+        );
+      }
+    },
+    [deleteEntriesBatch, isFocusCompletedEntry, pushToast],
+  );
+
+  const deleteAllFocusCompletedEntries = useCallback(() => {
+    const targetIds = latestWorkspaceRef.current.entries
+      .filter((e) => isFocusCompletedEntry(e))
+      .map((e) => e.id);
+    const count = deleteEntriesBatch(targetIds);
+    if (count > 0) {
+      pushToast(
+        `Deleted ${count} completed ${count === 1 ? "entry" : "entries"} from database`,
+        "neutral",
+      );
+    }
+  }, [deleteEntriesBatch, isFocusCompletedEntry, pushToast]);
 
   const duplicateEntry = useCallback(
     (id: string): Entry | null => {
@@ -8266,6 +8346,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addFocusItem,
       moveFocusItem,
       clearFocusDayFromView,
+      clearAllFocusFromView,
+      deleteFocusDayEntries,
+      deleteAllFocusCompletedEntries,
       addTimelineEntry,
       createEntry,
       addAchievementEntry,
@@ -8444,6 +8527,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addFocusItem,
       moveFocusItem,
       clearFocusDayFromView,
+      clearAllFocusFromView,
+      deleteFocusDayEntries,
+      deleteAllFocusCompletedEntries,
       addTimelineEntry,
       createEntry,
       addAchievementEntry,

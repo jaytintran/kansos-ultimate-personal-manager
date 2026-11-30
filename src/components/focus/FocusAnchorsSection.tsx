@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Circle,
   Clock,
@@ -75,7 +75,22 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
     }
   }, [styleMode]);
 
-  const nowMs = Date.now();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const hourlyScrollRef = useRef<HTMLDivElement | null>(null);
+  const hourRowRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const hasAutoScrolledHourlyRef = useRef(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const nowDate = useMemo(() => new Date(nowMs), [nowMs]);
+  const currentHour = nowDate.getHours();
+  const currentMinuteRatio = nowDate.getMinutes() / 60;
+
   const nextUpcomingId = useMemo(() => {
     const upcoming = anchors.find((a) => {
       if (!a.scheduledAt) return false;
@@ -90,8 +105,8 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
   const hourlyData = useMemo(() => {
     const anytime: Entry[] = [];
     const byHour = new Map<number, Entry[]>();
-    let minHour = 6;
-    let maxHour = 22;
+    let minHour = Math.min(6, currentHour);
+    let maxHour = Math.max(22, currentHour);
 
     for (const a of anchors) {
       if (!a.scheduledAt) {
@@ -113,7 +128,29 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
     }
 
     return { anytime, byHour, hours };
-  }, [anchors]);
+  }, [anchors, currentHour]);
+
+  useEffect(() => {
+    if (styleMode !== "hourly") {
+      hasAutoScrolledHourlyRef.current = false;
+      return;
+    }
+    if (hasAutoScrolledHourlyRef.current) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const container = hourlyScrollRef.current;
+      const targetRow = hourRowRefs.current.get(currentHour);
+      if (!container || !targetRow) return;
+      const containerRect = container.getBoundingClientRect();
+      const rowRect = targetRow.getBoundingClientRect();
+      const offsetWithinContainer =
+        rowRect.top - containerRect.top + container.scrollTop;
+      container.scrollTop = Math.max(0, offsetWithinContainer - 68);
+      hasAutoScrolledHourlyRef.current = true;
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [styleMode, currentHour]);
 
   const renderRowActions = (entry: Entry) => {
     const isFocused = focusedEntryId === entry.id;
@@ -256,7 +293,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
       {/* MODE 1: MINIMAL TIMELINE */}
       {styleMode === "timeline" && anchors.length > 0 && (
         <div
-          className="rounded-2xl border p-3 sm:p-3.5"
+          className="rounded-2xl border p-3 sm:p-3.5 lg:max-h-[340px] lg:overflow-y-auto overscroll-contain"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
@@ -360,7 +397,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
 
       {/* MODE 2: COMPACT STACKED CARDS */}
       {styleMode === "cards" && anchors.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-2 lg:max-h-[340px] lg:overflow-y-auto lg:pr-0.5 overscroll-contain">
           {anchors.map((entry) => {
             const isNext = entry.id === nextUpcomingId;
             const isFocused = focusedEntryId === entry.id;
@@ -447,7 +484,8 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
       {/* MODE 3: HOURLY GRID (SHOWING EMPTY HOURS TOO) */}
       {styleMode === "hourly" && (
         <div
-          className="rounded-2xl border divide-y overflow-hidden"
+          ref={hourlyScrollRef}
+          className="relative rounded-2xl border divide-y max-h-[420px] overflow-y-auto overflow-x-hidden lg:max-h-[340px] overscroll-contain"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
@@ -507,18 +545,65 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
           {hourlyData.hours.map((hour24) => {
             const slotItems = hourlyData.byHour.get(hour24) || [];
             const hasItems = slotItems.length > 0;
+            const isCurrentHour = hour24 === currentHour;
+            const lineTopPct = Math.min(
+              88,
+              Math.max(12, Math.round(currentMinuteRatio * 100)),
+            );
             return (
               <div
                 key={hour24}
-                className="group/slot flex items-start gap-2.5 px-3 py-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)]/70"
-                style={{ borderColor: "var(--border-subtle)" }}
+                ref={(el) => {
+                  if (el) hourRowRefs.current.set(hour24, el);
+                  else hourRowRefs.current.delete(hour24);
+                }}
+                data-hour={hour24}
+                className="group/slot relative flex items-start gap-2.5 px-3 py-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)]/70"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: isCurrentHour
+                    ? "color-mix(in srgb, var(--accent) 5%, transparent)"
+                    : undefined,
+                }}
               >
+                {isCurrentHour && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-0 right-0 z-10 flex items-center"
+                    style={{ top: `${lineTopPct}%` }}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0 -ml-1"
+                      style={{ backgroundColor: "var(--accent)" }}
+                    />
+                    <span
+                      className="flex-1 h-[1.5px]"
+                      style={{
+                        backgroundColor:
+                          "color-mix(in srgb, var(--accent) 55%, transparent)",
+                      }}
+                    />
+                    <span
+                      className="px-1.5 py-0.5 rounded text-[9px] font-mono tabular-nums font-semibold mr-2"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      {formatTime(nowDate.toISOString(), timeFormat)}
+                    </span>
+                  </div>
+                )}
+
                 <span
-                  className="w-16 shrink-0 pt-1 text-[11px] font-mono tabular-nums"
+                  className={`w-16 shrink-0 pt-1 text-[11px] font-mono tabular-nums ${
+                    isCurrentHour ? "font-semibold" : ""
+                  }`}
                   style={{
-                    color: hasItems
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
+                    color:
+                      isCurrentHour || hasItems
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
                   }}
                 >
                   {formatHourHeading(hour24, timeFormat)}

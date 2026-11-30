@@ -1,9 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Circle,
   GripVertical,
   MoreVertical,
@@ -11,7 +8,6 @@ import {
   Plus,
   StickyNote,
   Target,
-  Trash2,
   X,
 } from "lucide-react";
 import { InlineTitleEdit } from "../components/InlineTitleEdit";
@@ -21,6 +17,7 @@ import {
   FocusCaptureSubmitTarget,
   TodayCaptureBucket,
 } from "../components/focus/FocusCaptureBar";
+import { FocusCompletedSection } from "../components/focus/FocusCompletedSection";
 import { FocusCustomTab } from "../components/focus/FocusCustomTab";
 import { FocusScratchpadTab } from "../components/focus/FocusScratchpadTab";
 import { FocusSpotlightBanner } from "../components/focus/FocusSpotlightBanner";
@@ -37,7 +34,6 @@ import {
 import {
   formatCompactDayHeading,
   formatTime,
-  getEntryDayKey,
   getTodayKey,
 } from "../utils/date";
 import { parseNlpInput } from "../utils/nlp";
@@ -94,6 +90,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
     addFocusItem,
     moveFocusItem,
     clearFocusDayFromView,
+    clearAllFocusFromView,
+    deleteFocusDayEntries,
+    deleteAllFocusCompletedEntries,
     updateEntry,
     toggleEntryCompleted,
     addScratchpad,
@@ -124,10 +123,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
   } | null>(null);
 
   const [focusedEntryId, setFocusedEntryId] = useState<string | null>(null);
-  const [completedPanelOpen, setCompletedPanelOpen] = useState(true);
-  const [collapsedDays, setCollapsedDays] = useState<Record<string, boolean>>(
-    {},
-  );
   const [pendingSwap, setPendingSwap] = useState<PendingSwap | null>(null);
 
   const [isDark, setIsDark] = useState<boolean>(
@@ -345,39 +340,24 @@ export const FocusView: React.FC<FocusViewProps> = ({
     }
   }, [focusedEntryId, focusedEntry]);
 
-  // Completed (Anchors & Active Work + Log Done entries) grouped by local day key
-  const completedByDay = useMemo(() => {
-    const completedFocus = activeEntries.filter((e) => {
-      if (!e.completed) return false;
-      return (
-        e.focusBucket !== null ||
-        e.source === "focus-anchor" ||
-        e.source === "focus-active"
-      );
-    });
-    const groups = new Map<string, Entry[]>();
-    for (const entry of completedFocus) {
-      const dayKey = getEntryDayKey(entry);
-      const list = groups.get(dayKey) || [];
-      list.push(entry);
-      groups.set(dayKey, list);
-    }
-    return Array.from(groups.entries())
-      .sort(([a], [b]) => b.localeCompare(a))
-      .map(([dayKey, items]) => ({
-        dayKey,
-        items: items.sort(
-          (a, b) =>
-            new Date(b.completedAt || b.createdAt).getTime() -
-            new Date(a.completedAt || a.createdAt).getTime(),
-        ),
-      }));
-  }, [activeEntries]);
-
-  const totalCompletedCount = useMemo(
-    () => completedByDay.reduce((sum, g) => sum + g.items.length, 0),
-    [completedByDay],
+  // Unified Completed entries (Anchors, X-Active, Done logs, and Custom Focus Tabs)
+  const completedFocusEntries = useMemo(
+    () =>
+      activeEntries.filter((e) => {
+        if (!e.completed || e.archived || e.noteStatus === "archived") {
+          return false;
+        }
+        return (
+          e.focusBucket !== null ||
+          e.source === "focus-anchor" ||
+          e.source === "focus-active" ||
+          e.source === "custom-tab"
+        );
+      }),
+    [activeEntries],
   );
+
+  const totalCompletedCount = completedFocusEntries.length;
 
   // Scratchpad cards
   const scratchpads = useMemo(
@@ -764,55 +744,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </nav>
-
-            {/* Mobile section filter pills (under tabs when Today is active) */}
-            {/* {activeTab === "today" && (
-              <div
-                className="lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5"
-                role="tablist"
-                aria-label="Filter Today sections"
-              >
-                {(
-                  [
-                    { id: "all", label: "All" },
-                    {
-                      id: "anchors",
-                      label: `Anchors · ${anchors.length}`,
-                    },
-                    {
-                      id: "active",
-                      label: `Active · ${xActiveTasks.length}/${xLimit}`,
-                    },
-                    { id: "done", label: `Done · ${totalCompletedCount}` },
-                  ] as const
-                ).map((pill) => {
-                  const selected = mobileSection === pill.id;
-                  return (
-                    <button
-                      key={pill.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      onClick={() => setMobileSection(pill.id)}
-                      className="h-7 px-3 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: selected
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: selected
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        color: selected
-                          ? "var(--accent)"
-                          : "var(--text-secondary)",
-                      }}
-                    >
-                      {pill.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )} */}
           </header>
 
           {/* ================= TODAY TAB ================= */}
@@ -860,71 +791,125 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 />
               )}
 
-              {/* 3. Desktop Capture Bar is sticky at the bottom to match Timeline View */}
+              {/* 3. Mobile Quick Filter Pills (placed in Today body above stacked sections, outside sticky header) */}
+              <div
+                className="lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+                role="tablist"
+                aria-label="Filter Today sections"
+              >
+                {(
+                  [
+                    { id: "all", label: "All" },
+                    {
+                      id: "active",
+                      label: `Active · ${xActiveTasks.length}/${xLimit}`,
+                    },
+                    {
+                      id: "anchors",
+                      label: `Anchors · ${anchors.length}`,
+                    },
+                    { id: "done", label: `Done · ${totalCompletedCount}` },
+                  ] as const
+                ).map((pill) => {
+                  const selected = mobileSection === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setMobileSection(pill.id)}
+                      className="h-8 px-3 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: selected
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: selected
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: selected
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      {pill.label}
+                    </button>
+                  );
+                })}
+              </div>
 
-              {/* Two-column cockpit on desktop, stacked on mobile */}
-              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(330px,0.85fr)] gap-6 items-start">
-                {/* LEFT COLUMN: X-Active Max Tasks + Collapsible Completed Card */}
-                <div className="space-y-6 min-w-0">
-                  {/* 1. X-ACTIVE MAX TASKS */}
-                  {showActiveSection && (
-                    <section className="space-y-3">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Target
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: "var(--accent)" }}
-                          />
-                          <h2 className="font-display text-sm font-bold tracking-tight truncate">
-                            X-Active Max Tasks
-                          </h2>
-                        </div>
+              {/* 4. 50/50 Side-by-Side Cockpit on Desktop (X-Active + Daily Anchors), Stacked on Mobile */}
+              <div
+                className={`${
+                  !showActiveSection && !showAnchorsSection
+                    ? "hidden lg:grid"
+                    : "grid"
+                } grid-cols-1 lg:grid-cols-2 gap-6 items-start`}
+              >
+                {/* LEFT COLUMN (50%): X-Active Max Tasks (Pinned header + 5-row max-height scrollable body on desktop) */}
+                <section
+                  className={
+                    showActiveSection
+                      ? "space-y-2.5 min-w-0"
+                      : "hidden lg:block space-y-2.5 min-w-0"
+                  }
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Target
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <h2 className="font-display text-sm font-bold tracking-tight truncate">
+                        X-Active Max Tasks
+                      </h2>
+                    </div>
 
-                        {/* Thin segmented capacity bar + tabular counter */}
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <div
-                            className="flex items-center gap-1"
-                            aria-hidden="true"
-                          >
-                            {Array.from({ length: xLimit }).map((_, idx) => {
-                              const filled = idx < xActiveTasks.length;
-                              return (
-                                <span
-                                  key={idx}
-                                  className="h-1.5 w-4 rounded-full transition-colors"
-                                  style={{
-                                    backgroundColor: filled
-                                      ? atXCapacity
-                                        ? "var(--warning)"
-                                        : "var(--accent)"
-                                      : "var(--border-strong)",
-                                    opacity: filled ? 1 : 0.45,
-                                  }}
-                                />
-                              );
-                            })}
-                          </div>
-                          <span
-                            className="text-xs font-mono tabular-nums font-semibold"
-                            style={{
-                              color: atXCapacity
-                                ? "var(--warning)"
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            {xActiveTasks.length}/{xLimit}
-                          </span>
-                        </div>
+                    {/* Thin segmented capacity bar + tabular counter */}
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <div
+                        className="flex items-center gap-1"
+                        aria-hidden="true"
+                      >
+                        {Array.from({ length: xLimit }).map((_, idx) => {
+                          const filled = idx < xActiveTasks.length;
+                          return (
+                            <span
+                              key={idx}
+                              className="h-1.5 w-4 rounded-full transition-colors"
+                              style={{
+                                backgroundColor: filled
+                                  ? atXCapacity
+                                    ? "var(--warning)"
+                                    : "var(--accent)"
+                                  : "var(--border-strong)",
+                                opacity: filled ? 1 : 0.45,
+                              }}
+                            />
+                          );
+                        })}
                       </div>
+                      <span
+                        className="text-xs font-mono tabular-nums font-semibold"
+                        style={{
+                          color: atXCapacity
+                            ? "var(--warning)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        {xActiveTasks.length}/{xLimit}
+                      </span>
+                    </div>
+                  </div>
 
-                      {xActiveTasks.length > 0 ? (
-                        <div
-                          className="rounded-2xl border divide-y overflow-hidden"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
+                  {xActiveTasks.length > 0 ? (
+                    <div
+                      className="rounded-2xl border divide-y overflow-x-hidden lg:max-h-[340px] lg:overflow-y-auto overscroll-contain"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
                           {xActiveTasks.map((entry, idx) => {
                             const isBeingDragged = draggingXId === entry.id;
                             const isDropTarget =
@@ -1232,291 +1217,70 @@ export const FocusView: React.FC<FocusViewProps> = ({
                               </div>
                             );
                           })}
-                        </div>
-                      ) : (
-                        <div
-                          className="rounded-2xl border border-dashed px-4 py-6 text-center text-xs"
-                          style={{
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          No active tasks queued. Add up to {xLimit} focused
-                          tasks using the capture bar.
-                        </div>
-                      )}
-                    </section>
-                  )}
-
-                  {/* 2. COLLAPSIBLE COMPLETED CARD BELOW X-ACTIVE */}
-                  {showDoneSection && (
-                    <section
-                      className="rounded-2xl border overflow-hidden"
+                    </div>
+                  ) : (
+                    <div
+                      className="rounded-2xl border border-dashed px-4 py-6 text-center text-xs"
                       style={{
-                        backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
                       }}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setCompletedPanelOpen((o) => !o)}
-                        className="w-full flex items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                        aria-expanded={completedPanelOpen}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <CheckCircle2
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: "var(--success)" }}
-                          />
-                          <h2 className="font-display text-sm font-bold tracking-tight truncate">
-                            Completed (Anchors &amp; Active Work)
-                          </h2>
-                          <span
-                            className="text-xs font-mono tabular-nums shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {totalCompletedCount}
-                          </span>
-                        </div>
-                        {completedPanelOpen ? (
-                          <ChevronDown
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          />
-                        ) : (
-                          <ChevronRight
-                            className="w-4 h-4 shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          />
-                        )}
-                      </button>
-
-                      {completedPanelOpen && (
-                        <div
-                          className="border-t p-3 space-y-2.5"
-                          style={{ borderColor: "var(--border-subtle)" }}
-                        >
-                          {completedByDay.length === 0 ? (
-                            <p
-                              className="py-3 text-center text-xs"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              Completed anchors, finished tasks, and Done logs
-                              will gather here.
-                            </p>
-                          ) : (
-                            completedByDay.map(({ dayKey, items }) => {
-                              const collapsed = Boolean(collapsedDays[dayKey]);
-                              return (
-                                <div
-                                  key={dayKey}
-                                  className="rounded-xl border overflow-hidden"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                  }}
-                                >
-                                  {/* Collapsible Day Strip */}
-                                  <div
-                                    className="flex items-center justify-between gap-2 px-3 py-2 border-b"
-                                    style={{
-                                      backgroundColor:
-                                        "var(--bg-surface-subtle)",
-                                      borderColor: collapsed
-                                        ? "transparent"
-                                        : "var(--border-subtle)",
-                                    }}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setCollapsedDays((prev) => ({
-                                          ...prev,
-                                          [dayKey]: !prev[dayKey],
-                                        }))
-                                      }
-                                      className="flex items-center gap-1.5 text-xs font-semibold min-w-0 cursor-pointer"
-                                      style={{ color: "var(--text-secondary)" }}
-                                    >
-                                      {collapsed ? (
-                                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-                                      ) : (
-                                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                                      )}
-                                      <span>
-                                        {formatCompactDayHeading(dayKey)}
-                                      </span>
-                                      <span
-                                        className="font-mono tabular-nums"
-                                        style={{ color: "var(--text-muted)" }}
-                                      >
-                                        · {items.length}
-                                      </span>
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        clearFocusDayFromView(dayKey)
-                                      }
-                                      className="px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors hover:bg-[rgba(217,119,6,0.14)] hover:text-[var(--warning)] cursor-pointer"
-                                      style={{ color: "var(--text-muted)" }}
-                                      title="Removes from Focus View while keeping entries in Timeline"
-                                    >
-                                      Clear from Focus View
-                                    </button>
-                                  </div>
-
-                                  {!collapsed && (
-                                    <div
-                                      className="divide-y"
-                                      style={{
-                                        borderColor: "var(--border-subtle)",
-                                      }}
-                                    >
-                                      {items.map((entry) => {
-                                        const isLog = entry.type === "log";
-                                        const ts =
-                                          entry.completedAt || entry.createdAt;
-                                        return (
-                                          <div
-                                            key={entry.id}
-                                            onContextMenu={(e) => {
-                                              e.preventDefault();
-                                              onOpenContextMenu(
-                                                { kind: "entry", entry },
-                                                e,
-                                              );
-                                            }}
-                                            onClick={() =>
-                                              onOpenDetail({
-                                                mode: isLog ? "log" : "task",
-                                                id: entry.id,
-                                              })
-                                            }
-                                            className="group flex items-center gap-2.5 px-3 py-2 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
-                                            style={{
-                                              borderColor:
-                                                "var(--border-subtle)",
-                                            }}
-                                          >
-                                            {isLog ? (
-                                              <span
-                                                className="h-5 w-5 flex items-center justify-center shrink-0"
-                                                aria-hidden="true"
-                                              >
-                                                <span
-                                                  className="w-2 h-2 rounded-full"
-                                                  style={{
-                                                    backgroundColor:
-                                                      "var(--accent)",
-                                                  }}
-                                                />
-                                              </span>
-                                            ) : (
-                                              <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  toggleEntryCompleted(
-                                                    entry.id,
-                                                  );
-                                                }}
-                                                className="h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
-                                                style={{
-                                                  color: "var(--success)",
-                                                }}
-                                                title="Reopen task"
-                                                aria-label={`Reopen ${entry.title}`}
-                                              >
-                                                <CheckCircle2 className="w-4 h-4" />
-                                              </button>
-                                            )}
-
-                                            <div className="flex-1 min-w-0 flex flex-wrap items-baseline gap-x-2">
-                                              <span
-                                                className={`text-xs sm:text-sm truncate ${
-                                                  isLog ? "" : "line-through"
-                                                }`}
-                                                style={{
-                                                  color: isLog
-                                                    ? "var(--text-secondary)"
-                                                    : "var(--text-muted)",
-                                                }}
-                                              >
-                                                {entry.title}
-                                              </span>
-                                              <span
-                                                className="text-[11px] font-mono tabular-nums shrink-0"
-                                                style={{
-                                                  color: isLog
-                                                    ? "var(--text-secondary)"
-                                                    : "var(--success)",
-                                                }}
-                                              >
-                                                {isLog
-                                                  ? `At ${formatTime(ts, timeFormat)}`
-                                                  : `Done ${formatTime(ts, timeFormat)}`}
-                                              </span>
-                                            </div>
-
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                deleteEntry(entry.id);
-                                              }}
-                                              className="h-6 w-6 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
-                                              style={{ color: "var(--danger)" }}
-                                              title="Delete everywhere"
-                                              aria-label="Delete everywhere"
-                                            >
-                                              <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
-                      )}
-                    </section>
+                      No active tasks queued. Add up to {xLimit} focused tasks
+                      using the capture bar.
+                    </div>
                   )}
-                </div>
+                </section>
 
-                {/* RIGHT RAIL: Daily Anchors */}
-                <div className="space-y-6 min-w-0">
-                  {showAnchorsSection && (
-                    <FocusAnchorsSection
-                      anchors={anchors}
-                      timeFormat={timeFormat}
-                      focusedEntryId={focusedEntryId}
-                      onToggleComplete={toggleEntryCompleted}
-                      onUpdateTitle={(entryId, nextTitle) =>
-                        updateEntry(entryId, { title: nextTitle })
-                      }
-                      onFocusEntry={(id) =>
-                        setFocusedEntryId((prev) => (prev === id ? null : id))
-                      }
-                      onOpenDetail={onOpenDetail}
-                      onOpenContextMenu={onOpenContextMenu}
-                      onPrefillAnchorHour={(hour24) => {
-                        setCapturePrefill({
-                          nonce: Date.now(),
-                          bucket: "anchor",
-                          text:
-                            hour24 !== null
-                              ? `at ${formatPrefillHour(hour24, timeFormat)} `
-                              : "",
-                        });
-                      }}
-                    />
-                  )}
+                {/* RIGHT COLUMN (50%): Daily Anchors (Pinned header + scrollable body) */}
+                <div
+                  className={
+                    showAnchorsSection ? "min-w-0" : "hidden lg:block min-w-0"
+                  }
+                >
+                  <FocusAnchorsSection
+                    anchors={anchors}
+                    timeFormat={timeFormat}
+                    focusedEntryId={focusedEntryId}
+                    onToggleComplete={toggleEntryCompleted}
+                    onUpdateTitle={(entryId, nextTitle) =>
+                      updateEntry(entryId, { title: nextTitle })
+                    }
+                    onFocusEntry={(id) =>
+                      setFocusedEntryId((prev) => (prev === id ? null : id))
+                    }
+                    onOpenDetail={onOpenDetail}
+                    onOpenContextMenu={onOpenContextMenu}
+                    onPrefillAnchorHour={(hour24) => {
+                      setCapturePrefill({
+                        nonce: Date.now(),
+                        bucket: "anchor",
+                        text:
+                          hour24 !== null
+                            ? `at ${formatPrefillHour(hour24, timeFormat)} `
+                            : "",
+                      });
+                    }}
+                  />
                 </div>
+              </div>
+
+              {/* 5. Standalone Completed Activity Feed Section */}
+              <div className={showDoneSection ? "block" : "hidden lg:block"}>
+                <FocusCompletedSection
+                  completedEntries={completedFocusEntries}
+                  customTabs={activeCustomTabs}
+                  todayKey={todayKey}
+                  timeFormat={timeFormat}
+                  onToggleCompleted={toggleEntryCompleted}
+                  onDeleteEntry={deleteEntry}
+                  onClearDayFromView={clearFocusDayFromView}
+                  onClearAllFromFocusView={clearAllFocusFromView}
+                  onDeleteDayEntries={deleteFocusDayEntries}
+                  onDeleteAllCompletedEntries={deleteAllFocusCompletedEntries}
+                  onOpenDetail={onOpenDetail}
+                  onOpenContextMenu={onOpenContextMenu}
+                />
               </div>
             </div>
           )}
