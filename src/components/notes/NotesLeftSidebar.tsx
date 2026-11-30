@@ -319,28 +319,11 @@ const NotesWorkspaceTreeBody: React.FC<
     });
   };
 
-  // Auto-expand ancestor notes, sub-notebooks, and parent notebooks when activeCanvasNoteId changes
+  // Respect user-managed expansion states on navigation; only exit Focus Branch if needed and scroll visible row into view
   useEffect(() => {
     if (!activeCanvasNoteId) return;
     const activeNote = noteMap.get(activeCanvasNoteId);
     if (!activeNote) return;
-
-    const keysToExpand: string[] = [];
-    const noteAncestors = getNoteAncestorChain(activeNote.id, noteMap);
-    noteAncestors.forEach((anc) => keysToExpand.push(`note:${anc.id}`));
-
-    if (activeNote.notebookId && notebookMap.has(activeNote.notebookId)) {
-      const nbAncestors = getNotebookAncestorChain(
-        activeNote.notebookId,
-        notebookMap,
-      );
-      nbAncestors.forEach((nb) => keysToExpand.push(`nb:${nb.id}`));
-      keysToExpand.push(`nb:${activeNote.notebookId}`);
-    }
-
-    if (keysToExpand.length > 0) {
-      setExpandedKeysTrue(keysToExpand);
-    }
 
     // If a focus branch is active, exit it automatically if active canvas note lives outside that branch
     if (focusedNotebookId) {
@@ -354,13 +337,6 @@ const NotesWorkspaceTreeBody: React.FC<
       if (!inBranch) {
         setFocusedNotebookId(null);
       }
-    }
-
-    // Ensure section is visible
-    if (activeNote.notebookId && notebookMap.has(activeNote.notebookId)) {
-      setSectionsCollapsed((s) => (s.notebooks ? { ...s, notebooks: false } : s));
-    } else if (!activeNote.bookLink) {
-      setSectionsCollapsed((s) => (s.unfiled ? { ...s, unfiled: false } : s));
     }
 
     const timer = window.setTimeout(() => {
