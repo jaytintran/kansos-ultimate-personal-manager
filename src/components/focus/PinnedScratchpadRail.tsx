@@ -469,9 +469,9 @@ export const PinnedScratchpadRail: React.FC<PinnedScratchpadRailProps> = ({
                   }}
                 >
                   {/* Uniform Capped-Height Scrollable Body */}
-                  <div className="h-[125px] overflow-y-auto overscroll-contain px-3 pt-2.5 pb-1.5">
+                  <div className="h-[160px] overflow-y-auto overscroll-contain px-3 pt-2.5 pb-1.5">
                     <ScratchpadEditor
-                      minRows={3}
+                      minRows={4}
                       value={card.content}
                       onChange={(nextContent) =>
                         onUpdateScratchpad(card.id, { content: nextContent })
