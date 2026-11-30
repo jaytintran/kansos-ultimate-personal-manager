@@ -61,6 +61,10 @@ export interface NotesWorkspaceTreeProps {
   isScopeActiveOnCanvas: boolean;
   /** Non-null ONLY when that exact note is currently displayed on the main canvas */
   activeCanvasNoteId: string | null;
+  /** Scope tab keys pinned to the horizontal tab strip */
+  pinnedScopeKeys?: string[];
+  /** Note IDs open/pinned in the horizontal tab strip */
+  openTabIds?: string[];
   onSelectScope: (scope: NotesScope) => void;
   onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
   onPinScopeTab?: (tabKey: string) => void;
@@ -172,6 +176,8 @@ const NotesWorkspaceTreeBody: React.FC<
   scope,
   isScopeActiveOnCanvas,
   activeCanvasNoteId,
+  pinnedScopeKeys = [],
+  openTabIds = [],
   onSelectScope,
   onOpenNote,
   onPinScopeTab,
@@ -260,6 +266,65 @@ const NotesWorkspaceTreeBody: React.FC<
     }
     return raw;
   }, [allNotes]);
+
+  const pinnedScopeKeySet = useMemo(
+    () => new Set(pinnedScopeKeys),
+    [pinnedScopeKeys],
+  );
+  const openTabIdSet = useMemo(() => new Set(openTabIds), [openTabIds]);
+
+  const pinnedDescendantCountByNote = useMemo(() => {
+    const memo = new Map<string, number>();
+    const countDescendants = (noteId: string, seen = new Set<string>()): number => {
+      if (memo.has(noteId)) return memo.get(noteId)!;
+      if (seen.has(noteId)) return 0;
+      const nextSeen = new Set(seen);
+      nextSeen.add(noteId);
+      let total = 0;
+      for (const child of childrenMap.get(noteId) || []) {
+        if (openTabIdSet.has(child.id)) total += 1;
+        total += countDescendants(child.id, nextSeen);
+      }
+      memo.set(noteId, total);
+      return total;
+    };
+    allNotes.forEach((n) => {
+      countDescendants(n.id);
+    });
+    return memo;
+  }, [allNotes, childrenMap, openTabIdSet]);
+
+  const pinnedDescendantCountByNotebook = useMemo(() => {
+    const directPinnedNotes = new Map<string, number>();
+    for (const n of allNotes) {
+      if (n.notebookId && notebookMap.has(n.notebookId) && openTabIdSet.has(n.id)) {
+        directPinnedNotes.set(
+          n.notebookId,
+          (directPinnedNotes.get(n.notebookId) || 0) + 1,
+        );
+      }
+    }
+    const memo = new Map<string, number>();
+    const countDescendants = (nbId: string, seen = new Set<string>()): number => {
+      if (memo.has(nbId)) return memo.get(nbId)!;
+      if (seen.has(nbId)) return 0;
+      const nextSeen = new Set(seen);
+      nextSeen.add(nbId);
+      let total = directPinnedNotes.get(nbId) || 0;
+      for (const childNb of notebookChildrenMap.get(nbId) || []) {
+        if (pinnedScopeKeySet.has(makeNotebookTabKey(childNb.id))) {
+          total += 1;
+        }
+        total += countDescendants(childNb.id, nextSeen);
+      }
+      memo.set(nbId, total);
+      return total;
+    };
+    notebooks.forEach((nb) => {
+      countDescendants(nb.id);
+    });
+    return memo;
+  }, [allNotes, notebooks, notebookMap, notebookChildrenMap, openTabIdSet, pinnedScopeKeySet]);
 
   const normalizedSidebarSearch = sidebarSearch.trim().toLowerCase();
 
@@ -499,20 +564,28 @@ const NotesWorkspaceTreeBody: React.FC<
       ? children.length > 0
       : Boolean(expandedNodes[`note:${note.id}`]);
     const isActiveOnCanvas = activeCanvasNoteId === note.id;
+    const isPinnedTab = openTabIdSet.has(note.id);
+    const isSelected = isActiveOnCanvas || isPinnedTab;
+    const pinnedInsideCount =
+      !isExpanded && hasChildren
+        ? pinnedDescendantCountByNote.get(note.id) || 0
+        : 0;
     const targetInfo = pageDropTarget?.id === note.id ? pageDropTarget : null;
     const isNestHover = targetInfo?.mode === "nest";
 
+    const selectedPillBorder =
+      "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)";
     let rowBoxShadow: string | undefined;
     if (targetInfo?.mode === "before") {
-      rowBoxShadow = isActiveOnCanvas
-        ? "inset 0 2px 0 var(--accent), inset 2.5px 0 0 var(--accent)"
+      rowBoxShadow = isSelected
+        ? `inset 0 2px 0 var(--accent), ${selectedPillBorder}`
         : "inset 0 2px 0 var(--accent)";
     } else if (targetInfo?.mode === "after") {
-      rowBoxShadow = isActiveOnCanvas
-        ? "inset 0 -2px 0 var(--accent), inset 2.5px 0 0 var(--accent)"
+      rowBoxShadow = isSelected
+        ? `inset 0 -2px 0 var(--accent), ${selectedPillBorder}`
         : "inset 0 -2px 0 var(--accent)";
-    } else if (isActiveOnCanvas) {
-      rowBoxShadow = "inset 2.5px 0 0 var(--accent)";
+    } else if (isSelected) {
+      rowBoxShadow = selectedPillBorder;
     }
 
     return (
@@ -608,19 +681,19 @@ const NotesWorkspaceTreeBody: React.FC<
             setRowContextMenu({ kind: "page", note, x: e.clientX, y: e.clientY });
           }}
           style={{
-            paddingLeft: `${(isTab ? 10 : 5) + depth * (isTab ? 16 : 13)}px`,
+            paddingLeft: `${(isTab ? 10 : 6) + depth * (isTab ? 16 : 13)}px`,
             backgroundColor: isNestHover
               ? "var(--accent-soft)"
-              : isActiveOnCanvas
-                ? "color-mix(in srgb, var(--accent) 10%, transparent)"
+              : isSelected
+                ? "color-mix(in srgb, var(--accent) 12%, transparent)"
                 : "transparent",
-            color: isActiveOnCanvas ? "var(--accent)" : "var(--text-secondary)",
+            color: isSelected ? "var(--accent)" : "var(--text-secondary)",
             boxShadow: rowBoxShadow,
           }}
-          className={`group relative flex items-center gap-1 pr-1.5 ${
+          className={`group relative flex items-center gap-1 pr-1.5 rounded-lg ${
             isTab
-              ? "py-1.5 rounded-lg text-[13px]"
-              : "min-h-[28px] py-0.5 rounded-[5px] text-[12.5px]"
+              ? "py-1.5 text-[13px]"
+              : "min-h-[28px] py-0.5 text-[12.5px]"
           } transition-colors hover:bg-[var(--bg-surface-hover)] ${
             isNestHover ? "ring-1 ring-[var(--accent)]" : ""
           }`}
@@ -709,7 +782,7 @@ const NotesWorkspaceTreeBody: React.FC<
                 icon={note.icon}
                 className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-85`}
                 style={{
-                  color: isActiveOnCanvas
+                  color: isSelected
                     ? "var(--accent)"
                     : note.icon
                       ? "var(--accent)"
@@ -717,9 +790,9 @@ const NotesWorkspaceTreeBody: React.FC<
                 }}
               />
               <span
-                className={`truncate ${isActiveOnCanvas ? "font-semibold" : "font-normal"}`}
+                className={`truncate ${isSelected ? "font-semibold" : "font-normal"}`}
                 style={{
-                  color: isActiveOnCanvas
+                  color: isSelected
                     ? "var(--text-primary)"
                     : "var(--text-secondary)",
                 }}
@@ -728,6 +801,29 @@ const NotesWorkspaceTreeBody: React.FC<
               </span>
             </button>
           )}
+
+          {renamingNoteId !== note.id &&
+            (pinnedInsideCount > 0 || isPinnedTab) && (
+              <div className="flex items-center gap-1 shrink-0">
+                {pinnedInsideCount > 0 && (
+                  <span
+                    className="inline-flex items-center gap-0.5 text-[10.5px] font-mono tabular-nums"
+                    style={{ color: "var(--accent)" }}
+                    title={`${pinnedInsideCount} pinned inside`}
+                  >
+                    <Pin className="w-2.5 h-2.5 shrink-0" />
+                    <span>{pinnedInsideCount}</span>
+                  </span>
+                )}
+                {isPinnedTab && (
+                  <Pin
+                    className="w-3 h-3 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                    aria-label="Open in tab bar"
+                  />
+                )}
+              </div>
+            )}
 
           {isTab && renamingNoteId !== note.id && (
             <div className="flex items-center gap-0.5 shrink-0 opacity-75">
@@ -802,10 +898,12 @@ const NotesWorkspaceTreeBody: React.FC<
       return null;
     }
 
-    const active =
+    const isActiveOnCanvas =
       isScopeActiveOnCanvas &&
       scope.kind === "notebook" &&
       scope.notebookId === nb.id;
+    const isPinnedTab = pinnedScopeKeySet.has(makeNotebookTabKey(nb.id));
+    const active = isActiveOnCanvas || isPinnedTab;
     const allChildNotebooks = notebookChildrenMap.get(nb.id) ?? [];
     const childNotebooks = visibleSearchNotebookIds
       ? allChildNotebooks.filter((c) => visibleSearchNotebookIds.has(c.id))
@@ -820,22 +918,28 @@ const NotesWorkspaceTreeBody: React.FC<
     const isNbExpanded = normalizedSidebarSearch
       ? hasVisibleBranch
       : Boolean(expandedNodes[`nb:${nb.id}`]);
+    const pinnedInsideCount =
+      !isNbExpanded && hasBranch
+        ? pinnedDescendantCountByNotebook.get(nb.id) || 0
+        : 0;
     const dropKey = `nb:${nb.id}`;
     const isDropHover = dropHighlightKey === dropKey;
     const targetInfo = nbDropTarget?.id === nb.id ? nbDropTarget : null;
 
+    const selectedPillBorder =
+      "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)";
     let nbBoxShadow: string | undefined;
     if (targetInfo && targetInfo.mode !== "nest") {
       nbBoxShadow =
         targetInfo.mode === "before"
           ? active
-            ? "inset 0 2px 0 var(--accent), inset 2.5px 0 0 var(--accent)"
+            ? `inset 0 2px 0 var(--accent), ${selectedPillBorder}`
             : "inset 0 2px 0 var(--accent)"
           : active
-            ? "inset 0 -2px 0 var(--accent), inset 2.5px 0 0 var(--accent)"
+            ? `inset 0 -2px 0 var(--accent), ${selectedPillBorder}`
             : "inset 0 -2px 0 var(--accent)";
     } else if (active) {
-      nbBoxShadow = "inset 2.5px 0 0 var(--accent)";
+      nbBoxShadow = selectedPillBorder;
     }
 
     return (
@@ -939,22 +1043,22 @@ const NotesWorkspaceTreeBody: React.FC<
               y: e.clientY,
             });
           }}
-          className={`group relative flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] ${
+          className={`group relative flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] rounded-lg ${
             isTab
-              ? "pr-2 py-1.5 rounded-lg text-[13px]"
-              : "min-h-[28px] pr-1.5 py-0.5 rounded-[5px] text-[12.5px]"
+              ? "pr-2 py-1.5 text-[13px]"
+              : "min-h-[28px] pr-1.5 py-0.5 text-[12.5px]"
           } ${
             isDropHover || targetInfo?.mode === "nest"
               ? "ring-1 ring-[var(--accent)]"
               : ""
           }`}
           style={{
-            paddingLeft: `${(isTab ? 8 : 5) + depth * (isTab ? 14 : 13)}px`,
+            paddingLeft: `${(isTab ? 8 : 6) + depth * (isTab ? 14 : 13)}px`,
             backgroundColor:
               isDropHover || targetInfo?.mode === "nest"
                 ? "var(--accent-soft)"
                 : active
-                  ? "color-mix(in srgb, var(--accent) 10%, transparent)"
+                  ? "color-mix(in srgb, var(--accent) 12%, transparent)"
                   : "transparent",
             color:
               active || isDropHover || targetInfo?.mode === "nest"
@@ -1111,12 +1215,32 @@ const NotesWorkspaceTreeBody: React.FC<
                 </button>
               </>
             )}
-            <span
-              className="font-mono tabular-nums text-[11px] w-5 text-right"
-              style={{ color: "var(--text-muted)" }}
-            >
-              {totalCount}
-            </span>
+            {pinnedInsideCount > 0 && (
+              <span
+                className="inline-flex items-center gap-0.5 text-[10.5px] font-mono tabular-nums shrink-0 mr-0.5"
+                style={{ color: "var(--accent)" }}
+                title={`${pinnedInsideCount} pinned inside`}
+              >
+                <Pin className="w-2.5 h-2.5 shrink-0" />
+                <span>{pinnedInsideCount}</span>
+              </span>
+            )}
+            {isPinnedTab ? (
+              <span
+                className="w-5 flex items-center justify-end shrink-0"
+                style={{ color: "var(--accent)" }}
+                title="Pinned tab"
+              >
+                <Pin className="w-3 h-3 shrink-0" />
+              </span>
+            ) : (
+              <span
+                className="font-mono tabular-nums text-[11px] w-5 text-right shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {totalCount}
+              </span>
+            )}
           </div>
         </div>
 
@@ -1490,8 +1614,12 @@ const NotesWorkspaceTreeBody: React.FC<
                   <div className="grid grid-cols-2 gap-1">
                     {smartViewItems.map((item) => {
                       const Icon = item.icon;
-                      const active =
+                      const isSmartActive =
                         isScopeActiveOnCanvas && scope.kind === item.kind;
+                      const isSmartPinned = pinnedScopeKeySet.has(
+                        makeSmartViewTabKey(item.kind),
+                      );
+                      const active = isSmartActive || isSmartPinned;
                       const dropKey = `smart:${item.kind}`;
                       const isUnfiledHover =
                         "isDropUnfiled" in item && dropHighlightKey === dropKey;
@@ -1559,7 +1687,7 @@ const NotesWorkspaceTreeBody: React.FC<
                         className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                           isTab
                             ? "px-2.5 py-2 rounded-lg text-xs"
-                            : "min-h-[28px] px-2 py-1 rounded-[5px] text-[12px]"
+                            : "min-h-[28px] px-2 py-1 rounded-lg text-[12px]"
                         } ${
                           isUnfiledHover ? "ring-1 ring-[var(--accent)]" : ""
                         }`}
@@ -1583,9 +1711,13 @@ const NotesWorkspaceTreeBody: React.FC<
                             {item.label}
                           </span>
                         </span>
-                        <span className="font-mono tabular-nums text-[10.5px] opacity-75 shrink-0">
-                          {item.count}
-                        </span>
+                        {isSmartPinned ? (
+                          <Pin className="w-3 h-3 shrink-0" />
+                        ) : (
+                          <span className="font-mono tabular-nums text-[10.5px] opacity-75 shrink-0">
+                            {item.count}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1791,58 +1923,82 @@ const NotesWorkspaceTreeBody: React.FC<
       </div>
 
       {/* Pinned Bottom Utility Footer (Archive) */}
-      <div
-        className={`shrink-0 border-t ${isTab ? "px-3.5 py-2.5" : "px-2 py-2"}`}
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <button
-          type="button"
-          onClick={(e) => {
-            if (e.ctrlKey || e.metaKey) {
-              e.preventDefault();
-              onPinScopeTab?.(makeSmartViewTabKey("archive"));
-            } else {
-              onSelectScope({ kind: "archive" });
-            }
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setRowContextMenu({
-              kind: "smart",
-              smartKind: "archive",
-              label: "Archive",
-              x: e.clientX,
-              y: e.clientY,
-            });
-          }}
-          title="Archive · Ctrl+Click to pin tab"
-          className={`w-full flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-            isTab
-              ? "px-2.5 py-2 rounded-lg text-[13px]"
-              : "min-h-[28px] px-2 py-1 rounded-[5px] text-[12.5px]"
-          }`}
-          style={{
-            backgroundColor: isArchiveActive
-              ? "color-mix(in srgb, var(--accent) 10%, transparent)"
-              : "transparent",
-            color: isArchiveActive ? "var(--accent)" : "var(--text-secondary)",
-            boxShadow: isArchiveActive
-              ? "inset 2.5px 0 0 var(--accent)"
-              : undefined,
-          }}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Archive className="w-3.5 h-3.5 shrink-0" />
-            <span className={isArchiveActive ? "font-semibold" : "font-medium"}>
-              Archive
-            </span>
-          </span>
-          <span className="font-mono tabular-nums text-[11px] opacity-75 shrink-0">
-            {archivedNotesCount}
-          </span>
-        </button>
-      </div>
+      {(() => {
+        const isArchivePinned = pinnedScopeKeySet.has(
+          makeSmartViewTabKey("archive"),
+        );
+        const isArchiveSelected = isArchiveActive || isArchivePinned;
+        return (
+          <div
+            className={`shrink-0 border-t ${isTab ? "px-3.5 py-2.5" : "px-2 py-2"}`}
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  e.preventDefault();
+                  onPinScopeTab?.(makeSmartViewTabKey("archive"));
+                } else {
+                  onSelectScope({ kind: "archive" });
+                }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setRowContextMenu({
+                  kind: "smart",
+                  smartKind: "archive",
+                  label: "Archive",
+                  x: e.clientX,
+                  y: e.clientY,
+                });
+              }}
+              title="Archive · Ctrl+Click to pin tab"
+              className={`w-full flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] rounded-lg ${
+                isTab
+                  ? "px-2.5 py-2 text-[13px]"
+                  : "min-h-[28px] px-2 py-1 text-[12.5px]"
+              }`}
+              style={{
+                backgroundColor: isArchiveSelected
+                  ? "color-mix(in srgb, var(--accent) 12%, transparent)"
+                  : "transparent",
+                color: isArchiveSelected
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+                boxShadow: isArchiveSelected
+                  ? "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)"
+                  : undefined,
+              }}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Archive className="w-3.5 h-3.5 shrink-0" />
+                <span
+                  className={isArchiveSelected ? "font-semibold" : "font-medium"}
+                  style={{
+                    color: isArchiveSelected
+                      ? "var(--text-primary)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  Archive
+                </span>
+              </span>
+              {isArchivePinned ? (
+                <Pin
+                  className="w-3 h-3 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                />
+              ) : (
+                <span className="font-mono tabular-nums text-[11px] opacity-75 shrink-0">
+                  {archivedNotesCount}
+                </span>
+              )}
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Quiet Hover Peek Card for Narrow / Truncated Sidebar Titles */}
       {hoverPeek && !isTab && typeof window !== "undefined" && (
