@@ -42,6 +42,13 @@ import {
   subscribeAndroidMediaControls,
   syncAndroidBackgroundAudio,
 } from "../utils/androidSaf";
+import {
+  loadStreamerLocalTabLayouts,
+  resolveStreamerTabLocalLayout,
+  seedStreamerLocalTabLayouts,
+  STREAMER_LOCAL_LAYOUTS_EVENT,
+  type StreamerLocalTabLayout,
+} from "../utils/streamerLocalLayout";
 import { fetchYouTubeMetadata, parseYouTubeUrl } from "../utils/youtube";
 
 export interface StreamerPlaybackSummary {
@@ -160,6 +167,21 @@ export const StreamerView = forwardRef<
     return streamerState.sidebarOpen ?? true;
   });
 
+  const [localTabLayouts, setLocalTabLayouts] = useState<
+    Record<string, Partial<StreamerLocalTabLayout>>
+  >(() => seedStreamerLocalTabLayouts(streamerState, streamPresets));
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const refresh = () => setLocalTabLayouts(loadStreamerLocalTabLayouts());
+    window.addEventListener(STREAMER_LOCAL_LAYOUTS_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(STREAMER_LOCAL_LAYOUTS_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     if (typeof window === "undefined") return DEFAULT_STREAMER_SIDEBAR_WIDTH;
     try {
@@ -273,21 +295,31 @@ export const StreamerView = forwardRef<
     (tabKey: string): TabCanvasDescriptor | null => {
       if (tabKey === "scratch") {
         if (!scratchTabOpen) return null;
+        const local = resolveStreamerTabLocalLayout(
+          "scratch",
+          streamerState,
+          localTabLayouts,
+        );
         return {
           tabKey: "scratch",
           tabLabel: "Scratch Mix",
           slots: (streamerState.activeSlots ?? []).filter((sl) =>
             streamById.has(sl.streamId),
           ),
-          viewMode: streamerState.viewMode || "grid",
-          layoutMode: streamerState.layoutMode || "auto",
-          customCols: streamerState.customCols || 2,
-          sizingMode: streamerState.sizingMode || "fit",
-          playerMode: streamerState.playerMode || "clean",
+          viewMode: local.viewMode,
+          layoutMode: local.layoutMode,
+          customCols: local.customCols,
+          sizingMode: local.sizingMode,
+          playerMode: local.playerMode,
         };
       }
       const preset = presetById.get(tabKey);
       if (!preset) return null;
+      const local = resolveStreamerTabLocalLayout(
+        preset.id,
+        preset,
+        localTabLayouts,
+      );
       const rawSlots =
         Array.isArray(preset.slots) && preset.slots.length > 0
           ? preset.slots
@@ -303,21 +335,17 @@ export const StreamerView = forwardRef<
         tabKey: preset.id,
         tabLabel: preset.name,
         slots: rawSlots.filter((sl) => streamById.has(sl.streamId)),
-        viewMode: preset.viewMode || "grid",
-        layoutMode: preset.layoutMode || "auto",
-        customCols: preset.customCols || 2,
-        sizingMode: preset.sizingMode || "fit",
-        playerMode: preset.playerMode || "clean",
+        viewMode: local.viewMode,
+        layoutMode: local.layoutMode,
+        customCols: local.customCols,
+        sizingMode: local.sizingMode,
+        playerMode: local.playerMode,
       };
     },
     [
       scratchTabOpen,
-      streamerState.activeSlots,
-      streamerState.viewMode,
-      streamerState.layoutMode,
-      streamerState.customCols,
-      streamerState.sizingMode,
-      streamerState.playerMode,
+      streamerState,
+      localTabLayouts,
       presetById,
       streamById,
     ],
@@ -900,21 +928,17 @@ export const StreamerView = forwardRef<
           created.id,
         );
       }
-      updateActiveTabSettings(
-        {
-          layoutMode: source.layoutMode,
-          customRows: source.customRows,
-          customCols: source.customCols,
-          viewMode: source.viewMode || "grid",
-          sizingMode: source.sizingMode || "fit",
-          playerMode: source.playerMode || "clean",
-        },
-        created.id,
+      const sourceLocal = resolveStreamerTabLocalLayout(
+        source.id,
+        source,
+        localTabLayouts,
       );
+      updateActiveTabSettings(sourceLocal, created.id);
       pushToast(`Opened copy "${created.name}" as new tab`, "success");
     },
     [
       presetById,
+      localTabLayouts,
       createNewStreamPlaylistTab,
       addStreamSlot,
       updateActiveTabSettings,

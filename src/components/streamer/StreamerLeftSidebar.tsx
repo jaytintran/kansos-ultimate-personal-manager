@@ -30,6 +30,7 @@ import {
   StreamPlaylistFolder,
   StreamPreset,
 } from "../../types";
+import { resolveStreamerTabLocalLayout } from "../../utils/streamerLocalLayout";
 import { DynamicIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
 import { getDescendantFolderIds } from "./StreamVaultSidebar";
@@ -1689,8 +1690,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                         `${entries.length} ${
                           entries.length === 1 ? "track" : "tracks"
                         }`,
-                        infoPreset.viewMode || "grid",
-                        infoPreset.playerMode || "clean",
+                        resolveStreamerTabLocalLayout(infoPreset.id, infoPreset).viewMode,
+                        resolveStreamerTabLocalLayout(infoPreset.id, infoPreset).playerMode,
                       ].join(" · ")}
                     </div>
                   </div>

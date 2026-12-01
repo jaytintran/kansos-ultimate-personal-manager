@@ -27,6 +27,7 @@ import type {
   ListItemBodyRecord,
   NoteBodyRecord,
 } from "../types";
+import { DEFAULT_STREAMER_TAB_LAYOUT } from "./streamerLocalLayout";
 import { collectSyncedViewPreferences } from "./viewPreferences";
 
 const SHARD_MAP_STORAGE_KEY = "kanso_gist_shard_map_v1";
@@ -750,10 +751,27 @@ export async function buildGistPayloadBundle(
 
   // Library binaries/books/annotations and Audio stay device-local.
   // Book-linked notes ARE synced alongside standard notes.
+  // Streamer per-tab card rendering layout (viewMode, layoutMode, customRows/Cols,
+  // sizingMode, playerMode) also stays device-local so desktop and mobile stay independent.
+  const sanitizedStreamPresets = Array.isArray(workspace.streamPresets)
+    ? workspace.streamPresets.map((preset) => ({
+        ...preset,
+        ...DEFAULT_STREAMER_TAB_LAYOUT,
+      }))
+    : [];
+  const sanitizedStreamerState = workspace.streamerState
+    ? {
+        ...workspace.streamerState,
+        ...DEFAULT_STREAMER_TAB_LAYOUT,
+      }
+    : workspace.streamerState;
+
   const mainWorkspacePayload: KansoWorkspace = {
     ...workspace,
     entries: slimEntries,
     listItems: slimListItems,
+    streamPresets: sanitizedStreamPresets,
+    streamerState: sanitizedStreamerState,
     books: [],
     libraryFolders: [],
     libraryCategories: [],

@@ -146,6 +146,13 @@ import {
   buildListItemNoteLink,
   normalizeListItemNoteLinks,
 } from "../utils/listItemLinks";
+import {
+  removeStreamerTabLocalLayout,
+  resolveStreamerTabLocalLayout,
+  seedStreamerLocalTabLayouts,
+  setStreamerTabLocalLayout,
+  type StreamerLocalTabLayout,
+} from "../utils/streamerLocalLayout";
 import { applySyncedViewPreferences } from "../utils/viewPreferences";
 
 const STORAGE_WORKSPACE_KEY = "kanso_workspace_v1";
@@ -386,13 +393,20 @@ function normalizeStreamerWorkspace(params: {
   rawState?: Partial<StreamerState>;
   validStreamIds: Set<string>;
   preserveSidebarOpen?: boolean;
+  preserveLocalLayoutsByKey?: Record<string, Partial<StreamerLocalTabLayout>>;
 }): {
   streamPlaylistFolders: StreamPlaylistFolder[];
   streamPresets: StreamPreset[];
   streamerState: StreamerState;
 } {
-  const { rawFolders, rawPresets, rawState, validStreamIds, preserveSidebarOpen } =
-    params;
+  const {
+    rawFolders,
+    rawPresets,
+    rawState,
+    validStreamIds,
+    preserveSidebarOpen,
+    preserveLocalLayoutsByKey,
+  } = params;
   const nowIso = new Date().toISOString();
 
   // 1. Normalize dedicated playlist folders
@@ -472,22 +486,31 @@ function normalizeStreamerWorkspace(params: {
       }
 
       const streamIds = normalizedSlots.map((sl) => sl.streamId);
+      const localLayout = preserveLocalLayoutsByKey?.[p.id]
+        ? resolveStreamerTabLocalLayout(p.id, p, preserveLocalLayoutsByKey)
+        : null;
       return {
         ...p,
         name: (p.name || "Untitled Playlist").trim() || "Untitled Playlist",
         folderId: resolvedFolderId,
-        layoutMode: p.layoutMode || "auto",
-        customRows:
-          typeof p.customRows === "number" && p.customRows >= 1
+        layoutMode: localLayout ? localLayout.layoutMode : p.layoutMode || "auto",
+        customRows: localLayout
+          ? localLayout.customRows
+          : typeof p.customRows === "number" && p.customRows >= 1
             ? p.customRows
             : 2,
-        customCols:
-          typeof p.customCols === "number" && p.customCols >= 1
+        customCols: localLayout
+          ? localLayout.customCols
+          : typeof p.customCols === "number" && p.customCols >= 1
             ? p.customCols
             : 2,
-        viewMode: p.viewMode || "grid",
-        sizingMode: p.sizingMode || "fit",
-        playerMode: p.playerMode === "native" ? "native" : "clean",
+        viewMode: localLayout ? localLayout.viewMode : p.viewMode || "grid",
+        sizingMode: localLayout ? localLayout.sizingMode : p.sizingMode || "fit",
+        playerMode: localLayout
+          ? localLayout.playerMode
+          : p.playerMode === "native"
+            ? "native"
+            : "clean",
         slots: normalizedSlots,
         streamIds,
         spotlightStreamId:
@@ -553,20 +576,33 @@ function normalizeStreamerWorkspace(params: {
   const activePresetId =
     activeTabKey && activeTabKey !== "scratch" ? activeTabKey : null;
 
+  const localScratchLayout = preserveLocalLayoutsByKey?.["scratch"]
+    ? resolveStreamerTabLocalLayout("scratch", merged, preserveLocalLayoutsByKey)
+    : null;
+
   return {
     streamPlaylistFolders: folders,
     streamPresets: presets,
     streamerState: {
       ...merged,
+      ...(localScratchLayout ? localScratchLayout : {}),
       activeSlots: scratchSlots,
       activeStreamIds: scratchStreamIds,
       spotlightStreamId:
         merged.spotlightStreamId && scratchStreamIds.includes(merged.spotlightStreamId)
           ? merged.spotlightStreamId
           : scratchStreamIds[0] || null,
-      viewMode: merged.viewMode || "grid",
-      sizingMode: merged.sizingMode || "fit",
-      playerMode: merged.playerMode === "native" ? "native" : "clean",
+      viewMode: localScratchLayout
+        ? localScratchLayout.viewMode
+        : merged.viewMode || "grid",
+      sizingMode: localScratchLayout
+        ? localScratchLayout.sizingMode
+        : merged.sizingMode || "fit",
+      playerMode: localScratchLayout
+        ? localScratchLayout.playerMode
+        : merged.playerMode === "native"
+          ? "native"
+          : "clean",
       masterVolume:
         typeof merged.masterVolume === "number"
           ? Math.max(0, Math.min(100, Math.round(merged.masterVolume)))
@@ -6610,24 +6646,61 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       >,
       targetTabKey?: string | null,
     ) => {
-      mutateWorkspace((prev) => {
-        const presetIdx = resolveTargetPresetIndex(prev, targetTabKey);
-        if (presetIdx !== -1) {
-          const nextPresets = [...prev.streamPresets];
-          nextPresets[presetIdx] = {
-            ...nextPresets[presetIdx],
-            ...patch,
+      const {
+        layoutMode,
+        customRows,
+        customCols,
+        viewMode,
+        sizingMode,
+        playerMode,
+        spotlightStreamId,
+      } = patch;
+
+      const localLayoutPatch: Partial<StreamerLocalTabLayout> = {};
+      if (layoutMode !== undefined) localLayoutPatch.layoutMode = layoutMode;
+      if (customRows !== undefined) localLayoutPatch.customRows = customRows;
+      if (customCols !== undefined) localLayoutPatch.customCols = customCols;
+      if (viewMode !== undefined) localLayoutPatch.viewMode = viewMode;
+      if (sizingMode !== undefined) localLayoutPatch.sizingMode = sizingMode;
+      if (playerMode !== undefined) localLayoutPatch.playerMode = playerMode;
+
+      if (Object.keys(localLayoutPatch).length > 0) {
+        const ws = latestWorkspaceRef.current;
+        const resolvedKey =
+          (targetTabKey !== undefined
+            ? targetTabKey
+            : ws.streamerState.activeTabKey) || "scratch";
+        const fallbackPreset =
+          resolvedKey !== "scratch"
+            ? ws.streamPresets.find((p) => p.id === resolvedKey)
+            : undefined;
+        setStreamerTabLocalLayout(
+          resolvedKey,
+          localLayoutPatch,
+          fallbackPreset ?? ws.streamerState,
+        );
+      }
+
+      if (spotlightStreamId !== undefined) {
+        mutateWorkspace((prev) => {
+          const presetIdx = resolveTargetPresetIndex(prev, targetTabKey);
+          if (presetIdx !== -1) {
+            const nextPresets = [...prev.streamPresets];
+            nextPresets[presetIdx] = {
+              ...nextPresets[presetIdx],
+              spotlightStreamId,
+            };
+            return { ...prev, streamPresets: nextPresets };
+          }
+          return {
+            ...prev,
+            streamerState: {
+              ...prev.streamerState,
+              spotlightStreamId,
+            },
           };
-          return { ...prev, streamPresets: nextPresets };
-        }
-        return {
-          ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            ...patch,
-          },
-        };
-      });
+        });
+      }
     },
     [mutateWorkspace],
   );
@@ -6806,16 +6879,23 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             slotId: uid("slot"),
           }))
         : [];
+      const createdId = uid("preset");
+      const scratchLocalLayout = options?.fromScratch
+        ? resolveStreamerTabLocalLayout("scratch", scratch)
+        : resolveStreamerTabLocalLayout(null);
+      if (options?.fromScratch) {
+        setStreamerTabLocalLayout(createdId, scratchLocalLayout);
+      }
       const created: StreamPreset = {
-        id: uid("preset"),
+        id: createdId,
         name: resolvedName,
         folderId: options?.folderId ?? null,
-        layoutMode: options?.fromScratch ? scratch.layoutMode : "auto",
-        customRows: options?.fromScratch ? scratch.customRows : 2,
-        customCols: options?.fromScratch ? scratch.customCols : 2,
-        viewMode: options?.fromScratch ? scratch.viewMode || "grid" : "grid",
-        sizingMode: options?.fromScratch ? scratch.sizingMode || "fit" : "fit",
-        playerMode: options?.fromScratch ? scratch.playerMode || "clean" : "clean",
+        layoutMode: scratchLocalLayout.layoutMode,
+        customRows: scratchLocalLayout.customRows,
+        customCols: scratchLocalLayout.customCols,
+        viewMode: scratchLocalLayout.viewMode,
+        sizingMode: scratchLocalLayout.sizingMode,
+        playerMode: scratchLocalLayout.playerMode,
         streamIds: sourceSlots.map((sl) => sl.streamId),
         slots: sourceSlots,
         spotlightStreamId: options?.fromScratch
@@ -6897,22 +6977,23 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         resolvedFolderId = activePreset.folderId ?? null;
       }
 
+      const createdId = uid("preset");
+      const sourceLayout = resolveStreamerTabLocalLayout(
+        activePreset ? activePreset.id : "scratch",
+        activePreset ?? ws.streamerState,
+      );
+      setStreamerTabLocalLayout(createdId, sourceLayout);
+
       const created: StreamPreset = {
-        id: uid("preset"),
+        id: createdId,
         name: trimmed,
         folderId: resolvedFolderId,
-        layoutMode: activePreset ? activePreset.layoutMode : ws.streamerState.layoutMode,
-        customRows: activePreset ? activePreset.customRows : ws.streamerState.customRows,
-        customCols: activePreset ? activePreset.customCols : ws.streamerState.customCols,
-        viewMode: activePreset
-          ? activePreset.viewMode || "grid"
-          : ws.streamerState.viewMode || "grid",
-        sizingMode: activePreset
-          ? activePreset.sizingMode || "fit"
-          : ws.streamerState.sizingMode || "fit",
-        playerMode: activePreset
-          ? activePreset.playerMode || "clean"
-          : ws.streamerState.playerMode || "clean",
+        layoutMode: sourceLayout.layoutMode,
+        customRows: sourceLayout.customRows,
+        customCols: sourceLayout.customCols,
+        viewMode: sourceLayout.viewMode,
+        sizingMode: sourceLayout.sizingMode,
+        playerMode: sourceLayout.playerMode,
         streamIds: sourceSlots.map((sl) => sl.streamId),
         slots: sourceSlots,
         spotlightStreamId: activePreset
@@ -7042,6 +7123,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const targetName = latestWorkspaceRef.current.streamPresets.find(
         (p) => p.id === presetId,
       )?.name;
+      const scratchLocal = resolveStreamerTabLocalLayout(
+        "scratch",
+        latestWorkspaceRef.current.streamerState,
+      );
+      setStreamerTabLocalLayout(presetId, scratchLocal);
       mutateWorkspace((prev) => {
         const currentStreamer = prev.streamerState;
         const currentSlots = currentStreamer.activeSlots ?? [];
@@ -7051,12 +7137,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             p.id === presetId
               ? {
                   ...p,
-                  layoutMode: currentStreamer.layoutMode,
-                  customRows: currentStreamer.customRows,
-                  customCols: currentStreamer.customCols,
-                  viewMode: currentStreamer.viewMode || "grid",
-                  sizingMode: currentStreamer.sizingMode || "fit",
-                  playerMode: currentStreamer.playerMode || "clean",
+                  ...scratchLocal,
                   streamIds: currentSlots.map((sl) => sl.streamId),
                   slots: currentSlots.map((sl) => ({ ...sl })),
                   spotlightStreamId: currentStreamer.spotlightStreamId,
@@ -7121,6 +7202,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           },
         };
       });
+      removeStreamerTabLocalLayout(presetId);
       pushToast("Playlist deleted");
     },
     [mutateWorkspace, pushToast],
@@ -8732,6 +8814,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const validPulledStreamIds = new Set(nextStreams.map((s) => s.id));
 
       setWorkspace((prev) => {
+        const preservedLocalLayouts = seedStreamerLocalTabLayouts(
+          prev.streamerState,
+          prev.streamPresets,
+        );
         const syncedStreamer = normalizeStreamerWorkspace({
           rawFolders: Array.isArray(cleanNext.streamPlaylistFolders)
             ? cleanNext.streamPlaylistFolders
@@ -8742,6 +8828,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           rawState: cleanNext.streamerState,
           validStreamIds: validPulledStreamIds,
           preserveSidebarOpen: prev.streamerState.sidebarOpen ?? true,
+          preserveLocalLayoutsByKey: preservedLocalLayouts,
         });
 
         const nextEntriesRaw = migrateEntries(

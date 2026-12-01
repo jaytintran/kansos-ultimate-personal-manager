@@ -1,0 +1,219 @@
+import type {
+  StreamerState,
+  StreamLayoutMode,
+  StreamPreset,
+  StreamSizingMode,
+  StreamViewMode,
+} from "../types";
+
+export const STREAMER_TAB_LAYOUTS_KEY = "kanso_streamer_tab_layouts_v1";
+export const STREAMER_LOCAL_LAYOUTS_EVENT =
+  "kanso:streamer-local-layouts-changed";
+
+export interface StreamerLocalTabLayout {
+  viewMode: StreamViewMode;
+  layoutMode: StreamLayoutMode;
+  customRows: number;
+  customCols: number;
+  sizingMode: StreamSizingMode;
+  playerMode: "clean" | "native";
+}
+
+export const DEFAULT_STREAMER_TAB_LAYOUT: StreamerLocalTabLayout = {
+  viewMode: "grid",
+  layoutMode: "auto",
+  customRows: 2,
+  customCols: 2,
+  sizingMode: "fit",
+  playerMode: "clean",
+};
+
+const VALID_VIEW_MODES = new Set<StreamViewMode>(["grid", "mixer", "tiles"]);
+const VALID_SIZING_MODES = new Set<StreamSizingMode>(["fit", "canvas"]);
+const VALID_LAYOUT_MODES = new Set<StreamLayoutMode>([
+  "auto",
+  "1",
+  "2",
+  "1x1",
+  "2x2",
+  "3x2",
+  "3x3",
+  "4x4",
+  "5x5",
+  "6x6",
+  "7x7",
+  "8x8",
+  "custom",
+  "spotlight",
+]);
+
+function sanitizeLayoutPatch(
+  raw: Partial<StreamerLocalTabLayout> | undefined | null,
+): Partial<StreamerLocalTabLayout> {
+  if (!raw || typeof raw !== "object") return {};
+  const clean: Partial<StreamerLocalTabLayout> = {};
+  if (raw.viewMode && VALID_VIEW_MODES.has(raw.viewMode)) {
+    clean.viewMode = raw.viewMode;
+  }
+  if (raw.layoutMode && VALID_LAYOUT_MODES.has(raw.layoutMode)) {
+    clean.layoutMode = raw.layoutMode;
+  }
+  if (
+    typeof raw.customRows === "number" &&
+    Number.isFinite(raw.customRows) &&
+    raw.customRows >= 1
+  ) {
+    clean.customRows = Math.round(raw.customRows);
+  }
+  if (
+    typeof raw.customCols === "number" &&
+    Number.isFinite(raw.customCols) &&
+    raw.customCols >= 1
+  ) {
+    clean.customCols = Math.round(raw.customCols);
+  }
+  if (raw.sizingMode && VALID_SIZING_MODES.has(raw.sizingMode)) {
+    clean.sizingMode = raw.sizingMode;
+  }
+  if (raw.playerMode === "clean" || raw.playerMode === "native") {
+    clean.playerMode = raw.playerMode;
+  }
+  return clean;
+}
+
+export function loadStreamerLocalTabLayouts(): Record<
+  string,
+  Partial<StreamerLocalTabLayout>
+> {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(STREAMER_TAB_LAYOUTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<
+      string,
+      Partial<StreamerLocalTabLayout>
+    >;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, Partial<StreamerLocalTabLayout>> = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      if (!key) continue;
+      const entry = sanitizeLayoutPatch(val);
+      if (Object.keys(entry).length > 0) {
+        clean[key] = entry;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function writeStreamerLocalTabLayouts(
+  map: Record<string, Partial<StreamerLocalTabLayout>>,
+  notify = true,
+): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(STREAMER_TAB_LAYOUTS_KEY, JSON.stringify(map));
+    if (notify && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(STREAMER_LOCAL_LAYOUTS_EVENT));
+    }
+  } catch {
+    // Ignore localStorage quota/private mode errors
+  }
+}
+
+export function resolveStreamerTabLocalLayout(
+  tabKey: string | null | undefined,
+  fallback?: Partial<StreamerLocalTabLayout> | null,
+  cachedMap?: Record<string, Partial<StreamerLocalTabLayout>>,
+): StreamerLocalTabLayout {
+  const map = cachedMap ?? loadStreamerLocalTabLayouts();
+  const stored = tabKey ? sanitizeLayoutPatch(map[tabKey]) : {};
+  const safeFallback = sanitizeLayoutPatch(fallback);
+  return {
+    ...DEFAULT_STREAMER_TAB_LAYOUT,
+    ...safeFallback,
+    ...stored,
+  };
+}
+
+export function setStreamerTabLocalLayout(
+  tabKey: string,
+  patch: Partial<StreamerLocalTabLayout>,
+  fallbackSeed?: Partial<StreamerLocalTabLayout> | null,
+): Record<string, Partial<StreamerLocalTabLayout>> {
+  const safePatch = sanitizeLayoutPatch(patch);
+  const current = loadStreamerLocalTabLayouts();
+  if (!tabKey || Object.keys(safePatch).length === 0) {
+    return current;
+  }
+  const existing = sanitizeLayoutPatch(current[tabKey]);
+  const seed = sanitizeLayoutPatch(fallbackSeed);
+  const nextEntry: StreamerLocalTabLayout = {
+    ...DEFAULT_STREAMER_TAB_LAYOUT,
+    ...seed,
+    ...existing,
+    ...safePatch,
+  };
+  const nextMap = {
+    ...current,
+    [tabKey]: nextEntry,
+  };
+  writeStreamerLocalTabLayouts(nextMap, true);
+  return nextMap;
+}
+
+export function removeStreamerTabLocalLayout(tabKey: string): void {
+  if (!tabKey) return;
+  const current = loadStreamerLocalTabLayouts();
+  if (!(tabKey in current)) return;
+  const next = { ...current };
+  delete next[tabKey];
+  writeStreamerLocalTabLayouts(next, true);
+}
+
+/**
+ * One-time backfill: preserves any pre-existing per-tab layout settings from local
+ * workspace state into device-local localStorage before a Gist pull can overwrite them.
+ */
+export function seedStreamerLocalTabLayouts(
+  streamerState?: Partial<StreamerState> | null,
+  streamPresets?: StreamPreset[] | null,
+): Record<string, Partial<StreamerLocalTabLayout>> {
+  const current = loadStreamerLocalTabLayouts();
+  let changed = false;
+  const next: Record<string, Partial<StreamerLocalTabLayout>> = { ...current };
+
+  if (streamerState && !next["scratch"]) {
+    const scratchLayout = sanitizeLayoutPatch(streamerState);
+    if (Object.keys(scratchLayout).length > 0) {
+      next["scratch"] = {
+        ...DEFAULT_STREAMER_TAB_LAYOUT,
+        ...scratchLayout,
+      };
+      changed = true;
+    }
+  }
+
+  if (Array.isArray(streamPresets)) {
+    for (const preset of streamPresets) {
+      if (!preset?.id || next[preset.id]) continue;
+      const presetLayout = sanitizeLayoutPatch(preset);
+      if (Object.keys(presetLayout).length > 0) {
+        next[preset.id] = {
+          ...DEFAULT_STREAMER_TAB_LAYOUT,
+          ...presetLayout,
+        };
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    writeStreamerLocalTabLayouts(next, false);
+  }
+  return next;
+}

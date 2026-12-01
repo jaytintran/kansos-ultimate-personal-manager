@@ -184,6 +184,7 @@ const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
   kanso_events_filters_v1: "Events Filter State",
   kanso_events_composer_prefs_v1: "Events New-Event UI Preferences",
   kanso_streamer_vault_sort_v1: "Streamer Vault Sort Order",
+  kanso_streamer_tab_layouts_v1: "Streamer Per-Tab Card Layout (Local)",
   kanso_library_studio_prefs_v1: "Library & Reader Preferences",
   kanso_library_voice_prefs_v1: "Audiobook Voice Preferences",
   kanso_android_import_mode_v1: "Android Library Import Mode",
