@@ -1,0 +1,1470 @@
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Bookmark, FolderKanban, LayoutGrid } from "lucide-react";
+import {
+  StackSlot,
+  StreamItem,
+  StreamLayoutMode,
+  StreamPreset,
+  StreamSizingMode,
+  StreamViewMode,
+} from "../../types";
+import { isAndroidCapacitor } from "../../utils/androidSaf";
+import {
+  parseYouTubeMessage,
+  registerYouTubeListener,
+  sendYouTubeCommand,
+} from "../../utils/youtube";
+import { StreamSlotCard } from "./StreamSlotCard";
+
+export interface TabRuntimeSummary {
+  tabKey: string;
+  tabLabel: string;
+  activeCount: number;
+  playingCount: number;
+  isPlaying: boolean;
+  isAllPaused: boolean;
+  allActiveMuted: boolean;
+  primaryTitle: string;
+  primarySubtitle: string;
+}
+
+export interface TabPlaybackController {
+  togglePauseAll: (silentToast?: boolean) => void;
+  pauseAll: (silentToast?: boolean) => void;
+  resumeAll: (silentToast?: boolean) => void;
+  toggleMuteAll: (silentToast?: boolean) => void;
+  muteAll: () => void;
+  syncAll: () => void;
+  stopAll: (silentToast?: boolean) => void;
+}
+
+interface StreamerTabCanvasProps {
+  tabKey: string;
+  tabLabel: string;
+  slots: StackSlot[];
+  viewMode: StreamViewMode;
+  layoutMode: StreamLayoutMode;
+  customCols: number;
+  sizingMode: StreamSizingMode;
+  playerMode: "clean" | "native";
+  masterVolume: number;
+  sleepFadeMultiplier: number;
+  isVisible: boolean;
+  isDesktopGridViewport: boolean;
+  streamById: Map<string, StreamItem>;
+  firstSortedPlaylist: StreamPreset | null;
+  onBrowseVault: () => void;
+  onLoadFirstPlaylist: (presetId: string) => void;
+  onUpdateSlot: (slotId: string, patch: Partial<StackSlot>) => void;
+  onUpdateAllSlots: (updater: (slot: StackSlot) => StackSlot) => void;
+  onRemoveSlot: (slotId: string) => void;
+  onReorderSlots: (fromIndex: number, toIndex: number) => void;
+  onNotify: (message: string, tone?: "success" | "error") => void;
+  onRuntimeChange: (tabKey: string, summary: TabRuntimeSummary) => void;
+  onRegisterController: (
+    tabKey: string,
+    controller: TabPlaybackController | null,
+  ) => void;
+}
+
+function resolveGridColumns(
+  layoutMode: StreamLayoutMode,
+  count: number,
+  customCols: number,
+): number {
+  switch (layoutMode) {
+    case "1":
+    case "1x1":
+      return 1;
+    case "2":
+    case "2x2":
+      return 2;
+    case "3x2":
+    case "3x3":
+      return 3;
+    case "4x4":
+      return 4;
+    case "5x5":
+      return 5;
+    case "6x6":
+      return 6;
+    case "7x7":
+      return 7;
+    case "8x8":
+      return 8;
+    case "custom":
+      return Math.max(1, Math.min(8, customCols || 2));
+    case "spotlight":
+      return 2;
+    case "auto":
+    default:
+      if (count <= 1) return 1;
+      if (count <= 4) return 2;
+      if (count <= 9) return 3;
+      return 4;
+  }
+}
+
+export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
+  tabKey,
+  tabLabel,
+  slots,
+  viewMode,
+  layoutMode,
+  customCols,
+  sizingMode,
+  playerMode,
+  masterVolume,
+  sleepFadeMultiplier,
+  isVisible,
+  isDesktopGridViewport,
+  streamById,
+  firstSortedPlaylist,
+  onBrowseVault,
+  onLoadFirstPlaylist,
+  onUpdateSlot,
+  onUpdateAllSlots,
+  onRemoveSlot,
+  onReorderSlots,
+  onNotify,
+  onRuntimeChange,
+  onRegisterController,
+}) => {
+  const activeSlots = useMemo(
+    () => slots.filter((sl) => streamById.has(sl.streamId)),
+    [slots, streamById],
+  );
+
+  // Render slots in a stable DOM order keyed by slotId and use CSS `order`
+  // so reordering cards NEVER moves/reloads live YouTube iframes or drops audio.
+  const domOrderedSlots = useMemo<StackSlot[]>(
+    () => [...activeSlots].sort((a, b) => a.slotId.localeCompare(b.slotId)),
+    [activeSlots],
+  );
+
+  const slotOrderIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    activeSlots.forEach((sl, idx) => map.set(sl.slotId, idx));
+    return map;
+  }, [activeSlots]);
+
+  const activeSlotIdSet = useMemo(
+    () => new Set(activeSlots.map((sl) => sl.slotId)),
+    [activeSlots],
+  );
+
+  // Runtime audio & loop tracking keyed by slotId
+  const [viewMuted, setViewMuted] = useState(false);
+  const [allPaused, setAllPaused] = useState(false);
+  const [playerStates, setPlayerStates] = useState<Record<string, number>>({});
+  const [playbackProgress, setPlaybackProgress] = useState<
+    Record<string, { currentTime: number; duration: number }>
+  >({});
+  const [completedLoops, setCompletedLoops] = useState<Record<string, number>>(
+    {},
+  );
+  const [loopDoneMap, setLoopDoneMap] = useState<Record<string, boolean>>({});
+
+  const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const pausedSlotIdsRef = useRef<string[]>([]);
+  const handshakeTimersRef = useRef<Record<string, number[]>>({});
+  const allPausedRef = useRef(allPaused);
+  allPausedRef.current = allPaused;
+  const playerStatesRef = useRef(playerStates);
+  playerStatesRef.current = playerStates;
+  const intentionalPauseUntilRef = useRef<number>(0);
+  const lastBackgroundAtRef = useRef<number>(0);
+  const preBackgroundPlayingRef = useRef<Set<string>>(new Set());
+  const playingIntentsRef = useRef<Set<string>>(new Set());
+  const backgroundRecoveryCountsRef = useRef<Record<string, number>>({});
+  const backgroundRecoveryTimersRef = useRef<Record<string, number>>({});
+
+  const prevPlayerModeRef = useRef(playerMode);
+  useEffect(() => {
+    if (prevPlayerModeRef.current !== playerMode) {
+      prevPlayerModeRef.current = playerMode;
+      setPlayerStates({});
+    }
+  }, [playerMode]);
+
+  const markIntentionalPause = useCallback(() => {
+    intentionalPauseUntilRef.current = Date.now() + 2000;
+    preBackgroundPlayingRef.current.clear();
+    playingIntentsRef.current.clear();
+    backgroundRecoveryCountsRef.current = {};
+    for (const timer of Object.values(backgroundRecoveryTimersRef.current)) {
+      window.clearTimeout(timer);
+    }
+    backgroundRecoveryTimersRef.current = {};
+  }, []);
+
+  // Drag-and-drop reorder state (keyed by slotId)
+  const activeDragSlotIdRef = useRef<string | null>(null);
+  const dragStartRafRef = useRef<number | null>(null);
+  const slotElRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const slotsGridRef = useRef<HTMLDivElement | null>(null);
+  const [draggingSlotId, setDraggingSlotId] = useState<string | null>(null);
+  const [slotDropTarget, setSlotDropTarget] = useState<{
+    slotId: string;
+    position: "before" | "after";
+  } | null>(null);
+
+  const clearSlotDragState = useCallback(() => {
+    if (dragStartRafRef.current !== null) {
+      window.cancelAnimationFrame(dragStartRafRef.current);
+      dragStartRafRef.current = null;
+    }
+    activeDragSlotIdRef.current = null;
+    setDraggingSlotId(null);
+    setSlotDropTarget(null);
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("dragend", clearSlotDragState);
+    window.addEventListener("drop", clearSlotDragState);
+    window.addEventListener("blur", clearSlotDragState);
+    return () => {
+      if (dragStartRafRef.current !== null) {
+        window.cancelAnimationFrame(dragStartRafRef.current);
+      }
+      window.removeEventListener("dragend", clearSlotDragState);
+      window.removeEventListener("drop", clearSlotDragState);
+      window.removeEventListener("blur", clearSlotDragState);
+    };
+  }, [clearSlotDragState]);
+
+  // Refs for stable access inside window message & load callbacks
+  const activeSlotsRef = useRef(activeSlots);
+  activeSlotsRef.current = activeSlots;
+  const viewMutedRef = useRef(viewMuted);
+  viewMutedRef.current = viewMuted;
+  const masterVolumeRef = useRef(masterVolume);
+  masterVolumeRef.current = masterVolume;
+  const sleepFadeRef = useRef(sleepFadeMultiplier);
+  sleepFadeRef.current = sleepFadeMultiplier;
+  const completedLoopsRef = useRef(completedLoops);
+  completedLoopsRef.current = completedLoops;
+
+  const applySlotAudio = useCallback(
+    (
+      slot: StackSlot,
+      iframe: HTMLIFrameElement | null,
+      fadeMult = sleepFadeRef.current,
+    ) => {
+      if (!iframe) return;
+      const effectiveVol = Math.max(
+        0,
+        Math.min(
+          100,
+          Math.round(slot.volume * (masterVolumeRef.current / 100) * fadeMult),
+        ),
+      );
+      const shouldMute =
+        viewMutedRef.current || slot.muted || effectiveVol === 0;
+      if (shouldMute) {
+        sendYouTubeCommand(iframe, "mute", [], slot.slotId);
+      } else {
+        sendYouTubeCommand(iframe, "unMute", [], slot.slotId);
+        sendYouTubeCommand(iframe, "setVolume", [effectiveVol], slot.slotId);
+      }
+    },
+    [],
+  );
+
+  // Re-sync volume/mute commands whenever slot volumes, mutes, masterVolume, viewMuted, or fade changes
+  useEffect(() => {
+    for (const slot of activeSlots) {
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      if (iframe) {
+        applySlotAudio(slot, iframe, sleepFadeMultiplier);
+      }
+    }
+  }, [
+    activeSlots,
+    masterVolume,
+    viewMuted,
+    sleepFadeMultiplier,
+    applySlotAudio,
+  ]);
+
+  // Clean up runtime playback state & handshake timers when slots leave the stack
+  useEffect(() => {
+    setPlayerStates((prev) => {
+      let changed = false;
+      const next: Record<string, number> = {};
+      for (const key of Object.keys(prev)) {
+        if (activeSlotIdSet.has(key)) next[key] = prev[key];
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+
+    setPlaybackProgress((prev) => {
+      let changed = false;
+      const next: Record<string, { currentTime: number; duration: number }> =
+        {};
+      for (const key of Object.keys(prev)) {
+        if (activeSlotIdSet.has(key)) next[key] = prev[key];
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+
+    setCompletedLoops((prev) => {
+      let changed = false;
+      const next: Record<string, number> = {};
+      for (const key of Object.keys(prev)) {
+        if (activeSlotIdSet.has(key)) next[key] = prev[key];
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+
+    setLoopDoneMap((prev) => {
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      for (const key of Object.keys(prev)) {
+        if (activeSlotIdSet.has(key)) next[key] = prev[key];
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+
+    for (const key of Object.keys(handshakeTimersRef.current)) {
+      if (!activeSlotIdSet.has(key)) {
+        for (const timer of handshakeTimersRef.current[key]) {
+          window.clearTimeout(timer);
+        }
+        delete handshakeTimersRef.current[key];
+      }
+    }
+
+    for (const key of Array.from(playingIntentsRef.current)) {
+      if (!activeSlotIdSet.has(key)) {
+        playingIntentsRef.current.delete(key);
+        if (backgroundRecoveryTimersRef.current[key]) {
+          window.clearTimeout(backgroundRecoveryTimersRef.current[key]);
+          delete backgroundRecoveryTimersRef.current[key];
+        }
+      }
+    }
+
+    if (activeSlots.length === 0) {
+      setViewMuted(false);
+      setAllPaused(false);
+      pausedSlotIdsRef.current = [];
+      playingIntentsRef.current.clear();
+    }
+  }, [activeSlotIdSet, activeSlots.length]);
+
+  // Clean up handshake & recovery timers on unmount
+  useEffect(() => {
+    return () => {
+      for (const timers of Object.values(handshakeTimersRef.current)) {
+        for (const timer of timers) {
+          window.clearTimeout(timer);
+        }
+      }
+      handshakeTimersRef.current = {};
+      for (const timer of Object.values(backgroundRecoveryTimersRef.current)) {
+        window.clearTimeout(timer);
+      }
+      backgroundRecoveryTimersRef.current = {};
+    };
+  }, []);
+
+  // Snapshot active playing streams before Android backgrounds/locks
+  useEffect(() => {
+    if (!isAndroidCapacitor()) return;
+
+    const recordBackgroundTransition = () => {
+      if (
+        allPausedRef.current ||
+        Date.now() <= intentionalPauseUntilRef.current
+      ) {
+        return;
+      }
+      const playingSet = new Set<string>(playingIntentsRef.current);
+      for (const sl of activeSlotsRef.current) {
+        const st = playerStatesRef.current[sl.slotId];
+        if (st === 1 || st === 3) {
+          playingSet.add(sl.slotId);
+        }
+      }
+      if (playingSet.size > 0) {
+        lastBackgroundAtRef.current = Date.now();
+        preBackgroundPlayingRef.current = playingSet;
+        backgroundRecoveryCountsRef.current = {};
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        recordBackgroundTransition();
+      } else {
+        preBackgroundPlayingRef.current.clear();
+        backgroundRecoveryCountsRef.current = {};
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", recordBackgroundTransition);
+    window.addEventListener("pagehide", recordBackgroundTransition);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", recordBackgroundTransition);
+      window.removeEventListener("pagehide", recordBackgroundTransition);
+    };
+  }, []);
+
+  // Listen for real-time YouTube IFrame postMessage state changes
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const parsed = parseYouTubeMessage(event);
+      if (!parsed) return;
+
+      let matchedSlotId: string | null = null;
+      for (const [slotId, iframe] of Object.entries(iframeRefs.current)) {
+        if (
+          iframe &&
+          iframe.contentWindow &&
+          iframe.contentWindow === event.source
+        ) {
+          matchedSlotId = slotId;
+          break;
+        }
+      }
+      if (!matchedSlotId) return;
+
+      if (handshakeTimersRef.current[matchedSlotId]) {
+        for (const timer of handshakeTimersRef.current[matchedSlotId]) {
+          window.clearTimeout(timer);
+        }
+        delete handshakeTimersRef.current[matchedSlotId];
+      }
+
+      if (parsed.playerState !== undefined) {
+        const nextState = parsed.playerState;
+        const slot = activeSlotsRef.current.find(
+          (sl) => sl.slotId === matchedSlotId,
+        );
+        const iframe = iframeRefs.current[matchedSlotId] || null;
+
+        const isBackgroundedOrTransitioning =
+          document.hidden ||
+          !document.hasFocus() ||
+          Date.now() - lastBackgroundAtRef.current < 4000;
+
+        if (
+          nextState === 2 &&
+          isAndroidCapacitor() &&
+          !allPausedRef.current &&
+          Date.now() > intentionalPauseUntilRef.current &&
+          isBackgroundedOrTransitioning &&
+          (preBackgroundPlayingRef.current.has(matchedSlotId) ||
+            playingIntentsRef.current.has(matchedSlotId))
+        ) {
+          const retries =
+            backgroundRecoveryCountsRef.current[matchedSlotId] || 0;
+          if (retries < 6 && slot && iframe) {
+            backgroundRecoveryCountsRef.current[matchedSlotId] = retries + 1;
+            sendYouTubeCommand(iframe, "playVideo", [], matchedSlotId);
+            applySlotAudio(slot, iframe, sleepFadeRef.current);
+            if (backgroundRecoveryTimersRef.current[matchedSlotId]) {
+              window.clearTimeout(
+                backgroundRecoveryTimersRef.current[matchedSlotId],
+              );
+            }
+            backgroundRecoveryTimersRef.current[matchedSlotId] =
+              window.setTimeout(() => {
+                delete backgroundRecoveryTimersRef.current[matchedSlotId!];
+                if (
+                  !allPausedRef.current &&
+                  Date.now() > intentionalPauseUntilRef.current &&
+                  playingIntentsRef.current.has(matchedSlotId!)
+                ) {
+                  const latestIframe =
+                    iframeRefs.current[matchedSlotId!] || null;
+                  const latestSlot = activeSlotsRef.current.find(
+                    (sl) => sl.slotId === matchedSlotId,
+                  );
+                  if (latestIframe && latestSlot) {
+                    sendYouTubeCommand(
+                      latestIframe,
+                      "playVideo",
+                      [],
+                      matchedSlotId!,
+                    );
+                    applySlotAudio(
+                      latestSlot,
+                      latestIframe,
+                      sleepFadeRef.current,
+                    );
+                  }
+                }
+              }, 220);
+            return;
+          }
+        }
+
+        if (nextState === 1 || nextState === 3) {
+          playingIntentsRef.current.add(matchedSlotId);
+          setAllPaused(false);
+          if (slot && iframe) {
+            applySlotAudio(slot, iframe, sleepFadeRef.current);
+          }
+        } else if (nextState === 2) {
+          playingIntentsRef.current.delete(matchedSlotId);
+        } else if (nextState === 0 && slot) {
+          const nextCount = (completedLoopsRef.current[matchedSlotId] || 0) + 1;
+          completedLoopsRef.current = {
+            ...completedLoopsRef.current,
+            [matchedSlotId!]: nextCount,
+          };
+          setCompletedLoops((prev) => ({
+            ...prev,
+            [matchedSlotId!]: nextCount,
+          }));
+
+          if (slot.loopMode === "infinite" || nextCount < slot.loopCount) {
+            playingIntentsRef.current.add(matchedSlotId);
+            setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: false }));
+            sendYouTubeCommand(iframe, "seekTo", [0, true], slot.slotId);
+            sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
+            applySlotAudio(slot, iframe, sleepFadeRef.current);
+          } else {
+            playingIntentsRef.current.delete(matchedSlotId);
+            markIntentionalPause();
+            setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: true }));
+            sendYouTubeCommand(iframe, "pauseVideo", [], slot.slotId);
+          }
+        }
+
+        setPlayerStates((prev) =>
+          prev[matchedSlotId!] === nextState
+            ? prev
+            : { ...prev, [matchedSlotId!]: nextState },
+        );
+      }
+
+      if (parsed.currentTime !== undefined || parsed.duration !== undefined) {
+        setPlaybackProgress((prev) => {
+          const cur = prev[matchedSlotId!] ?? { currentTime: 0, duration: 0 };
+          const nextTime =
+            parsed.currentTime !== undefined
+              ? parsed.currentTime
+              : cur.currentTime;
+          const nextDur =
+            parsed.duration !== undefined && parsed.duration > 0
+              ? parsed.duration
+              : cur.duration;
+          if (cur.currentTime === nextTime && cur.duration === nextDur) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [matchedSlotId!]: { currentTime: nextTime, duration: nextDur },
+          };
+        });
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [applySlotAudio, markIntentionalPause]);
+
+  // Register YouTube IFrame listener & initial audio state on iframe load
+  const handleIframeLoad = useCallback(
+    (slot: StackSlot, iframe: HTMLIFrameElement | null) => {
+      if (!iframe) return;
+      const slotId = slot.slotId;
+      if (handshakeTimersRef.current[slotId]) {
+        for (const timer of handshakeTimersRef.current[slotId]) {
+          window.clearTimeout(timer);
+        }
+      }
+
+      registerYouTubeListener(iframe, slotId);
+      applySlotAudio(slot, iframe, sleepFadeRef.current);
+
+      const delays = [450, 1100, 2000, 3200, 4800, 6800, 9000, 12000];
+      handshakeTimersRef.current[slotId] = delays.map((delayMs) =>
+        window.setTimeout(() => {
+          const el = iframeRefs.current[slotId] || iframe;
+          registerYouTubeListener(el, slotId);
+          const latestSlot =
+            activeSlotsRef.current.find((sl) => sl.slotId === slotId) || slot;
+          applySlotAudio(latestSlot, el, sleepFadeRef.current);
+        }, delayMs),
+      );
+    },
+    [applySlotAudio],
+  );
+
+  // Derived audio & playback summary for this tab
+  const allIndividuallyMuted = useMemo(
+    () =>
+      activeSlots.length > 0 &&
+      activeSlots.every((sl) => sl.muted || sl.volume === 0),
+    [activeSlots],
+  );
+
+  const allActiveMuted = viewMuted || allIndividuallyMuted;
+
+  const playingSlots = useMemo(
+    () =>
+      activeSlots.filter((sl) => {
+        const st = playerStates[sl.slotId];
+        return st === 1 || st === 3;
+      }),
+    [activeSlots, playerStates],
+  );
+
+  const playingCount = playingSlots.length;
+  const isPlaying = playingCount > 0;
+  const isAllPaused = allPaused && activeSlots.length > 0 && !isPlaying;
+
+  const backgroundMediaMeta = useMemo(() => {
+    if (playingSlots.length === 0) {
+      const fallbackSlot =
+        activeSlots.find((sl) => pausedSlotIdsRef.current.includes(sl.slotId)) ||
+        activeSlots[0];
+      const fallbackStream = fallbackSlot
+        ? streamById.get(fallbackSlot.streamId)
+        : undefined;
+      const pausedTitle =
+        (tabKey !== "scratch" ? tabLabel : "") ||
+        fallbackStream?.customLabel ||
+        fallbackStream?.title ||
+        "Kanso Streamer";
+      return { title: pausedTitle, subtitle: "Paused" };
+    }
+
+    const firstStream = streamById.get(playingSlots[0].streamId);
+    const firstTitle =
+      firstStream?.customLabel || firstStream?.title || "Kanso Streamer";
+
+    if (playingSlots.length === 1) {
+      return {
+        title: firstTitle,
+        subtitle: firstStream?.channel
+          ? `${firstStream.channel} · Playing in background`
+          : "Playing in background",
+      };
+    }
+
+    return {
+      title: (tabKey !== "scratch" ? tabLabel : "") || firstTitle,
+      subtitle: `${playingSlots.length} streams playing in background`,
+    };
+  }, [playingSlots, activeSlots, streamById, tabKey, tabLabel]);
+
+  useEffect(() => {
+    onRuntimeChange(tabKey, {
+      tabKey,
+      tabLabel,
+      activeCount: activeSlots.length,
+      playingCount,
+      isPlaying,
+      isAllPaused,
+      allActiveMuted,
+      primaryTitle: backgroundMediaMeta.title,
+      primarySubtitle: backgroundMediaMeta.subtitle,
+    });
+  }, [
+    tabKey,
+    tabLabel,
+    activeSlots.length,
+    playingCount,
+    isPlaying,
+    isAllPaused,
+    allActiveMuted,
+    backgroundMediaMeta.title,
+    backgroundMediaMeta.subtitle,
+    onRuntimeChange,
+  ]);
+
+  const muteAll = useCallback(() => {
+    if (activeSlotsRef.current.length === 0) return;
+    setViewMuted(true);
+    for (const sl of activeSlotsRef.current) {
+      sendYouTubeCommand(
+        iframeRefs.current[sl.slotId] || null,
+        "mute",
+        [],
+        sl.slotId,
+      );
+    }
+  }, []);
+
+  const handleToggleViewMute = useCallback(
+    (silentToast = false) => {
+      if (activeSlots.length === 0) return;
+
+      if (!allActiveMuted) {
+        muteAll();
+        if (!silentToast) onNotify("Muted all streams in tab");
+        return;
+      }
+
+      if (viewMuted) {
+        setViewMuted(false);
+        if (allIndividuallyMuted) {
+          onUpdateAllSlots((sl) => ({
+            ...sl,
+            muted: false,
+            volume: sl.volume === 0 ? 50 : sl.volume,
+          }));
+        } else {
+          for (const sl of activeSlots) {
+            if (!sl.muted && sl.volume > 0) {
+              applySlotAudio(
+                sl,
+                iframeRefs.current[sl.slotId] || null,
+                sleepFadeRef.current,
+              );
+            }
+          }
+        }
+        if (!silentToast) onNotify("Unmuted streams in tab");
+        return;
+      }
+
+      onUpdateAllSlots((sl) => ({
+        ...sl,
+        muted: false,
+        volume: sl.volume === 0 ? 50 : sl.volume,
+      }));
+      if (!silentToast) onNotify("Unmuted all streams in tab");
+    },
+    [
+      activeSlots,
+      allActiveMuted,
+      viewMuted,
+      allIndividuallyMuted,
+      muteAll,
+      onUpdateAllSlots,
+      applySlotAudio,
+      onNotify,
+    ],
+  );
+
+  const pauseAllStreams = useCallback(
+    (silentToast = false) => {
+      const currentSlots = activeSlotsRef.current;
+      if (currentSlots.length === 0) return;
+      markIntentionalPause();
+      preBackgroundPlayingRef.current.clear();
+      const currentlyPlayingIds = currentSlots
+        .filter((sl) => {
+          const st = playerStatesRef.current[sl.slotId];
+          return st === 1 || st === 3;
+        })
+        .map((sl) => sl.slotId);
+      if (currentlyPlayingIds.length > 0) {
+        pausedSlotIdsRef.current = currentlyPlayingIds;
+      }
+      for (const sl of currentSlots) {
+        sendYouTubeCommand(
+          iframeRefs.current[sl.slotId] || null,
+          "pauseVideo",
+          [],
+          sl.slotId,
+        );
+      }
+      allPausedRef.current = true;
+      setAllPaused(true);
+      setPlayerStates((prev) => {
+        const next = { ...prev };
+        for (const sl of currentSlots) {
+          if (next[sl.slotId] === 1 || next[sl.slotId] === 3) {
+            next[sl.slotId] = 2;
+          }
+        }
+        return next;
+      });
+      if (!silentToast) onNotify("Paused streams in tab");
+    },
+    [markIntentionalPause, onNotify],
+  );
+
+  const resumeAllStreams = useCallback(
+    (silentToast = false) => {
+      const currentSlots = activeSlotsRef.current;
+      if (currentSlots.length === 0) return;
+
+      const slotIdsSet = new Set(currentSlots.map((sl) => sl.slotId));
+      const savedTargets = pausedSlotIdsRef.current.filter((id) =>
+        slotIdsSet.has(id),
+      );
+      const targets =
+        savedTargets.length > 0
+          ? savedTargets
+          : currentSlots.map((sl) => sl.slotId);
+
+      allPausedRef.current = false;
+      const resetSlotIds: string[] = [];
+      for (const slotId of targets) {
+        playingIntentsRef.current.add(slotId);
+        const slot = currentSlots.find((sl) => sl.slotId === slotId);
+        const iframe = iframeRefs.current[slotId] || null;
+        if (
+          slot &&
+          slot.loopMode === "count" &&
+          (completedLoopsRef.current[slotId] || 0) >= slot.loopCount
+        ) {
+          resetSlotIds.push(slotId);
+          sendYouTubeCommand(iframe, "seekTo", [0, true], slotId);
+        }
+        sendYouTubeCommand(iframe, "playVideo", [], slotId);
+        if (slot) applySlotAudio(slot, iframe, sleepFadeRef.current);
+      }
+      if (resetSlotIds.length > 0) {
+        const nextLoops = { ...completedLoopsRef.current };
+        for (const id of resetSlotIds) nextLoops[id] = 0;
+        completedLoopsRef.current = nextLoops;
+        setCompletedLoops(nextLoops);
+        setLoopDoneMap((prev) => {
+          const next = { ...prev };
+          for (const id of resetSlotIds) next[id] = false;
+          return next;
+        });
+        setPlaybackProgress((prev) => {
+          const next = { ...prev };
+          for (const id of resetSlotIds) {
+            const cur = next[id] ?? { currentTime: 0, duration: 0 };
+            next[id] = { ...cur, currentTime: 0 };
+          }
+          return next;
+        });
+      }
+      setAllPaused(false);
+      setPlayerStates((prev) => {
+        const next = { ...prev };
+        for (const id of targets) next[id] = 1;
+        return next;
+      });
+      if (!silentToast) onNotify("Playing streams in tab");
+    },
+    [applySlotAudio, onNotify],
+  );
+
+  const handleTogglePauseAll = useCallback(
+    (silentToast = false) => {
+      if (activeSlots.length === 0) return;
+
+      const currentlyPlayingIds = activeSlots
+        .filter(
+          (sl) =>
+            playerStates[sl.slotId] === 1 || playerStates[sl.slotId] === 3,
+        )
+        .map((sl) => sl.slotId);
+
+      if (currentlyPlayingIds.length > 0 && !isAllPaused) {
+        pauseAllStreams(silentToast);
+        return;
+      }
+
+      resumeAllStreams(silentToast);
+    },
+    [
+      activeSlots,
+      isAllPaused,
+      playerStates,
+      pauseAllStreams,
+      resumeAllStreams,
+    ],
+  );
+
+  const handleSyncAll = useCallback(() => {
+    if (activeSlots.length === 0) return;
+    for (const slot of activeSlots) {
+      playingIntentsRef.current.add(slot.slotId);
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      sendYouTubeCommand(iframe, "seekTo", [0, true], slot.slotId);
+      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
+      applySlotAudio(slot, iframe, sleepFadeRef.current);
+    }
+    setAllPaused(false);
+    completedLoopsRef.current = {};
+    setCompletedLoops({});
+    setLoopDoneMap({});
+    setPlayerStates((prev) => {
+      const next = { ...prev };
+      for (const sl of activeSlots) next[sl.slotId] = 1;
+      return next;
+    });
+    setPlaybackProgress((prev) => {
+      const next = { ...prev };
+      for (const sl of activeSlots) {
+        const cur = next[sl.slotId] ?? { currentTime: 0, duration: 0 };
+        next[sl.slotId] = { ...cur, currentTime: 0 };
+      }
+      return next;
+    });
+    onNotify("Synced all streams to 0:00", "success");
+  }, [activeSlots, applySlotAudio, onNotify]);
+
+  const stopAllStreams = useCallback(
+    (silentToast = false) => {
+      const currentSlots = activeSlotsRef.current;
+      markIntentionalPause();
+      preBackgroundPlayingRef.current.clear();
+      pausedSlotIdsRef.current = [];
+      playingIntentsRef.current.clear();
+      allPausedRef.current = false;
+      setAllPaused(false);
+      completedLoopsRef.current = {};
+      setCompletedLoops({});
+      setLoopDoneMap({});
+
+      for (const sl of currentSlots) {
+        const iframe = iframeRefs.current[sl.slotId] || null;
+        sendYouTubeCommand(iframe, "pauseVideo", [], sl.slotId);
+        sendYouTubeCommand(iframe, "seekTo", [0, true], sl.slotId);
+      }
+
+      setPlayerStates((prev) => {
+        const next = { ...prev };
+        for (const sl of currentSlots) {
+          next[sl.slotId] = 2;
+        }
+        return next;
+      });
+      setPlaybackProgress((prev) => {
+        const next = { ...prev };
+        for (const sl of currentSlots) {
+          const cur = next[sl.slotId] ?? { currentTime: 0, duration: 0 };
+          next[sl.slotId] = { ...cur, currentTime: 0 };
+        }
+        return next;
+      });
+
+      if (!silentToast && currentSlots.length > 0) {
+        onNotify("Stopped and reset streams");
+      }
+    },
+    [markIntentionalPause, onNotify],
+  );
+
+  // Register imperative controller for parent StreamerView
+  useEffect(() => {
+    onRegisterController(tabKey, {
+      togglePauseAll: handleTogglePauseAll,
+      pauseAll: pauseAllStreams,
+      resumeAll: resumeAllStreams,
+      toggleMuteAll: handleToggleViewMute,
+      muteAll,
+      syncAll: handleSyncAll,
+      stopAll: stopAllStreams,
+    });
+  }, [
+    tabKey,
+    onRegisterController,
+    handleTogglePauseAll,
+    pauseAllStreams,
+    resumeAllStreams,
+    handleToggleViewMute,
+    muteAll,
+    handleSyncAll,
+    stopAllStreams,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      onRegisterController(tabKey, null);
+    };
+  }, [tabKey, onRegisterController]);
+
+  // Reset finite loop count to 0 and restart
+  const handleResetSlotLoop = useCallback(
+    (slot: StackSlot) => {
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      allPausedRef.current = false;
+      setAllPaused(false);
+
+      completedLoopsRef.current = {
+        ...completedLoopsRef.current,
+        [slot.slotId]: 0,
+      };
+      setCompletedLoops((prev) => ({ ...prev, [slot.slotId]: 0 }));
+      setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+      setPlaybackProgress((prev) => {
+        const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
+        return {
+          ...prev,
+          [slot.slotId]: { ...cur, currentTime: 0 },
+        };
+      });
+
+      playingIntentsRef.current.add(slot.slotId);
+      sendYouTubeCommand(iframe, "seekTo", [0, true], slot.slotId);
+      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
+      applySlotAudio(slot, iframe, sleepFadeRef.current);
+      setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+    },
+    [applySlotAudio],
+  );
+
+  // Per-card Play/Pause toggle
+  const handleToggleCardPlayPause = useCallback(
+    (slot: StackSlot) => {
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      const st = playerStatesRef.current[slot.slotId];
+      const currentlyPlaying = st === 1 || st === 3;
+      if (currentlyPlaying) {
+        intentionalPauseUntilRef.current = Date.now() + 1200;
+        playingIntentsRef.current.delete(slot.slotId);
+        preBackgroundPlayingRef.current.delete(slot.slotId);
+        sendYouTubeCommand(iframe, "pauseVideo", [], slot.slotId);
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+      } else {
+        const finishedFinite =
+          Boolean(loopDoneMap[slot.slotId]) ||
+          (slot.loopMode === "count" &&
+            (completedLoopsRef.current[slot.slotId] || 0) >= slot.loopCount);
+        if (finishedFinite) {
+          handleResetSlotLoop(slot);
+          return;
+        }
+        allPausedRef.current = false;
+        setAllPaused(false);
+        setLoopDoneMap((prev) =>
+          prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
+        );
+        playingIntentsRef.current.add(slot.slotId);
+        sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
+        applySlotAudio(slot, iframe, sleepFadeRef.current);
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+      }
+    },
+    [applySlotAudio, handleResetSlotLoop, loopDoneMap],
+  );
+
+  const handleSeekSlot = useCallback((slot: StackSlot, targetSeconds: number) => {
+    const iframe = iframeRefs.current[slot.slotId] || null;
+    const safeSeconds = Math.max(0, targetSeconds);
+    setLoopDoneMap((prev) =>
+      prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
+    );
+    setPlaybackProgress((prev) => {
+      const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
+      const clamped =
+        cur.duration > 0 ? Math.min(cur.duration, safeSeconds) : safeSeconds;
+      return {
+        ...prev,
+        [slot.slotId]: { ...cur, currentTime: clamped },
+      };
+    });
+    sendYouTubeCommand(iframe, "seekTo", [safeSeconds, true], slot.slotId);
+  }, []);
+
+  const handleToggleCardMute = useCallback(
+    (slot: StackSlot) => {
+      if (viewMuted) {
+        setViewMuted(false);
+        onUpdateAllSlots((sl) => ({
+          ...sl,
+          muted: sl.slotId !== slot.slotId,
+        }));
+        return;
+      }
+      onUpdateSlot(slot.slotId, { muted: !slot.muted });
+    },
+    [viewMuted, onUpdateAllSlots, onUpdateSlot],
+  );
+
+  const handleChangeCardVolume = useCallback(
+    (slot: StackSlot, nextVol: number) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
+      if (viewMuted && clamped > 0) {
+        setViewMuted(false);
+      }
+      onUpdateSlot(slot.slotId, {
+        volume: clamped,
+        muted: clamped === 0 ? true : false,
+      });
+    },
+    [viewMuted, onUpdateSlot],
+  );
+
+  const handleSetLoopMode = useCallback(
+    (slot: StackSlot, nextMode: "infinite" | "count") => {
+      if (slot.loopMode !== nextMode) {
+        onUpdateSlot(slot.slotId, { loopMode: nextMode });
+      }
+      if (nextMode === "infinite") {
+        setLoopDoneMap((prev) =>
+          prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
+        );
+      } else {
+        const reached =
+          (completedLoopsRef.current[slot.slotId] || 0) >= slot.loopCount;
+        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: reached }));
+      }
+    },
+    [onUpdateSlot],
+  );
+
+  const handleChangeLoopCount = useCallback(
+    (slot: StackSlot, nextCount: number) => {
+      const safeCount = Math.max(1, Math.min(999, Math.round(nextCount)));
+      onUpdateSlot(slot.slotId, {
+        loopMode: "count",
+        loopCount: safeCount,
+      });
+      const currentCompleted = completedLoopsRef.current[slot.slotId] || 0;
+      const reached = currentCompleted >= safeCount;
+      setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: reached }));
+    },
+    [onUpdateSlot],
+  );
+
+  // Grid columns & Fit/Canvas style calculation
+  const desktopColumns = useMemo(() => {
+    if (viewMode === "tiles" && layoutMode === "auto") {
+      return Math.min(6, Math.max(2, activeSlots.length || 2));
+    }
+    return resolveGridColumns(layoutMode, activeSlots.length, customCols);
+  }, [viewMode, layoutMode, customCols, activeSlots.length]);
+
+  const gridContainerStyle = useMemo<React.CSSProperties | undefined>(() => {
+    if (viewMode === "mixer") return undefined;
+    if (!isDesktopGridViewport) {
+      return {
+        gridTemplateColumns:
+          viewMode === "tiles"
+            ? "repeat(2, minmax(0, 1fr))"
+            : "repeat(1, minmax(0, 1fr))",
+      };
+    }
+    if (sizingMode === "canvas") {
+      const minWidth = viewMode === "tiles" ? 200 : 280;
+      return {
+        gridTemplateColumns: `repeat(${desktopColumns}, minmax(${minWidth}px, 1fr))`,
+      };
+    }
+    return {
+      gridTemplateColumns: `repeat(${desktopColumns}, minmax(0, 1fr))`,
+    };
+  }, [viewMode, isDesktopGridViewport, sizingMode, desktopColumns]);
+
+  const singleColDropAxis = useMemo(() => {
+    if (viewMode === "mixer") return true;
+    if (!isDesktopGridViewport) return viewMode !== "tiles";
+    return desktopColumns <= 1;
+  }, [viewMode, isDesktopGridViewport, desktopColumns]);
+
+  const handleReorderSlot = useCallback(
+    (
+      draggedSlotId: string,
+      targetSlotId: string,
+      position: "before" | "after",
+    ) => {
+      if (!draggedSlotId || !targetSlotId || draggedSlotId === targetSlotId) {
+        return;
+      }
+      const fromIndex = activeSlots.findIndex(
+        (s) => s.slotId === draggedSlotId,
+      );
+      const targetIdx = activeSlots.findIndex(
+        (s) => s.slotId === targetSlotId,
+      );
+      if (fromIndex === -1 || targetIdx === -1) return;
+      const adjustedTarget = targetIdx > fromIndex ? targetIdx - 1 : targetIdx;
+      const toIndex =
+        position === "before" ? adjustedTarget : adjustedTarget + 1;
+      if (fromIndex !== toIndex) {
+        onReorderSlots(fromIndex, toIndex);
+      }
+    },
+    [activeSlots, onReorderSlots],
+  );
+
+  const resolveSlotTouchDrop = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      activeSlotId: string,
+    ): { slotId: string; position: "before" | "after" } | null => {
+      for (const slot of activeSlots) {
+        if (slot.slotId === activeSlotId) continue;
+        const el = slotElRefs.current.get(slot.slotId);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (
+          clientX >= rect.left &&
+          clientX <= rect.right &&
+          clientY >= rect.top &&
+          clientY <= rect.bottom
+        ) {
+          const position: "before" | "after" = singleColDropAxis
+            ? clientY < rect.top + rect.height / 2
+              ? "before"
+              : "after"
+            : clientX < rect.left + rect.width / 2
+              ? "before"
+              : "after";
+          return { slotId: slot.slotId, position };
+        }
+      }
+      return null;
+    },
+    [activeSlots, singleColDropAxis],
+  );
+
+  return (
+    <div
+      aria-hidden={!isVisible}
+      className={
+        isVisible
+          ? `flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-none ${
+              sizingMode === "canvas" ? "overflow-x-auto" : "overflow-x-hidden"
+            } p-3.5 sm:p-5`
+          : "fixed -left-[9999px] top-0 w-[1024px] h-[600px] opacity-0 pointer-events-none select-none overflow-hidden"
+      }
+      style={{ backgroundColor: "var(--bg-canvas)" }}
+    >
+      {activeSlots.length === 0 ? (
+        <div className="h-full min-h-[340px] flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
+          <div
+            className="w-12 h-12 rounded-2xl border flex items-center justify-center"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--accent)",
+            }}
+          >
+            <LayoutGrid className="w-5 h-5" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="font-display text-base font-bold">
+              {tabKey === "scratch"
+                ? "Scratch Mix is empty"
+                : `“${tabLabel}” has no streams yet`}
+            </h2>
+            <p
+              className="text-xs leading-relaxed"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              Paste a YouTube URL or 11-character ID above, or pick tracks from
+              Vault in the sidebar to add them directly to this tab.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={onBrowseVault}
+              className="h-9 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              <FolderKanban className="w-3.5 h-3.5" />
+              <span>Browse Vault</span>
+            </button>
+            {tabKey === "scratch" && firstSortedPlaylist && (
+              <button
+                type="button"
+                onClick={() => onLoadFirstPlaylist(firstSortedPlaylist.id)}
+                className="h-9 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <Bookmark className="w-3.5 h-3.5" />
+                <span>Open {firstSortedPlaylist.name}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div
+          ref={slotsGridRef}
+          className={
+            viewMode === "mixer"
+              ? "flex flex-col gap-2.5 max-w-[1400px] mx-auto"
+              : `grid ${viewMode === "tiles" ? "gap-2.5" : "gap-3.5"} ${
+                  sizingMode === "fit" && desktopColumns === 1
+                    ? "max-w-4xl mx-auto"
+                    : sizingMode === "fit"
+                      ? "max-w-[1800px] mx-auto"
+                      : ""
+                }`
+          }
+          style={gridContainerStyle}
+        >
+          {domOrderedSlots.map((slot) => {
+            const stream = streamById.get(slot.streamId);
+            if (!stream) return null;
+            const visualIndex = slotOrderIndexById.get(slot.slotId) ?? 0;
+            const dropPosition =
+              slotDropTarget?.slotId === slot.slotId
+                ? slotDropTarget.position
+                : null;
+
+            const slotPlayback = playbackProgress[slot.slotId];
+            const slotState = playerStates[slot.slotId];
+            const isSlotPlaying = slotState === 1 || slotState === 3;
+
+            return (
+              <StreamSlotCard
+                key={slot.slotId}
+                slot={slot}
+                stream={stream}
+                index={visualIndex}
+                viewMode={viewMode}
+                cleanPlayer={playerMode === "clean"}
+                isPlaying={isSlotPlaying}
+                currentTime={slotPlayback?.currentTime ?? 0}
+                duration={slotPlayback?.duration ?? 0}
+                isGloballyMuted={viewMuted}
+                completedLoops={completedLoops[slot.slotId] || 0}
+                loopTargetReached={Boolean(loopDoneMap[slot.slotId])}
+                isDragging={draggingSlotId === slot.slotId}
+                isAnyDragging={draggingSlotId !== null}
+                dropPosition={dropPosition}
+                singleColDropAxis={singleColDropAxis}
+                canReorder={activeSlots.length > 1}
+                cardRef={(el) => {
+                  if (el) slotElRefs.current.set(slot.slotId, el);
+                  else slotElRefs.current.delete(slot.slotId);
+                }}
+                iframeRef={(el) => {
+                  iframeRefs.current[slot.slotId] = el;
+                }}
+                onIframeLoad={(el) => handleIframeLoad(slot, el)}
+                onDragStart={(e) => {
+                  if (activeSlots.length <= 1) {
+                    e.preventDefault();
+                    return;
+                  }
+                  e.dataTransfer.setData(
+                    "application/x-kanso-stream-slot-id",
+                    slot.slotId,
+                  );
+                  e.dataTransfer.effectAllowed = "move";
+                  activeDragSlotIdRef.current = slot.slotId;
+                  setSlotDropTarget(null);
+                  if (dragStartRafRef.current !== null) {
+                    window.cancelAnimationFrame(dragStartRafRef.current);
+                  }
+                  dragStartRafRef.current = window.requestAnimationFrame(() => {
+                    dragStartRafRef.current = null;
+                    if (activeDragSlotIdRef.current === slot.slotId) {
+                      setDraggingSlotId(slot.slotId);
+                    }
+                  });
+                }}
+                onDragOver={(e) => {
+                  const hasSlotType =
+                    Array.from(e.dataTransfer.types).includes(
+                      "application/x-kanso-stream-slot-id",
+                    ) || Boolean(activeDragSlotIdRef.current);
+                  if (!hasSlotType) return;
+                  const activeId = activeDragSlotIdRef.current;
+                  if (!activeId || activeId === slot.slotId) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: "before" | "after" = singleColDropAxis
+                    ? e.clientY < rect.top + rect.height / 2
+                      ? "before"
+                      : "after"
+                    : e.clientX < rect.left + rect.width / 2
+                      ? "before"
+                      : "after";
+                  setSlotDropTarget((prev) =>
+                    prev?.slotId === slot.slotId && prev.position === position
+                      ? prev
+                      : { slotId: slot.slotId, position },
+                  );
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setSlotDropTarget((prev) =>
+                      prev?.slotId === slot.slotId ? null : prev,
+                    );
+                  }
+                }}
+                onDrop={(e) => {
+                  const hasSlotType =
+                    Array.from(e.dataTransfer.types).includes(
+                      "application/x-kanso-stream-slot-id",
+                    ) || Boolean(activeDragSlotIdRef.current);
+                  if (!hasSlotType) return;
+                  const draggedId =
+                    e.dataTransfer.getData(
+                      "application/x-kanso-stream-slot-id",
+                    ) || activeDragSlotIdRef.current;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: "before" | "after" = singleColDropAxis
+                    ? e.clientY < rect.top + rect.height / 2
+                      ? "before"
+                      : "after"
+                    : e.clientX < rect.left + rect.width / 2
+                      ? "before"
+                      : "after";
+                  clearSlotDragState();
+                  if (!draggedId || draggedId === slot.slotId) return;
+                  e.preventDefault();
+                  handleReorderSlot(draggedId, slot.slotId, position);
+                }}
+                onDragEnd={clearSlotDragState}
+                onHeaderTouchDragStart={() => {
+                  if (activeSlots.length <= 1) return;
+                  activeDragSlotIdRef.current = slot.slotId;
+                  setDraggingSlotId(slot.slotId);
+                  setSlotDropTarget(null);
+                }}
+                onHeaderTouchDragMove={(clientX, clientY) => {
+                  if (activeDragSlotIdRef.current !== slot.slotId) return;
+                  setSlotDropTarget(
+                    resolveSlotTouchDrop(clientX, clientY, slot.slotId),
+                  );
+                }}
+                onHeaderTouchDragEnd={(clientX, clientY) => {
+                  if (activeDragSlotIdRef.current === slot.slotId) {
+                    const target =
+                      resolveSlotTouchDrop(clientX, clientY, slot.slotId) ??
+                      slotDropTarget;
+                    clearSlotDragState();
+                    if (target && target.slotId !== slot.slotId) {
+                      handleReorderSlot(
+                        slot.slotId,
+                        target.slotId,
+                        target.position,
+                      );
+                    }
+                  } else {
+                    clearSlotDragState();
+                  }
+                }}
+                onHeaderTouchDragCancel={clearSlotDragState}
+                onTogglePlayPause={() => handleToggleCardPlayPause(slot)}
+                onSeek={(secs) => handleSeekSlot(slot, secs)}
+                onToggleMute={() => handleToggleCardMute(slot)}
+                onChangeVolume={(vol) => handleChangeCardVolume(slot, vol)}
+                onSetLoopMode={(mode) => handleSetLoopMode(slot, mode)}
+                onChangeLoopCount={(count) =>
+                  handleChangeLoopCount(slot, count)
+                }
+                onResetLoop={() => handleResetSlotLoop(slot)}
+                onRemove={() => onRemoveSlot(slot.slotId)}
+              />
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

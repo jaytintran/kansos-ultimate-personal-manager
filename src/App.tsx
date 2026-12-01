@@ -734,9 +734,18 @@ const KansoShell: React.FC = () => {
         ).length;
     const listsCount = hidden.has("lists") ? 0 : activeListItems.length;
     const libraryCount = hidden.has("library") ? 0 : workspace.books.length;
+    const activeStreamerTabKey = workspace.streamerState.activeTabKey ?? null;
+    const activeStreamerPreset =
+      activeStreamerTabKey && activeStreamerTabKey !== "scratch"
+        ? workspace.streamPresets.find((p) => p.id === activeStreamerTabKey)
+        : null;
     const streamerCount = hidden.has("streamer")
       ? 0
-      : workspace.streamerState.activeStreamIds.length;
+      : activeStreamerPreset
+        ? activeStreamerPreset.streamIds.length
+        : activeStreamerTabKey === "scratch"
+          ? workspace.streamerState.activeStreamIds.length
+          : 0;
     const audioCount = hidden.has("audio")
       ? 0
       : (workspace.audioTracks ?? []).length;
@@ -777,6 +786,8 @@ const KansoShell: React.FC = () => {
     workspace.lists,
     workspace.listItems,
     workspace.books.length,
+    workspace.streamPresets,
+    workspace.streamerState.activeTabKey,
     workspace.streamerState.activeStreamIds.length,
     workspace.audioTracks,
     workspace.contacts,

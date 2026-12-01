@@ -70,6 +70,7 @@ import {
   StreamChannelMeta,
   StreamFolder,
   StreamItem,
+  StreamPlaylistFolder,
   StreamPreset,
   StreamerState,
   ToastMessage,
@@ -286,6 +287,7 @@ function hasSyncableWorkspaceChanged(
     prev.aiChatFolders !== next.aiChatFolders ||
     prev.streams !== next.streams ||
     prev.streamFolders !== next.streamFolders ||
+    prev.streamPlaylistFolders !== next.streamPlaylistFolders ||
     prev.streamerState !== next.streamerState ||
     prev.streamPresets !== next.streamPresets ||
     prev.streamTopicIcons !== next.streamTopicIcons ||
@@ -330,14 +332,13 @@ function createDefaultSlot(
   };
 }
 
-function normalizeStreamerState(
-  raw: Partial<StreamerState> | undefined,
+function normalizeStackSlotsList(
+  rawSlots: StackSlot[] | undefined,
+  rawStreamIds: string[] | undefined,
   validStreamIds: Set<string>,
-): StreamerState {
-  const merged = { ...DEFAULT_STREAMER_STATE, ...(raw || {}) };
-  let slots: StackSlot[];
-  if (Array.isArray(merged.activeSlots) && merged.activeSlots.length > 0) {
-    slots = merged.activeSlots
+): StackSlot[] {
+  if (Array.isArray(rawSlots) && rawSlots.length > 0) {
+    return rawSlots
       .filter((sl) => sl && validStreamIds.has(sl.streamId))
       .map((sl) => ({
         slotId: sl.slotId || uid("slot"),
@@ -354,27 +355,226 @@ function normalizeStreamerState(
             : 10,
         playbackRate: typeof sl.playbackRate === "number" ? sl.playbackRate : 1,
       }));
-  } else if (
-    Array.isArray(merged.activeStreamIds) &&
-    merged.activeStreamIds.length > 0
-  ) {
-    slots = merged.activeStreamIds
+  }
+  if (Array.isArray(rawStreamIds) && rawStreamIds.length > 0) {
+    return rawStreamIds
       .filter((sid) => validStreamIds.has(sid))
       .map((sid) => createDefaultSlot(sid));
-  } else {
-    slots = [];
   }
+  return [];
+}
+
+function slugifyPlaylistCategory(label: string): string {
+  return (
+    label
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "folder"
+  );
+}
+
+function normalizeStreamerWorkspace(params: {
+  rawFolders?: StreamPlaylistFolder[];
+  rawPresets?: StreamPreset[];
+  rawState?: Partial<StreamerState>;
+  validStreamIds: Set<string>;
+  preserveSidebarOpen?: boolean;
+}): {
+  streamPlaylistFolders: StreamPlaylistFolder[];
+  streamPresets: StreamPreset[];
+  streamerState: StreamerState;
+} {
+  const { rawFolders, rawPresets, rawState, validStreamIds, preserveSidebarOpen } =
+    params;
+  const nowIso = new Date().toISOString();
+
+  // 1. Normalize dedicated playlist folders
+  const folderDrafts: StreamPlaylistFolder[] = Array.isArray(rawFolders)
+    ? rawFolders
+        .filter((f) => f && typeof f.id === "string" && f.id.trim())
+        .map((f) => ({
+          id: f.id,
+          name: (f.name || "Untitled Folder").trim() || "Untitled Folder",
+          parentId: typeof f.parentId === "string" ? f.parentId : null,
+          icon: typeof f.icon === "string" && f.icon.trim() ? f.icon.trim() : undefined,
+          sortOrder:
+            typeof f.sortOrder === "number" && Number.isFinite(f.sortOrder)
+              ? f.sortOrder
+              : undefined,
+          createdAt: f.createdAt || nowIso,
+        }))
+    : [];
+
+  const folderIdSet = new Set(folderDrafts.map((f) => f.id));
+  const folders: StreamPlaylistFolder[] = folderDrafts.map((f) => ({
+    ...f,
+    parentId:
+      f.parentId && f.parentId !== f.id && folderIdSet.has(f.parentId)
+        ? f.parentId
+        : null,
+  }));
+
+  const folderByLowerName = new Map<string, StreamPlaylistFolder>();
+  for (const f of folders) {
+    folderByLowerName.set(f.name.trim().toLowerCase(), f);
+  }
+
+  // 2. Normalize presets & idempotently migrate legacy categories into playlist folders
+  const shouldMigrateCategories = !rawState?.playlistCategoriesMigrated;
+  const sourcePresets = Array.isArray(rawPresets) ? rawPresets : [];
+
+  const presets: StreamPreset[] = sourcePresets
+    .filter((p) => p && typeof p.id === "string" && p.id.trim())
+    .map((p) => {
+      const normalizedSlots = normalizeStackSlotsList(
+        p.slots,
+        p.streamIds,
+        validStreamIds,
+      );
+      let resolvedFolderId: string | null =
+        typeof p.folderId === "string" && folderIdSet.has(p.folderId)
+          ? p.folderId
+          : null;
+
+      if (shouldMigrateCategories && !resolvedFolderId) {
+        const legacyCat = (p.category || "").trim();
+        if (legacyCat && legacyCat.toLowerCase() !== "general") {
+          const existing = folderByLowerName.get(legacyCat.toLowerCase());
+          if (existing) {
+            resolvedFolderId = existing.id;
+          } else {
+            const baseSlug = slugifyPlaylistCategory(legacyCat);
+            let candidateId = `spfold-mig-${baseSlug}`;
+            let suffix = 2;
+            while (folderIdSet.has(candidateId)) {
+              candidateId = `spfold-mig-${baseSlug}-${suffix++}`;
+            }
+            const createdFolder: StreamPlaylistFolder = {
+              id: candidateId,
+              name: legacyCat,
+              parentId: null,
+              sortOrder: folders.length,
+              createdAt: nowIso,
+            };
+            folders.push(createdFolder);
+            folderIdSet.add(createdFolder.id);
+            folderByLowerName.set(legacyCat.toLowerCase(), createdFolder);
+            resolvedFolderId = createdFolder.id;
+          }
+        }
+      }
+
+      const streamIds = normalizedSlots.map((sl) => sl.streamId);
+      return {
+        ...p,
+        name: (p.name || "Untitled Playlist").trim() || "Untitled Playlist",
+        folderId: resolvedFolderId,
+        layoutMode: p.layoutMode || "auto",
+        customRows:
+          typeof p.customRows === "number" && p.customRows >= 1
+            ? p.customRows
+            : 2,
+        customCols:
+          typeof p.customCols === "number" && p.customCols >= 1
+            ? p.customCols
+            : 2,
+        viewMode: p.viewMode || "grid",
+        sizingMode: p.sizingMode || "fit",
+        playerMode: p.playerMode === "native" ? "native" : "clean",
+        slots: normalizedSlots,
+        streamIds,
+        spotlightStreamId:
+          p.spotlightStreamId && streamIds.includes(p.spotlightStreamId)
+            ? p.spotlightStreamId
+            : streamIds[0] || null,
+      };
+    });
+
+  // 3. Normalize Scratch Mix & Multi-Tab State
+  const merged = { ...DEFAULT_STREAMER_STATE, ...(rawState || {}) };
+  const scratchSlots = normalizeStackSlotsList(
+    merged.activeSlots,
+    merged.activeStreamIds,
+    validStreamIds,
+  );
+  const scratchStreamIds = scratchSlots.map((s) => s.streamId);
+  const presetIdSet = new Set(presets.map((p) => p.id));
+
+  let openPresetIds: string[];
+  if (Array.isArray(rawState?.openPresetIds)) {
+    const seen = new Set<string>();
+    openPresetIds = [];
+    for (const id of rawState.openPresetIds) {
+      if (typeof id === "string" && presetIdSet.has(id) && !seen.has(id)) {
+        seen.add(id);
+        openPresetIds.push(id);
+      }
+    }
+  } else if (merged.activePresetId && presetIdSet.has(merged.activePresetId)) {
+    openPresetIds = [merged.activePresetId];
+  } else {
+    openPresetIds = [];
+  }
+
+  let scratchTabOpen: boolean;
+  if (typeof rawState?.scratchTabOpen === "boolean") {
+    scratchTabOpen = rawState.scratchTabOpen;
+  } else if (Array.isArray(rawState?.openPresetIds)) {
+    scratchTabOpen = scratchSlots.length > 0;
+  } else {
+    scratchTabOpen = scratchSlots.length > 0 || openPresetIds.length === 0;
+  }
+
+  const candidateKey =
+    rawState?.activeTabKey !== undefined
+      ? rawState.activeTabKey
+      : merged.activePresetId && openPresetIds.includes(merged.activePresetId)
+        ? merged.activePresetId
+        : scratchTabOpen
+          ? "scratch"
+          : openPresetIds[0] ?? null;
+
+  let activeTabKey: string | null;
+  if (candidateKey === "scratch") {
+    activeTabKey = scratchTabOpen ? "scratch" : openPresetIds[0] ?? null;
+  } else if (typeof candidateKey === "string" && openPresetIds.includes(candidateKey)) {
+    activeTabKey = candidateKey;
+  } else {
+    activeTabKey = openPresetIds[0] ?? (scratchTabOpen ? "scratch" : null);
+  }
+
+  const activePresetId =
+    activeTabKey && activeTabKey !== "scratch" ? activeTabKey : null;
+
   return {
-    ...merged,
-    activeSlots: slots,
-    activeStreamIds: slots.map((s) => s.streamId),
-    viewMode: merged.viewMode || "grid",
-    sizingMode: merged.sizingMode || "fit",
-    masterVolume:
-      typeof merged.masterVolume === "number"
-        ? Math.max(0, Math.min(100, Math.round(merged.masterVolume)))
-        : 100,
-    sidebarOpen: merged.sidebarOpen ?? true,
+    streamPlaylistFolders: folders,
+    streamPresets: presets,
+    streamerState: {
+      ...merged,
+      activeSlots: scratchSlots,
+      activeStreamIds: scratchStreamIds,
+      spotlightStreamId:
+        merged.spotlightStreamId && scratchStreamIds.includes(merged.spotlightStreamId)
+          ? merged.spotlightStreamId
+          : scratchStreamIds[0] || null,
+      viewMode: merged.viewMode || "grid",
+      sizingMode: merged.sizingMode || "fit",
+      playerMode: merged.playerMode === "native" ? "native" : "clean",
+      masterVolume:
+        typeof merged.masterVolume === "number"
+          ? Math.max(0, Math.min(100, Math.round(merged.masterVolume)))
+          : 100,
+      sidebarOpen:
+        preserveSidebarOpen !== undefined
+          ? preserveSidebarOpen
+          : (merged.sidebarOpen ?? true),
+      openPresetIds,
+      activeTabKey,
+      activePresetId,
+      scratchTabOpen,
+      playlistCategoriesMigrated: true,
+    },
   };
 }
 
@@ -581,21 +781,26 @@ function normalizeParsedWorkspace(
       parsed.streamChannels && typeof parsed.streamChannels === "object"
         ? parsed.streamChannels
         : {},
-    streamPresets: Array.isArray(parsed.streamPresets)
-      ? parsed.streamPresets
-      : hasStreamsField
-        ? []
-        : seed.streamPresets,
-    streamerState: parsed.streamerState
-      ? normalizeStreamerState(
-          parsed.streamerState,
-          new Set(
-            (hasStreamsField ? parsed.streams! : seed.streams).map((s) => s.id),
-          ),
-        )
-      : hasStreamsField
-        ? { ...DEFAULT_STREAMER_STATE }
-        : seed.streamerState,
+    ...normalizeStreamerWorkspace({
+      rawFolders: Array.isArray(parsed.streamPlaylistFolders)
+        ? parsed.streamPlaylistFolders
+        : hasStreamsField
+          ? []
+          : (seed.streamPlaylistFolders ?? []),
+      rawPresets: Array.isArray(parsed.streamPresets)
+        ? parsed.streamPresets
+        : hasStreamsField
+          ? []
+          : seed.streamPresets,
+      rawState: parsed.streamerState
+        ? parsed.streamerState
+        : hasStreamsField
+          ? { ...DEFAULT_STREAMER_STATE }
+          : seed.streamerState,
+      validStreamIds: new Set(
+        (hasStreamsField ? parsed.streams! : seed.streams).map((s) => s.id),
+      ),
+    }),
     audioTracks: Array.isArray(parsed.audioTracks) ? parsed.audioTracks : [],
     audioFolders: Array.isArray(parsed.audioFolders) ? parsed.audioFolders : [],
     audioPlaylists: Array.isArray(parsed.audioPlaylists)
@@ -1048,12 +1253,24 @@ interface WorkspaceContextValue {
   addStreamSlot: (
     streamId: string,
     overrides?: Partial<Omit<StackSlot, "slotId" | "streamId">>,
+    targetTabKey?: string | null,
   ) => StackSlot | null;
-  updateStreamSlot: (slotId: string, patch: Partial<StackSlot>) => void;
-  updateAllStreamSlots: (updater: (slot: StackSlot) => StackSlot) => void;
-  removeStreamSlot: (slotId: string) => void;
-  clearStreamSlots: () => void;
-  reorderActiveSlots: (fromIndex: number, toIndex: number) => void;
+  updateStreamSlot: (
+    slotId: string,
+    patch: Partial<StackSlot>,
+    targetTabKey?: string | null,
+  ) => void;
+  updateAllStreamSlots: (
+    updater: (slot: StackSlot) => StackSlot,
+    targetTabKey?: string | null,
+  ) => void;
+  removeStreamSlot: (slotId: string, targetTabKey?: string | null) => void;
+  clearStreamSlots: (targetTabKey?: string | null) => void;
+  reorderActiveSlots: (
+    fromIndex: number,
+    toIndex: number,
+    targetTabKey?: string | null,
+  ) => void;
   incrementStreamListen: (id: string) => void;
   addStreamFolder: (
     name: string,
@@ -1067,6 +1284,21 @@ interface WorkspaceContextValue {
     position: "before" | "after" | "inside",
   ) => void;
   deleteStreamFolder: (id: string) => void;
+  addStreamPlaylistFolder: (
+    name: string,
+    parentId?: string | null,
+    icon?: string,
+  ) => StreamPlaylistFolder;
+  updateStreamPlaylistFolder: (
+    id: string,
+    patch: Partial<StreamPlaylistFolder>,
+  ) => void;
+  reorderStreamPlaylistFolders: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after" | "inside",
+  ) => void;
+  deleteStreamPlaylistFolder: (id: string) => void;
   setStreamTopicIcon: (topic: string, icon: string | undefined) => void;
   renameStreamTopic: (fromTopic: string, targetTopic: string) => number;
   reorderStreamTopics: (orderedTopics: string[]) => void;
@@ -1089,15 +1321,66 @@ interface WorkspaceContextValue {
     },
   ) => number;
   deleteStreamChannels: (channelNames: string[]) => number;
-  reorderActiveStreams: (fromIndex: number, toIndex: number) => void;
+  reorderActiveStreams: (
+    fromIndex: number,
+    toIndex: number,
+    targetTabKey?: string | null,
+  ) => void;
   reorderVaultStreams: (sortOrderById: Record<string, number>) => void;
   updateStreamerState: (patch: Partial<StreamerState>) => void;
-  saveStreamPreset: (name: string, category?: string) => StreamPreset;
+  updateActiveTabSettings: (
+    patch: Partial<
+      Pick<
+        StreamPreset,
+        | "layoutMode"
+        | "customRows"
+        | "customCols"
+        | "viewMode"
+        | "sizingMode"
+        | "playerMode"
+        | "spotlightStreamId"
+      >
+    >,
+    targetTabKey?: string | null,
+  ) => void;
+  openStreamPlaylistTab: (presetId: string) => void;
+  openScratchMixTab: () => void;
+  closeStreamTab: (tabKey: string) => void;
+  closeOtherStreamTabs: (keepTabKey: string) => void;
+  closeAllStreamTabs: () => void;
+  reorderStreamTabs: (
+    draggedPresetId: string,
+    targetPresetId: string,
+    position: "before" | "after",
+  ) => void;
+  createNewStreamPlaylistTab: (options?: {
+    name?: string;
+    folderId?: string | null;
+    fromScratch?: boolean;
+  }) => StreamPreset;
+  moveStreamPlaylistToFolder: (
+    presetId: string,
+    folderId: string | null,
+  ) => void;
+  saveStreamPreset: (name: string, folderIdOrCategory?: string | null) => StreamPreset;
   loadStreamPreset: (presetId: string, mode?: "replace" | "append") => void;
   updateStreamPreset: (
     presetId: string,
     patch: Partial<
-      Pick<StreamPreset, "name" | "category" | "pinned" | "sortOrder">
+      Pick<
+        StreamPreset,
+        | "name"
+        | "category"
+        | "folderId"
+        | "pinned"
+        | "sortOrder"
+        | "layoutMode"
+        | "customRows"
+        | "customCols"
+        | "viewMode"
+        | "sizingMode"
+        | "playerMode"
+      >
     >,
   ) => void;
   updateStreamPresetMix: (presetId: string) => void;
@@ -5063,6 +5346,77 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace, pushToast],
   );
 
+  const resolveTargetPresetIndex = (
+    prev: KansoWorkspace,
+    targetTabKey?: string | null,
+  ): number => {
+    const resolvedKey =
+      targetTabKey !== undefined
+        ? targetTabKey
+        : prev.streamerState.activeTabKey ?? null;
+    if (!resolvedKey || resolvedKey === "scratch") return -1;
+    return prev.streamPresets.findIndex((p) => p.id === resolvedKey);
+  };
+
+  const applySlotsUpdateToTab = (
+    prev: KansoWorkspace,
+    targetTabKey: string | null | undefined,
+    updater: (slots: StackSlot[]) => StackSlot[],
+    options?: { openScratchIfClosed?: boolean; spotlightFallback?: string | null },
+  ): KansoWorkspace => {
+    const presetIdx = resolveTargetPresetIndex(prev, targetTabKey);
+    if (presetIdx !== -1) {
+      const targetPreset = prev.streamPresets[presetIdx];
+      const currentSlots = targetPreset.slots ?? [];
+      const nextSlots = updater(currentSlots);
+      const nextIds = nextSlots.map((sl) => sl.streamId);
+      const nextSpotlight = nextIds.includes(targetPreset.spotlightStreamId || "")
+        ? targetPreset.spotlightStreamId
+        : options?.spotlightFallback && nextIds.includes(options.spotlightFallback)
+          ? options.spotlightFallback
+          : nextIds[0] || null;
+      const nextPresets = [...prev.streamPresets];
+      nextPresets[presetIdx] = {
+        ...targetPreset,
+        slots: nextSlots,
+        streamIds: nextIds,
+        spotlightStreamId: nextSpotlight,
+      };
+      return { ...prev, streamPresets: nextPresets };
+    }
+
+    const currentSlots = prev.streamerState.activeSlots ?? [];
+    const nextSlots = updater(currentSlots);
+    const nextIds = nextSlots.map((sl) => sl.streamId);
+    const nextSpotlight = nextIds.includes(
+      prev.streamerState.spotlightStreamId || "",
+    )
+      ? prev.streamerState.spotlightStreamId
+      : options?.spotlightFallback && nextIds.includes(options.spotlightFallback)
+        ? options.spotlightFallback
+        : nextIds[0] || null;
+    const shouldOpenScratch =
+      options?.openScratchIfClosed && nextSlots.length > 0;
+    return {
+      ...prev,
+      streamerState: {
+        ...prev.streamerState,
+        activeSlots: nextSlots,
+        activeStreamIds: nextIds,
+        spotlightStreamId: nextSpotlight,
+        activePresetId: shouldOpenScratch
+          ? null
+          : prev.streamerState.activePresetId,
+        scratchTabOpen: shouldOpenScratch
+          ? true
+          : prev.streamerState.scratchTabOpen,
+        activeTabKey: shouldOpenScratch
+          ? "scratch"
+          : prev.streamerState.activeTabKey,
+      },
+    };
+  };
+
   // Streamer (Multi-YouTube Grid + Saved URLs Vault + Folders + Presets)
   const addStream = useCallback(
     (
@@ -5081,24 +5435,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         addedAt: nowIso,
       };
       mutateWorkspace((prev) => {
-        const currentSlots = prev.streamerState.activeSlots ?? [];
-        const nextSlots = addToGrid
-          ? [...currentSlots, createDefaultSlot(created.id)]
-          : currentSlots;
-        return {
+        const withStream = {
           ...prev,
           streams: [created, ...prev.streams],
-          streamerState: addToGrid
-            ? {
-                ...prev.streamerState,
-                activeSlots: nextSlots,
-                activeStreamIds: nextSlots.map((sl) => sl.streamId),
-                spotlightStreamId:
-                  prev.streamerState.spotlightStreamId || created.id,
-                activePresetId: null,
-              }
-            : prev.streamerState,
         };
+        if (!addToGrid) return withStream;
+        const activeKey = prev.streamerState.activeTabKey ?? null;
+        return applySlotsUpdateToTab(
+          withStream,
+          activeKey,
+          (slots) => [...slots, createDefaultSlot(created.id)],
+          {
+            openScratchIfClosed: !activeKey || activeKey === "scratch",
+            spotlightFallback: created.id,
+          },
+        );
       });
       pushToast(`Saved "${created.customLabel || created.title}"`, "success");
       return created;
@@ -5124,18 +5475,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const currentSlots = prev.streamerState.activeSlots ?? [];
         const nextSlots = currentSlots.filter((sl) => sl.streamId !== id);
         const nextActive = nextSlots.map((sl) => sl.streamId);
-        const nextPresets = prev.streamPresets
-          .map((p) => ({
+        const nextPresets = prev.streamPresets.map((p) => {
+          const filteredSlots = (p.slots ?? []).filter(
+            (sl) => sl.streamId !== id,
+          );
+          const filteredIds = p.streamIds.filter((sid) => sid !== id);
+          return {
             ...p,
-            streamIds: p.streamIds.filter((sid) => sid !== id),
-            slots: p.slots
-              ? p.slots.filter((sl) => sl.streamId !== id)
-              : undefined,
-          }))
-          .filter((p) => p.streamIds.length > 0);
-        const activePresetStillExists =
-          prev.streamerState.activePresetId !== null &&
-          nextPresets.some((p) => p.id === prev.streamerState.activePresetId);
+            streamIds: filteredIds,
+            slots: p.slots ? filteredSlots : undefined,
+            spotlightStreamId:
+              p.spotlightStreamId === id
+                ? filteredIds[0] || null
+                : p.spotlightStreamId,
+          };
+        });
         return {
           ...prev,
           streams: prev.streams.filter((s) => s.id !== id),
@@ -5148,9 +5502,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               prev.streamerState.spotlightStreamId === id
                 ? nextActive[0] || null
                 : prev.streamerState.spotlightStreamId,
-            activePresetId: activePresetStillExists
-              ? prev.streamerState.activePresetId
-              : null,
           },
         };
       });
@@ -5163,17 +5514,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (id: string) => {
       const nowIso = new Date().toISOString();
       mutateWorkspace((prev) => {
-        const currentSlots = prev.streamerState.activeSlots ?? [];
+        const activeKey = prev.streamerState.activeTabKey ?? null;
+        const presetIdx = resolveTargetPresetIndex(prev, activeKey);
+        const currentSlots =
+          presetIdx !== -1
+            ? prev.streamPresets[presetIdx].slots ?? []
+            : prev.streamerState.activeSlots ?? [];
         const exists = currentSlots.some((sl) => sl.streamId === id);
-        const nextSlots = exists
-          ? currentSlots.filter((sl) => sl.streamId !== id)
-          : [...currentSlots, createDefaultSlot(id)];
-        const nextActive = nextSlots.map((sl) => sl.streamId);
-        return {
-          ...prev,
-          streams: exists
-            ? prev.streams
-            : prev.streams.map((s) =>
+
+        const nextWithStreams = exists
+          ? prev
+          : {
+              ...prev,
+              streams: prev.streams.map((s) =>
                 s.id === id
                   ? {
                       ...s,
@@ -5182,18 +5535,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                     }
                   : s,
               ),
-          streamerState: {
-            ...prev.streamerState,
-            activeSlots: nextSlots,
-            activeStreamIds: nextActive,
-            spotlightStreamId:
-              exists && prev.streamerState.spotlightStreamId === id
-                ? nextActive[0] || null
-                : prev.streamerState.spotlightStreamId || nextActive[0] || null,
-            activePresetId:
-              nextSlots.length === 0 ? null : prev.streamerState.activePresetId,
+            };
+
+        return applySlotsUpdateToTab(
+          nextWithStreams,
+          activeKey,
+          (slots) =>
+            exists
+              ? slots.filter((sl) => sl.streamId !== id)
+              : [...slots, createDefaultSlot(id)],
+          {
+            openScratchIfClosed: !exists && (!activeKey || activeKey === "scratch"),
+            spotlightFallback: id,
           },
-        };
+        );
       });
     },
     [mutateWorkspace],
@@ -5218,25 +5573,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const nowIso = new Date().toISOString();
       mutateWorkspace((prev) => {
-        const currentSlots = prev.streamerState.activeSlots ?? [];
+        const activeKey = prev.streamerState.activeTabKey ?? null;
+        const presetIdx = resolveTargetPresetIndex(prev, activeKey);
+        const currentSlots =
+          presetIdx !== -1
+            ? prev.streamPresets[presetIdx].slots ?? []
+            : prev.streamerState.activeSlots ?? [];
         const existingSet = new Set(currentSlots.map((sl) => sl.streamId));
-        const nextSlots =
-          mode === "append"
-            ? [
-                ...currentSlots,
-                ...validUniqueIds
-                  .filter((sid) => !existingSet.has(sid))
-                  .map((sid) => createDefaultSlot(sid)),
-              ]
-            : validUniqueIds.map((sid) => createDefaultSlot(sid));
-        const nextActive = nextSlots.map((sl) => sl.streamId);
         const newlyAddedSet = new Set(
           mode === "append"
             ? validUniqueIds.filter((sid) => !existingSet.has(sid))
             : validUniqueIds,
         );
 
-        return {
+        const updatedPrev = {
           ...prev,
           streams: prev.streams.map((s) =>
             newlyAddedSet.has(s.id)
@@ -5247,25 +5597,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 }
               : s,
           ),
-          streamerState: {
-            ...prev.streamerState,
-            activeSlots: nextSlots,
-            activeStreamIds: nextActive,
-            spotlightStreamId: nextActive.includes(
-              prev.streamerState.spotlightStreamId || "",
-            )
-              ? prev.streamerState.spotlightStreamId
-              : nextActive[0] || null,
-            activePresetId:
-              mode === "append" ? prev.streamerState.activePresetId : null,
-          },
         };
+
+        return applySlotsUpdateToTab(
+          updatedPrev,
+          activeKey,
+          (slots) => {
+            if (mode === "append") {
+              const curSet = new Set(slots.map((sl) => sl.streamId));
+              return [
+                ...slots,
+                ...validUniqueIds
+                  .filter((sid) => !curSet.has(sid))
+                  .map((sid) => createDefaultSlot(sid)),
+              ];
+            }
+            return validUniqueIds.map((sid) => createDefaultSlot(sid));
+          },
+          {
+            openScratchIfClosed: !activeKey || activeKey === "scratch",
+            spotlightFallback: validUniqueIds[0] || null,
+          },
+        );
       });
 
       const actionWord = mode === "append" ? "Added" : "Loaded";
       const targetText = label ? ` from "${label}"` : "";
       pushToast(
-        `${actionWord} ${validUniqueIds.length} ${validUniqueIds.length === 1 ? "stream" : "streams"}${targetText} to Live Stack`,
+        `${actionWord} ${validUniqueIds.length} ${validUniqueIds.length === 1 ? "stream" : "streams"}${targetText}`,
         "success",
       );
     },
@@ -5276,6 +5635,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (
       streamId: string,
       overrides?: Partial<Omit<StackSlot, "slotId" | "streamId">>,
+      targetTabKey?: string | null,
     ): StackSlot | null => {
       const target = latestWorkspaceRef.current.streams.find(
         (s) => s.id === streamId,
@@ -5284,9 +5644,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const newSlot = createDefaultSlot(streamId, overrides);
       const nowIso = new Date().toISOString();
       mutateWorkspace((prev) => {
-        const currentSlots = prev.streamerState.activeSlots ?? [];
-        const nextSlots = [...currentSlots, newSlot];
-        return {
+        const resolvedKey =
+          targetTabKey !== undefined
+            ? targetTabKey
+            : prev.streamerState.activeTabKey ?? null;
+        const withListen = {
           ...prev,
           streams: prev.streams.map((s) =>
             s.id === streamId
@@ -5297,14 +5659,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 }
               : s,
           ),
-          streamerState: {
-            ...prev.streamerState,
-            activeSlots: nextSlots,
-            activeStreamIds: nextSlots.map((sl) => sl.streamId),
-            spotlightStreamId: prev.streamerState.spotlightStreamId || streamId,
-            activePresetId: prev.streamerState.activePresetId,
-          },
         };
+        return applySlotsUpdateToTab(
+          withListen,
+          resolvedKey,
+          (slots) => [...slots, newSlot],
+          {
+            openScratchIfClosed: !resolvedKey || resolvedKey === "scratch",
+            spotlightFallback: streamId,
+          },
+        );
       });
       return newSlot;
     },
@@ -5312,105 +5676,98 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const updateStreamSlot = useCallback(
-    (slotId: string, patch: Partial<StackSlot>) => {
+    (
+      slotId: string,
+      patch: Partial<StackSlot>,
+      targetTabKey?: string | null,
+    ) => {
       mutateWorkspace((prev) => {
-        const currentSlots = prev.streamerState.activeSlots ?? [];
-        const nextSlots = currentSlots.map((sl) =>
-          sl.slotId === slotId ? { ...sl, ...patch } : sl,
+        if (targetTabKey !== undefined) {
+          return applySlotsUpdateToTab(prev, targetTabKey, (slots) =>
+            slots.map((sl) => (sl.slotId === slotId ? { ...sl, ...patch } : sl)),
+          );
+        }
+        // Locate owning preset or scratch mix automatically by slotId
+        const ownerPreset = prev.streamPresets.find((p) =>
+          (p.slots ?? []).some((sl) => sl.slotId === slotId),
         );
-        return {
-          ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            activeSlots: nextSlots,
-          },
-        };
+        const resolvedKey = ownerPreset ? ownerPreset.id : "scratch";
+        return applySlotsUpdateToTab(prev, resolvedKey, (slots) =>
+          slots.map((sl) => (sl.slotId === slotId ? { ...sl, ...patch } : sl)),
+        );
       });
     },
     [mutateWorkspace],
   );
 
   const updateAllStreamSlots = useCallback(
-    (updater: (slot: StackSlot) => StackSlot) => {
-      mutateWorkspace((prev) => {
-        const currentSlots = prev.streamerState.activeSlots ?? [];
-        const nextSlots = currentSlots.map(updater);
-        return {
-          ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            activeSlots: nextSlots,
-          },
-        };
-      });
+    (
+      updater: (slot: StackSlot) => StackSlot,
+      targetTabKey?: string | null,
+    ) => {
+      mutateWorkspace((prev) =>
+        applySlotsUpdateToTab(prev, targetTabKey, (slots) => slots.map(updater)),
+      );
     },
     [mutateWorkspace],
   );
 
   const removeStreamSlot = useCallback(
-    (slotId: string) => {
+    (slotId: string, targetTabKey?: string | null) => {
       mutateWorkspace((prev) => {
-        const currentSlots = prev.streamerState.activeSlots ?? [];
-        const nextSlots = currentSlots.filter((sl) => sl.slotId !== slotId);
-        const nextActive = nextSlots.map((sl) => sl.streamId);
-        return {
-          ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            activeSlots: nextSlots,
-            activeStreamIds: nextActive,
-            spotlightStreamId: nextActive.includes(
-              prev.streamerState.spotlightStreamId || "",
-            )
-              ? prev.streamerState.spotlightStreamId
-              : nextActive[0] || null,
-            activePresetId:
-              nextSlots.length === 0 ? null : prev.streamerState.activePresetId,
-          },
-        };
+        const ownerPreset =
+          targetTabKey !== undefined
+            ? null
+            : prev.streamPresets.find((p) =>
+                (p.slots ?? []).some((sl) => sl.slotId === slotId),
+              );
+        const resolvedKey =
+          targetTabKey !== undefined
+            ? targetTabKey
+            : ownerPreset
+              ? ownerPreset.id
+              : "scratch";
+        return applySlotsUpdateToTab(prev, resolvedKey, (slots) =>
+          slots.filter((sl) => sl.slotId !== slotId),
+        );
       });
     },
     [mutateWorkspace],
   );
 
-  const clearStreamSlots = useCallback(() => {
-    mutateWorkspace((prev) => ({
-      ...prev,
-      streamerState: {
-        ...prev.streamerState,
-        activeSlots: [],
-        activeStreamIds: [],
-        spotlightStreamId: null,
-        activePresetId: null,
-      },
-    }));
-    pushToast("Cleared active stack");
-  }, [mutateWorkspace, pushToast]);
+  const clearStreamSlots = useCallback(
+    (targetTabKey?: string | null) => {
+      mutateWorkspace((prev) =>
+        applySlotsUpdateToTab(prev, targetTabKey, () => []),
+      );
+      pushToast("Cleared streams in tab");
+    },
+    [mutateWorkspace, pushToast],
+  );
 
   const reorderActiveSlots = useCallback(
-    (fromIndex: number, toIndex: number) => {
-      mutateWorkspace((prev) => {
-        const list = [...(prev.streamerState.activeSlots ?? [])];
-        if (
-          fromIndex < 0 ||
-          toIndex < 0 ||
-          fromIndex >= list.length ||
-          toIndex >= list.length ||
-          fromIndex === toIndex
-        ) {
-          return prev;
-        }
-        const [moved] = list.splice(fromIndex, 1);
-        list.splice(toIndex, 0, moved);
-        return {
-          ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            activeSlots: list,
-            activeStreamIds: list.map((sl) => sl.streamId),
-          },
-        };
-      });
+    (
+      fromIndex: number,
+      toIndex: number,
+      targetTabKey?: string | null,
+    ) => {
+      mutateWorkspace((prev) =>
+        applySlotsUpdateToTab(prev, targetTabKey, (slots) => {
+          const list = [...slots];
+          if (
+            fromIndex < 0 ||
+            toIndex < 0 ||
+            fromIndex >= list.length ||
+            toIndex >= list.length ||
+            fromIndex === toIndex
+          ) {
+            return slots;
+          }
+          const [moved] = list.splice(fromIndex, 1);
+          list.splice(toIndex, 0, moved);
+          return list;
+        }),
+      );
     },
     [mutateWorkspace],
   );
@@ -5879,29 +6236,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           (sl) => !removedIds.has(sl.streamId),
         );
         const nextActive = nextSlots.map((sl) => sl.streamId);
-        const nextPresets = prev.streamPresets
-          .map((p) => {
-            const filteredSlots = (p.slots ?? []).filter(
-              (sl) => !removedIds.has(sl.streamId),
-            );
-            const filteredIds = p.streamIds.filter((sid) => !removedIds.has(sid));
-            return {
-              ...p,
-              streamIds: filteredIds,
-              slots: p.slots ? filteredSlots : undefined,
-              spotlightStreamId:
-                p.spotlightStreamId && removedIds.has(p.spotlightStreamId)
-                  ? filteredIds[0] || null
-                  : p.spotlightStreamId,
-            };
-          })
-          .filter((p) => p.streamIds.length > 0);
-
-        const nextPresetStillExists =
-          prev.streamerState.activePresetId !== null &&
-          nextPresets.some(
-            (p) => p.id === prev.streamerState.activePresetId,
+        const nextPresets = prev.streamPresets.map((p) => {
+          const filteredSlots = (p.slots ?? []).filter(
+            (sl) => !removedIds.has(sl.streamId),
           );
+          const filteredIds = p.streamIds.filter((sid) => !removedIds.has(sid));
+          return {
+            ...p,
+            streamIds: filteredIds,
+            slots: p.slots ? filteredSlots : undefined,
+            spotlightStreamId:
+              p.spotlightStreamId && removedIds.has(p.spotlightStreamId)
+                ? filteredIds[0] || null
+                : p.spotlightStreamId,
+          };
+        });
 
         const nextChannels = { ...(prev.streamChannels ?? {}) };
         for (const name of targetSet) {
@@ -5922,9 +6271,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               removedIds.has(prev.streamerState.spotlightStreamId)
                 ? nextActive[0] || null
                 : prev.streamerState.spotlightStreamId,
-            activePresetId: nextPresetStillExists
-              ? prev.streamerState.activePresetId
-              : null,
           },
         };
       });
@@ -5978,6 +6324,161 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const addStreamPlaylistFolder = useCallback(
+    (
+      name: string,
+      parentId: string | null = null,
+      icon?: string,
+    ): StreamPlaylistFolder => {
+      const trimmed = name.trim() || "Untitled Folder";
+      const created: StreamPlaylistFolder = {
+        id: uid("spfold"),
+        name: trimmed,
+        parentId,
+        icon: icon?.trim() || undefined,
+        createdAt: new Date().toISOString(),
+      };
+      mutateWorkspace((prev) => {
+        const siblings = (prev.streamPlaylistFolders ?? []).filter(
+          (f) => (f.parentId ?? null) === (parentId ?? null),
+        );
+        const orderedOrders = siblings
+          .map((f) => f.sortOrder)
+          .filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+        const nextCreated =
+          orderedOrders.length > 0
+            ? { ...created, sortOrder: Math.max(...orderedOrders) + 1 }
+            : created;
+        return {
+          ...prev,
+          streamPlaylistFolders: [...(prev.streamPlaylistFolders ?? []), nextCreated],
+        };
+      });
+      pushToast(`Created playlist folder "${trimmed}"`, "success");
+      return created;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const updateStreamPlaylistFolder = useCallback(
+    (id: string, patch: Partial<StreamPlaylistFolder>) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        streamPlaylistFolders: (prev.streamPlaylistFolders ?? []).map((f) =>
+          f.id === id ? { ...f, ...patch } : f,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const reorderStreamPlaylistFolders = useCallback(
+    (
+      draggedId: string,
+      targetId: string,
+      position: "before" | "after" | "inside",
+    ) => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      const compareFolders = (a: StreamPlaylistFolder, b: StreamPlaylistFolder) => {
+        const ao =
+          typeof a.sortOrder === "number" && Number.isFinite(a.sortOrder)
+            ? a.sortOrder
+            : null;
+        const bo =
+          typeof b.sortOrder === "number" && Number.isFinite(b.sortOrder)
+            ? b.sortOrder
+            : null;
+        if (ao !== null && bo !== null && ao !== bo) return ao - bo;
+        if (ao !== null && bo === null) return -1;
+        if (ao === null && bo !== null) return 1;
+        return a.name.localeCompare(b.name);
+      };
+
+      mutateWorkspace((prev) => {
+        const current = prev.streamPlaylistFolders ?? [];
+        const byId = new Map(current.map((f) => [f.id, f]));
+        const dragged = byId.get(draggedId);
+        const target = byId.get(targetId);
+        if (!dragged || !target) return prev;
+
+        const nextParentId =
+          position === "inside" ? target.id : (target.parentId ?? null);
+
+        let cursor: string | null | undefined = nextParentId;
+        const seen = new Set<string>();
+        while (cursor && !seen.has(cursor)) {
+          if (cursor === draggedId) return prev;
+          seen.add(cursor);
+          cursor = byId.get(cursor)?.parentId ?? null;
+        }
+
+        const updatedDragged: StreamPlaylistFolder =
+          (dragged.parentId ?? null) === nextParentId
+            ? dragged
+            : { ...dragged, parentId: nextParentId };
+
+        const siblings = current
+          .filter(
+            (f) =>
+              f.id !== draggedId &&
+              (f.parentId && byId.has(f.parentId) ? f.parentId : null) ===
+                nextParentId,
+          )
+          .sort(compareFolders);
+
+        if (position === "inside") {
+          siblings.push(updatedDragged);
+        } else {
+          const targetIdx = siblings.findIndex((f) => f.id === targetId);
+          if (targetIdx === -1) return prev;
+          const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+          siblings.splice(insertIdx, 0, updatedDragged);
+        }
+
+        const orderBySiblingId = new Map<string, number>();
+        siblings.forEach((f, idx) => orderBySiblingId.set(f.id, idx));
+
+        const nextFolders = current.map((f) => {
+          const base = f.id === draggedId ? updatedDragged : f;
+          const nextOrder = orderBySiblingId.get(base.id);
+          if (nextOrder !== undefined) {
+            return { ...base, sortOrder: nextOrder };
+          }
+          return base;
+        });
+
+        return {
+          ...prev,
+          streamPlaylistFolders: nextFolders,
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const deleteStreamPlaylistFolder = useCallback(
+    (id: string) => {
+      mutateWorkspace((prev) => {
+        const folders = prev.streamPlaylistFolders ?? [];
+        const target = folders.find((f) => f.id === id);
+        const fallbackParent = target?.parentId ?? null;
+        return {
+          ...prev,
+          streamPlaylistFolders: folders
+            .filter((f) => f.id !== id)
+            .map((f) =>
+              f.parentId === id ? { ...f, parentId: fallbackParent } : f,
+            ),
+          streamPresets: prev.streamPresets.map((p) =>
+            p.folderId === id ? { ...p, folderId: fallbackParent } : p,
+          ),
+        };
+      });
+      pushToast("Playlist folder deleted");
+    },
+    [mutateWorkspace, pushToast],
+  );
+
   const updateStreamerState = useCallback(
     (patch: Partial<StreamerState>) => {
       mutateWorkspace((prev) => ({
@@ -5988,32 +6489,354 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const updateActiveTabSettings = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          StreamPreset,
+          | "layoutMode"
+          | "customRows"
+          | "customCols"
+          | "viewMode"
+          | "sizingMode"
+          | "playerMode"
+          | "spotlightStreamId"
+        >
+      >,
+      targetTabKey?: string | null,
+    ) => {
+      mutateWorkspace((prev) => {
+        const presetIdx = resolveTargetPresetIndex(prev, targetTabKey);
+        if (presetIdx !== -1) {
+          const nextPresets = [...prev.streamPresets];
+          nextPresets[presetIdx] = {
+            ...nextPresets[presetIdx],
+            ...patch,
+          };
+          return { ...prev, streamPresets: nextPresets };
+        }
+        return {
+          ...prev,
+          streamerState: {
+            ...prev.streamerState,
+            ...patch,
+          },
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const openStreamPlaylistTab = useCallback(
+    (presetId: string) => {
+      mutateWorkspace((prev) => {
+        if (!prev.streamPresets.some((p) => p.id === presetId)) return prev;
+        const currentOpen = prev.streamerState.openPresetIds ?? [];
+        const nextOpen = currentOpen.includes(presetId)
+          ? currentOpen
+          : [...currentOpen, presetId];
+        return {
+          ...prev,
+          streamerState: {
+            ...prev.streamerState,
+            openPresetIds: nextOpen,
+            activeTabKey: presetId,
+            activePresetId: presetId,
+          },
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const openScratchMixTab = useCallback(() => {
+    mutateWorkspace((prev) => ({
+      ...prev,
+      streamerState: {
+        ...prev.streamerState,
+        scratchTabOpen: true,
+        activeTabKey: "scratch",
+        activePresetId: null,
+      },
+    }));
+  }, [mutateWorkspace]);
+
+  const closeStreamTab = useCallback(
+    (tabKey: string) => {
+      mutateWorkspace((prev) => {
+        const currentOpen = prev.streamerState.openPresetIds ?? [];
+        const currentScratch = Boolean(prev.streamerState.scratchTabOpen);
+        const currentActive = prev.streamerState.activeTabKey ?? null;
+
+        if (tabKey === "scratch") {
+          const nextActive =
+            currentActive === "scratch"
+              ? currentOpen[0] ?? null
+              : currentActive;
+          return {
+            ...prev,
+            streamerState: {
+              ...prev.streamerState,
+              scratchTabOpen: false,
+              activeTabKey: nextActive,
+              activePresetId:
+                nextActive && nextActive !== "scratch" ? nextActive : null,
+            },
+          };
+        }
+
+        const closedIdx = currentOpen.indexOf(tabKey);
+        if (closedIdx === -1) return prev;
+        const nextOpen = currentOpen.filter((id) => id !== tabKey);
+        let nextActive = currentActive;
+        if (currentActive === tabKey) {
+          nextActive =
+            nextOpen[closedIdx - 1] ??
+            nextOpen[closedIdx] ??
+            (currentScratch ? "scratch" : null);
+        }
+        return {
+          ...prev,
+          streamerState: {
+            ...prev.streamerState,
+            openPresetIds: nextOpen,
+            activeTabKey: nextActive,
+            activePresetId:
+              nextActive && nextActive !== "scratch" ? nextActive : null,
+          },
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const closeOtherStreamTabs = useCallback(
+    (keepTabKey: string) => {
+      mutateWorkspace((prev) => {
+        if (keepTabKey === "scratch") {
+          return {
+            ...prev,
+            streamerState: {
+              ...prev.streamerState,
+              openPresetIds: [],
+              scratchTabOpen: true,
+              activeTabKey: "scratch",
+              activePresetId: null,
+            },
+          };
+        }
+        if (!prev.streamPresets.some((p) => p.id === keepTabKey)) return prev;
+        return {
+          ...prev,
+          streamerState: {
+            ...prev.streamerState,
+            openPresetIds: [keepTabKey],
+            scratchTabOpen: false,
+            activeTabKey: keepTabKey,
+            activePresetId: keepTabKey,
+          },
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const closeAllStreamTabs = useCallback(() => {
+    mutateWorkspace((prev) => ({
+      ...prev,
+      streamerState: {
+        ...prev.streamerState,
+        openPresetIds: [],
+        scratchTabOpen: false,
+        activeTabKey: null,
+        activePresetId: null,
+      },
+    }));
+  }, [mutateWorkspace]);
+
+  const reorderStreamTabs = useCallback(
+    (
+      draggedPresetId: string,
+      targetPresetId: string,
+      position: "before" | "after",
+    ) => {
+      if (!draggedPresetId || !targetPresetId || draggedPresetId === targetPresetId) {
+        return;
+      }
+      mutateWorkspace((prev) => {
+        const currentOpen = [...(prev.streamerState.openPresetIds ?? [])];
+        const fromIdx = currentOpen.indexOf(draggedPresetId);
+        if (fromIdx === -1) return prev;
+        currentOpen.splice(fromIdx, 1);
+        const targetIdx = currentOpen.indexOf(targetPresetId);
+        if (targetIdx === -1) return prev;
+        const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+        currentOpen.splice(insertIdx, 0, draggedPresetId);
+        return {
+          ...prev,
+          streamerState: {
+            ...prev.streamerState,
+            openPresetIds: currentOpen,
+          },
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const createNewStreamPlaylistTab = useCallback(
+    (options?: {
+      name?: string;
+      folderId?: string | null;
+      fromScratch?: boolean;
+    }): StreamPreset => {
+      const ws = latestWorkspaceRef.current;
+      const baseNum = ws.streamPresets.length + 1;
+      const resolvedName =
+        options?.name?.trim() || `Untitled Playlist ${baseNum}`;
+      const scratch = ws.streamerState;
+      const sourceSlots = options?.fromScratch
+        ? (scratch.activeSlots ?? []).map((sl) => ({
+            ...sl,
+            slotId: uid("slot"),
+          }))
+        : [];
+      const created: StreamPreset = {
+        id: uid("preset"),
+        name: resolvedName,
+        folderId: options?.folderId ?? null,
+        layoutMode: options?.fromScratch ? scratch.layoutMode : "auto",
+        customRows: options?.fromScratch ? scratch.customRows : 2,
+        customCols: options?.fromScratch ? scratch.customCols : 2,
+        viewMode: options?.fromScratch ? scratch.viewMode || "grid" : "grid",
+        sizingMode: options?.fromScratch ? scratch.sizingMode || "fit" : "fit",
+        playerMode: options?.fromScratch ? scratch.playerMode || "clean" : "clean",
+        streamIds: sourceSlots.map((sl) => sl.streamId),
+        slots: sourceSlots,
+        spotlightStreamId: options?.fromScratch
+          ? scratch.spotlightStreamId
+          : null,
+        createdAt: new Date().toISOString(),
+      };
+      mutateWorkspace((prev) => {
+        const currentOpen = prev.streamerState.openPresetIds ?? [];
+        return {
+          ...prev,
+          streamPresets: [created, ...prev.streamPresets],
+          streamerState: {
+            ...prev.streamerState,
+            openPresetIds: [...currentOpen, created.id],
+            activeTabKey: created.id,
+            activePresetId: created.id,
+            ...(options?.fromScratch
+              ? {
+                  activeSlots: [],
+                  activeStreamIds: [],
+                  spotlightStreamId: null,
+                  scratchTabOpen: false,
+                }
+              : {}),
+          },
+        };
+      });
+      if (options?.fromScratch) {
+        pushToast(`Saved playlist "${resolvedName}"`, "success");
+      }
+      return created;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const moveStreamPlaylistToFolder = useCallback(
+    (presetId: string, folderId: string | null) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        streamPresets: prev.streamPresets.map((p) =>
+          p.id === presetId ? { ...p, folderId } : p,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
   const saveStreamPreset = useCallback(
-    (name: string, category = "General"): StreamPreset => {
-      const currentStreamer = latestWorkspaceRef.current.streamerState;
+    (name: string, folderIdOrCategory?: string | null): StreamPreset => {
+      const ws = latestWorkspaceRef.current;
+      const activeKey = ws.streamerState.activeTabKey ?? null;
+      const activePreset =
+        activeKey && activeKey !== "scratch"
+          ? ws.streamPresets.find((p) => p.id === activeKey) ?? null
+          : null;
+
+      const sourceSlots = activePreset
+        ? (activePreset.slots ?? []).map((sl) => ({ ...sl, slotId: uid("slot") }))
+        : (ws.streamerState.activeSlots ?? []).map((sl) => ({
+            ...sl,
+            slotId: uid("slot"),
+          }));
+
       const trimmed = name.trim() || "Untitled Playlist";
-      const trimmedCategory = category.trim() || "General";
-      const currentSlots = currentStreamer.activeSlots ?? [];
+      let resolvedFolderId: string | null = null;
+      if (folderIdOrCategory) {
+        const folders = ws.streamPlaylistFolders ?? [];
+        const byId = folders.find((f) => f.id === folderIdOrCategory);
+        if (byId) {
+          resolvedFolderId = byId.id;
+        } else {
+          const byName = folders.find(
+            (f) => f.name.trim().toLowerCase() === folderIdOrCategory.trim().toLowerCase(),
+          );
+          resolvedFolderId = byName?.id ?? null;
+        }
+      } else if (activePreset) {
+        resolvedFolderId = activePreset.folderId ?? null;
+      }
+
       const created: StreamPreset = {
         id: uid("preset"),
         name: trimmed,
-        category: trimmedCategory,
-        layoutMode: currentStreamer.layoutMode,
-        customRows: currentStreamer.customRows,
-        customCols: currentStreamer.customCols,
-        viewMode: currentStreamer.viewMode || "grid",
-        sizingMode: currentStreamer.sizingMode || "fit",
-        masterVolume: currentStreamer.masterVolume ?? 100,
-        streamIds: currentSlots.map((sl) => sl.streamId),
-        slots: currentSlots.map((sl) => ({ ...sl })),
-        spotlightStreamId: currentStreamer.spotlightStreamId,
+        folderId: resolvedFolderId,
+        layoutMode: activePreset ? activePreset.layoutMode : ws.streamerState.layoutMode,
+        customRows: activePreset ? activePreset.customRows : ws.streamerState.customRows,
+        customCols: activePreset ? activePreset.customCols : ws.streamerState.customCols,
+        viewMode: activePreset
+          ? activePreset.viewMode || "grid"
+          : ws.streamerState.viewMode || "grid",
+        sizingMode: activePreset
+          ? activePreset.sizingMode || "fit"
+          : ws.streamerState.sizingMode || "fit",
+        playerMode: activePreset
+          ? activePreset.playerMode || "clean"
+          : ws.streamerState.playerMode || "clean",
+        streamIds: sourceSlots.map((sl) => sl.streamId),
+        slots: sourceSlots,
+        spotlightStreamId: activePreset
+          ? activePreset.spotlightStreamId
+          : ws.streamerState.spotlightStreamId,
         createdAt: new Date().toISOString(),
       };
-      mutateWorkspace((prev) => ({
-        ...prev,
-        streamPresets: [created, ...prev.streamPresets],
-        streamerState: { ...prev.streamerState, activePresetId: created.id },
-      }));
+      mutateWorkspace((prev) => {
+        const currentOpen = prev.streamerState.openPresetIds ?? [];
+        const promoteFromScratch = !activePreset;
+        return {
+          ...prev,
+          streamPresets: [created, ...prev.streamPresets],
+          streamerState: {
+            ...prev.streamerState,
+            openPresetIds: [...currentOpen, created.id],
+            activeTabKey: created.id,
+            activePresetId: created.id,
+            ...(promoteFromScratch
+              ? {
+                  activeSlots: [],
+                  activeStreamIds: [],
+                  spotlightStreamId: null,
+                  scratchTabOpen: false,
+                }
+              : {}),
+          },
+        };
+      });
       pushToast(`Saved playlist "${trimmed}"`, "success");
       return created;
     },
@@ -6044,22 +6867,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           return;
         }
         mutateWorkspace((prev) => {
-          const existingSlots = prev.streamerState.activeSlots ?? [];
-          const combinedSlots = [...existingSlots, ...restoredSlots];
-          const combinedStreamIds = combinedSlots.map((sl) => sl.streamId);
-          return {
-            ...prev,
-            streamerState: {
-              ...prev.streamerState,
-              activeSlots: combinedSlots,
-              activeStreamIds: combinedStreamIds,
-              spotlightStreamId:
-                prev.streamerState.spotlightStreamId ||
-                combinedStreamIds[0] ||
-                null,
-              activePresetId: prev.streamerState.activePresetId || preset.id,
+          const activeKey = prev.streamerState.activeTabKey ?? null;
+          return applySlotsUpdateToTab(
+            prev,
+            activeKey,
+            (slots) => [...slots, ...restoredSlots],
+            {
+              openScratchIfClosed: !activeKey || activeKey === "scratch",
+              spotlightFallback: restoredSlots[0]?.streamId || null,
             },
-          };
+          );
         });
         pushToast(
           `Layered playlist "${preset.name}" (+${restoredSlots.length} ${restoredSlots.length === 1 ? "track" : "tracks"})`,
@@ -6068,38 +6885,29 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
-      const restoredStreamIds = restoredSlots.map((sl) => sl.streamId);
-      mutateWorkspace((prev) => ({
-        ...prev,
-        streamerState: {
-          ...prev.streamerState,
-          layoutMode: preset.layoutMode,
-          customRows: preset.customRows,
-          customCols: preset.customCols,
-          viewMode: preset.viewMode || prev.streamerState.viewMode || "grid",
-          sizingMode:
-            preset.sizingMode || prev.streamerState.sizingMode || "fit",
-          masterVolume:
-            typeof preset.masterVolume === "number"
-              ? preset.masterVolume
-              : (prev.streamerState.masterVolume ?? 100),
-          activeSlots: restoredSlots,
-          activeStreamIds: restoredStreamIds,
-          spotlightStreamId:
-            preset.spotlightStreamId || restoredStreamIds[0] || null,
-          activePresetId: preset.id,
-        },
-      }));
-      pushToast(`Loaded playlist "${preset.name}"`, "success");
+      openStreamPlaylistTab(presetId);
     },
-    [mutateWorkspace, pushToast],
+    [mutateWorkspace, openStreamPlaylistTab, pushToast],
   );
 
   const updateStreamPreset = useCallback(
     (
       presetId: string,
       patch: Partial<
-        Pick<StreamPreset, "name" | "category" | "pinned" | "sortOrder">
+        Pick<
+          StreamPreset,
+          | "name"
+          | "category"
+          | "folderId"
+          | "pinned"
+          | "sortOrder"
+          | "layoutMode"
+          | "customRows"
+          | "customCols"
+          | "viewMode"
+          | "sizingMode"
+          | "playerMode"
+        >
       >,
     ) => {
       mutateWorkspace((prev) => ({
@@ -6143,17 +6951,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                   customCols: currentStreamer.customCols,
                   viewMode: currentStreamer.viewMode || "grid",
                   sizingMode: currentStreamer.sizingMode || "fit",
-                  masterVolume: currentStreamer.masterVolume ?? 100,
+                  playerMode: currentStreamer.playerMode || "clean",
                   streamIds: currentSlots.map((sl) => sl.streamId),
                   slots: currentSlots.map((sl) => ({ ...sl })),
                   spotlightStreamId: currentStreamer.spotlightStreamId,
                 }
               : p,
           ),
-          streamerState: {
-            ...prev.streamerState,
-            activePresetId: presetId,
-          },
         };
       });
       if (targetName) {
@@ -6187,17 +6991,31 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const deleteStreamPreset = useCallback(
     (presetId: string) => {
-      mutateWorkspace((prev) => ({
-        ...prev,
-        streamPresets: prev.streamPresets.filter((p) => p.id !== presetId),
-        streamerState: {
-          ...prev.streamerState,
-          activePresetId:
-            prev.streamerState.activePresetId === presetId
-              ? null
-              : prev.streamerState.activePresetId,
-        },
-      }));
+      mutateWorkspace((prev) => {
+        const currentOpen = prev.streamerState.openPresetIds ?? [];
+        const closedIdx = currentOpen.indexOf(presetId);
+        const nextOpen = currentOpen.filter((id) => id !== presetId);
+        let nextActiveTab = prev.streamerState.activeTabKey ?? null;
+        if (nextActiveTab === presetId) {
+          nextActiveTab =
+            nextOpen[closedIdx - 1] ??
+            nextOpen[closedIdx] ??
+            (prev.streamerState.scratchTabOpen ? "scratch" : null);
+        }
+        return {
+          ...prev,
+          streamPresets: prev.streamPresets.filter((p) => p.id !== presetId),
+          streamerState: {
+            ...prev.streamerState,
+            openPresetIds: nextOpen,
+            activeTabKey: nextActiveTab,
+            activePresetId:
+              nextActiveTab && nextActiveTab !== "scratch"
+                ? nextActiveTab
+                : null,
+          },
+        };
+      });
       pushToast("Playlist deleted");
     },
     [mutateWorkspace, pushToast],
@@ -7809,10 +8627,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const validPulledStreamIds = new Set(nextStreams.map((s) => s.id));
 
       setWorkspace((prev) => {
-        const preservedStreamerState = normalizeStreamerState(
-          prev.streamerState,
-          validPulledStreamIds,
-        );
+        const syncedStreamer = normalizeStreamerWorkspace({
+          rawFolders: Array.isArray(cleanNext.streamPlaylistFolders)
+            ? cleanNext.streamPlaylistFolders
+            : [],
+          rawPresets: Array.isArray(cleanNext.streamPresets)
+            ? cleanNext.streamPresets
+            : [],
+          rawState: cleanNext.streamerState,
+          validStreamIds: validPulledStreamIds,
+          preserveSidebarOpen: prev.streamerState.sidebarOpen ?? true,
+        });
 
         const nextEntriesRaw = migrateEntries(
           Array.isArray(cleanNext.entries) ? cleanNext.entries : [],
@@ -7943,6 +8768,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           streamFolders: Array.isArray(cleanNext.streamFolders)
             ? cleanNext.streamFolders
             : [],
+          streamPlaylistFolders: syncedStreamer.streamPlaylistFolders,
           streamTopicIcons:
             cleanNext.streamTopicIcons &&
             typeof cleanNext.streamTopicIcons === "object"
@@ -7959,10 +8785,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             typeof cleanNext.streamChannels === "object"
               ? cleanNext.streamChannels
               : {},
-          streamPresets: Array.isArray(cleanNext.streamPresets)
-            ? cleanNext.streamPresets
-            : [],
-          streamerState: preservedStreamerState,
+          streamPresets: syncedStreamer.streamPresets,
+          streamerState: syncedStreamer.streamerState,
           contacts: Array.isArray(cleanNext.contacts) ? cleanNext.contacts : [],
           contactCircles: Array.isArray(cleanNext.contactCircles)
             ? cleanNext.contactCircles
@@ -8430,6 +9254,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStreamFolder,
       reorderStreamFolders,
       deleteStreamFolder,
+      addStreamPlaylistFolder,
+      updateStreamPlaylistFolder,
+      reorderStreamPlaylistFolders,
+      deleteStreamPlaylistFolder,
       setStreamTopicIcon,
       renameStreamTopic,
       reorderStreamTopics,
@@ -8442,6 +9270,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       reorderActiveStreams,
       reorderVaultStreams,
       updateStreamerState,
+      updateActiveTabSettings,
+      openStreamPlaylistTab,
+      openScratchMixTab,
+      closeStreamTab,
+      closeOtherStreamTabs,
+      closeAllStreamTabs,
+      reorderStreamTabs,
+      createNewStreamPlaylistTab,
+      moveStreamPlaylistToFolder,
       saveStreamPreset,
       loadStreamPreset,
       updateStreamPreset,
@@ -8611,6 +9448,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStreamFolder,
       reorderStreamFolders,
       deleteStreamFolder,
+      addStreamPlaylistFolder,
+      updateStreamPlaylistFolder,
+      reorderStreamPlaylistFolders,
+      deleteStreamPlaylistFolder,
       setStreamTopicIcon,
       renameStreamTopic,
       reorderStreamTopics,
@@ -8623,6 +9464,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       reorderActiveStreams,
       reorderVaultStreams,
       updateStreamerState,
+      updateActiveTabSettings,
+      openStreamPlaylistTab,
+      openScratchMixTab,
+      closeStreamTab,
+      closeOtherStreamTabs,
+      closeAllStreamTabs,
+      reorderStreamTabs,
+      createNewStreamPlaylistTab,
+      moveStreamPlaylistToFolder,
       saveStreamPreset,
       loadStreamPreset,
       updateStreamPreset,

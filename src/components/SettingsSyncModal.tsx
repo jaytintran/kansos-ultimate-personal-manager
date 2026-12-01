@@ -3978,12 +3978,16 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                             streamChannels: {},
                             streamTopicIcons: {},
                             streamPresets: [],
+                            streamPlaylistFolders: [],
                             streamerState: {
                               ...prev.streamerState,
                               activeSlots: [],
                               activeStreamIds: [],
                               spotlightStreamId: null,
                               activePresetId: null,
+                              openPresetIds: [],
+                              activeTabKey: "scratch",
+                              scratchTabOpen: false,
                             },
                           }),
                         );

@@ -9,8 +9,8 @@ import {
   Maximize2,
   Minimize2,
   MonitorPlay,
-  PanelRightClose,
-  PanelRightOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pause,
   Play,
   RotateCcw,
@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import {
   StreamLayoutMode,
+  StreamPlaylistFolder,
   StreamSizingMode,
   StreamViewMode,
 } from "../../types";
@@ -33,6 +34,8 @@ import { BottomSheet } from "../ui/BottomSheet";
 
 interface StreamerTransportBarProps {
   stackedCount: number;
+  hasActiveTab: boolean;
+  isPlaylistTab: boolean;
   isPlaying: boolean;
   isAllPaused: boolean;
   allActiveMuted: boolean;
@@ -56,8 +59,9 @@ interface StreamerTransportBarProps {
   onBalanceAll: () => void;
   onStartSleepTimer: (minutes: number) => void;
   onCancelSleepTimer: () => void;
-  existingCategories?: string[];
-  onSaveStack: (name: string, category: string) => void;
+  playlistFolders: StreamPlaylistFolder[];
+  defaultFolderId?: string | null;
+  onSaveStack: (name: string, folderId: string | null) => void;
   onClearStack: () => void;
 }
 
@@ -76,13 +80,35 @@ const LAYOUT_PRESETS: { id: StreamLayoutMode; label: string }[] = [
 ];
 
 const SLEEP_PRESETS = [15, 30, 45, 60, 90];
-const DEFAULT_PLAYLIST_CATEGORIES = [
-  "Focus",
-  "Overnight",
-  "Study",
-  "Healing",
-  "General",
-];
+
+function buildFolderOptions(
+  folders: StreamPlaylistFolder[],
+): { id: string; label: string }[] {
+  const byParent = new Map<string | null, StreamPlaylistFolder[]>();
+  const idSet = new Set(folders.map((f) => f.id));
+  for (const f of folders) {
+    const parentKey = f.parentId && idSet.has(f.parentId) ? f.parentId : null;
+    const arr = byParent.get(parentKey) ?? [];
+    arr.push(f);
+    byParent.set(parentKey, arr);
+  }
+  const result: { id: string; label: string }[] = [];
+  const visited = new Set<string>();
+  const visit = (parentId: string | null, depth: number) => {
+    const children = [...(byParent.get(parentId) ?? [])].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const child of children) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      const indent = depth === 0 ? "" : `${"\u00A0\u00A0".repeat(depth)}└ `;
+      result.push({ id: child.id, label: `${indent}${child.name}` });
+      visit(child.id, depth + 1);
+    }
+  };
+  visit(null, 0);
+  return result;
+}
 
 function formatTimer(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -92,6 +118,8 @@ function formatTimer(totalSeconds: number): string {
 
 export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   stackedCount,
+  hasActiveTab,
+  isPlaylistTab,
   isPlaying,
   isAllPaused,
   allActiveMuted,
@@ -115,7 +143,8 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   onBalanceAll,
   onStartSleepTimer,
   onCancelSleepTimer,
-  existingCategories = [],
+  playlistFolders,
+  defaultFolderId = null,
   onSaveStack,
   onClearStack,
 }) => {
@@ -126,17 +155,18 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   const [confirmClearMobile, setConfirmClearMobile] = useState(false);
   const [customSleepMins, setCustomSleepMins] = useState("25");
   const [presetName, setPresetName] = useState("");
-  const [presetCategory, setPresetCategory] = useState("Focus");
-  const [isCustomCategory, setIsCustomCategory] = useState(false);
-  const [customCategoryDraft, setCustomCategoryDraft] = useState("");
+  const [selectedFolderId, setSelectedFolderId] = useState<string>(
+    defaultFolderId || "",
+  );
 
-  const categoryChoices = React.useMemo(() => {
-    const set = new Set<string>(DEFAULT_PLAYLIST_CATEGORIES);
-    for (const c of existingCategories) {
-      if (c.trim()) set.add(c.trim());
-    }
-    return Array.from(set);
-  }, [existingCategories]);
+  useEffect(() => {
+    setSelectedFolderId(defaultFolderId || "");
+  }, [defaultFolderId]);
+
+  const folderOptions = React.useMemo(
+    () => buildFolderOptions(playlistFolders),
+    [playlistFolders],
+  );
 
   const barRef = useRef<HTMLDivElement | null>(null);
 
@@ -165,13 +195,8 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
     e.preventDefault();
     const trimmed = presetName.trim();
     if (!trimmed) return;
-    const resolvedCategory = isCustomCategory
-      ? customCategoryDraft.trim() || "General"
-      : presetCategory;
-    onSaveStack(trimmed, resolvedCategory);
+    onSaveStack(trimmed, selectedFolderId || null);
     setPresetName("");
-    setCustomCategoryDraft("");
-    setIsCustomCategory(false);
     setOpenPopover(null);
     setControlsSheetOpen(false);
   };
@@ -185,7 +210,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   };
 
   const showPauseLabel = isPlaying && !isAllPaused;
-  const hasStreams = stackedCount > 0;
+  const hasStreams = hasActiveTab && stackedCount > 0;
   const activeLayoutLabel =
     LAYOUT_PRESETS.find(
       (p) => p.id === layoutMode || (p.id === "1" && layoutMode === "1x1"),
@@ -368,13 +393,15 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 : "var(--border-subtle)",
               color: sidebarOpen ? "var(--accent)" : "var(--text-secondary)",
             }}
-            title={sidebarOpen ? "Hide manager" : "Show manager"}
-            aria-label={sidebarOpen ? "Hide manager" : "Show manager"}
+            title={sidebarOpen ? "Hide playlists sidebar" : "Show playlists sidebar"}
+            aria-label={
+              sidebarOpen ? "Hide playlists sidebar" : "Show playlists sidebar"
+            }
           >
             {sidebarOpen ? (
-              <PanelRightClose className="w-3.5 h-3.5" />
+              <PanelLeftClose className="w-3.5 h-3.5" />
             ) : (
-              <PanelRightOpen className="w-3.5 h-3.5" />
+              <PanelLeftOpen className="w-3.5 h-3.5" />
             )}
           </button>
 
@@ -1044,7 +1071,11 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                   value={presetName}
                   disabled={!hasStreams}
                   onChange={(e) => setPresetName(e.target.value)}
-                  placeholder="Save stack as playlist..."
+                  placeholder={
+                    isPlaylistTab
+                      ? "Save copy as new playlist..."
+                      : "Save mix as playlist..."
+                  }
                   className="flex-1 min-w-0 h-9 px-3 rounded-lg border text-xs outline-none disabled:opacity-45"
                   style={{
                     backgroundColor: "var(--bg-surface)",
@@ -1062,68 +1093,30 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                   }}
                 >
                   <BookmarkPlus className="w-3.5 h-3.5" />
-                  <span>Save</span>
+                  <span>{isPlaylistTab ? "Save Copy" : "Save"}</span>
                 </button>
               </div>
 
-              {hasStreams &&
-                (isCustomCategory ? (
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={customCategoryDraft}
-                      onChange={(e) => setCustomCategoryDraft(e.target.value)}
-                      placeholder="Custom category..."
-                      className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsCustomCategory(false);
-                        setCustomCategoryDraft("");
-                      }}
-                      className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-muted)",
-                      }}
-                      aria-label="Back to category list"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <select
-                    value={presetCategory}
-                    onChange={(e) => {
-                      if (e.target.value === "__custom__") {
-                        setIsCustomCategory(true);
-                      } else {
-                        setPresetCategory(e.target.value);
-                      }
-                    }}
-                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                    aria-label="Playlist category"
-                  >
-                    {categoryChoices.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                    <option value="__custom__">+ Custom category...</option>
-                  </select>
-                ))}
+              {hasStreams && (
+                <select
+                  value={selectedFolderId}
+                  onChange={(e) => setSelectedFolderId(e.target.value)}
+                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                  aria-label="Playlist folder"
+                >
+                  <option value="">Unfiled (No folder)</option>
+                  {folderOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </form>
 
             {/* Clear Stack with 2-step confirmation */}
@@ -1194,11 +1187,44 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
       </BottomSheet>
 
       {/* ================================================================
-          DESKTOP TRANSPORT BAR (>= md): Completely preserved unchanged
+          DESKTOP TRANSPORT BAR (>= md)
           ================================================================ */}
       <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
-        {/* Left: Transport + Master Volume + Quick Mix Popover */}
+        {/* Left: Left Sidebar Toggle + Transport + Master Volume + Quick Mix Popover */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Left Sidebar Collapse / Expand Toggle (sole toggle location) */}
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{
+              backgroundColor: sidebarOpen
+                ? "var(--accent-soft)"
+                : "var(--bg-surface)",
+              borderColor: sidebarOpen
+                ? "var(--accent)"
+                : "var(--border-subtle)",
+              color: sidebarOpen ? "var(--accent)" : "var(--text-secondary)",
+            }}
+            title={
+              sidebarOpen
+                ? "Hide playlists sidebar"
+                : "Show playlists sidebar"
+            }
+            aria-label={
+              sidebarOpen
+                ? "Hide playlists sidebar"
+                : "Show playlists sidebar"
+            }
+          >
+            {sidebarOpen ? (
+              <PanelLeftClose className="w-3.5 h-3.5" />
+            ) : (
+              <PanelLeftOpen className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden lg:inline">Sidebar</span>
+          </button>
+
           <button
             type="button"
             disabled={!hasStreams}
@@ -1794,7 +1820,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             )}
           </div>
 
-          {/* Save Stack Popover */}
+          {/* Save / Save Copy Popover */}
           <div className="relative">
             <button
               type="button"
@@ -1817,10 +1843,16 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                     ? "var(--accent)"
                     : "var(--text-secondary)",
               }}
-              title="Save current stack as playlist"
+              title={
+                isPlaylistTab
+                  ? "Save a copy of this playlist (edits auto-save live)"
+                  : "Save Scratch Mix as a playlist"
+              }
             >
               <BookmarkPlus className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Save</span>
+              <span className="hidden lg:inline">
+                {isPlaylistTab ? "Save Copy" : "Save"}
+              </span>
             </button>
 
             {openPopover === "save" && (
@@ -1833,7 +1865,9 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 }}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold">Save Playlist</span>
+                  <span className="text-xs font-semibold">
+                    {isPlaylistTab ? "Save Playlist Copy" : "Save Playlist"}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setOpenPopover(null)}
@@ -1860,65 +1894,24 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                     }}
                   />
 
-                  {isCustomCategory ? (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={customCategoryDraft}
-                        onChange={(e) => setCustomCategoryDraft(e.target.value)}
-                        placeholder="Custom category..."
-                        autoFocus
-                        className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsCustomCategory(false);
-                          setCustomCategoryDraft("");
-                        }}
-                        className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-muted)",
-                        }}
-                        title="Choose from saved categories"
-                        aria-label="Back to category list"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ) : (
-                    <select
-                      value={presetCategory}
-                      onChange={(e) => {
-                        if (e.target.value === "__custom__") {
-                          setIsCustomCategory(true);
-                        } else {
-                          setPresetCategory(e.target.value);
-                        }
-                      }}
-                      className="w-full h-8 px-2 rounded-lg border text-xs outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                      aria-label="Playlist category"
-                    >
-                      {categoryChoices.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                      <option value="__custom__">+ Custom category...</option>
-                    </select>
-                  )}
+                  <select
+                    value={selectedFolderId}
+                    onChange={(e) => setSelectedFolderId(e.target.value)}
+                    className="w-full h-8 px-2 rounded-lg border text-xs outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                    aria-label="Playlist folder"
+                  >
+                    <option value="">Unfiled (No folder)</option>
+                    {folderOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
 
                   <div className="flex justify-end">
                     <button
@@ -1930,7 +1923,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                         color: "var(--accent-fg)",
                       }}
                     >
-                      Save Playlist
+                      {isPlaylistTab ? "Save Copy" : "Save Playlist"}
                     </button>
                   </div>
                 </form>
@@ -1938,7 +1931,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             )}
           </div>
 
-          {/* Clear Stack */}
+          {/* Clear Tab Streams */}
           <button
             type="button"
             disabled={!hasStreams}
@@ -1949,42 +1942,11 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               borderColor: "var(--border-subtle)",
               color: "var(--text-muted)",
             }}
-            title="Clear all stacked streams"
-            aria-label="Clear stack"
+            title="Clear all streams in this tab"
+            aria-label="Clear tab streams"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Clear</span>
-          </button>
-
-          {/* Manager Split Pane Toggle */}
-          <button
-            type="button"
-            onClick={onToggleSidebar}
-            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
-            style={{
-              backgroundColor: sidebarOpen
-                ? "var(--accent-soft)"
-                : "var(--bg-surface)",
-              borderColor: sidebarOpen
-                ? "var(--accent)"
-                : "var(--border-subtle)",
-              color: sidebarOpen ? "var(--accent)" : "var(--text-secondary)",
-            }}
-            title={
-              sidebarOpen
-                ? "Hide manager split pane"
-                : "Show manager split pane"
-            }
-            aria-label={
-              sidebarOpen ? "Hide manager split pane" : "Show manager split pane"
-            }
-          >
-            {sidebarOpen ? (
-              <PanelRightClose className="w-3.5 h-3.5" />
-            ) : (
-              <PanelRightOpen className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden lg:inline">Manager</span>
           </button>
         </div>
       </div>

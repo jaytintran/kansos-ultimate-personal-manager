@@ -364,6 +364,15 @@ export interface StreamFolder {
   createdAt: string;
 }
 
+export interface StreamPlaylistFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  icon?: string;
+  sortOrder?: number;
+  createdAt: string;
+}
+
 export interface StreamChannelMeta {
   pinned?: boolean;
   icon?: string;
@@ -397,11 +406,13 @@ export interface StreamPreset {
   id: string;
   name: string;
   category?: string;
+  folderId?: string | null;
   layoutMode: StreamLayoutMode;
   customRows: number;
   customCols: number;
   viewMode?: StreamViewMode;
   sizingMode?: StreamSizingMode;
+  playerMode?: "clean" | "native";
   masterVolume?: number;
   streamIds: string[];
   slots?: StackSlot[];
@@ -417,12 +428,17 @@ export interface StreamerState {
   layoutMode: StreamLayoutMode;
   viewMode?: StreamViewMode;
   sizingMode?: StreamSizingMode;
+  playerMode?: "clean" | "native";
   masterVolume?: number;
   sidebarOpen?: boolean;
   customRows: number;
   customCols: number;
   spotlightStreamId: string | null;
   activePresetId: string | null;
+  openPresetIds?: string[];
+  activeTabKey?: string | null;
+  scratchTabOpen?: boolean;
+  playlistCategoriesMigrated?: boolean;
 }
 
 // ==========================================================================
@@ -714,6 +730,7 @@ export interface KansoWorkspace {
   bookHighlights?: BookHighlight[];
   streams: StreamItem[];
   streamFolders?: StreamFolder[];
+  streamPlaylistFolders?: StreamPlaylistFolder[];
   streamTopicIcons?: Record<string, string>;
   streamTopicOrder?: string[];
   streamChannels?: Record<string, StreamChannelMeta>;
