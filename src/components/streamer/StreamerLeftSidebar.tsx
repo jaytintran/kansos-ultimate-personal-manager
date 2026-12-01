@@ -39,9 +39,11 @@ export const MIN_STREAMER_SIDEBAR_WIDTH = 200;
 export const MAX_STREAMER_SIDEBAR_WIDTH = 380;
 
 const EXPANDED_FOLDERS_KEY = "kanso_streamer_playlist_folders_expanded_v1";
-const SECTIONS_COLLAPSED_KEY = "kanso_streamer_sidebar_sections_v1";
+const ACTIVE_SECTION_KEY = "kanso_streamer_sidebar_section_v1";
 const PLAYLIST_DRAG_MIME = "application/x-kanso-stream-playlist-id";
 const FOLDER_DRAG_MIME = "application/x-kanso-stream-playlist-folder-id";
+
+type SidebarSectionTab = "pinned" | "playlists" | "vault";
 
 interface StreamerLeftSidebarProps {
   sidebarWidth: number;
@@ -103,27 +105,16 @@ function loadExpandedMap(): Record<string, boolean> {
   return {};
 }
 
-function loadSectionsCollapsed(): {
-  pinned: boolean;
-  folders: boolean;
-  vault: boolean;
-} {
+function loadActiveSection(): SidebarSectionTab {
   try {
-    const raw = localStorage.getItem(SECTIONS_COLLAPSED_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        return {
-          pinned: Boolean(parsed.pinned),
-          folders: Boolean(parsed.folders),
-          vault: Boolean(parsed.vault),
-        };
-      }
+    const raw = localStorage.getItem(ACTIVE_SECTION_KEY);
+    if (raw === "pinned" || raw === "playlists" || raw === "vault") {
+      return raw;
     }
   } catch {
     // ignore
   }
-  return { pinned: false, folders: false, vault: false };
+  return "playlists";
 }
 
 function comparePlaylistFolders(
@@ -258,11 +249,10 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   onDeleteStream,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  const [activeSection, setActiveSection] =
+    useState<SidebarSectionTab>(loadActiveSection);
   const [vaultFolderFilter, setVaultFolderFilter] = useState("all");
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
-  const [sectionsCollapsed, setSectionsCollapsed] = useState(
-    loadSectionsCollapsed,
-  );
   const [expandedFolders, setExpandedFolders] =
     useState<Record<string, boolean>>(loadExpandedMap);
 
@@ -311,16 +301,15 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     string | null
   >(null); // folderId or "__unfiled__"
 
-  const toggleSection = (section: "pinned" | "folders" | "vault") => {
-    setSectionsCollapsed((prev) => {
-      const next = { ...prev, [section]: !prev[section] };
-      try {
-        localStorage.setItem(SECTIONS_COLLAPSED_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+  const handleSelectSection = (section: SidebarSectionTab) => {
+    setActiveSection(section);
+    setInfoPreview(null);
+    setOpenMenu(null);
+    try {
+      localStorage.setItem(ACTIVE_SECTION_KEY, section);
+    } catch {
+      // ignore
+    }
   };
 
   const toggleFolderExpand = (folderId: string) => {
@@ -451,23 +440,37 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
+  const matchesPlaylistQuery = (preset: StreamPreset, q: string): boolean => {
+    if (preset.name.toLowerCase().includes(q)) return true;
+    let cursor = preset.folderId ?? null;
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      const folder = folderById.get(cursor);
+      if (!folder) break;
+      if (folder.name.toLowerCase().includes(q)) return true;
+      cursor = folder.parentId ?? null;
+    }
+    return false;
+  };
+
+  const matchingPinnedPlaylists = useMemo(() => {
+    if (!normalizedQuery) return pinnedPresets;
+    return pinnedPresets.filter((p) =>
+      matchesPlaylistQuery(p, normalizedQuery),
+    );
+  }, [normalizedQuery, pinnedPresets, folderById]);
+
   const matchingPlaylists = useMemo(() => {
     if (!normalizedQuery) return [];
     return [...presets]
-      .filter((p) => {
-        if (p.name.toLowerCase().includes(normalizedQuery)) return true;
-        if (p.folderId) {
-          const fname = folderById.get(p.folderId)?.name.toLowerCase() ?? "";
-          if (fname.includes(normalizedQuery)) return true;
-        }
-        return false;
-      })
+      .filter((p) => matchesPlaylistQuery(p, normalizedQuery))
       .sort(comparePlaylists);
   }, [normalizedQuery, presets, folderById]);
 
   const matchingVaultStreams = useMemo(() => {
     return streams.filter((s) => {
-      if (!normalizedQuery && activeVaultDescendants) {
+      if (activeVaultDescendants) {
         const sFolders = s.folderIds ?? [];
         if (!sFolders.some((fid) => activeVaultDescendants.has(fid))) {
           return false;
@@ -1213,9 +1216,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
         </div>
       )}
 
-      {/* Top Unified Search Bar */}
+      {/* Top Section-Scoped Search Bar + Segmented 3-Pill Switcher */}
       <div
-        className="p-2.5 border-b shrink-0"
+        className="p-2.5 border-b space-y-2 shrink-0"
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <div className="relative">
@@ -1227,14 +1230,26 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search playlists & Vault..."
+            placeholder={
+              activeSection === "pinned"
+                ? "Search pinned playlists..."
+                : activeSection === "playlists"
+                  ? "Search playlists..."
+                  : "Search Vault streams..."
+            }
             className="w-full h-8 pl-8 pr-7 rounded-lg border text-xs outline-none"
             style={{
               backgroundColor: "var(--bg-surface-subtle)",
               borderColor: "var(--border-subtle)",
               color: "var(--text-primary)",
             }}
-            aria-label="Search playlists and Vault streams"
+            aria-label={
+              activeSection === "pinned"
+                ? "Search pinned playlists"
+                : activeSection === "playlists"
+                  ? "Search playlists"
+                  : "Search Vault streams"
+            }
           />
           {searchQuery && (
             <button
@@ -1248,175 +1263,140 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             </button>
           )}
         </div>
+
+        {/* Segmented 3-Pills Switcher: Pinned | Playlists | Vault */}
+        <div
+          role="tablist"
+          aria-label="Sidebar sections"
+          className="grid grid-cols-3 p-0.5 rounded-full border gap-0.5 w-full"
+          style={{
+            backgroundColor: "var(--bg-surface-subtle)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {(
+            [
+              { id: "pinned", label: "Pinned", title: `Pinned (${pinnedPresets.length})` },
+              { id: "playlists", label: "Playlists", title: `Playlists (${presets.length})` },
+              { id: "vault", label: "Vault", title: `Vault (${streams.length})` },
+            ] as const
+          ).map((pill) => {
+            const isSelected = activeSection === pill.id;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                title={pill.title}
+                onClick={() => handleSelectSection(pill.id)}
+                className="h-7 px-1.5 rounded-full text-[11px] font-semibold inline-flex items-center justify-center truncate transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: isSelected
+                    ? "var(--accent-soft)"
+                    : "transparent",
+                  color: isSelected
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                <span className="truncate">{pill.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Scrollable Tree & Quick-Access Body */}
-      <div className="flex-1 overflow-y-auto p-2.5 space-y-4">
-        {normalizedQuery ? (
-          /* Unified Search Results: Grouped into Playlists & Vault Streams */
-          <div className="space-y-4">
-            <section className="space-y-1">
-              <div className="px-1.5 flex items-center justify-between">
-                <span
-                  className="text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Playlists
-                </span>
-                <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {matchingPlaylists.length}
-                </span>
-              </div>
-              {matchingPlaylists.length === 0 ? (
-                <div
-                  className="px-2 py-2 text-[11px]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  No matching playlists.
-                </div>
-              ) : (
-                <div className="space-y-0.5">
-                  {matchingPlaylists.map((p) => renderPlaylistRow(p, 0))}
-                </div>
-              )}
-            </section>
-
-            <section
-              className="pt-3 border-t space-y-1"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <div className="px-1.5 flex items-center justify-between">
-                <span
-                  className="text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Vault Streams
-                </span>
-                <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {matchingVaultStreams.length}
-                </span>
-              </div>
-              {matchingVaultStreams.length === 0 ? (
-                <div
-                  className="px-2 py-2 text-[11px]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  No matching streams in Vault.
-                </div>
-              ) : (
-                <div className="space-y-0.5">
-                  {matchingVaultStreams.map(renderVaultRow)}
-                </div>
-              )}
-            </section>
-          </div>
-        ) : (
-          /* Standard 3 Sections: Pinned Playlists, Playlist Folder Tree, Vault Quick-Access */
-          <>
-            {/* Quick Scratch Mix Tab Shortcut */}
-            <div>
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenScratchMixTab();
-                  if (isMobileDrawer) onCloseMobile();
-                }}
-                className="w-full px-2 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{
-                  backgroundColor:
-                    activeTabKey === "scratch"
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface-subtle)",
-                  borderColor:
-                    activeTabKey === "scratch"
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  color:
-                    activeTabKey === "scratch"
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                }}
+      {/* Scrollable Active Section Body (Full Vertical Height Dedicated to Active Pill) */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
+        {activeSection === "pinned" && (
+          <section className="space-y-1.5" aria-label="Pinned playlists">
+            <div className="px-1 flex items-center justify-between">
+              <span
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
               >
-                <span className="inline-flex items-center gap-1.5 font-medium truncate">
-                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Scratch Mix</span>
-                </span>
-                <span
-                  className="text-[10px] font-mono tabular-nums shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {scratchTabOpen ? "Open" : "Temp"}
-                </span>
-              </button>
+                {normalizedQuery ? "Matching Pinned" : "Pinned Playlists"}
+              </span>
+              <span
+                className="text-[11px] font-mono tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {matchingPinnedPlaylists.length}
+              </span>
             </div>
 
-            {/* Section 1: Pinned Playlists */}
-            <section className="space-y-1">
-              <button
-                type="button"
-                onClick={() => toggleSection("pinned")}
-                className="w-full px-1 py-0.5 flex items-center justify-between text-left cursor-pointer group"
+            {matchingPinnedPlaylists.length === 0 ? (
+              <div
+                className="px-2 py-3 text-[11px]"
+                style={{ color: "var(--text-muted)" }}
               >
-                <span
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {sectionsCollapsed.pinned ? (
-                    <ChevronRight className="w-3 h-3" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3" />
-                  )}
-                  <span>Pinned</span>
-                </span>
-                <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {pinnedPresets.length}
-                </span>
-              </button>
+                {normalizedQuery
+                  ? "No matching pinned playlists."
+                  : "Pin playlists for quick access."}
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                {matchingPinnedPlaylists.map((p) => renderPlaylistRow(p, 0))}
+              </div>
+            )}
+          </section>
+        )}
 
-              {!sectionsCollapsed.pinned &&
-                (pinnedPresets.length === 0 ? (
-                  <div
-                    className="px-2 py-1.5 text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Pin playlists for quick access.
-                  </div>
-                ) : (
-                  <div className="space-y-0.5">
-                    {pinnedPresets.map((p) => renderPlaylistRow(p, 0))}
-                  </div>
-                ))}
-            </section>
-
-            {/* Section 2: Playlist Folder Tree + Unfiled */}
-            <section
-              className="pt-2.5 border-t space-y-1.5"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <div className="px-1 flex items-center justify-between gap-1">
+        {activeSection === "playlists" && (
+          <section className="space-y-2" aria-label="Playlists">
+            {!normalizedQuery && (
+              <div>
                 <button
                   type="button"
-                  onClick={() => toggleSection("folders")}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
+                  onClick={() => {
+                    onOpenScratchMixTab();
+                    if (isMobileDrawer) onCloseMobile();
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      activeTabKey === "scratch"
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface-subtle)",
+                    borderColor:
+                      activeTabKey === "scratch"
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                    color:
+                      activeTabKey === "scratch"
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                  }}
                 >
-                  {sectionsCollapsed.folders ? (
-                    <ChevronRight className="w-3 h-3" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3" />
-                  )}
-                  <span>Playlists</span>
+                  <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Scratch Mix</span>
+                  </span>
+                  <span
+                    className="text-[10px] font-mono tabular-nums shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {scratchTabOpen ? "Open" : "Temp"}
+                  </span>
                 </button>
+              </div>
+            )}
 
+            <div className="px-1 flex items-center justify-between gap-1">
+              <span
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <span>
+                  {normalizedQuery ? "Matching Playlists" : "Playlists"}
+                </span>
+                <span className="font-mono tabular-nums">
+                  {normalizedQuery ? matchingPlaylists.length : presets.length}
+                </span>
+              </span>
+
+              {!normalizedQuery && (
                 <div className="flex items-center gap-0.5">
                   <button
                     type="button"
@@ -1445,57 +1425,72 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     <Plus className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              </div>
-
-              {creatingRootFolder && (
-                <form
-                  onSubmit={handleCommitNewRootFolder}
-                  className="flex items-center gap-1 px-1"
-                >
-                  <input
-                    type="text"
-                    value={newFolderName}
-                    onChange={(e) => setNewFolderName(e.target.value)}
-                    placeholder="Folder name..."
-                    autoFocus
-                    className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--accent)",
-                      color: "var(--text-primary)",
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                    aria-label="Save folder"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreatingRootFolder(false);
-                      setNewFolderName("");
-                    }}
-                    className="h-7 w-7 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-muted)",
-                    }}
-                    aria-label="Cancel folder"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </form>
               )}
+            </div>
 
-              {!sectionsCollapsed.folders && (
+            {normalizedQuery ? (
+              matchingPlaylists.length === 0 ? (
+                <div
+                  className="px-2 py-3 text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  No matching playlists.
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {matchingPlaylists.map((p) => renderPlaylistRow(p, 0))}
+                </div>
+              )
+            ) : (
+              <>
+                {creatingRootFolder && (
+                  <form
+                    onSubmit={handleCommitNewRootFolder}
+                    className="flex items-center gap-1 px-1"
+                  >
+                    <input
+                      type="text"
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      placeholder="Folder name..."
+                      autoFocus
+                      className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--accent)",
+                        color: "var(--text-primary)",
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                      aria-label="Save folder"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingRootFolder(false);
+                        setNewFolderName("");
+                      }}
+                      className="h-7 w-7 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                      aria-label="Cancel folder"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                )}
+
                 <div className="space-y-1">
                   {/* Nested Playlist Folders */}
                   {(foldersByParent.get(null) ?? []).map((folder) =>
@@ -1568,73 +1563,74 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     </div>
                   )}
                 </div>
-              )}
-            </section>
+              </>
+            )}
+          </section>
+        )}
 
-            {/* Section 3: Vault Quick-Access */}
-            <section
-              className="pt-2.5 border-t space-y-2"
-              style={{ borderColor: "var(--border-subtle)" }}
+        {activeSection === "vault" && (
+          <section className="space-y-2" aria-label="Vault streams">
+            <div className="px-1 flex items-center justify-between gap-2">
+              <span
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {normalizedQuery ? "Matching Streams" : "Vault Streams"}
+              </span>
+              <span
+                className="text-[11px] font-mono tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {matchingVaultStreams.length}
+              </span>
+            </div>
+
+            <select
+              value={vaultFolderFilter}
+              onChange={(e) => setVaultFolderFilter(e.target.value)}
+              className="w-full h-7 px-2 rounded-lg border text-[11px] font-medium outline-none"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+              aria-label="Filter Vault quick-access by folder"
             >
-              <div className="px-1 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => toggleSection("vault")}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {sectionsCollapsed.vault ? (
-                    <ChevronRight className="w-3 h-3" />
-                  ) : (
-                    <ChevronDown className="w-3 h-3" />
-                  )}
-                  <span>Vault</span>
-                </button>
-                <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {matchingVaultStreams.length}
-                </span>
-              </div>
+              <option value="all">All Vault Folders</option>
+              {vaultFolderOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
 
-              {!sectionsCollapsed.vault && (
-                <>
-                  <select
-                    value={vaultFolderFilter}
-                    onChange={(e) => setVaultFolderFilter(e.target.value)}
-                    className="w-full h-7 px-2 rounded-lg border text-[11px] font-medium outline-none"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                    aria-label="Filter Vault quick-access by folder"
+            {matchingVaultStreams.length === 0 ? (
+              <div
+                className="px-2 py-3 text-[11px] space-y-1.5"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <div>
+                  {normalizedQuery
+                    ? "No matching streams in this Vault view."
+                    : "No tracks in this Vault view."}
+                </div>
+                {vaultFolderFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setVaultFolderFilter("all")}
+                    className="text-[11px] font-semibold underline cursor-pointer"
+                    style={{ color: "var(--accent)" }}
                   >
-                    <option value="all">All Vault Folders</option>
-                    {vaultFolderOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  {matchingVaultStreams.length === 0 ? (
-                    <div
-                      className="px-2 py-2 text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      No tracks in this Vault view.
-                    </div>
-                  ) : (
-                    <div className="space-y-0.5">
-                      {matchingVaultStreams.map(renderVaultRow)}
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
-          </>
+                    Show all Vault folders
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                {matchingVaultStreams.map(renderVaultRow)}
+              </div>
+            )}
+          </section>
         )}
       </div>
 
