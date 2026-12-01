@@ -1073,8 +1073,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 allowFullScreen
               />
               {isTable && !isTableExpanded ? (
-                /* Desktop-only inline expand overlay on collapsed Table mini preview; disabled on mobile */
-                isDesktopGridViewport && (
+                /* Desktop-only inline expand overlay; on mobile, tapping preview cleanly toggles play/pause */
+                isDesktopGridViewport ? (
                   <button
                     type="button"
                     onPointerDown={(e) => {
@@ -1098,6 +1098,21 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       <Maximize2 className="w-3 h-3" />
                     </span>
                   </button>
+                ) : (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      didDragRef.current = false;
+                      handlePlayButtonPointerDown(e);
+                    }}
+                    onClick={(e) => {
+                      if (isAnyDragging || didDragRef.current) return;
+                      handlePlayButtonClick(e);
+                    }}
+                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                    aria-pressed={isPlaying}
+                    className="md:hidden absolute inset-0 z-10 touch-pan-y select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)]"
+                  />
                 )
               ) : (
                 /* Clean-player & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
