@@ -2,10 +2,14 @@ import {
   AlertTriangle,
   BookOpen,
   CheckSquare,
+  Cloud,
+  CloudDownload,
+  CloudOff,
   FolderInput,
   FolderMinus,
   Info,
   Link2,
+  Loader2,
   Pencil,
   Star,
   Trash2,
@@ -18,10 +22,15 @@ import { BookCover } from "./BookCover";
 interface MobileBookActionSheetProps {
   book: BookRecord | null;
   isMissing?: boolean;
+  isBrokenAndroidLink?: boolean;
+  canDownloadCloudBooks?: boolean;
+  isDownloading?: boolean;
   activeDrilledFolderName?: string | null;
   onClose: () => void;
   onReadBook: (book: BookRecord) => void;
   onRelinkBook?: (book: BookRecord) => void;
+  onDownloadBook?: (book: BookRecord) => void;
+  onOffloadBook?: (book: BookRecord) => void;
   onInspectBook: (book: BookRecord) => void;
   onOrganizeBook: (book: BookRecord) => void;
   onToggleFavorite: (book: BookRecord) => void;
@@ -34,10 +43,15 @@ interface MobileBookActionSheetProps {
 export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
   book,
   isMissing = false,
+  isBrokenAndroidLink = false,
+  canDownloadCloudBooks = false,
+  isDownloading = false,
   activeDrilledFolderName,
   onClose,
   onReadBook,
   onRelinkBook,
+  onDownloadBook,
+  onOffloadBook,
   onInspectBook,
   onOrganizeBook,
   onToggleFavorite,
@@ -100,18 +114,45 @@ export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
               ? " · LINKED"
               : ""}
           </p>
-          {isMissing && (
-            <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning)]">
-              <AlertTriangle className="w-3 h-3 shrink-0" />
-              <span>Linked device file unavailable</span>
-            </p>
-          )}
+          {isMissing &&
+            (isBrokenAndroidLink ? (
+              <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning)]">
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                <span>Linked device file unavailable</span>
+              </p>
+            ) : (
+              <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)]">
+                <Cloud className="w-3 h-3 shrink-0" />
+                <span>Cloud-only (not downloaded on this device)</span>
+              </p>
+            ))}
         </div>
       </div>
 
       {/* Action Rows (48px minimum height for comfortable thumb tapping) */}
       <div className="py-1.5 px-2 space-y-0.5">
-        {isMissing && onRelinkBook ? (
+        {isMissing && canDownloadCloudBooks && onDownloadBook && (
+          <button
+            type="button"
+            disabled={isDownloading}
+            onClick={() => {
+              handleClose();
+              onDownloadBook(book);
+            }}
+            className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--accent)] active:bg-[var(--bg-surface-hover)] disabled:opacity-60 cursor-pointer"
+          >
+            {isDownloading ? (
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <CloudDownload className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {isDownloading ? "Downloading…" : "Download from Cloud"}
+            </span>
+          </button>
+        )}
+
+        {isMissing && isBrokenAndroidLink && onRelinkBook ? (
           <button
             type="button"
             onClick={() => {
@@ -123,7 +164,7 @@ export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
             <Link2 className="w-4 h-4 shrink-0" />
             <span>Relink Book File</span>
           </button>
-        ) : (
+        ) : !isMissing ? (
           <button
             type="button"
             onClick={() => {
@@ -135,7 +176,7 @@ export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
             <BookOpen className="w-4 h-4 shrink-0" />
             <span>{book.progress > 0 ? "Continue Reading" : "Read Book"}</span>
           </button>
-        )}
+        ) : null}
 
         <button
           type="button"
@@ -220,6 +261,24 @@ export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
             </span>
           </button>
         )}
+
+        {!isMissing &&
+          !book.isBuiltInSample &&
+          book.id !== "book-sample-pdf" &&
+          book.id !== "book-sample-epub" &&
+          onOffloadBook && (
+            <button
+              type="button"
+              onClick={() => {
+                onOffloadBook(book);
+                handleClose();
+              }}
+              className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--text-primary)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
+            >
+              <CloudOff className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+              <span>Offload Local Copy</span>
+            </button>
+          )}
 
         <div className="my-1 border-t border-[var(--border-subtle)]" />
 

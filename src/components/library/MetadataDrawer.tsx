@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, FileUp, Folder, Link2, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Cloud, CloudDownload, FileUp, Folder, Link2, Plus, Trash2, X } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { isAndroidCapacitor } from "../../utils/androidSaf";
 import {
@@ -24,6 +24,9 @@ import { CoverCustomizer } from "./CoverCustomizer";
 interface MetadataDrawerProps {
   book: BookRecord;
   isMissing?: boolean;
+  isBrokenAndroidLink?: boolean;
+  canDownloadCloudBooks?: boolean;
+  onDownloadBook?: (book: BookRecord) => void;
   folders: FolderRecord[];
   categories: CategoryRecord[];
   existingTags: string[];
@@ -39,6 +42,9 @@ interface MetadataDrawerProps {
 export const MetadataDrawer: React.FC<MetadataDrawerProps> = ({
   book,
   isMissing = false,
+  isBrokenAndroidLink = false,
+  canDownloadCloudBooks = false,
+  onDownloadBook,
   folders,
   categories,
   existingTags,
@@ -269,13 +275,19 @@ export const MetadataDrawer: React.FC<MetadataDrawerProps> = ({
                     ? " · Linked (0 B in app)"
                     : ""}
                 </p>
-                {isMissing && (
-                  <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning)]">
-                    <AlertTriangle className="w-3 h-3 shrink-0" />
-                    <span>File missing on this device</span>
-                  </p>
-                )}
-                <div className="pt-0.5">
+                {isMissing &&
+                  (isBrokenAndroidLink ? (
+                    <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning)]">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      <span>Linked Android file missing on this device</span>
+                    </p>
+                  ) : (
+                    <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)]">
+                      <Cloud className="w-3 h-3 shrink-0" />
+                      <span>Cloud-only (not downloaded on this device)</span>
+                    </p>
+                  ))}
+                <div className="pt-0.5 flex flex-wrap items-center gap-2">
                   <input
                     ref={replaceFileInputRef}
                     type="file"
@@ -293,6 +305,16 @@ export const MetadataDrawer: React.FC<MetadataDrawerProps> = ({
                     }}
                     className="hidden"
                   />
+                  {isMissing && canDownloadCloudBooks && onDownloadBook && (
+                    <button
+                      type="button"
+                      onClick={() => onDownloadBook(book)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <CloudDownload className="w-3 h-3 shrink-0" />
+                      <span>Download from Cloud</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={isReplacingFile}

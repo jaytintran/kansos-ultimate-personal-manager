@@ -62,57 +62,27 @@ export async function resolveBookFileBuffer(
   );
 }
 
-/**
- * Audits broken Android SAF book links (`storageMode === "android-uri"`) on Android.
- * Relink UI is scoped strictly to broken Android SAF links now that Library is device-local.
- */
-export async function findMissingBookIds(
-  books: BookRecord[],
-): Promise<Set<string>> {
-  const missing = new Set<string>();
-  if (books.length === 0 || !isAndroidCapacitor()) return missing;
-
-  const androidBooks = books.filter(
-    (b) =>
-      b.storageMode === "android-uri" &&
-      !b.isBuiltInSample &&
-      b.id !== "book-sample-pdf" &&
-      b.id !== "book-sample-epub",
-  );
-  if (androidBooks.length === 0) return missing;
-
-  const idbIds = await libraryDb
-    .getBookFileIds()
-    .catch(() => new Set<string>());
-
-  const androidUrisToCheck = androidBooks
-    .map((b) => b.externalUri)
-    .filter((uri): uri is string => Boolean(uri));
-
-  const uriStatusMap =
-    androidUrisToCheck.length > 0
-      ? await checkAndroidBookUris(androidUrisToCheck)
-      : {};
-
-  for (const book of androidBooks) {
-    if (idbIds.has(book.id)) continue;
-    if (book.externalUri && uriStatusMap[book.externalUri] === true) continue;
-    missing.add(book.id);
-  }
-
-  return missing;
+export interface LocalBookAvailabilityAudit {
+  missingIds: Set<string>;
+  brokenAndroidIds: Set<string>;
+  localAvailableIds: Set<string>;
 }
 
 /**
- * Finds all non-sample book cards in the workspace whose local binary file is
- * missing on this device (neither stored in IndexedDB nor backed by a readable
- * Android SAF URI). Used for one-click cleanup of legacy Gist-synced ghost cards.
+ * Audits local binary availability for all non-sample books across both Web and Android.
+ * - `missingIds`: books with neither an IndexedDB blob nor a readable Android SAF URI (Cloud-only or missing)
+ * - `brokenAndroidIds`: subset of `missingIds` whose `storageMode === "android-uri"`
+ * - `localAvailableIds`: non-sample books whose binary is currently readable on this device
  */
-export async function findOrphanedMissingBookIds(
+export async function auditLocalBookAvailability(
   books: BookRecord[],
-): Promise<Set<string>> {
-  const missing = new Set<string>();
-  if (books.length === 0) return missing;
+): Promise<LocalBookAvailabilityAudit> {
+  const missingIds = new Set<string>();
+  const brokenAndroidIds = new Set<string>();
+  const localAvailableIds = new Set<string>();
+  if (books.length === 0) {
+    return { missingIds, brokenAndroidIds, localAvailableIds };
+  }
 
   const idbIds = await libraryDb
     .getBookFileIds()
@@ -134,13 +104,14 @@ export async function findOrphanedMissingBookIds(
 
   for (const book of books) {
     if (
+      book.isBuiltInSample ||
       book.id === "book-sample-pdf" ||
-      book.id === "book-sample-epub" ||
-      book.isBuiltInSample
+      book.id === "book-sample-epub"
     ) {
       continue;
     }
     if (idbIds.has(book.id)) {
+      localAvailableIds.add(book.id);
       continue;
     }
     if (
@@ -149,10 +120,38 @@ export async function findOrphanedMissingBookIds(
       book.externalUri &&
       uriStatusMap[book.externalUri] === true
     ) {
+      localAvailableIds.add(book.id);
       continue;
     }
-    missing.add(book.id);
+    missingIds.add(book.id);
+    if (isAndroidCapacitor() && book.storageMode === "android-uri") {
+      brokenAndroidIds.add(book.id);
+    }
   }
 
-  return missing;
+  return { missingIds, brokenAndroidIds, localAvailableIds };
 }
+
+/**
+ * Returns all non-sample book IDs missing a local binary copy on this device
+ * (either synced as Cloud-only metadata, offloaded, or unreachable Android SAF link).
+ */
+export async function findMissingBookIds(
+  books: BookRecord[],
+): Promise<Set<string>> {
+  const audit = await auditLocalBookAvailability(books);
+  return audit.missingIds;
+}
+
+/**
+ * Finds all non-sample book cards in the workspace whose local binary file is
+ * missing on this device (neither stored in IndexedDB nor backed by a readable
+ * Android SAF URI). Used for one-click cleanup of legacy Gist-synced ghost cards.
+ */
+export async function findOrphanedMissingBookIds(
+  books: BookRecord[],
+): Promise<Set<string>> {
+  const audit = await auditLocalBookAvailability(books);
+  return audit.missingIds;
+}
+

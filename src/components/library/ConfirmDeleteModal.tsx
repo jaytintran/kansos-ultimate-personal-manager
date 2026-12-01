@@ -8,6 +8,7 @@ export type LinkedNotesDeleteBehavior = "keep" | "delete";
 interface ConfirmDeleteModalProps {
   booksToDelete: BookRecord[];
   linkedNotesCount?: number;
+  isCloudSyncConfigured?: boolean;
   onConfirm: (linkedNotesBehavior: LinkedNotesDeleteBehavior) => void;
   onClose: () => void;
 }
@@ -15,6 +16,7 @@ interface ConfirmDeleteModalProps {
 export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
   booksToDelete,
   linkedNotesCount = 0,
+  isCloudSyncConfigured = false,
   onConfirm,
   onClose,
 }) => {
@@ -68,8 +70,11 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
             <span className="font-mono-tabular text-[var(--text-primary)]">
               {formatFileSize(totalBytes)}
             </span>
-            ), bookmarks, and highlights from local offline storage. This cannot
-            be undone.
+            ), bookmarks, and highlights from local offline storage
+            {isCloudSyncConfigured
+              ? " and immediately removes its synced file from your Cloudflare R2 bucket"
+              : ""}
+            . This cannot be undone.
           </p>
 
           {booksToDelete.length <= 5 && (

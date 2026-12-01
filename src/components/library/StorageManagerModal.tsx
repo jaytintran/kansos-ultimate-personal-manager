@@ -1,9 +1,13 @@
 import {
   AlertTriangle,
   Check,
+  Cloud,
+  CloudDownload,
+  CloudOff,
   FileUp,
   HardDrive,
   Link2,
+  Loader2,
   Pencil,
   Search,
   Sparkles,
@@ -29,9 +33,13 @@ type IssueFilter = "all" | "duplicates" | "missing";
 interface StorageManagerModalProps {
   isOpen: boolean;
   books: BookRecord[];
+  canDownloadCloudBooks?: boolean;
+  downloadingBookIds?: Set<string>;
   onClose: () => void;
   onReplaceFile: (bookId: string, file: File) => Promise<void>;
   onRelinkBook?: (book: BookRecord) => void;
+  onDownloadBook?: (book: BookRecord) => void;
+  onOffloadBooks?: (bookIds: string[]) => Promise<number | void>;
   onDeleteBooks: (bookIds: string[]) => Promise<void>;
   onEditMetadata: (book: BookRecord) => void;
   onImportBooks: () => void;
@@ -51,9 +59,13 @@ interface QuotaState {
 export const StorageManagerModal: React.FC<StorageManagerModalProps> = ({
   isOpen,
   books,
+  canDownloadCloudBooks = false,
+  downloadingBookIds,
   onClose,
   onReplaceFile,
   onRelinkBook,
+  onDownloadBook,
+  onOffloadBooks,
   onDeleteBooks,
   onEditMetadata,
   onImportBooks,
@@ -804,9 +816,9 @@ export const StorageManagerModal: React.FC<StorageManagerModalProps> = ({
                                 Linked Android file unavailable — relink to restore
                               </span>
                             ) : isMissing ? (
-                              <span className="inline-flex items-center gap-1 text-[var(--danger)] font-medium">
-                                <AlertTriangle className="w-3 h-3 shrink-0" />
-                                No local file on this device (0 B)
+                              <span className="inline-flex items-center gap-1 text-[var(--accent)] font-medium">
+                                <Cloud className="w-3 h-3 shrink-0" />
+                                Cloud-only (0 B on this device)
                               </span>
                             ) : null}
                             {duplicateInfo && (
@@ -842,6 +854,53 @@ export const StorageManagerModal: React.FC<StorageManagerModalProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {isMissing && canDownloadCloudBooks && onDownloadBook && (
+                          <button
+                            type="button"
+                            disabled={
+                              Boolean(replacingBookId || deletingBookId) ||
+                              downloadingBookIds?.has(book.id)
+                            }
+                            onClick={() => onDownloadBook(book)}
+                            title="Download from Cloudflare R2"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {downloadingBookIds?.has(book.id) ? (
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                            ) : (
+                              <CloudDownload className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>
+                              {downloadingBookIds?.has(book.id)
+                                ? "Downloading…"
+                                : "Download"}
+                            </span>
+                          </button>
+                        )}
+
+                        {!isMissing &&
+                          !book.isBuiltInSample &&
+                          book.id !== "book-sample-pdf" &&
+                          book.id !== "book-sample-epub" &&
+                          onOffloadBooks && (
+                            <button
+                              type="button"
+                              disabled={Boolean(
+                                replacingBookId || deletingBookId,
+                              )}
+                              onClick={() => {
+                                void onOffloadBooks([book.id]).then(() =>
+                                  runAudit(),
+                                );
+                              }}
+                              title="Remove local copy to free device space while keeping card & reading progress"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <CloudOff className="w-3 h-3 shrink-0" />
+                              <span>Offload</span>
+                            </button>
+                          )}
+
                         <button
                           type="button"
                           disabled={Boolean(replacingBookId || deletingBookId)}

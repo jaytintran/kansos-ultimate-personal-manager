@@ -4,9 +4,12 @@ import {
   ArrowUp,
   BookOpen,
   Check,
+  Cloud,
+  CloudDownload,
   GripVertical,
   Info,
   Link2,
+  Loader2,
   Pencil,
   Star,
 } from "lucide-react";
@@ -42,6 +45,9 @@ interface BookTableProps {
   onBookPointerDown?: (bookId: string, e: React.PointerEvent) => void;
   shouldSuppressClick?: () => boolean;
   missingBookIds?: Set<string>;
+  brokenAndroidBookIds?: Set<string>;
+  downloadingBookIds?: Set<string>;
+  canDownloadCloudBooks?: boolean;
   onReorderBooks?: (
     draggedIds: string[],
     targetBookId: string,
@@ -54,6 +60,7 @@ interface BookTableProps {
   onInspectBook: (book: BookRecord) => void;
   onEditBook: (book: BookRecord) => void;
   onRelinkBook?: (book: BookRecord) => void;
+  onDownloadBook?: (book: BookRecord) => void;
   onToggleFavorite: (book: BookRecord) => void;
   onContextMenuBook?: (book: BookRecord, e: React.MouseEvent) => void;
 }
@@ -74,6 +81,9 @@ export const BookTable: React.FC<BookTableProps> = ({
   onBookPointerDown,
   shouldSuppressClick,
   missingBookIds,
+  brokenAndroidBookIds,
+  downloadingBookIds,
+  canDownloadCloudBooks = false,
   onSortChange,
   onToggleSelect,
   onToggleSelectAll,
@@ -81,6 +91,7 @@ export const BookTable: React.FC<BookTableProps> = ({
   onInspectBook,
   onEditBook,
   onRelinkBook,
+  onDownloadBook,
   onToggleFavorite,
   onContextMenuBook,
 }) => {
@@ -303,20 +314,48 @@ export const BookTable: React.FC<BookTableProps> = ({
                           {book.subtitle}
                         </p>
                       )}
-                      {missingBookIds?.has(book.id) && (
-                        <button
-                          type="button"
-                          data-no-book-drag="true"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRelinkBook?.(book);
-                          }}
-                          className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning)] hover:text-[var(--accent)] hover:underline cursor-pointer"
-                        >
-                          <AlertTriangle className="w-3 h-3 shrink-0" />
-                          <span>Missing · Relink</span>
-                        </button>
-                      )}
+                      {missingBookIds?.has(book.id) &&
+                        (brokenAndroidBookIds?.has(book.id) ? (
+                          <button
+                            type="button"
+                            data-no-book-drag="true"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRelinkBook?.(book);
+                            }}
+                            className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning)] hover:text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            <span>Missing · Relink</span>
+                          </button>
+                        ) : canDownloadCloudBooks && onDownloadBook ? (
+                          <button
+                            type="button"
+                            data-no-book-drag="true"
+                            disabled={downloadingBookIds?.has(book.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDownloadBook(book);
+                            }}
+                            className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline disabled:opacity-60 cursor-pointer"
+                          >
+                            {downloadingBookIds?.has(book.id) ? (
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                            ) : (
+                              <CloudDownload className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>
+                              {downloadingBookIds?.has(book.id)
+                                ? "Downloading…"
+                                : "Cloud · Download"}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)]">
+                            <Cloud className="w-3 h-3 shrink-0" />
+                            <span>Cloud Only</span>
+                          </span>
+                        ))}
                     </div>
                   </div>
                 </td>
@@ -402,17 +441,37 @@ export const BookTable: React.FC<BookTableProps> = ({
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
-                    {missingBookIds?.has(book.id) && onRelinkBook && (
-                      <button
-                        type="button"
-                        onClick={() => onRelinkBook(book)}
-                        title="Relink file from storage"
-                        aria-label={`Relink ${book.title}`}
-                        className="p-1.5 rounded text-[var(--warning)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)] cursor-pointer"
-                      >
-                        <Link2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    {missingBookIds?.has(book.id) &&
+                      brokenAndroidBookIds?.has(book.id) &&
+                      onRelinkBook && (
+                        <button
+                          type="button"
+                          onClick={() => onRelinkBook(book)}
+                          title="Relink file from storage"
+                          aria-label={`Relink ${book.title}`}
+                          className="p-1.5 rounded text-[var(--warning)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)] cursor-pointer"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    {missingBookIds?.has(book.id) &&
+                      canDownloadCloudBooks &&
+                      onDownloadBook && (
+                        <button
+                          type="button"
+                          disabled={downloadingBookIds?.has(book.id)}
+                          onClick={() => onDownloadBook(book)}
+                          title="Download from Cloudflare R2"
+                          aria-label={`Download ${book.title}`}
+                          className="p-1.5 rounded text-[var(--accent)] hover:bg-[var(--bg-canvas)] disabled:opacity-60 cursor-pointer"
+                        >
+                          {downloadingBookIds?.has(book.id) ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CloudDownload className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
                     <button
                       type="button"
                       onClick={() => onOpenBook(book)}

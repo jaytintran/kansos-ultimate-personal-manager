@@ -108,6 +108,12 @@ import {
   SYNC_BODY_DIRTY_EVENT,
   type SyncDirtyKind,
 } from "../lib/bodyStore";
+import {
+  deleteBooksFromR2,
+  isBookSyncConfigured,
+  loadBookSyncConfig,
+  type BookSyncSnapshotInput,
+} from "../lib/bookSync";
 import { advanceSubscriptionDueDate } from "../lib/financeUtils";
 import { compressCoverDataUrl } from "../lib/formatters";
 import { applySm2Review, createInitialSrsState } from "../lib/languageUtils";
@@ -1212,6 +1218,8 @@ interface WorkspaceContextValue {
     ids: string[],
     linkedNotesBehavior?: "keep" | "delete",
   ) => Promise<void>;
+  offloadBooksLocalFiles: (ids: string[]) => Promise<number>;
+  applyBookSyncPulledLibrary: (snapshot: BookSyncSnapshotInput) => void;
   updateLibraryState: (
     updater: (prev: {
       books: BookRecord[];
@@ -5140,6 +5148,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
       if (uniqueIds.length === 0) return;
       const deleteSet = new Set(uniqueIds);
+      const snapshotBooks = latestWorkspaceRef.current.books;
+      const booksToDeleteRemote = snapshotBooks.filter((b) =>
+        deleteSet.has(b.id),
+      );
+      const remainingAfterDelete = snapshotBooks.filter(
+        (b) => !deleteSet.has(b.id),
+      );
+
       await libraryDb.deleteBooksData(uniqueIds);
       pruneBookVoicePreferences(uniqueIds);
       const nowIso = new Date().toISOString();
@@ -5216,8 +5232,97 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           ? "Book removed from Library"
           : `Removed ${uniqueIds.length} books from Library`,
       );
+
+      const bookSyncCfg = loadBookSyncConfig();
+      if (isBookSyncConfigured(bookSyncCfg) && booksToDeleteRemote.length > 0) {
+        void deleteBooksFromR2(
+          booksToDeleteRemote,
+          remainingAfterDelete,
+          bookSyncCfg,
+        ).catch((err) => {
+          pushToast(
+            err instanceof Error
+              ? `Cloud delete failed: ${err.message}`
+              : "Failed to delete book from R2",
+            "error",
+          );
+        });
+      }
     },
     [mutateWorkspace, pushToast],
+  );
+
+  const offloadBooksLocalFiles = useCallback(
+    async (ids: string[]): Promise<number> => {
+      const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+      if (uniqueIds.length === 0) return 0;
+
+      const currentBooks = latestWorkspaceRef.current.books;
+      const offloadTargets = currentBooks.filter(
+        (b) =>
+          uniqueIds.includes(b.id) &&
+          !b.isBuiltInSample &&
+          b.id !== "book-sample-pdf" &&
+          b.id !== "book-sample-epub",
+      );
+      if (offloadTargets.length === 0) return 0;
+
+      const offloadSet = new Set(offloadTargets.map((b) => b.id));
+      await libraryDb.deleteOrphanBookFiles(Array.from(offloadSet));
+
+      mutateWorkspace((prev) => {
+        const remainingUris = new Set(
+          prev.books
+            .filter((b) => !offloadSet.has(b.id) && b.externalUri)
+            .map((b) => b.externalUri!),
+        );
+        for (const b of prev.books) {
+          if (
+            offloadSet.has(b.id) &&
+            b.externalUri &&
+            !remainingUris.has(b.externalUri)
+          ) {
+            void releaseAndroidUri(b.externalUri);
+          }
+        }
+        return {
+          ...prev,
+          books: prev.books.map((b) =>
+            offloadSet.has(b.id)
+              ? {
+                  ...b,
+                  storageMode: undefined,
+                  externalUri: undefined,
+                }
+              : b,
+          ),
+        };
+      });
+
+      pushToast(
+        offloadTargets.length === 1
+          ? "Offloaded local copy — card & reading progress kept"
+          : `Offloaded ${offloadTargets.length} local book files`,
+        "success",
+      );
+      return offloadTargets.length;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const applyBookSyncPulledLibrary = useCallback(
+    (snapshot: BookSyncSnapshotInput) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        books: snapshot.books,
+        libraryFolders: snapshot.libraryFolders,
+        libraryCategories: snapshot.libraryCategories,
+        libraryViewFolders: snapshot.libraryViewFolders,
+        bookBookmarks: snapshot.bookBookmarks,
+        bookHighlights: snapshot.bookHighlights,
+      }));
+    },
+    [mutateWorkspace],
   );
 
   const deleteBook = useCallback(
@@ -9235,6 +9340,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateBook,
       deleteBook,
       deleteBooks,
+      offloadBooksLocalFiles,
+      applyBookSyncPulledLibrary,
       updateLibraryState,
       syncLibraryAnnotationsFromDb,
       sendBookExcerptToNotes,
@@ -9429,6 +9536,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateBook,
       deleteBook,
       deleteBooks,
+      offloadBooksLocalFiles,
+      applyBookSyncPulledLibrary,
       updateLibraryState,
       syncLibraryAnnotationsFromDb,
       sendBookExcerptToNotes,

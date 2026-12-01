@@ -40,6 +40,7 @@ import {
   ContextMenuState,
   UniversalContextMenu,
 } from "./components/UniversalContextMenu";
+import { BookSyncProvider } from "./context/BookSyncContext";
 import {
   useGistSyncStatus,
   useWorkspace,
@@ -3391,7 +3392,9 @@ const ToastViewport: React.FC = () => {
 export default function App() {
   return (
     <WorkspaceProvider>
-      <KansoShell />
+      <BookSyncProvider>
+        <KansoShell />
+      </BookSyncProvider>
     </WorkspaceProvider>
   );
 }

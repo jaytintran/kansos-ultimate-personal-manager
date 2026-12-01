@@ -74,6 +74,7 @@ import {
   validateWorkspacePayload,
 } from "../utils/gist";
 import { KansoLogo } from "./KansoLogo";
+import { BookSyncSettingsSection } from "./library/BookSyncSettingsSection";
 import { EventComposerStylePicker } from "./events/EventComposerStylePicker";
 import { TypographySettingsPanel } from "./settings/TypographySettingsPanel";
 import { ViewsSettingsPanel } from "./settings/ViewsSettingsPanel";
@@ -2806,6 +2807,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Book Sync (Cloudflare R2 — Separate from Gist) */}
+              <BookSyncSettingsSection />
 
               {/* Local Offline JSON Export / Import */}
               <div

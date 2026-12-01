@@ -2,11 +2,14 @@ import {
   AlertCircle,
   Bookmark,
   BookOpen,
+  Cloud,
+  CloudDownload,
   Columns2,
   FileText,
   Headphones,
   Link2,
   List,
+  Loader2,
   Maximize2,
   Minimize2,
   Moon,
@@ -26,7 +29,10 @@ import React, {
 } from "react";
 import { useAudiobookNarrator } from "../../hooks/useAudiobookNarrator";
 import { useVoicePreferences } from "../../hooks/useVoicePreferences";
-import { resolveBookFileBuffer } from "../../lib/bookFileLoader";
+import {
+  BookFileMissingError,
+  resolveBookFileBuffer,
+} from "../../lib/bookFileLoader";
 import { libraryDb } from "../../lib/db";
 import type { NarrationSentence } from "../../lib/narrationText";
 import { parseEpubForReading } from "../../lib/parsers/epubParser";
@@ -106,6 +112,8 @@ interface ReaderViewProps {
   onNarrationStart?: () => void;
   onAnnotationsChange?: () => void;
   onRelinkBook?: (book: BookRecord) => Promise<boolean | void> | boolean | void;
+  onDownloadBook?: (book: BookRecord) => Promise<boolean | void> | boolean | void;
+  canDownloadFromCloud?: boolean;
   onNotify: (title: string, tone?: "info" | "success" | "error") => void;
 }
 
@@ -131,12 +139,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   onNarrationStart,
   onAnnotationsChange,
   onRelinkBook,
+  onDownloadBook,
+  canDownloadFromCloud = false,
   onNotify,
 }) => {
   const [reloadNonce, setReloadNonce] = useState(0);
   const [isRelinking, setIsRelinking] = useState(false);
+  const [isDownloadingCloud, setIsDownloadingCloud] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [missingReason, setMissingReason] = useState<
+    "not-on-device" | "uri-unreadable" | null
+  >(null);
 
   const [reflowable, setReflowable] = useState<ParsedReflowableBook | null>(
     null,
@@ -289,6 +303,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     const load = async () => {
       setLoading(true);
       setError(null);
+      setMissingReason(null);
       try {
         const [fileData, savedBookmarks, savedHighlights] = await Promise.all([
           resolveBookFileBuffer(book),
@@ -380,6 +395,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         }
       } catch (err) {
         if (active) {
+          setMissingReason(
+            err instanceof BookFileMissingError ? err.reason : null,
+          );
           setError(
             err instanceof Error ? err.message : "Unable to open this book.",
           );
@@ -1827,18 +1845,57 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         ) : error ? (
           <div className="flex-1 min-w-0 flex items-center justify-center p-8">
             <div className="max-w-md w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 text-center space-y-3">
-              <AlertCircle className="w-6 h-6 text-[var(--danger)] mx-auto" />
+              {missingReason === "not-on-device" ? (
+                <Cloud className="w-6 h-6 text-[var(--accent)] mx-auto" />
+              ) : (
+                <AlertCircle className="w-6 h-6 text-[var(--danger)] mx-auto" />
+              )}
               <h2 className="font-serif-editorial text-lg font-semibold text-[var(--text-primary)]">
-                Unable to open book
+                {missingReason === "not-on-device"
+                  ? "Book file not downloaded on this device"
+                  : "Unable to open book"}
               </h2>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                {error}
+                {missingReason === "not-on-device"
+                  ? canDownloadFromCloud
+                    ? `"${book.fileName}" is synced as a Cloud-only book. Download it from Cloudflare R2 to read offline.`
+                    : `"${book.fileName}" is not stored on this device yet. Configure Cloudflare R2 Book Sync in Settings or link the file locally.`
+                  : error}
               </p>
               <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+                {missingReason && canDownloadFromCloud && onDownloadBook && (
+                  <button
+                    type="button"
+                    disabled={isDownloadingCloud || isRelinking}
+                    onClick={async () => {
+                      setIsDownloadingCloud(true);
+                      try {
+                        const ok = await onDownloadBook(book);
+                        if (ok !== false) {
+                          setReloadNonce((n) => n + 1);
+                        }
+                      } finally {
+                        setIsDownloadingCloud(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-4 py-2 text-xs font-semibold rounded-md bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {isDownloadingCloud ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CloudDownload className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isDownloadingCloud
+                        ? "Downloading…"
+                        : "Download from Cloud"}
+                    </span>
+                  </button>
+                )}
                 {onRelinkBook && (
                   <button
                     type="button"
-                    disabled={isRelinking}
+                    disabled={isRelinking || isDownloadingCloud}
                     onClick={async () => {
                       setIsRelinking(true);
                       try {
@@ -1850,7 +1907,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                         setIsRelinking(false);
                       }
                     }}
-                    className="min-h-[40px] px-4 py-2 text-xs font-semibold rounded-md bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer"
+                    className={`min-h-[40px] px-4 py-2 text-xs font-semibold rounded-md disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer ${
+                      missingReason && canDownloadFromCloud && onDownloadBook
+                        ? "border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                        : "bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+                    }`}
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     <span>{isRelinking ? "Linking…" : "Relink File"}</span>
@@ -1860,7 +1921,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   type="button"
                   onClick={onSelectLibrary}
                   className={`min-h-[40px] px-4 py-2 text-xs font-medium rounded-md cursor-pointer ${
-                    onRelinkBook
+                    onRelinkBook ||
+                    (missingReason && canDownloadFromCloud && onDownloadBook)
                       ? "border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                       : "bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
                   }`}

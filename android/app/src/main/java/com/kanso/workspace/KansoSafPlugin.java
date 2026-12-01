@@ -25,8 +25,10 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
@@ -35,6 +37,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -95,6 +98,19 @@ public class KansoSafPlugin extends Plugin {
             );
         } catch (SecurityException ignored) {
             // Some providers grant transient read access only; ignore safely
+        }
+    }
+
+    private void persistReadWritePermission(Uri uri) {
+        if (uri == null) return;
+        ContentResolver cr = getContext().getContentResolver();
+        try {
+            cr.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            );
+        } catch (SecurityException ignored) {
+            persistReadPermission(uri);
         }
     }
 
@@ -214,6 +230,7 @@ public class KansoSafPlugin extends Plugin {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(
             Intent.FLAG_GRANT_READ_URI_PERMISSION |
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         );
         startActivityForResult(call, intent, "handlePickDirectoryResult");
@@ -230,7 +247,7 @@ public class KansoSafPlugin extends Plugin {
         }
 
         Uri treeUri = result.getData().getData();
-        persistReadPermission(treeUri);
+        persistReadWritePermission(treeUri);
 
         String displayName = "Device Folder";
         try {
@@ -450,6 +467,198 @@ public class KansoSafPlugin extends Plugin {
                 }
             } catch (Exception e) {
                 call.reject("Could not read device file: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    private File getSafStagingDir() {
+        File dir = new File(getContext().getCacheDir(), "kanso_saf_staging");
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private static String sanitizeSafStageId(String stageId) {
+        if (stageId == null) return "";
+        return stageId.replaceAll("[^a-zA-Z0-9_-]", "");
+    }
+
+    private static String sanitizeSafFileName(String rawName) {
+        String name = rawName != null ? rawName.trim() : "";
+        name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+        if (name.isEmpty()) {
+            return "book.epub";
+        }
+        return name;
+    }
+
+    @PluginMethod
+    public void beginStagedWrite(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                File dir = getSafStagingDir();
+                String stageId = UUID.randomUUID().toString();
+                File tmp = new File(dir, stageId + ".tmp");
+                if (tmp.exists()) {
+                    tmp.delete();
+                }
+                if (!tmp.createNewFile()) {
+                    call.reject("Could not allocate temporary staging file");
+                    return;
+                }
+                JSObject res = new JSObject();
+                res.put("stageId", stageId);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Failed to start staged write: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void appendStagedWrite(PluginCall call) {
+        String stageId = sanitizeSafStageId(call.getString("stageId"));
+        String base64 = call.getString("base64");
+        if (stageId.isEmpty() || base64 == null) {
+            call.reject("Missing stageId or base64 payload");
+            return;
+        }
+        executor.execute(() -> {
+            try {
+                File tmp = new File(getSafStagingDir(), stageId + ".tmp");
+                if (!tmp.exists()) {
+                    call.reject("Staged write session not found");
+                    return;
+                }
+                byte[] decoded = Base64.decode(base64, Base64.DEFAULT);
+                try (FileOutputStream fos = new FileOutputStream(tmp, true)) {
+                    fos.write(decoded);
+                }
+                JSObject res = new JSObject();
+                res.put("written", decoded.length);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject("Failed to append staged chunk: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void abortStagedWrite(PluginCall call) {
+        String stageId = sanitizeSafStageId(call.getString("stageId"));
+        if (!stageId.isEmpty()) {
+            File tmp = new File(getSafStagingDir(), stageId + ".tmp");
+            if (tmp.exists()) {
+                tmp.delete();
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void commitStagedWriteToTree(PluginCall call) {
+        String stageId = sanitizeSafStageId(call.getString("stageId"));
+        String treeUriStr = call.getString("treeUri");
+        String rawFileName = call.getString("fileName");
+        String mimeType = call.getString("mimeType", "application/octet-stream");
+        if (stageId.isEmpty() || treeUriStr == null || treeUriStr.trim().isEmpty()) {
+            call.reject("Missing stageId or treeUri");
+            return;
+        }
+
+        executor.execute(() -> {
+            File tmp = new File(getSafStagingDir(), stageId + ".tmp");
+            if (!tmp.exists()) {
+                call.reject("Staged file not found");
+                return;
+            }
+            try {
+                Uri treeUri = Uri.parse(treeUriStr);
+                ContentResolver cr = getContext().getContentResolver();
+                String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
+                Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId);
+                String safeName = sanitizeSafFileName(rawFileName);
+                String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty())
+                    ? mimeType.trim()
+                    : "application/octet-stream";
+
+                Uri targetDocUri = null;
+                Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocId);
+                try (Cursor cursor = cr.query(
+                    childrenUri,
+                    new String[] {
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
+                    },
+                    null,
+                    null,
+                    null
+                )) {
+                    if (cursor != null) {
+                        int idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+                        int nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+                        int mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
+                        while (cursor.moveToNext()) {
+                            String cid = idCol >= 0 ? cursor.getString(idCol) : null;
+                            String cname = nameCol >= 0 ? cursor.getString(nameCol) : null;
+                            String cmime = mimeCol >= 0 ? cursor.getString(mimeCol) : null;
+                            if (
+                                cid != null &&
+                                cname != null &&
+                                cname.equalsIgnoreCase(safeName) &&
+                                !DocumentsContract.Document.MIME_TYPE_DIR.equals(cmime)
+                            ) {
+                                targetDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cid);
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Fallback to creating a new document
+                }
+
+                if (targetDocUri == null) {
+                    targetDocUri = DocumentsContract.createDocument(cr, parentDocUri, resolvedMime, safeName);
+                }
+                if (targetDocUri == null) {
+                    call.reject("Folder is not writable. Re-select folder to grant write access.");
+                    return;
+                }
+
+                long totalWritten = 0L;
+                try (
+                    InputStream fis = new FileInputStream(tmp);
+                    OutputStream os = cr.openOutputStream(targetDocUri, "wt")
+                ) {
+                    if (os == null) {
+                        call.reject("Could not open output stream in chosen folder");
+                        return;
+                    }
+                    byte[] buf = new byte[65536];
+                    int read;
+                    while ((read = fis.read(buf)) != -1) {
+                        os.write(buf, 0, read);
+                        totalWritten += read;
+                    }
+                    os.flush();
+                }
+
+                persistReadPermission(targetDocUri);
+                JSObject info = inspectDocumentUri(targetDocUri);
+                if (info.optLong("size", 0L) <= 0L) {
+                    info.put("size", totalWritten);
+                }
+                call.resolve(info);
+            } catch (SecurityException se) {
+                call.reject("Write permission denied for folder. Please re-select the Android folder.", se);
+            } catch (Exception e) {
+                call.reject("Failed to save book into Android folder: " + e.getMessage(), e);
+            } finally {
+                if (tmp.exists()) {
+                    tmp.delete();
+                }
             }
         });
     }

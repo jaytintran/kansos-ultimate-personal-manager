@@ -5,6 +5,8 @@ import {
   CheckSquare,
   ChevronRight,
   Circle,
+  CloudDownload,
+  CloudOff,
   Folder,
   FolderInput,
   FolderMinus,
@@ -52,8 +54,12 @@ interface BookContextMenuProps {
   sidebarFolders: FolderRecord[];
   activeFolderRemovalName: string | null;
   selectedIds: Set<string>;
+  missingBookIds?: Set<string>;
+  canDownloadCloudBooks?: boolean;
   onClose: () => void;
   onOpenBook: (book: BookRecord) => void;
+  onDownloadBook?: (book: BookRecord) => void;
+  onOffloadBooks?: (bookIds: string[]) => void;
   onInspectBook: (book: BookRecord) => void;
   onEditMetadata: (book: BookRecord) => void;
   onBulkEditBooks: (bookIds: string[]) => void;
@@ -88,6 +94,7 @@ type SubmenuKind = "folders" | "status" | null;
 
 type MenuItemId =
   | "open"
+  | "download"
   | "inspect"
   | "edit"
   | "folders"
@@ -97,6 +104,7 @@ type MenuItemId =
   | "status"
   | "favorite"
   | "select"
+  | "offload"
   | "delete";
 
 export const BookContextMenu: React.FC<BookContextMenuProps> = ({
@@ -107,8 +115,12 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
   sidebarFolders,
   activeFolderRemovalName,
   selectedIds,
+  missingBookIds,
+  canDownloadCloudBooks = false,
   onClose,
   onOpenBook,
+  onDownloadBook,
+  onOffloadBooks,
   onInspectBook,
   onEditMetadata,
   onBulkEditBooks,
@@ -206,18 +218,51 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
     ? selectedIds.has(primaryBook.id)
     : false;
 
+  const isPrimaryMissing = primaryBook
+    ? Boolean(missingBookIds?.has(primaryBook.id))
+    : false;
+  const canShowDownload = Boolean(
+    !isMulti &&
+      isPrimaryMissing &&
+      canDownloadCloudBooks &&
+      onDownloadBook,
+  );
+  const offloadableTargetIds = useMemo(() => {
+    if (!onOffloadBooks) return [];
+    return targetBooks
+      .filter(
+        (b) =>
+          !b.isBuiltInSample &&
+          b.id !== "book-sample-pdf" &&
+          b.id !== "book-sample-epub" &&
+          !missingBookIds?.has(b.id),
+      )
+      .map((b) => b.id);
+  }, [targetBooks, missingBookIds, onOffloadBooks]);
+  const canShowOffload = offloadableTargetIds.length > 0;
+
   const visibleItemIds = useMemo<MenuItemId[]>(() => {
     const ids: MenuItemId[] = [];
     if (!isMulti) {
-      ids.push("open", "inspect", "edit");
+      ids.push("open");
+      if (canShowDownload) ids.push("download");
+      ids.push("inspect", "edit");
     }
     ids.push("folders");
     if (activeFolderRemovalName && onRemoveFromCurrentFolder) {
       ids.push("remove-folder");
     }
-    ids.push("bulk-edit", "organize", "status", "favorite", "select", "delete");
+    ids.push("bulk-edit", "organize", "status", "favorite", "select");
+    if (canShowOffload) ids.push("offload");
+    ids.push("delete");
     return ids;
-  }, [isMulti, activeFolderRemovalName, onRemoveFromCurrentFolder]);
+  }, [
+    isMulti,
+    canShowDownload,
+    activeFolderRemovalName,
+    onRemoveFromCurrentFolder,
+    canShowOffload,
+  ]);
 
   // Reset submenu, search & creation state whenever menu opens at new position
   useEffect(() => {
@@ -338,6 +383,10 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
         onOpenBook(primaryBook);
         onClose();
         break;
+      case "download":
+        onDownloadBook?.(primaryBook);
+        onClose();
+        break;
       case "inspect":
         onInspectBook(primaryBook);
         onClose();
@@ -379,6 +428,12 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
           onClearSelection();
         } else {
           onToggleSelectBook(primaryBook.id);
+        }
+        onClose();
+        break;
+      case "offload":
+        if (onOffloadBooks && offloadableTargetIds.length > 0) {
+          onOffloadBooks(offloadableTargetIds);
         }
         onClose();
         break;
@@ -621,6 +676,27 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
                 </span>
               </button>
 
+              {canShowDownload && (
+                <button
+                  ref={(el) => {
+                    triggerRefs.current.download = el;
+                  }}
+                  type="button"
+                  role="menuitem"
+                  onMouseEnter={() => {
+                    setFocusedIndex(visibleItemIds.indexOf("download"));
+                    scheduleSubmenu(null);
+                  }}
+                  onClick={() => activateMainItem("download")}
+                  className={itemBaseClass("download")}
+                >
+                  <span className="inline-flex items-center gap-2.5 min-w-0">
+                    <CloudDownload className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="font-medium">Download from Cloud</span>
+                  </span>
+                </button>
+              )}
+
               <button
                 ref={(el) => {
                   triggerRefs.current.inspect = el;
@@ -829,6 +905,31 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
           </button>
 
           <div className="my-1 border-t border-[var(--border-subtle)]" />
+
+          {canShowOffload && (
+            <button
+              ref={(el) => {
+                triggerRefs.current.offload = el;
+              }}
+              type="button"
+              role="menuitem"
+              onMouseEnter={() => {
+                setFocusedIndex(visibleItemIds.indexOf("offload"));
+                scheduleSubmenu(null);
+              }}
+              onClick={() => activateMainItem("offload")}
+              className={itemBaseClass("offload")}
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <CloudOff className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                <span>
+                  {offloadableTargetIds.length > 1
+                    ? `Offload ${offloadableTargetIds.length} Local Copies`
+                    : "Offload Local Copy"}
+                </span>
+              </span>
+            </button>
+          )}
 
           {/* Delete */}
           <button

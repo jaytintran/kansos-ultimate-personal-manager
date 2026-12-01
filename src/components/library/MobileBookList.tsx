@@ -1,8 +1,11 @@
 import {
   AlertTriangle,
   Check,
+  Cloud,
+  CloudDownload,
   GripVertical,
   Link2,
+  Loader2,
   MoreHorizontal,
   Star,
 } from "lucide-react";
@@ -35,7 +38,11 @@ interface MobileBookListProps {
   onQuickAction: (book: BookRecord) => void;
   onToggleSelect: (bookId: string, shiftKey: boolean) => void;
   missingBookIds?: Set<string>;
+  brokenAndroidBookIds?: Set<string>;
+  downloadingBookIds?: Set<string>;
+  canDownloadCloudBooks?: boolean;
   onRelinkBook?: (book: BookRecord) => void;
+  onDownloadBook?: (book: BookRecord) => void;
 }
 
 export const MobileBookList: React.FC<MobileBookListProps> = ({
@@ -54,7 +61,11 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
   onQuickAction,
   onToggleSelect,
   missingBookIds,
+  brokenAndroidBookIds,
+  downloadingBookIds,
+  canDownloadCloudBooks = false,
   onRelinkBook,
+  onDownloadBook,
 }) => {
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -274,23 +285,76 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
                 </div>
               )}
 
-              {missingBookIds?.has(book.id) && (
-                <button
-                  type="button"
-                  data-no-book-drag="true"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRelinkBook?.(book);
-                  }}
-                  className="mt-1.5 inline-flex items-center gap-1.5 min-h-[28px] text-[11px] font-medium text-[var(--warning)] hover:text-[var(--accent)] cursor-pointer"
-                >
-                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                  <span>Missing</span>
-                  <span aria-hidden="true">·</span>
-                  <Link2 className="w-3 h-3 shrink-0" />
-                  <span>Tap to Relink</span>
-                </button>
-              )}
+              {missingBookIds?.has(book.id) &&
+                (brokenAndroidBookIds?.has(book.id) ? (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      data-no-book-drag="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRelinkBook?.(book);
+                      }}
+                      className="inline-flex items-center gap-1.5 min-h-[28px] text-[11px] font-medium text-[var(--warning)] hover:text-[var(--accent)] cursor-pointer"
+                    >
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      <span>Missing</span>
+                      <span aria-hidden="true">·</span>
+                      <Link2 className="w-3 h-3 shrink-0" />
+                      <span>Tap to Relink</span>
+                    </button>
+                    {canDownloadCloudBooks && onDownloadBook && (
+                      <button
+                        type="button"
+                        data-no-book-drag="true"
+                        disabled={downloadingBookIds?.has(book.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDownloadBook(book);
+                        }}
+                        className="inline-flex items-center gap-1.5 min-h-[28px] text-[11px] font-medium text-[var(--accent)] disabled:opacity-60 cursor-pointer"
+                      >
+                        {downloadingBookIds?.has(book.id) ? (
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                        ) : (
+                          <CloudDownload className="w-3 h-3 shrink-0" />
+                        )}
+                        <span>
+                          {downloadingBookIds?.has(book.id)
+                            ? "Downloading…"
+                            : "Download"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                ) : canDownloadCloudBooks && onDownloadBook ? (
+                  <button
+                    type="button"
+                    data-no-book-drag="true"
+                    disabled={downloadingBookIds?.has(book.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDownloadBook(book);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1.5 min-h-[28px] text-[11px] font-medium text-[var(--accent)] disabled:opacity-60 cursor-pointer"
+                  >
+                    {downloadingBookIds?.has(book.id) ? (
+                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    ) : (
+                      <CloudDownload className="w-3 h-3 shrink-0" />
+                    )}
+                    <span>
+                      {downloadingBookIds?.has(book.id)
+                        ? "Downloading…"
+                        : "Cloud · Tap to Download"}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="mt-1.5 inline-flex items-center gap-1.5 min-h-[28px] text-[11px] font-medium text-[var(--text-muted)]">
+                    <Cloud className="w-3 h-3 shrink-0" />
+                    <span>Cloud Only</span>
+                  </span>
+                ))}
             </div>
 
             {/* Always-Visible 44px Touch Quick Menu Button */}

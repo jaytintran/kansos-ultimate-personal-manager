@@ -58,6 +58,18 @@ interface KansoSafPluginInterface {
     byteLength: number;
     totalSize: number;
   }>;
+  beginStagedWrite(): Promise<{ stageId: string }>;
+  appendStagedWrite(options: {
+    stageId: string;
+    base64: string;
+  }): Promise<{ written: number }>;
+  abortStagedWrite(options: { stageId: string }): Promise<void>;
+  commitStagedWriteToTree(options: {
+    stageId: string;
+    treeUri: string;
+    fileName: string;
+    mimeType?: string;
+  }): Promise<AndroidSafPickedFile>;
   prepareAudioFile(options: {
     uri: string;
     extension?: string;
@@ -541,3 +553,50 @@ export async function readAndroidUriHeaderSlice(
     totalSize: Math.max(res.totalSize || 0, bytes.byteLength),
   };
 }
+
+function encodeUint8ArrayToBase64(bytes: Uint8Array): string {
+  const SLICE = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += SLICE) {
+    const chunk = bytes.subarray(i, Math.min(i + SLICE, bytes.length));
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Writes an ArrayBuffer into a user-picked Android SAF folder (`treeUri`) using
+ * 4 MB staged chunks so large PDF/EPUB files never overflow the Capacitor JS-Java bridge.
+ */
+export async function writeBufferToAndroidTree(
+  treeUri: string,
+  fileName: string,
+  mimeType: string,
+  buffer: ArrayBuffer,
+): Promise<AndroidSafPickedFile> {
+  if (!isAndroidCapacitor()) {
+    throw new Error("Android SAF storage is only available in the Android app.");
+  }
+  const { stageId } = await KansoSaf.beginStagedWrite();
+  const view = new Uint8Array(buffer);
+  const CHUNK_SIZE = 4 * 1024 * 1024;
+  try {
+    for (let offset = 0; offset < view.byteLength; offset += CHUNK_SIZE) {
+      const slice = view.subarray(offset, Math.min(offset + CHUNK_SIZE, view.byteLength));
+      await KansoSaf.appendStagedWrite({
+        stageId,
+        base64: encodeUint8ArrayToBase64(slice),
+      });
+    }
+    return await KansoSaf.commitStagedWriteToTree({
+      stageId,
+      treeUri,
+      fileName,
+      mimeType,
+    });
+  } catch (err) {
+    await KansoSaf.abortStagedWrite({ stageId }).catch(() => {});
+    throw err;
+  }
+}
+

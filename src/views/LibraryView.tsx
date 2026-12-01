@@ -4,6 +4,8 @@ import {
   ArrowUpNarrowWide,
   CheckSquare,
   ChevronDown,
+  CloudDownload,
+  CloudUpload,
   Command,
   FileText,
   FolderOpen,
@@ -11,6 +13,7 @@ import {
   GripVertical,
   LayoutGrid,
   List,
+  Loader2,
   PanelLeftOpen,
   PanelRight,
   Pencil,
@@ -74,10 +77,12 @@ import {
   MobileOrganizeSheet,
   type MobileOrganizePayload,
 } from "../components/library/MobileOrganizeSheet";
+import { BookSyncProgressBanner } from "../components/library/BookSyncProgressBanner";
 import { StorageManagerModal } from "../components/library/StorageManagerModal";
 import { ViewFoldersSection } from "../components/library/ViewFoldersSection";
 import { ReaderTabStrip } from "../components/reader/ReaderTabStrip";
 import { ReaderView } from "../components/reader/ReaderView";
+import { useBookSync } from "../context/BookSyncContext";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useLibraryBookDrag } from "../hooks/useLibraryBookDrag";
 import { useLibraryPreferences } from "../hooks/usePreferences";
@@ -86,7 +91,7 @@ import {
   parseLibraryBackupZip,
   type ParsedBackupArchive,
 } from "../lib/backup";
-import { findMissingBookIds } from "../lib/bookFileLoader";
+import { auditLocalBookAvailability } from "../lib/bookFileLoader";
 import { computeSha256Hex, libraryDb } from "../lib/db";
 import {
   getBookFolderIds,
@@ -220,7 +225,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     addNotePage,
     deleteEntry,
     deleteBooks,
+    offloadBooksLocalFiles,
   } = useWorkspace();
+
+  const {
+    isConfigured: isBookSyncConfigured,
+    syncBusy: bookSyncBusy,
+    downloadingBookIds,
+    pushBooks,
+    pullBooks,
+    downloadBook,
+  } = useBookSync();
 
   const {
     prefs,
@@ -324,8 +339,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [pendingBackupArchive, setPendingBackupArchive] =
     useState<ParsedBackupArchive | null>(null);
 
-  // Missing-file audit & relink state (cross-device Gist sync + Android linked URIs)
+  // Missing-file audit & relink state (R2 Cloud-only + Android linked URIs)
   const [missingBookIds, setMissingBookIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [brokenAndroidBookIds, setBrokenAndroidBookIds] = useState<Set<string>>(
     () => new Set(),
   );
 
@@ -382,8 +400,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const refreshMissingBookIds = useCallback(async () => {
     try {
-      const missing = await findMissingBookIds(books);
-      setMissingBookIds(missing);
+      const audit = await auditLocalBookAvailability(books);
+      setMissingBookIds(audit.missingIds);
+      setBrokenAndroidBookIds(audit.brokenAndroidIds);
     } catch {
       // Non-fatal
     }
@@ -391,7 +410,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   useEffect(() => {
     void refreshMissingBookIds();
-  }, [refreshMissingBookIds]);
+  }, [refreshMissingBookIds, bookSyncBusy]);
 
   useEffect(() => {
     if (!isAndroidApp) return;
@@ -2670,6 +2689,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               ? handleRelinkBook
               : undefined
           }
+          onDownloadBook={downloadBook}
+          canDownloadFromCloud={isBookSyncConfigured}
           onNotify={(title, tone) => notify(title, tone)}
         />
       </div>
@@ -2904,6 +2925,57 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </button>
               )}
 
+              {/* Book Sync Manual Push / Pull (Cloudflare R2 — separate from Gist) */}
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  disabled={Boolean(bookSyncBusy)}
+                  onClick={() => void pushBooks()}
+                  title={
+                    isBookSyncConfigured
+                      ? "Push Library books to Cloudflare R2"
+                      : "Configure Cloudflare R2 Book Sync in Settings → Sync"
+                  }
+                  aria-label="Push Books to R2"
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-50 ${
+                    isBookSyncConfigured
+                      ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {bookSyncBusy === "push" ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="hidden sm:inline">Push</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(bookSyncBusy)}
+                  onClick={() => void pullBooks()}
+                  title={
+                    isBookSyncConfigured
+                      ? "Pull missing books from Cloudflare R2"
+                      : "Configure Cloudflare R2 Book Sync in Settings → Sync"
+                  }
+                  aria-label="Pull Books from R2"
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-50 ${
+                    isBookSyncConfigured
+                      ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {bookSyncBusy === "pull" ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="hidden sm:inline">Pull</span>
+                </button>
+              </div>
+
               {/* Primary Import CTA */}
               <div className="relative">
                 <button
@@ -2993,6 +3065,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
             </div>
           </header>
+
+          <BookSyncProgressBanner compact />
 
           {/* Mobile Horizontal Scrolling Shelf Strip (hidden on lg+ where LibrarySidebar is used) */}
           <div className="lg:hidden shrink-0">
@@ -3487,6 +3561,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               onBookPointerDown={handleBookPointerDown}
                               shouldSuppressClick={shouldSuppressClick}
                               missingBookIds={missingBookIds}
+                              brokenAndroidBookIds={brokenAndroidBookIds}
+                              downloadingBookIds={downloadingBookIds}
+                              canDownloadCloudBooks={isBookSyncConfigured}
                               onReorderBooks={handleReorderBooks}
                               onSortChange={(field) => {
                                 if (prefs.sortField === field) {
@@ -3528,6 +3605,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                   ? (book) => void handleRelinkBook(book)
                                   : undefined
                               }
+                              onDownloadBook={(book) => void downloadBook(book)}
                               onToggleFavorite={handleToggleFavorite}
                               onContextMenuBook={(book, e) => {
                                 e.preventDefault();
@@ -3558,6 +3636,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               onBookPointerDown={handleBookPointerDown}
                               shouldSuppressClick={shouldSuppressClick}
                               missingBookIds={missingBookIds}
+                              brokenAndroidBookIds={brokenAndroidBookIds}
+                              downloadingBookIds={downloadingBookIds}
+                              canDownloadCloudBooks={isBookSyncConfigured}
                               onReorderBooks={handleReorderBooks}
                               onOpenBook={(book) => handleOpenBook(book)}
                               onInspectBook={(book) => {
@@ -3570,6 +3651,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                   ? (book) => void handleRelinkBook(book)
                                   : undefined
                               }
+                              onDownloadBook={(book) => void downloadBook(book)}
                               onToggleFavorite={handleToggleFavorite}
                               onToggleSelect={handleToggleSelectBook}
                               onRemoveFromFolder={
@@ -3615,6 +3697,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                             onBookPointerDown={handleBookPointerDown}
                             shouldSuppressClick={shouldSuppressClick}
                             missingBookIds={missingBookIds}
+                            brokenAndroidBookIds={brokenAndroidBookIds}
+                            downloadingBookIds={downloadingBookIds}
+                            canDownloadCloudBooks={isBookSyncConfigured}
                             onReorderBooks={handleReorderBooks}
                             onOpenBook={(book) => handleOpenBook(book)}
                             onRelinkBook={
@@ -3622,6 +3707,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                 ? (book) => void handleRelinkBook(book)
                                 : undefined
                             }
+                            onDownloadBook={(book) => void downloadBook(book)}
                             onQuickAction={(book) => setMobileActionBook(book)}
                             onToggleSelect={handleToggleSelectBook}
                           />
@@ -3656,6 +3742,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           isMissing={
             inspectedBook ? missingBookIds.has(inspectedBook.id) : false
           }
+          isBrokenAndroidLink={
+            inspectedBook ? brokenAndroidBookIds.has(inspectedBook.id) : false
+          }
+          canDownloadCloudBooks={isBookSyncConfigured}
+          isDownloading={
+            inspectedBook ? downloadingBookIds.has(inspectedBook.id) : false
+          }
           folders={folders}
           categories={categories}
           highlights={
@@ -3674,6 +3767,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onEditMetadata={(book) => setEditingBookId(book.id)}
           onRelinkBook={
             isAndroidApp ? (book) => void handleRelinkBook(book) : undefined
+          }
+          onDownloadBook={(book) => void downloadBook(book)}
+          onOffloadBook={(book) =>
+            void offloadBooksLocalFiles([book.id]).then(() =>
+              refreshMissingBookIds(),
+            )
           }
           onDeleteBook={(bookId) => {
             const target = books.find((b) => b.id === bookId);
@@ -3706,8 +3805,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         sidebarFolders={folders}
         activeFolderRemovalName={activeFolderRemovalTarget?.name ?? null}
         selectedIds={selectedIds}
+        missingBookIds={missingBookIds}
+        canDownloadCloudBooks={isBookSyncConfigured}
         onClose={() => setContextMenu(null)}
         onOpenBook={(book) => handleOpenBook(book)}
+        onDownloadBook={(book) => void downloadBook(book)}
+        onOffloadBooks={(ids) =>
+          void offloadBooksLocalFiles(ids).then(() => refreshMissingBookIds())
+        }
         onInspectBook={(book) => {
           setInspectedBookId(book.id);
           setInspectorOpen(true);
@@ -3805,6 +3910,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <MetadataDrawer
           book={editingBook}
           isMissing={missingBookIds.has(editingBook.id)}
+          isBrokenAndroidLink={brokenAndroidBookIds.has(editingBook.id)}
+          canDownloadCloudBooks={isBookSyncConfigured}
+          onDownloadBook={(book) => void downloadBook(book)}
           folders={folders}
           categories={categories}
           existingTags={existingTagNames}
@@ -3855,6 +3963,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <ConfirmDeleteModal
           booksToDelete={booksPendingDelete}
           linkedNotesCount={linkedNotesCountForPendingDelete}
+          isCloudSyncConfigured={isBookSyncConfigured}
           onConfirm={(linkedNotesBehavior) =>
             void handleDeleteBooksConfirmed(
               booksPendingDelete.map((b) => b.id),
@@ -3878,11 +3987,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <StorageManagerModal
         isOpen={storageManagerOpen}
         books={books}
+        canDownloadCloudBooks={isBookSyncConfigured}
+        downloadingBookIds={downloadingBookIds}
         onClose={() => setStorageManagerOpen(false)}
         onReplaceFile={handleReplaceBookFile}
         onRelinkBook={
           isAndroidApp ? (book) => void handleRelinkBook(book) : undefined
         }
+        onDownloadBook={(book) => void downloadBook(book)}
+        onOffloadBooks={async (ids) => {
+          const count = await offloadBooksLocalFiles(ids);
+          await refreshMissingBookIds();
+          return count;
+        }}
         onDeleteBooks={handleDeleteBooksConfirmed}
         onEditMetadata={(book) => {
           setStorageManagerOpen(false);
@@ -3938,11 +4055,26 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         isMissing={
           mobileActionBook ? missingBookIds.has(mobileActionBook.id) : false
         }
+        isBrokenAndroidLink={
+          mobileActionBook
+            ? brokenAndroidBookIds.has(mobileActionBook.id)
+            : false
+        }
+        canDownloadCloudBooks={isBookSyncConfigured}
+        isDownloading={
+          mobileActionBook ? downloadingBookIds.has(mobileActionBook.id) : false
+        }
         activeDrilledFolderName={drilledViewFolder?.name ?? null}
         onClose={() => setMobileActionBook(null)}
         onReadBook={(book) => handleOpenBook(book)}
         onRelinkBook={
           isAndroidApp ? (book) => void handleRelinkBook(book) : undefined
+        }
+        onDownloadBook={(book) => void downloadBook(book)}
+        onOffloadBook={(book) =>
+          void offloadBooksLocalFiles([book.id]).then(() =>
+            refreshMissingBookIds(),
+          )
         }
         onInspectBook={(book) => {
           setInspectedBookId(book.id);
