@@ -1271,7 +1271,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 type="button"
                 onPointerDown={handlePlayButtonPointerDown}
                 onClick={handlePlayButtonClick}
-                className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] md:col-start-3 md:row-start-1 md:justify-self-center"
+                className="hidden md:flex h-7 w-7 rounded-md items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] md:col-start-3 md:row-start-1 md:justify-self-center"
                 style={{
                   color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
@@ -1288,7 +1288,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               <button
                 type="button"
                 onClick={onToggleMute}
-                className="h-7 w-7 rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] md:col-start-4 md:row-start-1 md:justify-self-center"
+                className="h-7 w-7 -ml-1 md:ml-0 rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] md:col-start-4 md:row-start-1 md:justify-self-center"
                 style={{
                   color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
                 }}
