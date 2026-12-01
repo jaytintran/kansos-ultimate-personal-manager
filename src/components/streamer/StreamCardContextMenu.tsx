@@ -1,0 +1,563 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  Check,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Headphones,
+  Infinity as InfinityIcon,
+  Pause,
+  Pencil,
+  Play,
+  Repeat,
+  RotateCcw,
+  Star,
+  Trash2,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { StackSlot, StreamItem } from "../../types";
+
+interface StreamCardContextMenuProps {
+  x: number;
+  y: number;
+  slot: StackSlot;
+  stream: StreamItem;
+  isPlaying: boolean;
+  effectiveMuted: boolean;
+  canSolo: boolean;
+  isAlreadySoloed: boolean;
+  completedLoops: number;
+  loopTargetReached: boolean;
+  onClose: () => void;
+  onTogglePlayPause: () => void;
+  onToggleMute: () => void;
+  onSoloToggle: () => void;
+  onRestartFromStart: () => void;
+  onResetLoops: () => void;
+  onSetLoopInfinite: () => void;
+  onSetLoopCount: (count: number) => void;
+  onEditDetails: () => void;
+  onToggleFavorite: () => void;
+  onCopyUrl: () => void;
+  onRemoveFromTab: () => void;
+}
+
+const LOOP_PRESETS = [3, 5, 10] as const;
+
+export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
+  x,
+  y,
+  slot,
+  stream,
+  isPlaying,
+  effectiveMuted,
+  canSolo,
+  isAlreadySoloed,
+  completedLoops,
+  loopTargetReached,
+  onClose,
+  onTogglePlayPause,
+  onToggleMute,
+  onSoloToggle,
+  onRestartFromStart,
+  onResetLoops,
+  onSetLoopInfinite,
+  onSetLoopCount,
+  onEditDetails,
+  onToggleFavorite,
+  onCopyUrl,
+  onRemoveFromTab,
+}) => {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const submenuRef = useRef<HTMLDivElement | null>(null);
+  const loopRowRef = useRef<HTMLButtonElement | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const [loopSubmenuOpen, setLoopSubmenuOpen] = useState(false);
+
+  const displayTitle = stream.customLabel || stream.title;
+  const watchUrl = `https://www.youtube.com/watch?v=${stream.videoId}`;
+  const isInfinite = slot.loopMode === "infinite";
+
+  // Clamp main menu within viewport
+  const menuWidth = 238;
+  const approxMenuHeight = 428;
+  const safeX =
+    typeof window !== "undefined"
+      ? Math.min(Math.max(8, x), Math.max(8, window.innerWidth - menuWidth - 8))
+      : x;
+  const safeY =
+    typeof window !== "undefined"
+      ? Math.min(
+          Math.max(8, y),
+          Math.max(8, window.innerHeight - approxMenuHeight - 8),
+        )
+      : y;
+
+  // Compute submenu position dynamically relative to Loop row
+  const submenuWidth = 164;
+  const approxSubmenuHeight = 168;
+  const getSubmenuPos = () => {
+    const rowRect = loopRowRef.current?.getBoundingClientRect();
+    const menuRect = menuRef.current?.getBoundingClientRect();
+    if (!rowRect || !menuRect || typeof window === "undefined") {
+      return { left: safeX + menuWidth + 4, top: safeY + 140 };
+    }
+    const openLeft = menuRect.right + submenuWidth + 12 > window.innerWidth;
+    const left = openLeft
+      ? Math.max(8, menuRect.left - submenuWidth - 4)
+      : Math.min(window.innerWidth - submenuWidth - 8, menuRect.right + 4);
+    const top = Math.min(
+      Math.max(8, rowRect.top - 4),
+      Math.max(8, window.innerHeight - approxSubmenuHeight - 8),
+    );
+    return { left, top };
+  };
+
+  useEffect(() => {
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        menuRef.current?.contains(target) ||
+        submenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      onClose();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+
+    const handleScrollOrResize = (e: Event) => {
+      if (
+        e.type === "scroll" &&
+        e.target instanceof Node &&
+        (menuRef.current?.contains(e.target) ||
+          submenuRef.current?.contains(e.target))
+      ) {
+        return;
+      }
+      onClose();
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+      if (hoverCloseTimerRef.current !== null) {
+        window.clearTimeout(hoverCloseTimerRef.current);
+      }
+    };
+  }, [onClose]);
+
+  const cancelHoverClose = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  };
+
+  const scheduleHoverClose = () => {
+    cancelHoverClose();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setLoopSubmenuOpen(false);
+      hoverCloseTimerRef.current = null;
+    }, 120);
+  };
+
+  const itemCls =
+    "w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]";
+
+  const submenuPos = loopSubmenuOpen ? getSubmenuPos() : null;
+
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <>
+      <div
+        ref={menuRef}
+        role="menu"
+        aria-label={`Actions for ${displayTitle}`}
+        onContextMenu={(e) => e.preventDefault()}
+        className="fixed z-[80] rounded-xl border p-1.5 space-y-0.5 select-none"
+        style={{
+          width: menuWidth,
+          left: safeX,
+          top: safeY,
+          backgroundColor: "var(--bg-elevated)",
+          borderColor: "var(--border-strong)",
+          boxShadow: "var(--shadow-popover)",
+        }}
+      >
+        {/* Header */}
+        <div
+          className="px-2.5 py-1.5 border-b mb-1"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div
+            className="text-xs font-semibold truncate"
+            style={{ color: "var(--text-primary)" }}
+            title={displayTitle}
+          >
+            {displayTitle}
+          </div>
+          <div
+            className="text-[10px] truncate font-mono tabular-nums"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {stream.channel || "YouTube"} ·{" "}
+            {isInfinite ? `${completedLoops}/∞` : `${completedLoops}/${slot.loopCount}`}
+          </div>
+        </div>
+
+        {/* Play / Pause */}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onTogglePlayPause();
+            onClose();
+          }}
+          className={itemCls}
+          style={{ color: "var(--text-primary)" }}
+        >
+          {isPlaying ? (
+            <Pause
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+          ) : (
+            <Play
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+          )}
+          <span>{isPlaying ? "Pause Stream" : "Play Stream"}</span>
+        </button>
+
+        {/* Mute / Unmute */}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onToggleMute();
+            onClose();
+          }}
+          className={itemCls}
+          style={{ color: "var(--text-primary)" }}
+        >
+          {effectiveMuted ? (
+            <Volume2
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            />
+          ) : (
+            <VolumeX
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            />
+          )}
+          <span>{effectiveMuted ? "Unmute Card" : "Mute Card"}</span>
+        </button>
+
+        {/* Solo Card */}
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!canSolo}
+          onClick={() => {
+            onSoloToggle();
+            onClose();
+          }}
+          className={`${itemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+          style={{
+            color: isAlreadySoloed ? "var(--accent)" : "var(--text-primary)",
+            backgroundColor: isAlreadySoloed ? "var(--accent-soft)" : undefined,
+          }}
+        >
+          <Headphones
+            className="w-3.5 h-3.5 shrink-0"
+            style={{
+              color: isAlreadySoloed ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          />
+          <span>
+            {isAlreadySoloed ? "Unmute Other Cards" : "Solo Card"}
+          </span>
+        </button>
+
+        {/* Restart from 0:00 */}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onRestartFromStart();
+            onClose();
+          }}
+          className={itemCls}
+          style={{ color: "var(--text-primary)" }}
+        >
+          <RotateCcw
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--text-secondary)" }}
+          />
+          <span>Restart from 0:00</span>
+        </button>
+
+        {/* Reset Loops */}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onResetLoops();
+            onClose();
+          }}
+          className={itemCls}
+          style={{
+            color: loopTargetReached ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          <Repeat
+            className="w-3.5 h-3.5 shrink-0"
+            style={{
+              color: loopTargetReached
+                ? "var(--accent)"
+                : "var(--text-secondary)",
+            }}
+          />
+          <span>{loopTargetReached ? "Reset Loops & Replay" : "Reset Loops"}</span>
+        </button>
+
+        {/* Loop Mode Submenu Trigger */}
+        <button
+          ref={loopRowRef}
+          type="button"
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={loopSubmenuOpen}
+          onMouseEnter={() => {
+            cancelHoverClose();
+            setLoopSubmenuOpen(true);
+          }}
+          onMouseLeave={scheduleHoverClose}
+          onClick={() => setLoopSubmenuOpen((prev) => !prev)}
+          className={itemCls}
+          style={{
+            color: "var(--text-primary)",
+            backgroundColor: loopSubmenuOpen
+              ? "var(--bg-surface-hover)"
+              : undefined,
+          }}
+        >
+          {isInfinite ? (
+            <InfinityIcon
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            />
+          ) : (
+            <Repeat
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
+          )}
+          <span className="flex-1">Loop Mode</span>
+          <span
+            className="text-[10px] font-mono tabular-nums"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {isInfinite ? "∞" : `${slot.loopCount}×`}
+          </span>
+          <ChevronRight
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          />
+        </button>
+
+        <div
+          className="my-1 border-t"
+          style={{ borderColor: "var(--border-subtle)" }}
+        />
+
+        {/* Edit Stream Details */}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            onEditDetails();
+          }}
+          className={itemCls}
+          style={{ color: "var(--text-primary)" }}
+        >
+          <Pencil
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--accent)" }}
+          />
+          <span>Edit Stream Details…</span>
+        </button>
+
+        {/* Favorite Toggle */}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onToggleFavorite();
+            onClose();
+          }}
+          className={itemCls}
+          style={{ color: "var(--text-primary)" }}
+        >
+          <Star
+            className={`w-3.5 h-3.5 shrink-0 ${
+              stream.favorite ? "fill-amber-400 text-amber-400" : ""
+            }`}
+            style={{
+              color: stream.favorite ? undefined : "var(--text-secondary)",
+            }}
+          />
+          <span>{stream.favorite ? "Remove Favorite" : "Mark as Favorite"}</span>
+        </button>
+
+        {/* Copy URL */}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onCopyUrl();
+            onClose();
+          }}
+          className={itemCls}
+          style={{ color: "var(--text-primary)" }}
+        >
+          <Copy
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--text-secondary)" }}
+          />
+          <span>Copy YouTube URL</span>
+        </button>
+
+        {/* Open on YouTube */}
+        <a
+          href={watchUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          role="menuitem"
+          onClick={onClose}
+          className={itemCls}
+          style={{ color: "var(--text-primary)" }}
+        >
+          <ExternalLink
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--text-secondary)" }}
+          />
+          <span>Open on YouTube</span>
+        </a>
+
+        <div
+          className="my-1 border-t"
+          style={{ borderColor: "var(--border-subtle)" }}
+        />
+
+        {/* Remove from Tab */}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onRemoveFromTab();
+            onClose();
+          }}
+          className={itemCls}
+          style={{ color: "var(--danger)" }}
+        >
+          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+          <span>Remove from Tab</span>
+        </button>
+      </div>
+
+      {/* Loop Submenu Flyout */}
+      {loopSubmenuOpen && submenuPos && (
+        <div
+          ref={submenuRef}
+          role="menu"
+          aria-label="Quick loop presets"
+          onMouseEnter={cancelHoverClose}
+          onMouseLeave={scheduleHoverClose}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[81] rounded-xl border p-1.5 space-y-0.5 select-none"
+          style={{
+            width: submenuWidth,
+            left: submenuPos.left,
+            top: submenuPos.top,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-strong)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+        >
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={isInfinite}
+            onClick={() => {
+              onSetLoopInfinite();
+              onClose();
+            }}
+            className={itemCls}
+            style={{
+              backgroundColor: isInfinite ? "var(--accent-soft)" : undefined,
+              color: isInfinite ? "var(--accent)" : "var(--text-primary)",
+            }}
+          >
+            <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
+            <span className="flex-1">Infinite</span>
+            {isInfinite && <Check className="w-3.5 h-3.5 shrink-0" />}
+          </button>
+
+          <div
+            className="my-1 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+
+          {LOOP_PRESETS.map((preset) => {
+            const active = !isInfinite && slot.loopCount === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                onClick={() => {
+                  onSetLoopCount(preset);
+                  onClose();
+                }}
+                className={itemCls}
+                style={{
+                  backgroundColor: active ? "var(--accent-soft)" : undefined,
+                  color: active ? "var(--accent)" : "var(--text-primary)",
+                }}
+              >
+                <Repeat className="w-3.5 h-3.5 shrink-0" />
+                <span className="flex-1 font-mono tabular-nums">{preset}×</span>
+                {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </>,
+    document.body,
+  );
+};

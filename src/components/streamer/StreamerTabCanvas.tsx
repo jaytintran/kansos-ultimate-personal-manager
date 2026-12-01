@@ -20,6 +20,7 @@ import {
   registerYouTubeListener,
   sendYouTubeCommand,
 } from "../../utils/youtube";
+import { StreamCardContextMenu } from "./StreamCardContextMenu";
 import { StreamSlotCard } from "./StreamSlotCard";
 
 export interface TabRuntimeSummary {
@@ -71,6 +72,8 @@ interface StreamerTabCanvasProps {
     tabKey: string,
     controller: TabPlaybackController | null,
   ) => void;
+  onQuickEditStream: (streamId: string) => void;
+  onToggleFavoriteStream: (streamId: string) => void;
 }
 
 function resolveGridColumns(
@@ -135,6 +138,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   onNotify,
   onRuntimeChange,
   onRegisterController,
+  onQuickEditStream,
+  onToggleFavoriteStream,
 }) => {
   const activeSlots = useMemo(
     () => slots.filter((sl) => streamById.has(sl.streamId)),
@@ -170,6 +175,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     {},
   );
   const [loopDoneMap, setLoopDoneMap] = useState<Record<string, boolean>>({});
+  const [cardContextMenu, setCardContextMenu] = useState<{
+    slotId: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
   const pausedSlotIdsRef = useRef<string[]>([]);
@@ -362,6 +372,17 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       playingIntentsRef.current.clear();
     }
   }, [activeSlotIdSet, activeSlots.length]);
+
+  // Close desktop card context menu when switching tabs, resizing to mobile, or removing slot
+  useEffect(() => {
+    if (!isVisible || !isDesktopGridViewport) {
+      setCardContextMenu(null);
+      return;
+    }
+    if (cardContextMenu && !activeSlotIdSet.has(cardContextMenu.slotId)) {
+      setCardContextMenu(null);
+    }
+  }, [isVisible, isDesktopGridViewport, cardContextMenu, activeSlotIdSet]);
 
   // Clean up handshake & recovery timers on unmount
   useEffect(() => {
@@ -1012,6 +1033,31 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [applySlotAudio],
   );
 
+  // Restart single slot from 0:00 without resetting finite loop counter
+  const handleRestartSlotFromStart = useCallback(
+    (slot: StackSlot) => {
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      allPausedRef.current = false;
+      setAllPaused(false);
+      setLoopDoneMap((prev) =>
+        prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
+      );
+      setPlaybackProgress((prev) => {
+        const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
+        return {
+          ...prev,
+          [slot.slotId]: { ...cur, currentTime: 0 },
+        };
+      });
+      playingIntentsRef.current.add(slot.slotId);
+      sendYouTubeCommand(iframe, "seekTo", [0, true], slot.slotId);
+      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
+      applySlotAudio(slot, iframe, sleepFadeRef.current);
+      setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+    },
+    [applySlotAudio],
+  );
+
   // Per-card Play/Pause toggle
   const handleToggleCardPlayPause = useCallback(
     (slot: StackSlot) => {
@@ -1092,6 +1138,60 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       });
     },
     [viewMuted, onUpdateSlot],
+  );
+
+  const handleSoloSlotToggle = useCallback(
+    (slot: StackSlot) => {
+      if (activeSlots.length <= 1) return;
+      const alreadySoloed =
+        !viewMuted &&
+        !slot.muted &&
+        slot.volume > 0 &&
+        activeSlots.every(
+          (sl) => sl.slotId === slot.slotId || sl.muted || sl.volume === 0,
+        );
+
+      if (viewMuted) {
+        setViewMuted(false);
+      }
+
+      if (alreadySoloed) {
+        onUpdateAllSlots((sl) => ({
+          ...sl,
+          muted: false,
+          volume: sl.volume === 0 ? 50 : sl.volume,
+        }));
+        onNotify("Unmuted all cards in tab");
+        return;
+      }
+
+      onUpdateAllSlots((sl) =>
+        sl.slotId === slot.slotId
+          ? {
+              ...sl,
+              muted: false,
+              volume: sl.volume === 0 ? 50 : sl.volume,
+            }
+          : { ...sl, muted: true },
+      );
+      const targetStream = streamById.get(slot.streamId);
+      const label = targetStream?.customLabel || targetStream?.title || "stream";
+      onNotify(`Soloed "${label}"`, "success");
+    },
+    [activeSlots, viewMuted, onUpdateAllSlots, streamById, onNotify],
+  );
+
+  const handleCopyStreamUrl = useCallback(
+    async (stream: StreamItem) => {
+      const url = `https://www.youtube.com/watch?v=${stream.videoId}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        onNotify("YouTube URL copied", "success");
+      } catch {
+        onNotify("Could not copy URL", "error");
+      }
+    },
+    [onNotify],
   );
 
   const handleSetLoopMode = useCallback(
@@ -1460,11 +1560,78 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 }
                 onResetLoop={() => handleResetSlotLoop(slot)}
                 onRemove={() => onRemoveSlot(slot.slotId)}
+                onOpenContextMenu={
+                  isDesktopGridViewport
+                    ? (x, y) =>
+                        setCardContextMenu({ slotId: slot.slotId, x, y })
+                    : undefined
+                }
               />
             );
           })}
         </div>
       )}
+
+      {isDesktopGridViewport &&
+        isVisible &&
+        cardContextMenu &&
+        (() => {
+          const targetSlot = activeSlots.find(
+            (sl) => sl.slotId === cardContextMenu.slotId,
+          );
+          const targetStream = targetSlot
+            ? streamById.get(targetSlot.streamId)
+            : undefined;
+          if (!targetSlot || !targetStream) return null;
+
+          const targetState = playerStates[targetSlot.slotId];
+          const targetIsPlaying = targetState === 1 || targetState === 3;
+          const targetEffectiveMuted =
+            viewMuted || targetSlot.muted || targetSlot.volume === 0;
+          const canSolo = activeSlots.length > 1;
+          const isAlreadySoloed =
+            canSolo &&
+            !viewMuted &&
+            !targetSlot.muted &&
+            targetSlot.volume > 0 &&
+            activeSlots.every(
+              (sl) =>
+                sl.slotId === targetSlot.slotId || sl.muted || sl.volume === 0,
+            );
+
+          return (
+            <StreamCardContextMenu
+              x={cardContextMenu.x}
+              y={cardContextMenu.y}
+              slot={targetSlot}
+              stream={targetStream}
+              isPlaying={targetIsPlaying}
+              effectiveMuted={targetEffectiveMuted}
+              canSolo={canSolo}
+              isAlreadySoloed={isAlreadySoloed}
+              completedLoops={completedLoops[targetSlot.slotId] || 0}
+              loopTargetReached={Boolean(loopDoneMap[targetSlot.slotId])}
+              onClose={() => setCardContextMenu(null)}
+              onTogglePlayPause={() => handleToggleCardPlayPause(targetSlot)}
+              onToggleMute={() => handleToggleCardMute(targetSlot)}
+              onSoloToggle={() => handleSoloSlotToggle(targetSlot)}
+              onRestartFromStart={() => handleRestartSlotFromStart(targetSlot)}
+              onResetLoops={() => handleResetSlotLoop(targetSlot)}
+              onSetLoopInfinite={() =>
+                handleSetLoopMode(targetSlot, "infinite")
+              }
+              onSetLoopCount={(count) =>
+                handleChangeLoopCount(targetSlot, count)
+              }
+              onEditDetails={() => onQuickEditStream(targetStream.id)}
+              onToggleFavorite={() => onToggleFavoriteStream(targetStream.id)}
+              onCopyUrl={() => {
+                void handleCopyStreamUrl(targetStream);
+              }}
+              onRemoveFromTab={() => onRemoveSlot(targetSlot.slotId)}
+            />
+          );
+        })()}
     </div>
   );
 };

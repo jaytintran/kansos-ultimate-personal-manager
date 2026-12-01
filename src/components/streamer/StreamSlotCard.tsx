@@ -53,6 +53,7 @@ interface StreamSlotCardProps {
   onChangeLoopCount: (count: number) => void;
   onResetLoop: () => void;
   onRemove: () => void;
+  onOpenContextMenu?: (x: number, y: number) => void;
 }
 
 function formatPlaybackTimestamp(rawSeconds: number): string {
@@ -103,6 +104,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   onChangeLoopCount,
   onResetLoop,
   onRemove,
+  onOpenContextMenu,
 }) => {
   const effectiveMuted = isGloballyMuted || slot.muted || slot.volume === 0;
   const displayedVolume = effectiveMuted ? 0 : slot.volume;
@@ -247,6 +249,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
   // Video overlay & Play-button touch-scroll guards
   const lastVideoPointerTypeRef = useRef<string>('mouse');
+  const lastCardPointerTypeRef = useRef<string>('mouse');
   const playButtonPointerStartRef = useRef<{
     x: number;
     y: number;
@@ -822,6 +825,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   return (
     <article
       ref={cardRef}
+      onPointerDownCapture={(e) => {
+        lastCardPointerTypeRef.current = e.pointerType;
+      }}
       onMouseDownCapture={(e) => {
         if (!canReorder) {
           dragAllowedFromHeaderRef.current = false;
@@ -859,6 +865,24 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           didDragRef.current = false;
         }, 0);
         onDragEnd();
+      }}
+      onContextMenu={(e) => {
+        if (touchHoldRef.current || lastCardPointerTypeRef.current === 'touch') {
+          e.preventDefault();
+          return;
+        }
+        if (!onOpenContextMenu) return;
+        const targetEl = e.target instanceof Element ? e.target : null;
+        if (
+          targetEl?.closest(
+            'input, textarea, select, [data-slot-loop-menu="true"]',
+          )
+        ) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenContextMenu(e.clientX, e.clientY);
       }}
       className={`group relative rounded-xl border transition-all duration-150 ${
         isDragging ? 'opacity-45 scale-[0.98]' : ''
@@ -1133,7 +1157,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
+                className="h-7 w-7 hidden md:flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
                 style={{ color: 'var(--text-muted)' }}
                 title="Open video on YouTube"
                 aria-label={`Open ${displayTitle} on YouTube`}

@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import { Bookmark, FolderKanban, LayoutGrid, Plus, SlidersHorizontal } from "lucide-react";
 import { StreamEditorDrawer } from "../components/streamer/StreamEditorDrawer";
+import { StreamQuickEditModal } from "../components/streamer/StreamQuickEditModal";
 import {
   DEFAULT_STREAMER_SIDEBAR_WIDTH,
   MAX_STREAMER_SIDEBAR_WIDTH,
@@ -66,6 +67,7 @@ export interface StreamerViewProps {
 
 const STREAMER_SIDEBAR_WIDTH_KEY = "kanso_streamer_left_sidebar_width_v1";
 const STREAMER_SIDEBAR_OPEN_KEY = "kanso_streamer_left_sidebar_open_v1";
+const MAX_MOUNTED_STREAMER_TABS = 6;
 
 interface TabCanvasDescriptor {
   tabKey: string;
@@ -192,6 +194,9 @@ export const StreamerView = forwardRef<
   }, []);
 
   const [editingStreamId, setEditingStreamId] = useState<string | null>(null);
+  const [quickEditStreamId, setQuickEditStreamId] = useState<string | null>(
+    null,
+  );
   const [isLargeViewport, setIsLargeViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(min-width: 1024px)").matches
@@ -245,6 +250,17 @@ export const StreamerView = forwardRef<
     if (!editingStreamId) return null;
     return streamById.get(editingStreamId) ?? null;
   }, [editingStreamId, streamById]);
+
+  const quickEditStream = useMemo(() => {
+    if (!quickEditStreamId) return null;
+    return streamById.get(quickEditStreamId) ?? null;
+  }, [quickEditStreamId, streamById]);
+
+  useEffect(() => {
+    if (!isDesktopGridViewport) {
+      setQuickEditStreamId(null);
+    }
+  }, [isDesktopGridViewport]);
 
   const firstSortedPlaylist = useMemo(() => {
     if (streamPresets.length === 0) return null;
@@ -370,9 +386,10 @@ export const StreamerView = forwardRef<
     [],
   );
 
-  // Mounted tab keys:
+  // Mounted tab keys (Lazy-mount on visit + LRU cache capped at 6 tabs):
   // 1) Active tab (if non-null)
-  // 2) Any INACTIVE open tab that currently has at least 1 stream playing!
+  // 2) Any INACTIVE open tab that currently has at least 1 stream playing (audio never drops)
+  // 3) Up to MAX_MOUNTED_STREAMER_TABS (6) recently visited open tabs (so switching tabs avoids refetching)
   const openTabKeySet = useMemo(() => {
     const set = new Set<string>(
       openPresetIds.filter((id) => presetById.has(id)),
@@ -380,6 +397,48 @@ export const StreamerView = forwardRef<
     if (scratchTabOpen) set.add("scratch");
     return set;
   }, [openPresetIds, presetById, scratchTabOpen]);
+
+  const [lruTabKeys, setLruTabKeys] = useState<string[]>(() =>
+    activeTabKey && openTabKeySet.has(activeTabKey) ? [activeTabKey] : [],
+  );
+
+  useEffect(() => {
+    setLruTabKeys((prev) => {
+      const next: string[] = [];
+      const seen = new Set<string>();
+      const pushUnique = (k: string | null) => {
+        if (!k || seen.has(k) || !openTabKeySet.has(k)) return;
+        seen.add(k);
+        next.push(k);
+      };
+
+      if (activeTabKey) pushUnique(activeTabKey);
+
+      for (const k of prev) {
+        if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
+          pushUnique(k);
+        }
+      }
+      for (const k of openTabKeySet) {
+        if ((tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
+          pushUnique(k);
+        }
+      }
+
+      for (const k of prev) {
+        if (next.length >= MAX_MOUNTED_STREAMER_TABS) break;
+        pushUnique(k);
+      }
+
+      if (
+        next.length === prev.length &&
+        next.every((k, idx) => k === prev[idx])
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, [activeTabKey, openTabKeySet, tabRuntimeMap]);
 
   const mountedTabDescriptors = useMemo(() => {
     const keys: string[] = [];
@@ -396,11 +455,19 @@ export const StreamerView = forwardRef<
         addKey(k);
       }
     }
+    for (const k of lruTabKeys) {
+      if (keys.length >= MAX_MOUNTED_STREAMER_TABS) break;
+      addKey(k);
+    }
+
+    // Sort deterministically by tabKey so switching between already-mounted tabs
+    // never reorders DOM nodes or forces YouTube iframes to reload.
+    keys.sort((a, b) => a.localeCompare(b));
 
     return keys
       .map((k) => buildTabDescriptor(k))
       .filter((d): d is TabCanvasDescriptor => Boolean(d));
-  }, [activeTabKey, openTabKeySet, tabRuntimeMap, buildTabDescriptor]);
+  }, [activeTabKey, openTabKeySet, tabRuntimeMap, lruTabKeys, buildTabDescriptor]);
 
   const mountedKeySet = useMemo(
     () => new Set(mountedTabDescriptors.map((d) => d.tabKey)),
@@ -1077,6 +1144,17 @@ export const StreamerView = forwardRef<
                 onNotify={pushToast}
                 onRuntimeChange={handleRuntimeChange}
                 onRegisterController={handleRegisterController}
+                onQuickEditStream={(streamId) => setQuickEditStreamId(streamId)}
+                onToggleFavoriteStream={(streamId) => {
+                  const target = streamById.get(streamId);
+                  if (!target) return;
+                  const nextFav = !target.favorite;
+                  updateStream(streamId, { favorite: nextFav });
+                  pushToast(
+                    nextFav ? "Added to favorites" : "Removed from favorites",
+                    "success",
+                  );
+                }}
               />
             ))}
 
@@ -1241,6 +1319,23 @@ export const StreamerView = forwardRef<
               addStreamFolder(name, parentId ?? null)
             }
             onNotify={pushToast}
+          />
+        )}
+
+        {/* Desktop Centered Quick-Edit Modal (triggered from card right-click context menu) */}
+        {isDesktopGridViewport && quickEditStream && (
+          <StreamQuickEditModal
+            stream={quickEditStream}
+            allStreams={streams}
+            onClose={() => setQuickEditStreamId(null)}
+            onSave={(id, patch) => {
+              updateStream(id, patch);
+              pushToast("Saved stream details", "success");
+            }}
+            onOpenFullDrawer={(id) => {
+              setQuickEditStreamId(null);
+              setEditingStreamId(id);
+            }}
           />
         )}
       </div>
