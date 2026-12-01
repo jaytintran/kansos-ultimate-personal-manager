@@ -634,6 +634,65 @@ async function deleteObjectFromR2(
   }
 }
 
+const BOOK_UPLOAD_CONCURRENCY = 4;
+const COVER_UPLOAD_CONCURRENCY = 8;
+const MANIFEST_CHECKPOINT_INTERVAL = 5;
+
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  signal: AbortSignal | undefined,
+  worker: (item: T, index: number, workerSignal: AbortSignal) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  assertNotAborted(signal);
+
+  const poolController = new AbortController();
+  const onParentAbort = () => poolController.abort();
+  if (signal) {
+    if (signal.aborted) {
+      poolController.abort();
+    } else {
+      signal.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+
+  let nextIndex = 0;
+  let firstError: unknown = null;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+
+  const runSlot = async () => {
+    while (true) {
+      if (firstError !== null || poolController.signal.aborted) return;
+      const idx = nextIndex;
+      nextIndex += 1;
+      if (idx >= items.length) return;
+      try {
+        await worker(items[idx], idx, poolController.signal);
+      } catch (err) {
+        if (firstError === null) {
+          firstError = err;
+          poolController.abort();
+        }
+        return;
+      }
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: workerCount }, () => runSlot()));
+    if (firstError !== null) {
+      if (signal?.aborted) {
+        assertNotAborted(signal);
+      }
+      throw firstError;
+    }
+    assertNotAborted(signal);
+  } finally {
+    signal?.removeEventListener("abort", onParentAbort);
+  }
+}
+
 export async function pushLibraryToR2(
   snapshot: BookSyncSnapshotInput,
   config: BookSyncConfig,
@@ -666,17 +725,25 @@ export async function pushLibraryToR2(
   const nonSampleBooks = snapshot.books.filter((b) => !isBuiltInSampleBook(b));
   const resolvedFileHashes: Record<string, string> = {};
 
-  interface QueuedBookUpload {
-    book: BookRecord;
-    fileHash: string;
-    buffer: ArrayBuffer;
-  }
+  type BookUploadJob =
+    | {
+        kind: "known-hash";
+        book: BookRecord;
+        fileHash: string;
+        estimatedSize: number;
+      }
+    | {
+        kind: "needs-hash";
+        book: BookRecord;
+        estimatedSize: number;
+      };
 
-  const queuedUploads: QueuedBookUpload[] = [];
-  const queuedHashSet = new Set<string>();
+  const uploadJobs: BookUploadJob[] = [];
+  const claimedHashes = new Set<string>();
   const bookHashByBookId = new Map<string, string>();
   let skippedDuplicateFilesCount = 0;
 
+  // Plan uploads without reading book bytes into RAM upfront
   for (const book of nonSampleBooks) {
     assertNotAborted(signal);
     if (!availability.localAvailableIds.has(book.id)) {
@@ -686,26 +753,27 @@ export async function pushLibraryToR2(
       continue;
     }
 
-    let fileHash = book.fileHash?.trim() || "";
-    let cachedBuffer: ArrayBuffer | null = null;
-
-    if (!fileHash) {
-      cachedBuffer = await resolveBookFileBuffer(book);
-      fileHash = await computeSha256Hex(cachedBuffer);
-      resolvedFileHashes[book.id] = fileHash;
-      onBookHashResolved?.(book.id, fileHash);
+    const knownHash = book.fileHash?.trim() || "";
+    if (knownHash) {
+      bookHashByBookId.set(book.id, knownHash);
+      if (manifest.files[knownHash] || claimedHashes.has(knownHash)) {
+        skippedDuplicateFilesCount += 1;
+        continue;
+      }
+      claimedHashes.add(knownHash);
+      uploadJobs.push({
+        kind: "known-hash",
+        book,
+        fileHash: knownHash,
+        estimatedSize: Math.max(0, book.fileSize || 0),
+      });
+    } else {
+      uploadJobs.push({
+        kind: "needs-hash",
+        book,
+        estimatedSize: Math.max(0, book.fileSize || 0),
+      });
     }
-
-    bookHashByBookId.set(book.id, fileHash);
-
-    if (manifest.files[fileHash] || queuedHashSet.has(fileHash)) {
-      skippedDuplicateFilesCount += 1;
-      continue;
-    }
-
-    const buffer = cachedBuffer ?? (await resolveBookFileBuffer(book));
-    queuedHashSet.add(fileHash);
-    queuedUploads.push({ book, fileHash, buffer });
   }
 
   // Deduplicated cover uploads (only when metadata sync is enabled)
@@ -730,72 +798,229 @@ export async function pushLibraryToR2(
     }
   }
 
-  const totalFileBytes = queuedUploads.reduce(
-    (sum, item) => sum + item.buffer.byteLength,
-    0,
-  );
   const totalItems =
-    queuedUploads.length + queuedCovers.length + (config.syncMetadata ? 1 : 0);
-  let completedBytes = 0;
-  let completedItems = 0;
+    uploadJobs.length + queuedCovers.length + (config.syncMetadata ? 1 : 0);
+
+  const jobProgress = uploadJobs.map((job) => ({
+    loaded: 0,
+    total: job.estimatedSize,
+  }));
+  const activeTitles = new Map<number, string>();
+  let finishedJobCount = 0;
   let uploadedFilesCount = 0;
   let uploadedCoversCount = 0;
+  let lastProgressEmitAt = 0;
 
-  for (const item of queuedUploads) {
-    assertNotAborted(signal);
-    const currentItemNum = completedItems + 1;
-    await uploadBinaryWithProgress(
-      `${baseUrl}/files/${encodeURIComponent(item.fileHash)}`,
-      token,
-      item.buffer,
-      getBookMimeType(item.book.format),
-      (loaded) => {
-        onProgress?.({
-          direction: "push",
-          phase: "uploading",
-          message: `Uploading "${item.book.title}"...`,
-          currentItem: currentItemNum,
-          totalItems,
-          currentBookTitle: item.book.title,
-          bytesTransferred: completedBytes + loaded,
-          totalBytes: totalFileBytes,
-        });
-      },
-      signal,
+  let unsavedManifestFiles = 0;
+  let checkpointChain: Promise<void> = Promise.resolve();
+  const enqueueManifestCheckpoint = () => {
+    if (signal?.aborted) return;
+    const snapshotManifest: R2Manifest = {
+      ...manifest,
+      updatedAt: Date.now(),
+      files: { ...manifest.files },
+      covers: { ...manifest.covers },
+    };
+    checkpointChain = checkpointChain
+      .then(async () => {
+        if (signal?.aborted) return;
+        await saveR2Manifest(config, snapshotManifest, signal);
+      })
+      .catch(() => {
+        // Ignore non-fatal checkpoint failures; final manifest save is authoritative
+      });
+  };
+
+  const computeByteTotals = () => {
+    let bytesTransferred = 0;
+    let totalBytes = 0;
+    for (const p of jobProgress) {
+      bytesTransferred += p.loaded;
+      totalBytes += p.total;
+    }
+    return { bytesTransferred, totalBytes };
+  };
+
+  const emitBookUploadProgress = (
+    latestTitle?: string,
+    force = false,
+  ): void => {
+    if (!onProgress) return;
+    const now = Date.now();
+    if (!force && now - lastProgressEmitAt < 80) return;
+    lastProgressEmitAt = now;
+
+    const { bytesTransferred, totalBytes } = computeByteTotals();
+    const activeCount = activeTitles.size;
+    const currentItem = Math.min(
+      uploadJobs.length,
+      finishedJobCount + activeCount,
     );
 
-    manifest.files[item.fileHash] = {
-      fileHash: item.fileHash,
-      size: item.buffer.byteLength,
-      format: item.book.format,
-      fileName: item.book.fileName,
-      uploadedAt: Date.now(),
-    };
-    completedBytes += item.buffer.byteLength;
-    completedItems += 1;
-    uploadedFilesCount += 1;
-  }
+    let message: string;
+    if (activeCount > 1) {
+      message = `Uploading ${activeCount} books (${finishedJobCount}/${uploadJobs.length})...`;
+    } else if (latestTitle) {
+      message = `Uploading "${latestTitle}"...`;
+    } else {
+      const firstActive = activeTitles.values().next().value;
+      message = firstActive
+        ? `Uploading "${firstActive}"...`
+        : `Uploading books (${finishedJobCount}/${uploadJobs.length})...`;
+    }
 
-  for (const cov of queuedCovers) {
-    assertNotAborted(signal);
-    completedItems += 1;
+    onProgress({
+      direction: "push",
+      phase: "uploading",
+      message,
+      currentItem,
+      totalItems,
+      currentBookTitle: latestTitle,
+      bytesTransferred,
+      totalBytes,
+    });
+  };
+
+  try {
+    await runWithConcurrency(
+      uploadJobs,
+      BOOK_UPLOAD_CONCURRENCY,
+      signal,
+      async (job, jobIdx, workerSignal) => {
+        activeTitles.set(jobIdx, job.book.title);
+        emitBookUploadProgress(job.book.title, true);
+
+        // Read/stream book bytes only when this upload slot starts
+        let buffer: ArrayBuffer | null = await resolveBookFileBuffer(job.book);
+        assertNotAborted(workerSignal);
+
+        let fileHash = "";
+        let claimedHere = false;
+
+        try {
+          if (job.kind === "known-hash") {
+            fileHash = job.fileHash;
+          } else {
+            fileHash = await computeSha256Hex(buffer);
+            assertNotAborted(workerSignal);
+            resolvedFileHashes[job.book.id] = fileHash;
+            bookHashByBookId.set(job.book.id, fileHash);
+            onBookHashResolved?.(job.book.id, fileHash);
+
+            if (manifest.files[fileHash] || claimedHashes.has(fileHash)) {
+              buffer = null;
+              jobProgress[jobIdx] = { loaded: 0, total: 0 };
+              skippedDuplicateFilesCount += 1;
+              finishedJobCount += 1;
+              activeTitles.delete(jobIdx);
+              emitBookUploadProgress(undefined, true);
+              return;
+            }
+            claimedHashes.add(fileHash);
+            claimedHere = true;
+          }
+
+          const byteLength = buffer.byteLength;
+          jobProgress[jobIdx] = { loaded: 0, total: byteLength };
+          emitBookUploadProgress(job.book.title, true);
+
+          await uploadBinaryWithProgress(
+            `${baseUrl}/files/${encodeURIComponent(fileHash)}`,
+            token,
+            buffer,
+            getBookMimeType(job.book.format),
+            (loaded) => {
+              jobProgress[jobIdx].loaded = Math.min(loaded, byteLength);
+              emitBookUploadProgress(job.book.title, false);
+            },
+            workerSignal,
+          );
+
+          buffer = null;
+
+          manifest.files[fileHash] = {
+            fileHash,
+            size: byteLength,
+            format: job.book.format,
+            fileName: job.book.fileName,
+            uploadedAt: Date.now(),
+          };
+          jobProgress[jobIdx] = { loaded: byteLength, total: byteLength };
+          finishedJobCount += 1;
+          uploadedFilesCount += 1;
+          unsavedManifestFiles += 1;
+          activeTitles.delete(jobIdx);
+          emitBookUploadProgress(job.book.title, true);
+
+          if (unsavedManifestFiles >= MANIFEST_CHECKPOINT_INTERVAL) {
+            unsavedManifestFiles = 0;
+            enqueueManifestCheckpoint();
+          }
+        } catch (err) {
+          buffer = null;
+          activeTitles.delete(jobIdx);
+          if (claimedHere && fileHash) {
+            claimedHashes.delete(fileHash);
+          }
+          throw err;
+        }
+      },
+    );
+  } catch (err) {
+    await checkpointChain.catch(() => {});
+    if (unsavedManifestFiles > 0) {
+      const partialManifest: R2Manifest = {
+        ...manifest,
+        updatedAt: Date.now(),
+        files: { ...manifest.files },
+        covers: { ...manifest.covers },
+      };
+      await saveR2Manifest(config, partialManifest).catch(() => {});
+    }
+    throw err;
+  }
+  await checkpointChain.catch(() => {});
+
+  const finalByteTotals = computeByteTotals();
+  const totalFileBytes = finalByteTotals.totalBytes;
+
+  if (queuedCovers.length > 0) {
+    let completedCovers = 0;
     onProgress?.({
       direction: "push",
       phase: "uploading",
-      message: "Uploading book covers...",
-      currentItem: completedItems,
+      message: `Uploading book covers (0/${queuedCovers.length})...`,
+      currentItem: uploadJobs.length,
       totalItems,
-      bytesTransferred: completedBytes,
+      bytesTransferred: totalFileBytes,
       totalBytes: totalFileBytes,
     });
-    await putCoverToR2(config, cov.coverKey, cov.coverDataUrl, signal);
-    manifest.covers[cov.coverKey] = {
-      coverKey: cov.coverKey,
-      size: cov.coverDataUrl.length,
-      contentType: "text/plain; charset=utf-8",
-      uploadedAt: Date.now(),
-    };
-    uploadedCoversCount += 1;
+
+    await runWithConcurrency(
+      queuedCovers,
+      COVER_UPLOAD_CONCURRENCY,
+      signal,
+      async (cov, _idx, workerSignal) => {
+        await putCoverToR2(config, cov.coverKey, cov.coverDataUrl, workerSignal);
+        manifest.covers[cov.coverKey] = {
+          coverKey: cov.coverKey,
+          size: cov.coverDataUrl.length,
+          contentType: "text/plain; charset=utf-8",
+          uploadedAt: Date.now(),
+        };
+        completedCovers += 1;
+        uploadedCoversCount += 1;
+        onProgress?.({
+          direction: "push",
+          phase: "uploading",
+          message: `Uploading book covers (${completedCovers}/${queuedCovers.length})...`,
+          currentItem: uploadJobs.length + completedCovers,
+          totalItems,
+          bytesTransferred: totalFileBytes,
+          totalBytes: totalFileBytes,
+        });
+      },
+    );
   }
 
   const now = Date.now();
