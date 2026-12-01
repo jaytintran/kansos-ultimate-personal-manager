@@ -5,6 +5,8 @@ import {
   ChevronDown,
   ExternalLink,
   Infinity as InfinityIcon,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
   Repeat,
@@ -22,6 +24,9 @@ interface StreamSlotCardProps {
   index: number;
   viewMode: StreamViewMode;
   cleanPlayer: boolean;
+  isDesktopGridViewport?: boolean;
+  isFirstRow?: boolean;
+  isLastRow?: boolean;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
@@ -73,6 +78,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   index,
   viewMode,
   cleanPlayer,
+  isDesktopGridViewport = true,
+  isFirstRow = false,
+  isLastRow = false,
   isPlaying,
   currentTime,
   duration,
@@ -124,6 +132,16 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
   const isMixer = viewMode === 'mixer';
   const isTiles = viewMode === 'tiles';
+  const isTable = viewMode === 'table';
+
+  const [tableExpanded, setTableExpanded] = useState(false);
+  const isTableExpanded = isTable && isDesktopGridViewport && tableExpanded;
+
+  useEffect(() => {
+    if (!isTable || !isDesktopGridViewport) {
+      setTableExpanded(false);
+    }
+  }, [isTable, isDesktopGridViewport]);
 
   const watchUrl = `https://www.youtube.com/watch?v=${stream.videoId}`;
 
@@ -246,6 +264,97 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       touchHoldRef.current = null;
     };
   }, []);
+
+  const handleHeaderTouchPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (!canReorder || e.pointerType === 'mouse') return;
+    if (
+      e.target instanceof Element &&
+      e.target.closest('a, button, input, select, textarea')
+    ) {
+      return;
+    }
+    if (
+      touchHoldRef.current?.timerId !== null &&
+      touchHoldRef.current?.timerId !== undefined
+    ) {
+      window.clearTimeout(touchHoldRef.current.timerId);
+    }
+    const headerEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const timerId = window.setTimeout(() => {
+      if (
+        !touchHoldRef.current ||
+        touchHoldRef.current.pointerId !== pointerId
+      ) {
+        return;
+      }
+      touchHoldRef.current.activated = true;
+      touchHoldRef.current.timerId = null;
+      try {
+        headerEl.setPointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+      onHeaderTouchDragStart();
+    }, 180);
+
+    touchHoldRef.current = {
+      pointerId,
+      startX,
+      startY,
+      timerId,
+      activated: false,
+    };
+  };
+
+  const handleHeaderTouchPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const state = touchHoldRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    if (!state.activated) {
+      const moved = Math.hypot(
+        e.clientX - state.startX,
+        e.clientY - state.startY,
+      );
+      if (moved > 8) {
+        if (state.timerId !== null) {
+          window.clearTimeout(state.timerId);
+        }
+        touchHoldRef.current = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    onHeaderTouchDragMove(e.clientX, e.clientY);
+  };
+
+  const handleHeaderTouchPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    const state = touchHoldRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    if (state.timerId !== null) {
+      window.clearTimeout(state.timerId);
+    }
+    const wasActivated = state.activated;
+    touchHoldRef.current = null;
+    if (wasActivated) {
+      e.stopPropagation();
+      onHeaderTouchDragEnd(e.clientX, e.clientY);
+    }
+  };
+
+  const handleHeaderTouchPointerCancel = (e: React.PointerEvent<HTMLElement>) => {
+    const state = touchHoldRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    if (state.timerId !== null) {
+      window.clearTimeout(state.timerId);
+    }
+    const wasActivated = state.activated;
+    touchHoldRef.current = null;
+    if (wasActivated) {
+      onHeaderTouchDragCancel();
+    }
+  };
 
   // Video overlay & Play-button touch-scroll guards
   const lastVideoPointerTypeRef = useRef<string>('mouse');
@@ -884,16 +993,24 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         e.stopPropagation();
         onOpenContextMenu(e.clientX, e.clientY);
       }}
-      className={`group relative rounded-xl border transition-all duration-150 ${
-        isDragging ? 'opacity-45 scale-[0.98]' : ''
-      } ${
+      className={`group relative transition-all duration-150 ${
+        isTable
+          ? `${!isLastRow ? 'border-b' : ''} ${
+              isFirstRow ? 'rounded-t-[11px] md:rounded-t-none' : ''
+            } ${isLastRow ? 'rounded-b-[11px]' : ''} hover:bg-[var(--bg-surface-hover)]/40`
+          : 'rounded-xl border'
+      } ${isDragging ? 'opacity-45 scale-[0.98]' : ''} ${
         dropPosition
-          ? 'ring-1 ring-[var(--accent)]/60 ring-offset-1 ring-offset-[var(--bg-canvas)]'
+          ? 'ring-1 ring-[var(--accent)]/60 ring-offset-1 ring-offset-[var(--bg-canvas)] z-10'
           : ''
       }`}
       style={{
         order: index,
-        backgroundColor: 'var(--bg-surface)',
+        backgroundColor: isTable
+          ? isDragging
+            ? 'var(--bg-surface)'
+            : 'transparent'
+          : 'var(--bg-surface)',
         borderColor: dropPosition ? 'var(--accent)' : 'var(--border-subtle)',
       }}
     >
@@ -904,7 +1021,13 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           className={
             singleColDropAxis
               ? `pointer-events-none absolute inset-x-2 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-30 ${
-                  dropPosition === 'before' ? '-top-1.5' : '-bottom-1.5'
+                  isTable
+                    ? dropPosition === 'before'
+                      ? '-top-[2px]'
+                      : '-bottom-[2px]'
+                    : dropPosition === 'before'
+                      ? '-top-1.5'
+                      : '-bottom-1.5'
                 }`
               : `pointer-events-none absolute top-1.5 bottom-1.5 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-30 ${
                   dropPosition === 'before' ? '-left-1.5' : '-right-1.5'
@@ -914,16 +1037,24 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       )}
 
       <div
-        className={`rounded-[11px] overflow-hidden flex ${
-          isMixer ? 'flex-col sm:flex-row' : 'flex-col'
-        }`}
+        className={
+          isTable
+            ? 'px-2.5 py-2 md:px-3 md:py-2 grid grid-cols-[64px_minmax(0,1fr)_auto] md:grid-cols-[72px_minmax(0,1fr)_32px_32px_92px_98px_58px] items-center gap-x-2.5 md:gap-x-2 gap-y-1.5'
+            : `rounded-[11px] overflow-hidden flex ${
+                isMixer ? 'flex-col sm:flex-row' : 'flex-col'
+              }`
+        }
       >
-        {/* Video Frame (kept continuously mounted in identical DOM path across Grid / Tiles / Mixer so audio never drops) */}
+        {/* Video Frame (kept continuously mounted in identical DOM path across Grid / Tiles / Mixer / Table so audio never drops) */}
         <div
           className={
-            isMixer
-              ? 'w-full sm:w-44 md:w-52 shrink-0 sm:order-1 flex flex-col'
-              : 'w-full order-2 flex flex-col'
+            isTable
+              ? isTableExpanded
+                ? 'md:col-start-1 md:col-span-7 md:row-start-2 md:mt-1.5 md:w-[440px] md:max-w-full rounded-lg overflow-hidden shrink-0 flex flex-col'
+                : 'col-start-1 row-start-1 w-[64px] h-[36px] md:w-[72px] md:h-[40px] rounded-md overflow-hidden shrink-0 flex flex-col'
+              : isMixer
+                ? 'w-full sm:w-44 md:w-52 shrink-0 sm:order-1 flex flex-col'
+                : 'w-full order-2 flex flex-col'
           }
         >
           <div className="relative w-full aspect-video bg-black">
@@ -934,59 +1065,90 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 src={buildYouTubeEmbedUrl(stream.videoId, cleanPlayer)}
                 title={displayTitle}
                 className={`absolute inset-0 w-full h-full border-0 ${
-                  cleanPlayer || isAnyDragging ? 'pointer-events-none' : ''
+                  cleanPlayer || isAnyDragging || (isTable && !isTableExpanded)
+                    ? 'pointer-events-none'
+                    : ''
                 }`}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
               />
-              {/* Clean-player & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */}
-              {(cleanPlayer || isAnyDragging) && (
-                <div
-                  role={cleanPlayer ? 'button' : undefined}
-                  tabIndex={cleanPlayer ? 0 : undefined}
-                  aria-hidden={cleanPlayer ? undefined : true}
-                  aria-label={
-                    cleanPlayer
-                      ? isPlaying
-                        ? `Pause ${displayTitle}`
-                        : `Play ${displayTitle}`
-                      : undefined
-                  }
-                  aria-pressed={cleanPlayer ? isPlaying : undefined}
-                  onPointerDown={(e) => {
-                    lastVideoPointerTypeRef.current = e.pointerType;
-                    didDragRef.current = false;
-                  }}
-                  onMouseDown={() => {
-                    didDragRef.current = false;
-                  }}
-                  onClick={(e) => {
-                    if (!cleanPlayer || isAnyDragging || didDragRef.current) return;
-                    if (lastVideoPointerTypeRef.current !== 'mouse') return;
-                    e.stopPropagation();
-                    onTogglePlayPause();
-                  }}
-                  onKeyDown={(e) => {
-                    if (!cleanPlayer) return;
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
+              {isTable && !isTableExpanded ? (
+                /* Desktop-only inline expand overlay on collapsed Table mini preview; disabled on mobile */
+                isDesktopGridViewport && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      lastVideoPointerTypeRef.current = e.pointerType;
+                      didDragRef.current = false;
+                    }}
+                    onMouseDown={() => {
+                      didDragRef.current = false;
+                    }}
+                    onClick={(e) => {
+                      if (isAnyDragging || didDragRef.current) return;
+                      if (lastVideoPointerTypeRef.current === 'touch') return;
+                      e.stopPropagation();
+                      setTableExpanded(true);
+                    }}
+                    title="Expand video preview"
+                    aria-label={`Expand video preview for ${displayTitle}`}
+                    className="hidden md:flex absolute inset-0 z-10 items-center justify-center bg-black/0 hover:bg-black/45 transition-colors cursor-pointer group/expand focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)]"
+                  >
+                    <span className="opacity-0 group-hover/expand:opacity-100 transition-opacity w-6 h-6 rounded-full bg-black/75 text-white border border-white/20 flex items-center justify-center shadow-xs">
+                      <Maximize2 className="w-3 h-3" />
+                    </span>
+                  </button>
+                )
+              ) : (
+                /* Clean-player & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
+                (cleanPlayer || isAnyDragging) && (
+                  <div
+                    role={cleanPlayer ? 'button' : undefined}
+                    tabIndex={cleanPlayer ? 0 : undefined}
+                    aria-hidden={cleanPlayer ? undefined : true}
+                    aria-label={
+                      cleanPlayer
+                        ? isPlaying
+                          ? `Pause ${displayTitle}`
+                          : `Play ${displayTitle}`
+                        : undefined
+                    }
+                    aria-pressed={cleanPlayer ? isPlaying : undefined}
+                    onPointerDown={(e) => {
+                      lastVideoPointerTypeRef.current = e.pointerType;
+                      didDragRef.current = false;
+                    }}
+                    onMouseDown={() => {
+                      didDragRef.current = false;
+                    }}
+                    onClick={(e) => {
+                      if (!cleanPlayer || isAnyDragging || didDragRef.current) return;
+                      if (lastVideoPointerTypeRef.current !== 'mouse') return;
                       e.stopPropagation();
                       onTogglePlayPause();
-                    }
-                  }}
-                  className={`absolute inset-0 z-10 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] ${
-                    cleanPlayer
-                      ? isAnyDragging
-                        ? 'cursor-grabbing'
-                        : 'lg:cursor-pointer'
-                      : ''
-                  }`}
-                />
+                    }}
+                    onKeyDown={(e) => {
+                      if (!cleanPlayer) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onTogglePlayPause();
+                      }
+                    }}
+                    className={`absolute inset-0 z-10 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] ${
+                      cleanPlayer
+                        ? isAnyDragging
+                          ? 'cursor-grabbing'
+                          : 'lg:cursor-pointer'
+                        : ''
+                    }`}
+                  />
+                )
               )}
             </div>
 
-            {/* Option C: Top-left Play/Pause pill on the video frame in Clean mode (clear of bottom 24px seekbar zone) */}
-            {cleanPlayer && !isAnyDragging && (
+            {/* Option C: Top-left Play/Pause pill on the video frame in Clean mode (hidden on collapsed Table mini preview) */}
+            {cleanPlayer && !isAnyDragging && (!isTable || isTableExpanded) && (
               <button
                 type="button"
                 onPointerDown={handlePlayButtonPointerDown}
@@ -1013,145 +1175,129 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               </button>
             )}
 
-            {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge */}
-            {cleanPlayer && !isAnyDragging && renderFlushSeekBar()}
+            {/* Desktop inline expanded collapse button */}
+            {isTable && isTableExpanded && !isAnyDragging && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setTableExpanded(false);
+                }}
+                title="Collapse video preview"
+                aria-label={`Collapse video preview for ${displayTitle}`}
+                className="absolute top-2 right-2 z-20 h-7 px-2 rounded-full bg-black/70 hover:bg-black/85 text-white backdrop-blur-xs border border-white/15 shadow-sm inline-flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer"
+              >
+                <Minimize2 className="w-3 h-3 shrink-0" />
+                <span>Minimize</span>
+              </button>
+            )}
+
+            {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge (hidden in Table view) */}
+            {cleanPlayer && !isAnyDragging && !isTable && renderFlushSeekBar()}
           </div>
         </div>
 
-        {/* Header + Controls Container */}
-        <div
-          className={
-            isMixer
-              ? 'flex-1 min-w-0 flex flex-col justify-between sm:order-2'
-              : 'contents'
-          }
-        >
-          {/* Draggable Card Header (no grip icon; left-aligned title/subtitle; buttons excluded from drag) */}
-          <div
-            data-slot-drag-header="true"
-            onPointerDown={(e) => {
-              if (!canReorder || e.pointerType === 'mouse') return;
-              if (
-                e.target instanceof Element &&
-                e.target.closest('a, button, input, select, textarea')
-              ) {
-                return;
-              }
-              if (
-                touchHoldRef.current?.timerId !== null &&
-                touchHoldRef.current?.timerId !== undefined
-              ) {
-                window.clearTimeout(touchHoldRef.current.timerId);
-              }
-              const headerEl = e.currentTarget;
-              const pointerId = e.pointerId;
-              const startX = e.clientX;
-              const startY = e.clientY;
-              const timerId = window.setTimeout(() => {
-                if (
-                  !touchHoldRef.current ||
-                  touchHoldRef.current.pointerId !== pointerId
-                ) {
-                  return;
-                }
-                touchHoldRef.current.activated = true;
-                touchHoldRef.current.timerId = null;
-                try {
-                  headerEl.setPointerCapture(pointerId);
-                } catch {
-                  // ignore
-                }
-                onHeaderTouchDragStart();
-              }, 180);
-
-              touchHoldRef.current = {
-                pointerId,
-                startX,
-                startY,
-                timerId,
-                activated: false,
-              };
-            }}
-            onPointerMove={(e) => {
-              const state = touchHoldRef.current;
-              if (!state || state.pointerId !== e.pointerId) return;
-              if (!state.activated) {
-                const moved = Math.hypot(
-                  e.clientX - state.startX,
-                  e.clientY - state.startY,
-                );
-                if (moved > 8) {
-                  if (state.timerId !== null) {
-                    window.clearTimeout(state.timerId);
-                  }
-                  touchHoldRef.current = null;
-                }
-                return;
-              }
-              e.preventDefault();
-              onHeaderTouchDragMove(e.clientX, e.clientY);
-            }}
-            onPointerUp={(e) => {
-              const state = touchHoldRef.current;
-              if (!state || state.pointerId !== e.pointerId) return;
-              if (state.timerId !== null) {
-                window.clearTimeout(state.timerId);
-              }
-              const wasActivated = state.activated;
-              touchHoldRef.current = null;
-              if (wasActivated) {
-                e.stopPropagation();
-                onHeaderTouchDragEnd(e.clientX, e.clientY);
-              }
-            }}
-            onPointerCancel={(e) => {
-              const state = touchHoldRef.current;
-              if (!state || state.pointerId !== e.pointerId) return;
-              if (state.timerId !== null) {
-                window.clearTimeout(state.timerId);
-              }
-              const wasActivated = state.activated;
-              touchHoldRef.current = null;
-              if (wasActivated) {
-                onHeaderTouchDragCancel();
-              }
-            }}
-            onContextMenu={(e) => {
-              if (touchHoldRef.current) {
-                e.preventDefault();
-              }
-            }}
-            className={`px-3 ${isTiles ? 'py-1.5' : 'py-2'} border-b flex items-center justify-between gap-2 select-none ${
-              isMixer ? '' : 'order-1'
-            } ${canReorder ? 'cursor-grab active:cursor-grabbing' : ''} ${
-              isDragging ? 'touch-none' : ''
-            }`}
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface-subtle)',
-            }}
-            title={canReorder ? 'Drag header to reorder' : undefined}
-          >
-            <div className="min-w-0 flex-1">
-              <div
-                className={`${isTiles ? 'text-xs' : 'text-sm'} font-medium leading-snug truncate`}
-                title={displayTitle}
+        {isTable ? (
+          <>
+            {/* Col 1 placeholder button when inline video is expanded on desktop */}
+            {isTableExpanded && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setTableExpanded(false);
+                }}
+                title="Collapse video preview"
+                aria-label={`Collapse video preview for ${displayTitle}`}
+                className="hidden md:flex md:col-start-1 md:row-start-1 w-[72px] h-[40px] rounded-md border items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-subtle)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
               >
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+              </button>
+            )}
+
+            {/* Col 2: Draggable Title + Subtitle */}
+            <div
+              data-slot-drag-header="true"
+              onPointerDown={handleHeaderTouchPointerDown}
+              onPointerMove={handleHeaderTouchPointerMove}
+              onPointerUp={handleHeaderTouchPointerUp}
+              onPointerCancel={handleHeaderTouchPointerCancel}
+              onContextMenu={(e) => {
+                if (touchHoldRef.current) {
+                  e.preventDefault();
+                }
+              }}
+              className={`col-start-2 row-start-1 min-w-0 select-none ${
+                canReorder ? 'cursor-grab active:cursor-grabbing' : ''
+              } ${isDragging ? 'touch-none' : ''}`}
+              title={canReorder ? `${displayTitle} · Drag to reorder` : displayTitle}
+            >
+              <div className="text-[13px] font-medium leading-snug truncate">
                 {displayTitle}
               </div>
-              {!isTiles && (
-                <div
-                  className="text-[11px] truncate font-mono tabular-nums"
-                  style={{
-                    color: loopTargetReached ? 'var(--accent)' : 'var(--text-muted)',
-                  }}
-                >
-                  {subtitleParts.join(' · ')}
-                </div>
-              )}
+              <div
+                className="text-[11px] truncate font-mono tabular-nums"
+                style={{
+                  color: loopTargetReached ? 'var(--accent)' : 'var(--text-muted)',
+                }}
+              >
+                {subtitleParts.join(' · ')}
+              </div>
             </div>
 
-            <div className="flex items-center gap-0.5 shrink-0">
+            {/* Row 2 on Mobile (tight strip) / Cols 3-6 on Desktop (md:contents) */}
+            <div className="col-span-3 row-start-2 flex items-center gap-1.5 pt-1.5 border-t border-[var(--border-subtle)]/60 md:contents">
+              <button
+                type="button"
+                onPointerDown={handlePlayButtonPointerDown}
+                onClick={handlePlayButtonClick}
+                className="h-7 w-7 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] md:col-start-3 md:row-start-1 md:justify-self-center"
+                style={{
+                  color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+                title={isPlaying ? 'Pause stream' : 'Play stream'}
+                aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+              >
+                {isPlaying ? (
+                  <Pause className="w-3.5 h-3.5 fill-current" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="h-7 w-7 rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] md:col-start-4 md:row-start-1 md:justify-self-center"
+                style={{
+                  color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
+                }}
+                title={effectiveMuted ? 'Unmute card' : 'Mute card'}
+                aria-label={effectiveMuted ? 'Unmute card' : 'Mute card'}
+              >
+                {effectiveMuted ? (
+                  <VolumeX className="w-3.5 h-3.5" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              <div className="flex-1 min-w-[44px] flex items-center md:col-start-5 md:row-start-1 md:w-full">
+                {renderVolumeSlider()}
+              </div>
+
+              <div className="shrink-0 md:col-start-6 md:row-start-1 md:justify-self-start">
+                {renderLoopControls(true)}
+              </div>
+            </div>
+
+            {/* Col 7 (Desktop) / Row 1 Right (Mobile): Open on YouTube + Remove */}
+            <div className="col-start-3 row-start-1 flex items-center justify-end gap-0.5 shrink-0 md:col-start-7 md:row-start-1">
               <a
                 href={watchUrl}
                 target="_blank"
@@ -1167,7 +1313,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               <button
                 type="button"
                 onClick={onRemove}
-                className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
+                className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
                 title="Remove from stack"
                 aria-label={`Remove ${displayTitle} from stack`}
@@ -1175,113 +1321,190 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-          </div>
-
-          {/* Card Footer Controls */}
-          {isTiles ? (
-            /* Tiles Mode: Ultra-minimal single row */
+          </>
+        ) : (
+          /* Header + Controls Container (Grid / Tiles / Mixer) */
+          <div
+            className={
+              isMixer
+                ? 'flex-1 min-w-0 flex flex-col justify-between sm:order-2'
+                : 'contents'
+            }
+          >
+            {/* Draggable Card Header (no grip icon; left-aligned title/subtitle; buttons excluded from drag) */}
             <div
-              className="px-2 py-1.5 border-t order-3 flex items-center gap-1.5"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-surface)',
+              data-slot-drag-header="true"
+              onPointerDown={handleHeaderTouchPointerDown}
+              onPointerMove={handleHeaderTouchPointerMove}
+              onPointerUp={handleHeaderTouchPointerUp}
+              onPointerCancel={handleHeaderTouchPointerCancel}
+              onContextMenu={(e) => {
+                if (touchHoldRef.current) {
+                  e.preventDefault();
+                }
               }}
-            >
-              {cleanPlayer && (
-                <button
-                  type="button"
-                  onPointerDown={handlePlayButtonPointerDown}
-                  onClick={handlePlayButtonClick}
-                  className="h-6.5 w-6.5 -ml-0.5 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                  style={{
-                    color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                  title={isPlaying ? 'Pause stream' : 'Play stream'}
-                  aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
-                >
-                  {isPlaying ? (
-                    <Pause className="w-3.5 h-3.5 fill-current" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={onToggleMute}
-                className="h-6.5 w-6.5 rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                style={{
-                  color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
-                }}
-                title={effectiveMuted ? 'Unmute card' : 'Mute card'}
-                aria-label={effectiveMuted ? 'Unmute card' : 'Mute card'}
-              >
-                {effectiveMuted ? (
-                  <VolumeX className="w-3.5 h-3.5" />
-                ) : (
-                  <Volume2 className="w-3.5 h-3.5" />
-                )}
-              </button>
-
-              {renderVolumeSlider()}
-
-              {renderLoopControls(true)}
-            </div>
-          ) : (
-            /* Grid & Mixer Mode: Clean single transport row below video (seekbar lives flush on video bottom edge) */
-            <div
-              className={`px-3 py-2 flex items-center gap-1.5 ${
-                isMixer ? 'border-t sm:border-t-0' : 'border-t order-3'
+              className={`px-3 ${isTiles ? 'py-1.5' : 'py-2'} border-b flex items-center justify-between gap-2 select-none ${
+                isMixer ? '' : 'order-1'
+              } ${canReorder ? 'cursor-grab active:cursor-grabbing' : ''} ${
+                isDragging ? 'touch-none' : ''
               }`}
               style={{
                 borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-surface)',
+                backgroundColor: 'var(--bg-surface-subtle)',
               }}
+              title={canReorder ? 'Drag header to reorder' : undefined}
             >
-              {cleanPlayer && (
+              <div className="min-w-0 flex-1">
+                <div
+                  className={`${isTiles ? 'text-xs' : 'text-sm'} font-medium leading-snug truncate`}
+                  title={displayTitle}
+                >
+                  {displayTitle}
+                </div>
+                {!isTiles && (
+                  <div
+                    className="text-[11px] truncate font-mono tabular-nums"
+                    style={{
+                      color: loopTargetReached ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {subtitleParts.join(' · ')}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-0.5 shrink-0">
+                <a
+                  href={watchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="h-7 w-7 hidden md:flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="Open video on YouTube"
+                  aria-label={`Open ${displayTitle} on YouTube`}
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
                 <button
                   type="button"
-                  onPointerDown={handlePlayButtonPointerDown}
-                  onClick={handlePlayButtonClick}
-                  className="h-7 w-7 -ml-1 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
-                  style={{
-                    color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
-                  }}
-                  title={isPlaying ? 'Pause stream' : 'Play stream'}
-                  aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                  onClick={onRemove}
+                  className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="Remove from stack"
+                  aria-label={`Remove ${displayTitle} from stack`}
                 >
-                  {isPlaying ? (
-                    <Pause className="w-4 h-4 fill-current" />
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Card Footer Controls */}
+            {isTiles ? (
+              /* Tiles Mode: Ultra-minimal single row */
+              <div
+                className="px-2 py-1.5 border-t order-3 flex items-center gap-1.5"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                }}
+              >
+                {cleanPlayer && (
+                  <button
+                    type="button"
+                    onPointerDown={handlePlayButtonPointerDown}
+                    onClick={handlePlayButtonClick}
+                    className="h-6.5 w-6.5 -ml-0.5 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                    title={isPlaying ? 'Pause stream' : 'Play stream'}
+                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-3.5 h-3.5 fill-current" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className="h-6.5 w-6.5 rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                  style={{
+                    color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
+                  }}
+                  title={effectiveMuted ? 'Unmute card' : 'Mute card'}
+                  aria-label={effectiveMuted ? 'Unmute card' : 'Mute card'}
+                >
+                  {effectiveMuted ? (
+                    <VolumeX className="w-3.5 h-3.5" />
                   ) : (
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                    <Volume2 className="w-3.5 h-3.5" />
                   )}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={onToggleMute}
-                className={`h-7 w-7 ${cleanPlayer ? '' : '-ml-1'} rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+                {renderVolumeSlider()}
+
+                {renderLoopControls(true)}
+              </div>
+            ) : (
+              /* Grid & Mixer Mode: Clean single transport row below video (seekbar lives flush on video bottom edge) */
+              <div
+                className={`px-3 py-2 flex items-center gap-1.5 ${
+                  isMixer ? 'border-t sm:border-t-0' : 'border-t order-3'
+                }`}
                 style={{
-                  color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
                 }}
-                title={effectiveMuted ? 'Unmute card' : 'Mute card'}
-                aria-label={effectiveMuted ? 'Unmute card' : 'Mute card'}
               >
-                {effectiveMuted ? (
-                  <VolumeX className="w-4 h-4" />
-                ) : (
-                  <Volume2 className="w-4 h-4" />
+                {cleanPlayer && (
+                  <button
+                    type="button"
+                    onPointerDown={handlePlayButtonPointerDown}
+                    onClick={handlePlayButtonClick}
+                    className="h-7 w-7 -ml-1 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                    title={isPlaying ? 'Pause stream' : 'Play stream'}
+                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-4 h-4 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    )}
+                  </button>
                 )}
-              </button>
 
-              {renderVolumeSlider()}
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className={`h-7 w-7 ${cleanPlayer ? '' : '-ml-1'} rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+                  style={{
+                    color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
+                  }}
+                  title={effectiveMuted ? 'Unmute card' : 'Mute card'}
+                  aria-label={effectiveMuted ? 'Unmute card' : 'Mute card'}
+                >
+                  {effectiveMuted ? (
+                    <VolumeX className="w-4 h-4" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" />
+                  )}
+                </button>
 
-              {renderLoopControls(false)}
-            </div>
-          )}
-        </div>
+                {renderVolumeSlider()}
+
+                {renderLoopControls(false)}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </article>
   );

@@ -1235,7 +1235,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   }, [viewMode, layoutMode, customCols, activeSlots.length]);
 
   const gridContainerStyle = useMemo<React.CSSProperties | undefined>(() => {
-    if (viewMode === "mixer") return undefined;
+    if (viewMode === "mixer" || viewMode === "table") return undefined;
     if (!isDesktopGridViewport) {
       return {
         gridTemplateColumns:
@@ -1256,7 +1256,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   }, [viewMode, isDesktopGridViewport, sizingMode, desktopColumns]);
 
   const singleColDropAxis = useMemo(() => {
-    if (viewMode === "mixer") return true;
+    if (viewMode === "mixer" || viewMode === "table") return true;
     if (!isDesktopGridViewport) return viewMode !== "tiles";
     return desktopColumns <= 1;
   }, [viewMode, isDesktopGridViewport, desktopColumns]);
@@ -1325,7 +1325,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       className={
         isVisible
           ? `flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-none ${
-              sizingMode === "canvas" ? "overflow-x-auto" : "overflow-x-hidden"
+              sizingMode === "canvas" &&
+              viewMode !== "mixer" &&
+              viewMode !== "table"
+                ? "overflow-x-auto"
+                : "overflow-x-hidden"
             } p-3.5 sm:p-5`
           : "fixed -left-[9999px] top-0 w-[1024px] h-[600px] opacity-0 pointer-events-none select-none overflow-hidden"
       }
@@ -1391,18 +1395,39 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         <div
           ref={slotsGridRef}
           className={
-            viewMode === "mixer"
-              ? "flex flex-col gap-2.5 max-w-[1400px] mx-auto"
-              : `grid ${viewMode === "tiles" ? "gap-2.5" : "gap-3.5"} ${
-                  sizingMode === "fit" && desktopColumns === 1
-                    ? "max-w-4xl mx-auto"
-                    : sizingMode === "fit"
-                      ? "max-w-[1800px] mx-auto"
-                      : ""
-                }`
+            viewMode === "table"
+              ? "flex flex-col max-w-[1400px] mx-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+              : viewMode === "mixer"
+                ? "flex flex-col gap-2.5 max-w-[1400px] mx-auto"
+                : `grid ${viewMode === "tiles" ? "gap-2.5" : "gap-3.5"} ${
+                    sizingMode === "fit" && desktopColumns === 1
+                      ? "max-w-4xl mx-auto"
+                      : sizingMode === "fit"
+                        ? "max-w-[1800px] mx-auto"
+                        : ""
+                  }`
           }
           style={gridContainerStyle}
         >
+          {viewMode === "table" && (
+            <div
+              className="hidden md:grid md:grid-cols-[72px_minmax(0,1fr)_32px_32px_92px_98px_58px] items-center gap-x-2 sticky top-0 z-20 px-3 py-2 rounded-t-[11px] border-b text-[11px] font-semibold uppercase tracking-wider select-none"
+              style={{
+                order: -1,
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
+              }}
+            >
+              <div>Preview</div>
+              <div className="min-w-0">Title</div>
+              <div className="text-center">Play</div>
+              <div className="text-center">Mute</div>
+              <div>Volume</div>
+              <div>Loop</div>
+              <div className="text-right">Remove</div>
+            </div>
+          )}
           {domOrderedSlots.map((slot) => {
             const stream = streamById.get(slot.streamId);
             if (!stream) return null;
@@ -1424,6 +1449,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 index={visualIndex}
                 viewMode={viewMode}
                 cleanPlayer={playerMode === "clean"}
+                isDesktopGridViewport={isDesktopGridViewport}
+                isFirstRow={visualIndex === 0}
+                isLastRow={visualIndex === activeSlots.length - 1}
                 isPlaying={isSlotPlaying}
                 currentTime={slotPlayback?.currentTime ?? 0}
                 duration={slotPlayback?.duration ?? 0}

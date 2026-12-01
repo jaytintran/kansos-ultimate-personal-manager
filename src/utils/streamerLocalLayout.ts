@@ -28,7 +28,12 @@ export const DEFAULT_STREAMER_TAB_LAYOUT: StreamerLocalTabLayout = {
   playerMode: "clean",
 };
 
-const VALID_VIEW_MODES = new Set<StreamViewMode>(["grid", "mixer", "tiles"]);
+const VALID_VIEW_MODES = new Set<StreamViewMode>([
+  "grid",
+  "mixer",
+  "tiles",
+  "table",
+]);
 const VALID_SIZING_MODES = new Set<StreamSizingMode>(["fit", "canvas"]);
 const VALID_LAYOUT_MODES = new Set<StreamLayoutMode>([
   "auto",

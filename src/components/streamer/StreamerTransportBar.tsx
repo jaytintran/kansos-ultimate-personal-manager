@@ -17,6 +17,7 @@ import {
   Rows3,
   Settings2,
   SlidersHorizontal,
+  Table2,
   Trash2,
   Tv,
   Volume1,
@@ -658,7 +659,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 View Mode
               </div>
               <div
-                className="grid grid-cols-3 gap-1 p-1 rounded-xl border"
+                className="grid grid-cols-4 gap-1 p-1 rounded-xl border"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
@@ -671,6 +672,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                     { id: "grid", icon: LayoutGrid, label: "Grid" },
                     { id: "mixer", icon: SlidersHorizontal, label: "Mixer" },
                     { id: "tiles", icon: Rows3, label: "Tiles" },
+                    { id: "table", icon: Table2, label: "Table" },
                   ] as {
                     id: StreamViewMode;
                     icon: React.ComponentType<{ className?: string }>;
@@ -761,8 +763,8 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             </div>
           </div>
 
-          {/* 2. Layout & Viewport Sizing (hidden in Mixer mode) */}
-          {viewMode !== "mixer" && (
+          {/* 2. Layout & Viewport Sizing (hidden in Mixer & Table modes) */}
+          {viewMode !== "mixer" && viewMode !== "table" && (
             <div
               className="pt-4 border-t space-y-3"
               style={{ borderColor: "var(--border-subtle)" }}
@@ -1434,7 +1436,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
 
         {/* Right: View Mode + Compact Layout Popover + Sleep Timer + Save + Clear */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* View Mode Switcher: Grid | Mixer | Tiles */}
+          {/* View Mode Switcher: Grid | Mixer | Tiles | Table */}
           <div
             className="inline-flex items-center h-8 gap-0.5 p-0.5 rounded-lg border shrink-0"
             style={{
@@ -1449,6 +1451,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 { id: "grid", icon: LayoutGrid, label: "Grid" },
                 { id: "mixer", icon: SlidersHorizontal, label: "Mixer" },
                 { id: "tiles", icon: Rows3, label: "Tiles" },
+                { id: "table", icon: Table2, label: "Table" },
               ] as {
                 id: StreamViewMode;
                 icon: React.ComponentType<{ className?: string }>;
@@ -1535,7 +1538,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
           </div>
 
           {/* Compact Layout & Sizing Popover */}
-          {viewMode !== "mixer" && (
+          {viewMode !== "mixer" && viewMode !== "table" && (
             <div className="relative">
               <button
                 type="button"
