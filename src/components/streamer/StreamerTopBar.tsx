@@ -151,9 +151,11 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
         </button>
       </div>
 
-      {/* Row 2 on mobile (subtle divider + gap) / Right on desktop: Slim Quick-Add URL Form */}
+      {/* Row 2 on mobile (hidden in Vault where header +Add exists) / Right on desktop: Slim Quick-Add URL Form */}
       <div
-        className="flex w-full md:w-auto md:flex-1 flex-wrap items-center justify-end gap-1.5 md:min-w-[240px] pt-2.5 md:pt-0 border-t md:border-t-0"
+        className={`${
+          subView === "vault" ? "hidden md:flex" : "flex"
+        } w-full md:w-auto md:flex-1 flex-wrap items-center justify-end gap-1.5 md:min-w-[240px] pt-2.5 md:pt-0 border-t md:border-t-0`}
         style={{ borderColor: "var(--border-subtle)" }}
       >
         <form

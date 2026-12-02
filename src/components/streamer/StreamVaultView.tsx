@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowUpDown,
   Check,
   CheckSquare,
@@ -179,13 +178,11 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   folders,
   activeStreams,
   activeIdSet,
-  playingCount,
   isAllPaused,
   allActiveMuted,
   onTogglePauseAll,
   onToggleViewMute,
   onClearStack,
-  onBackToGrid,
   onAddStream,
   onUpdateStream,
   onDeleteStream,
@@ -1518,29 +1515,6 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     drawerState.open && drawerState.mode === 'edit'
       ? streams.find((s) => s.id === drawerState.streamId) || null
       : null;
-
-  const activeTitlesSummary = useMemo(() => {
-    if (activeStreams.length === 0) return '';
-    const labels = activeStreams.slice(0, 3).map((s) => s.customLabel || s.title);
-    const rest = activeStreams.length - labels.length;
-    return rest > 0 ? `${labels.join(' · ')} +${rest}` : labels.join(' · ');
-  }, [activeStreams]);
-
-  const audioStatusText = useMemo(() => {
-    if (allActiveMuted) return `Muted · ${activeStreams.length} stacked`;
-    if (isAllPaused) return `Paused · ${activeStreams.length} stacked`;
-    if (playingCount > 0) return `Playing ${playingCount} of ${activeStreams.length} stacked`;
-    return `${activeStreams.length} stacked in studio`;
-  }, [allActiveMuted, isAllPaused, playingCount, activeStreams.length]);
-
-  const isAnyBulkBarOpen =
-    (scope.kind !== 'channels' &&
-      bulkMode &&
-      selectedStreamIds.size > 0 &&
-      !isDraggingStreams) ||
-    (scope.kind === 'channels' &&
-      channelBulkMode &&
-      selectedChannelNames.size > 0);
 
   const isCompactDensity = cardDensity === 'compact';
 
@@ -4507,114 +4481,6 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           activePointerDropTarget={activeDropTarget}
         />
         </div>
-
-        {/* Persistent Live Audio Bar (ultra-compact on mobile; yields to bulk bar on mobile) */}
-        {activeStreams.length > 0 && (
-          <div
-            className={`px-3 md:px-6 py-2 md:py-2.5 border-t items-center justify-between gap-2 md:gap-3 shrink-0 ${
-              isAnyBulkBarOpen ? 'hidden md:flex' : 'flex'
-            }`}
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
-              <div
-                className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: allActiveMuted
-                    ? 'var(--bg-surface-subtle)'
-                    : 'var(--accent-soft)',
-                  color: allActiveMuted ? 'var(--danger)' : 'var(--accent)',
-                }}
-              >
-                {allActiveMuted ? (
-                  <VolumeX className="w-3.5 h-3.5" />
-                ) : (
-                  <Volume2 className="w-3.5 h-3.5" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold truncate">
-                  {activeTitlesSummary}
-                </div>
-                <div
-                  className="hidden md:block text-[11px] font-mono tabular-nums truncate"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {audioStatusText}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={onTogglePauseAll}
-                className="h-8 w-8 md:w-auto md:px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-                style={{
-                  backgroundColor: isAllPaused ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  borderColor: isAllPaused ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: isAllPaused ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-                aria-label={isAllPaused ? 'Resume all streams' : 'Pause all streams'}
-              >
-                {isAllPaused ? (
-                  <>
-                    <Play className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Resume</span>
-                  </>
-                ) : (
-                  <>
-                    <Pause className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Pause</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleViewMute}
-                className="h-8 w-8 md:w-auto md:px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-                style={{
-                  backgroundColor: allActiveMuted
-                    ? 'var(--bg-surface-subtle)'
-                    : 'var(--bg-surface)',
-                  borderColor: allActiveMuted ? 'var(--danger)' : 'var(--border-subtle)',
-                  color: allActiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
-                }}
-                aria-label={allActiveMuted ? 'Unmute all streams' : 'Mute all streams'}
-              >
-                {allActiveMuted ? (
-                  <>
-                    <VolumeX className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Unmute</span>
-                  </>
-                ) : (
-                  <>
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">Mute</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={onBackToGrid}
-                className="h-8 px-2.5 md:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-fg)',
-                }}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span className="md:hidden">Grid</span>
-                <span className="hidden md:inline">Back to Live Grid</span>
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Add / Edit Slide-Over Inspector Drawer */}
