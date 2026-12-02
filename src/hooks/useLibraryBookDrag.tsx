@@ -1,4 +1,4 @@
-import { ArrowLeft, BookOpen, Folder, FolderMinus, FolderSearch, Layers, Star, Tag } from "lucide-react";
+import { ArrowLeft, BookOpen, Folder, FolderMinus, FolderSearch, Layers, Star } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { BookRecord } from "../types/library";
@@ -7,7 +7,6 @@ export type LibraryPointerDropTarget =
   | { kind: "sidebar-favorites"; label: string }
   | { kind: "sidebar-folder"; id: string; label: string }
   | { kind: "sidebar-category"; id: string; label: string }
-  | { kind: "sidebar-tag"; id: string; label: string }
   | { kind: "view-folder"; id: string; label: string }
   | { kind: "dock-view-folder"; id: string; label: string; isMember?: boolean }
   | { kind: "dock-sidebar-folder"; id: string; label: string; isMember?: boolean }
@@ -47,7 +46,6 @@ interface UseLibraryBookDragOptions {
   onDropToViewFolder: (bookIds: string[], folderId: string) => void;
   onDropToSidebarFolder: (bookIds: string[], folderId: string) => void;
   onDropToCategory: (bookIds: string[], categoryId: string) => void;
-  onDropToTag: (bookIds: string[], tagName: string) => void;
   onDropToFavorites: (bookIds: string[]) => void;
   onDropToMoreFolders: (bookIds: string[]) => void;
   onDropToRemoveFromCurrentFolder: (bookIds: string[]) => void;
@@ -135,7 +133,6 @@ export function useLibraryBookDrag({
   onDropToViewFolder,
   onDropToSidebarFolder,
   onDropToCategory,
-  onDropToTag,
   onDropToFavorites,
   onDropToMoreFolders,
   onDropToRemoveFromCurrentFolder,
@@ -165,7 +162,6 @@ export function useLibraryBookDrag({
     onDropToViewFolder,
     onDropToSidebarFolder,
     onDropToCategory,
-    onDropToTag,
     onDropToFavorites,
     onDropToMoreFolders,
     onDropToRemoveFromCurrentFolder,
@@ -176,7 +172,6 @@ export function useLibraryBookDrag({
     onDropToViewFolder,
     onDropToSidebarFolder,
     onDropToCategory,
-    onDropToTag,
     onDropToFavorites,
     onDropToMoreFolders,
     onDropToRemoveFromCurrentFolder,
@@ -206,9 +201,6 @@ export function useLibraryBookDrag({
               break;
             case "sidebar-category":
               if (id) return { kind: "sidebar-category", id, label };
-              break;
-            case "sidebar-tag":
-              if (id) return { kind: "sidebar-tag", id, label };
               break;
             case "view-folder":
               if (id) return { kind: "view-folder", id, label };
@@ -449,9 +441,6 @@ export function useLibraryBookDrag({
           break;
         case "sidebar-category":
           cb.onDropToCategory(ids, resolved.id);
-          break;
-        case "sidebar-tag":
-          cb.onDropToTag(ids, resolved.id);
           break;
         case "view-folder":
         case "dock-view-folder":
@@ -818,8 +807,6 @@ export function useLibraryBookDrag({
             : `Move to "${activeDropTarget.label}"`;
         case "sidebar-category":
           return `Set category "${activeDropTarget.label}"`;
-        case "sidebar-tag":
-          return `Add tag #${activeDropTarget.label}`;
         case "dock-more":
           return activeDropTarget.label || "Choose folders…";
         case "dock-remove":
@@ -836,8 +823,6 @@ export function useLibraryBookDrag({
       switch (activeDropTarget.kind) {
         case "sidebar-favorites":
           return Star;
-        case "sidebar-tag":
-          return Tag;
         case "dock-more":
           return FolderSearch;
         case "dock-sidebar-folder":

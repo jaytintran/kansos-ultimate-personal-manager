@@ -59,9 +59,9 @@ interface BookGridProps {
 
 const GRID_COLUMNS_BY_SIZE: Record<CoverSize, string> = {
   compact:
-    "grid-cols-2 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-x-4 gap-y-6 sm:gap-y-7",
+    "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-x-2.5 sm:gap-x-4 gap-y-5 sm:gap-y-7",
   standard:
-    "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-4 sm:gap-x-6 gap-y-6 sm:gap-y-9",
+    "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-3.5 sm:gap-x-6 gap-y-6 sm:gap-y-9",
   large:
     "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-5 sm:gap-x-7 gap-y-7 sm:gap-y-10",
 };
@@ -336,10 +336,14 @@ export const BookGrid: React.FC<BookGridProps> = ({
                     e.stopPropagation();
                     onQuickAction(book);
                   }}
-                  className="lg:hidden absolute top-0 right-0 w-11 h-11 flex items-start justify-end p-1.5 cursor-pointer"
+                  className="lg:hidden absolute top-0 right-0 w-10 h-10 sm:w-11 sm:h-11 flex items-start justify-end p-1 sm:p-1.5 cursor-pointer"
                 >
-                  <span className="w-7 h-7 rounded-md flex items-center justify-center bg-[var(--bg-elevated)]/92 backdrop-blur-xs border border-[var(--border-subtle)] text-[var(--text-primary)] shadow-xs">
-                    <MoreHorizontal className="w-4 h-4" />
+                  <span
+                    className={`rounded-md flex items-center justify-center bg-[var(--bg-elevated)]/92 backdrop-blur-xs border border-[var(--border-subtle)] text-[var(--text-primary)] shadow-xs ${
+                      coverSize === "compact" ? "w-6 h-6 sm:w-7 sm:h-7" : "w-7 h-7"
+                    }`}
+                  >
+                    <MoreHorizontal className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   </span>
                 </button>
               )}
@@ -379,14 +383,16 @@ export const BookGrid: React.FC<BookGridProps> = ({
             </div>
 
             {/* Clean Unboxed Metadata */}
-            <div className="mt-2.5 min-w-0">
+            <div className={coverSize === "compact" ? "mt-1.5 sm:mt-2 min-w-0" : "mt-2.5 min-w-0"}>
               <button
                 type="button"
                 onClick={(e) => handleCardPrimaryClick(book, e)}
                 onDoubleClick={() => {
                   if (!shouldSuppressClick?.()) onOpenBook(book);
                 }}
-                className="text-left w-full font-sans text-sm font-medium leading-snug text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors line-clamp-2 cursor-pointer"
+                className={`text-left w-full font-sans font-medium leading-snug text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors line-clamp-2 cursor-pointer ${
+                  coverSize === "compact" ? "text-xs sm:text-sm" : "text-sm"
+                }`}
               >
                 {book.title}
               </button>

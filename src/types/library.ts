@@ -6,6 +6,12 @@ export type CoverStyle = 'editorial' | 'minimal' | 'framed' | 'swiss';
 
 export type CoverSize = 'compact' | 'standard' | 'large';
 
+export type LibraryBookViewMode = 'grid' | 'list' | 'wall' | 'table';
+
+export type TagMatchMode = 'any' | 'all';
+
+export type TagSortMode = 'count' | 'alpha';
+
 export type ThemeMode = 'sepia' | 'dark' | 'kanso';
 
 export type FolderColor =

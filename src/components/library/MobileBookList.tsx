@@ -4,9 +4,11 @@ import {
   Cloud,
   CloudDownload,
   GripVertical,
+  Info,
   Link2,
   Loader2,
   MoreHorizontal,
+  Pencil,
   Star,
 } from "lucide-react";
 import React, { useRef, useState } from "react";
@@ -24,6 +26,8 @@ interface MobileBookListProps {
   cardDetails: CardDetailOptions;
   selectedIds: Set<string>;
   isSelectionMode: boolean;
+  inspectorOpen?: boolean;
+  inspectedBookId?: string | null;
   isCustomSort?: boolean;
   activeDragBookIds?: Set<string>;
   activePointerDropTarget?: LibraryPointerDropTarget | null;
@@ -35,8 +39,12 @@ interface MobileBookListProps {
     position: "before" | "after",
   ) => void;
   onOpenBook: (book: BookRecord) => void;
+  onInspectBook?: (book: BookRecord) => void;
+  onEditBook?: (book: BookRecord) => void;
+  onToggleFavorite?: (book: BookRecord) => void;
   onQuickAction: (book: BookRecord) => void;
   onToggleSelect: (bookId: string, shiftKey: boolean) => void;
+  onContextMenuBook?: (book: BookRecord, e: React.MouseEvent) => void;
   missingBookIds?: Set<string>;
   brokenAndroidBookIds?: Set<string>;
   downloadingBookIds?: Set<string>;
@@ -51,6 +59,8 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
   cardDetails,
   selectedIds,
   isSelectionMode,
+  inspectorOpen = false,
+  inspectedBookId = null,
   isCustomSort = false,
   activeDragBookIds,
   activePointerDropTarget,
@@ -58,8 +68,12 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
   shouldSuppressClick,
   onReorderBooks,
   onOpenBook,
+  onInspectBook,
+  onEditBook,
+  onToggleFavorite,
   onQuickAction,
   onToggleSelect,
+  onContextMenuBook,
   missingBookIds,
   brokenAndroidBookIds,
   downloadingBookIds,
@@ -103,6 +117,7 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
     <div className="divide-y divide-[var(--border-subtle)] border-y border-[var(--border-subtle)] bg-[var(--bg-surface)] -mx-4 sm:mx-0 sm:rounded-lg sm:border">
       {books.map((book) => {
         const isSelected = selectedIds.has(book.id);
+        const isInspected = inspectorOpen && inspectedBookId === book.id;
         const isDragging =
           draggingId === book.id || Boolean(activeDragBookIds?.has(book.id));
         const pointerReorderTarget =
@@ -135,13 +150,30 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
             data-library-reorder-id={isCustomSort ? book.id : undefined}
             data-library-reorder-axis={isCustomSort ? "y" : undefined}
             onPointerDown={(e) => onBookPointerDown?.(book.id, e)}
-            onClick={() => {
+            onContextMenu={(e) => {
+              if (!onContextMenuBook) return;
+              e.preventDefault();
+              onContextMenuBook(book, e);
+            }}
+            onClick={(e) => {
               if (draggingId || shouldSuppressClick?.()) return;
-              if (isSelectionMode) {
-                onToggleSelect(book.id, false);
+              if (isSelectionMode || e.shiftKey || e.metaKey || e.ctrlKey) {
+                onToggleSelect(book.id, e.shiftKey);
+                return;
+              }
+              const isDesktopInspector =
+                inspectorOpen &&
+                onInspectBook &&
+                typeof window !== "undefined" &&
+                window.innerWidth >= 1280;
+              if (isDesktopInspector) {
+                onInspectBook(book);
               } else {
                 onOpenBook(book);
               }
+            }}
+            onDoubleClick={() => {
+              if (!draggingId && !shouldSuppressClick?.()) onOpenBook(book);
             }}
             style={
               isDropTarget && resolvedDropPos
@@ -153,10 +185,10 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
                   }
                 : undefined
             }
-            className={`flex items-center gap-3 px-4 py-3 min-h-[76px] transition-colors active:bg-[var(--bg-surface-hover)] cursor-pointer ${
+            className={`group flex items-center gap-3 px-4 py-3 min-h-[76px] transition-colors hover:bg-[var(--bg-surface-hover)]/65 active:bg-[var(--bg-surface-hover)] cursor-pointer ${
               isDragging
                 ? "opacity-65 bg-[var(--accent-soft)]"
-                : isSelected
+                : isSelected || isInspected
                   ? "bg-[var(--bg-accent-subtle)]/60"
                   : ""
             }`}
@@ -254,27 +286,44 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
                 </p>
               )}
 
-              <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
-                {book.author}
-              </p>
+              {cardDetails.author && (
+                <p className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                  {book.author}
+                </p>
+              )}
 
               <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] truncate">
-                <span className="font-mono-tabular uppercase shrink-0">
-                  {book.format}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-tabular shrink-0">
-                  {progressLabel}
-                </span>
-                {categoryName && (
+                {cardDetails.format && (
+                  <span className="font-mono-tabular uppercase shrink-0">
+                    {book.format}
+                  </span>
+                )}
+                {cardDetails.format && cardDetails.progress && (
+                  <span aria-hidden="true">·</span>
+                )}
+                {cardDetails.progress && (
+                  <span className="font-mono-tabular shrink-0">
+                    {progressLabel}
+                  </span>
+                )}
+                {cardDetails.category && categoryName && (
                   <>
-                    <span aria-hidden="true">·</span>
+                    {(cardDetails.format || cardDetails.progress) && (
+                      <span aria-hidden="true">·</span>
+                    )}
                     <span className="truncate">{categoryName}</span>
                   </>
                 )}
               </div>
 
-              {book.progress > 0 && (
+              {cardDetails.tags && book.tags.length > 0 && (
+                <p className="mt-1 text-[11px] text-[var(--text-muted)] truncate">
+                  {book.tags.slice(0, 4).join(" · ")}
+                  {book.tags.length > 4 ? ` +${book.tags.length - 4}` : ""}
+                </p>
+              )}
+
+              {cardDetails.progress && book.progress > 0 && (
                 <div className="mt-1.5 h-1 w-full max-w-[140px] rounded-full bg-[var(--border-subtle)] overflow-hidden">
                   <div
                     className="h-full bg-[var(--accent)]"
@@ -357,7 +406,69 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
                 ))}
             </div>
 
-            {/* Always-Visible 44px Touch Quick Menu Button */}
+            {/* Desktop Hover / Inline Row Actions (lg+) */}
+            <div
+              data-no-book-drag="true"
+              onClick={(e) => e.stopPropagation()}
+              className="hidden lg:flex items-center gap-1 shrink-0"
+            >
+              {onToggleFavorite && (
+                <button
+                  type="button"
+                  title={book.isFavorite ? "Unfavorite" : "Favorite"}
+                  aria-label={`Toggle favorite for ${book.title}`}
+                  onClick={() => onToggleFavorite(book)}
+                  className={`p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)] cursor-pointer transition-opacity ${
+                    book.isFavorite
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                  }`}
+                >
+                  <Star
+                    className={`w-4 h-4 ${
+                      book.isFavorite
+                        ? "fill-[var(--accent)] text-[var(--accent)]"
+                        : ""
+                    }`}
+                  />
+                </button>
+              )}
+              {onInspectBook && (
+                <button
+                  type="button"
+                  title="Inspect book details"
+                  aria-label={`Inspect ${book.title}`}
+                  onClick={() => onInspectBook(book)}
+                  className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                >
+                  <Info className="w-4 h-4" />
+                </button>
+              )}
+              {onEditBook && (
+                <button
+                  type="button"
+                  title="Edit metadata"
+                  aria-label={`Edit metadata for ${book.title}`}
+                  onClick={() => onEditBook(book)}
+                  className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
+              )}
+              {!isSelectionMode && (
+                <button
+                  type="button"
+                  title="Select book"
+                  aria-label={`Select ${book.title}`}
+                  onClick={(e) => onToggleSelect(book.id, e.shiftKey)}
+                  className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                >
+                  <Check className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Always-Visible 44px Touch Quick Menu Button (<lg) */}
             {!isSelectionMode && (
               <button
                 type="button"
@@ -367,7 +478,7 @@ export const MobileBookList: React.FC<MobileBookListProps> = ({
                   e.stopPropagation();
                   onQuickAction(book);
                 }}
-                className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-lg text-[var(--text-secondary)] active:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                className="lg:hidden min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-lg text-[var(--text-secondary)] active:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
               >
                 <MoreHorizontal className="w-5 h-5" />
               </button>

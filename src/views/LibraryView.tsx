@@ -12,8 +12,6 @@ import {
   FolderPlus,
   FolderTree,
   GripVertical,
-  LayoutGrid,
-  List,
   Loader2,
   PanelLeftOpen,
   PanelRight,
@@ -21,6 +19,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Tag,
   Trash2,
   Upload,
   X,
@@ -41,6 +40,7 @@ import {
 } from "../components/library/BookContextMenu";
 import { BookGrid } from "../components/library/BookGrid";
 import { BookInspector } from "../components/library/BookInspector";
+import { BookShelfWall } from "../components/library/BookShelfWall";
 import { BookTable } from "../components/library/BookTable";
 import { BulkActionBar } from "../components/library/BulkActionBar";
 import {
@@ -65,6 +65,7 @@ import { HighlightsHubView } from "../components/library/HighlightsHubView";
 import { ImportBackupModal } from "../components/library/ImportBackupModal";
 import { LibraryFolderModal } from "../components/library/LibraryFolderModal";
 import { LibraryOptionsPopover } from "../components/library/LibraryOptionsPopover";
+import { LibraryTagsPopover } from "../components/library/LibraryTagsPopover";
 import {
   LibrarySidebar,
   LibraryWorkspaceTab,
@@ -100,7 +101,6 @@ import {
   getNextTopSortOrder,
   reorderLibraryCategoriesList,
   reorderLibraryFoldersTree,
-  reorderLibraryTagsOrder,
   sortLibraryCategories,
   sortLibraryTags,
   withBookFolderIds,
@@ -313,6 +313,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [storageManagerOpen, setStorageManagerOpen] = useState(false);
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
+  const [tagsPopoverOpen, setTagsPopoverOpen] = useState(false);
+  const [searchHashtagIndex, setSearchHashtagIndex] = useState(0);
+  const [hashtagDismissed, setHashtagDismissed] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [folderModal, setFolderModal] = useState<
     { mode: "create" } | { mode: "edit"; folder: FolderRecord } | null
   >(null);
@@ -455,6 +459,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         setCommandPaletteOpen((v) => !v);
       } else if (e.key === "Escape" && !activeBookId) {
         if (contextMenu) setContextMenu(null);
+        else if (tagsPopoverOpen) setTagsPopoverOpen(false);
         else if (displayPopoverOpen) setDisplayPopoverOpen(false);
         else if (selectedIds.size > 0) setSelectedIds(new Set());
       }
@@ -465,6 +470,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     isActiveView,
     activeBookId,
     contextMenu,
+    tagsPopoverOpen,
     displayPopoverOpen,
     selectedIds.size,
   ]);
@@ -524,6 +530,46 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [books, workspace.libraryTagOrder]);
 
   const existingTagNames = useMemo(() => allTags.map((t) => t.name), [allTags]);
+
+  const activeHashtagQuery = useMemo(() => {
+    const match = searchQuery.match(/(?:^|\s)#([^\s]*)$/);
+    return match ? match[1].toLowerCase() : null;
+  }, [searchQuery]);
+
+  const hashtagSuggestions = useMemo(() => {
+    if (hashtagDismissed || activeHashtagQuery === null) return [];
+    const available = allTags.filter(
+      (t) =>
+        !selectedTags.includes(t.name) &&
+        t.name.toLowerCase().includes(activeHashtagQuery),
+    );
+    available.sort((a, b) =>
+      prefs.tagSortMode === "alpha"
+        ? a.name.localeCompare(b.name)
+        : b.count - a.count || a.name.localeCompare(b.name),
+    );
+    return available.slice(0, 8);
+  }, [
+    allTags,
+    selectedTags,
+    activeHashtagQuery,
+    hashtagDismissed,
+    prefs.tagSortMode,
+  ]);
+
+  const handlePickHashtagSuggestion = useCallback((tagName: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tagName) ? prev : [...prev, tagName],
+    );
+    setSearchQuery((prev) =>
+      prev.replace(/(?:^|\s)#[^\s]*$/, "").replace(/^\s+/, ""),
+    );
+    setSearchHashtagIndex(0);
+    setHashtagDismissed(false);
+    window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+  }, []);
 
   const currentViewFolders = useMemo(
     () => viewFolders.filter((vf) => vf.viewKey === activeViewKey),
@@ -592,7 +638,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   // Step 1: Books matching the active Sidebar filter + tags + format + search (before view-folder hiding/drilling)
   const viewBooks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const rawWithoutActiveHashtag =
+      activeHashtagQuery !== null
+        ? searchQuery.replace(/(?:^|\s)#[^\s]*$/, "")
+        : searchQuery;
+    const q = rawWithoutActiveHashtag.trim().toLowerCase();
     const descendantIds =
       activeFilter.kind === "folder"
         ? getFolderDescendantIds(folders, activeFilter.id)
@@ -617,7 +667,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       if (formatFilter !== "all" && book.format !== formatFilter) return false;
 
       if (selectedTags.length > 0) {
-        if (!selectedTags.every((t) => book.tags.includes(t))) return false;
+        const matches =
+          prefs.tagMatchMode === "all"
+            ? selectedTags.every((t) => book.tags.includes(t))
+            : selectedTags.some((t) => book.tags.includes(t));
+        if (!matches) return false;
       }
 
       if (q) {
@@ -627,7 +681,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       }
       return true;
     });
-  }, [books, activeFilter, folders, formatFilter, selectedTags, searchQuery]);
+  }, [
+    books,
+    activeFilter,
+    folders,
+    formatFilter,
+    selectedTags,
+    prefs.tagMatchMode,
+    searchQuery,
+    activeHashtagQuery,
+  ]);
 
   // Filed book IDs inside the current view's ViewFolders
   const filedBookIdSet = useMemo(() => {
@@ -1915,17 +1978,87 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     [updateLibraryState],
   );
 
-  const handleReorderTags = useCallback(
-    (draggedTag: string, targetTag: string, position: "before" | "after") => {
-      const nextOrder = reorderLibraryTagsOrder(
-        allTags.map((t) => t.name),
-        draggedTag,
-        targetTag,
-        position,
+  const handleRenameLibraryTag = useCallback(
+    (oldName: string, newName: string) => {
+      const trimmed = newName.trim().replace(/^#+/, "");
+      if (!trimmed || trimmed === oldName) return;
+      updateLibraryState((prev) => ({
+        books: prev.books.map((b) => {
+          if (!b.tags.includes(oldName)) return b;
+          const nextTags = Array.from(
+            new Set(b.tags.map((t) => (t === oldName ? trimmed : t))),
+          );
+          return { ...b, tags: nextTags };
+        }),
+      }));
+      if (workspace.libraryTagOrder?.length) {
+        reorderLibraryTags(
+          Array.from(
+            new Set(
+              workspace.libraryTagOrder.map((t) =>
+                t === oldName ? trimmed : t,
+              ),
+            ),
+          ),
+        );
+      }
+      setSelectedTags((prev) =>
+        prev.includes(oldName)
+          ? Array.from(new Set(prev.map((t) => (t === oldName ? trimmed : t))))
+          : prev,
       );
-      reorderLibraryTags(nextOrder);
+      notify(`Renamed #${oldName} to #${trimmed}`, "success");
     },
-    [allTags, reorderLibraryTags],
+    [updateLibraryState, workspace.libraryTagOrder, reorderLibraryTags, notify],
+  );
+
+  const handleMergeLibraryTag = useCallback(
+    (sourceName: string, targetName: string) => {
+      if (!sourceName || !targetName || sourceName === targetName) return;
+      updateLibraryState((prev) => ({
+        books: prev.books.map((b) => {
+          if (!b.tags.includes(sourceName)) return b;
+          const nextTags = Array.from(
+            new Set(b.tags.map((t) => (t === sourceName ? targetName : t))),
+          );
+          return { ...b, tags: nextTags };
+        }),
+      }));
+      if (workspace.libraryTagOrder?.length) {
+        reorderLibraryTags(
+          workspace.libraryTagOrder.filter((t) => t !== sourceName),
+        );
+      }
+      setSelectedTags((prev) =>
+        prev.includes(sourceName)
+          ? Array.from(
+              new Set(prev.map((t) => (t === sourceName ? targetName : t))),
+            )
+          : prev,
+      );
+      notify(`Merged #${sourceName} into #${targetName}`, "success");
+    },
+    [updateLibraryState, workspace.libraryTagOrder, reorderLibraryTags, notify],
+  );
+
+  const handleDeleteLibraryTag = useCallback(
+    (tagName: string) => {
+      updateLibraryState((prev) => ({
+        books: prev.books.map((b) =>
+          b.tags.includes(tagName)
+            ? { ...b, tags: b.tags.filter((t) => t !== tagName) }
+            : b,
+        ),
+      }));
+      if (workspace.libraryTagOrder?.length) {
+        reorderLibraryTags(
+          workspace.libraryTagOrder.filter((t) => t !== tagName),
+        );
+      }
+      setSelectedTags((prev) => prev.filter((t) => t !== tagName));
+      notify(`Removed tag #${tagName}`, "info");
+    },
+    [updateLibraryState, workspace.libraryTagOrder, reorderLibraryTags, notify],
   );
 
   const handleUpdateCategory = useCallback(
@@ -2590,21 +2723,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     [updateLibraryState, notify],
   );
 
-  const handleDropBooksToTag = useCallback(
-    (bookIds: string[], tagName: string) => {
-      const set = new Set(bookIds);
-      updateLibraryState((prev) => ({
-        books: prev.books.map((b) =>
-          set.has(b.id) && !b.tags.includes(tagName)
-            ? { ...b, tags: [...b.tags, tagName] }
-            : b,
-        ),
-      }));
-      notify(`Tagged "${tagName}"`, "success");
-    },
-    [updateLibraryState, notify],
-  );
-
   const handleDropBooksToFavorites = useCallback(
     (bookIds: string[]) => {
       const set = new Set(bookIds);
@@ -2641,7 +2759,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     onDropToViewFolder: handleDropBooksToViewFolder,
     onDropToSidebarFolder: handleDropBooksToSidebarFolder,
     onDropToCategory: handleDropBooksToCategory,
-    onDropToTag: handleDropBooksToTag,
     onDropToFavorites: handleDropBooksToFavorites,
     onDropToMoreFolders: handleDropBooksToMoreFolders,
     onDropToRemoveFromCurrentFolder: handleRemoveBooksFromCurrentFolder,
@@ -2843,10 +2960,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           books={books}
           folders={folders}
           categories={categories}
-          allTags={allTags}
           totalHighlightsCount={highlights.length}
           activeFilter={activeFilter}
-          selectedTags={selectedTags}
           collapsedSections={prefs.collapsedSections}
           isExportingBackup={isExportingBackup}
           isParsingBackup={isParsingBackup}
@@ -2855,14 +2970,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             setDrilledViewFolderId(null);
             setActiveFilter(filter);
           }}
-          onToggleTag={(tag) =>
-            setSelectedTags((prev) =>
-              prev.includes(tag)
-                ? prev.filter((t) => t !== tag)
-                : [...prev, tag],
-            )
-          }
-          onClearTags={() => setSelectedTags([])}
           onCreateFolder={(name, parentId, color, icon) => {
             void handleCreateFolder(name, parentId, color, icon);
           }}
@@ -2875,10 +2982,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onUpdateCategory={handleUpdateCategory}
           onDeleteCategory={handleDeleteCategory}
           onReorderCategory={handleReorderCategories}
-          onReorderTag={handleReorderTags}
           onDropBooksToFolder={handleDropBooksToSidebarFolder}
           onDropBooksToCategory={handleDropBooksToCategory}
-          onDropBooksToTag={handleDropBooksToTag}
           onDropBooksToFavorites={handleDropBooksToFavorites}
           onExportBackup={() => void handleExportBackup()}
           onSelectImportBackupFile={(file) => void handleSelectBackupFile(file)}
@@ -2899,10 +3004,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           books={books}
           folders={folders}
           categories={categories}
-          allTags={allTags}
           totalHighlightsCount={highlights.length}
           activeFilter={activeFilter}
-          selectedTags={selectedTags}
           collapsedSections={prefs.collapsedSections}
           sidebarWidth={prefs.sidebarWidth}
           isExportingBackup={isExportingBackup}
@@ -2915,14 +3018,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             setDrilledViewFolderId(null);
             setActiveFilter(filter);
           }}
-          onToggleTag={(tag) =>
-            setSelectedTags((prev) =>
-              prev.includes(tag)
-                ? prev.filter((t) => t !== tag)
-                : [...prev, tag],
-            )
-          }
-          onClearTags={() => setSelectedTags([])}
           onCreateFolder={(name, parentId, color, icon) => {
             void handleCreateFolder(name, parentId, color, icon);
           }}
@@ -2935,10 +3030,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onUpdateCategory={handleUpdateCategory}
           onDeleteCategory={handleDeleteCategory}
           onReorderCategory={handleReorderCategories}
-          onReorderTag={handleReorderTags}
           onDropBooksToFolder={handleDropBooksToSidebarFolder}
           onDropBooksToCategory={handleDropBooksToCategory}
-          onDropBooksToTag={handleDropBooksToTag}
           onDropBooksToFavorites={handleDropBooksToFavorites}
           onExportBackup={() => void handleExportBackup()}
           onSelectImportBackupFile={(file) => void handleSelectBackupFile(file)}
@@ -3249,16 +3342,58 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div className="relative flex-1 min-w-[160px] max-w-xs">
                   <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
+                    ref={searchInputRef}
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter titles, authors, tags…"
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setHashtagDismissed(false);
+                      setSearchHashtagIndex(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (hashtagSuggestions.length > 0) {
+                        const safeIdx =
+                          searchHashtagIndex % hashtagSuggestions.length;
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          setSearchHashtagIndex(
+                            (i) => (i + 1) % hashtagSuggestions.length,
+                          );
+                          return;
+                        }
+                        if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          setSearchHashtagIndex(
+                            (i) =>
+                              (i - 1 + hashtagSuggestions.length) %
+                              hashtagSuggestions.length,
+                          );
+                          return;
+                        }
+                        if (e.key === "Enter" || e.key === "Tab") {
+                          e.preventDefault();
+                          handlePickHashtagSuggestion(
+                            hashtagSuggestions[safeIdx].name,
+                          );
+                          return;
+                        }
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          setHashtagDismissed(true);
+                          return;
+                        }
+                      }
+                    }}
+                    placeholder="Filter titles, authors, #tags…"
                     className="w-full h-8 pl-8 pr-12 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
                   />
                   {searchQuery ? (
                     <button
                       type="button"
-                      onClick={() => setSearchQuery("")}
+                      onClick={() => {
+                        setSearchQuery("");
+                        setHashtagDismissed(false);
+                      }}
                       aria-label="Clear search"
                       className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
@@ -3275,8 +3410,125 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <span>K</span>
                     </button>
                   )}
+
+                  {/* Inline #tag Autocomplete Dropdown */}
+                  {!hashtagDismissed &&
+                    activeHashtagQuery !== null &&
+                    allTags.length > 0 && (
+                      <div
+                        role="listbox"
+                        aria-label="Matching tags"
+                        className="absolute left-0 right-0 top-9 z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-xl p-1 max-h-56 overflow-y-auto"
+                        style={{ boxShadow: "var(--shadow-popover)" }}
+                      >
+                        {hashtagSuggestions.length === 0 ? (
+                          <div className="px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
+                            No matching tags
+                          </div>
+                        ) : (
+                          hashtagSuggestions.map((tag, idx) => {
+                            const highlighted =
+                              idx ===
+                              searchHashtagIndex % hashtagSuggestions.length;
+                            return (
+                              <button
+                                key={tag.name}
+                                type="button"
+                                role="option"
+                                aria-selected={highlighted}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  handlePickHashtagSuggestion(tag.name);
+                                }}
+                                onMouseEnter={() => setSearchHashtagIndex(idx)}
+                                className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-xs text-left cursor-pointer ${
+                                  highlighted
+                                    ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                                    : "text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                                }`}
+                              >
+                                <span className="truncate">#{tag.name}</span>
+                                <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
+                                  {tag.count}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
                 </div>
 
+                {/* Toolbar Tags ▾ Popover Button */}
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTagsPopoverOpen((v) => !v)}
+                    title="Filter & manage tags"
+                    aria-expanded={tagsPopoverOpen}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                      tagsPopoverOpen || selectedTags.length > 0
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>Tags</span>
+                    {selectedTags.length > 0 && (
+                      <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-[var(--accent)] text-[var(--accent-contrast)]">
+                        {selectedTags.length}
+                      </span>
+                    )}
+                    <ChevronDown className="w-3 h-3 opacity-70" />
+                  </button>
+
+                  <LibraryTagsPopover
+                    isOpen={tagsPopoverOpen}
+                    allTags={allTags}
+                    selectedTags={selectedTags}
+                    tagMatchMode={prefs.tagMatchMode}
+                    tagSortMode={prefs.tagSortMode}
+                    onToggleTag={(tag) =>
+                      setSelectedTags((prev) =>
+                        prev.includes(tag)
+                          ? prev.filter((t) => t !== tag)
+                          : [...prev, tag],
+                      )
+                    }
+                    onClearTags={() => setSelectedTags([])}
+                    onTagMatchModeChange={(tagMatchMode) =>
+                      updateUiPrefs({ tagMatchMode })
+                    }
+                    onTagSortModeChange={(tagSortMode) =>
+                      updateUiPrefs({ tagSortMode })
+                    }
+                    onRenameTag={handleRenameLibraryTag}
+                    onMergeTag={handleMergeLibraryTag}
+                    onDeleteTag={handleDeleteLibraryTag}
+                    onClose={() => setTagsPopoverOpen(false)}
+                  />
+                </div>
+
+                {/* Inline Removable Active Tag Chips */}
+                {selectedTags.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateUiPrefs({
+                        tagMatchMode:
+                          prefs.tagMatchMode === "all" ? "any" : "all",
+                      })
+                    }
+                    title={
+                      prefs.tagMatchMode === "all"
+                        ? "Matching ALL selected tags (click for Any)"
+                        : "Matching ANY selected tag (click for All)"
+                    }
+                    className="inline-flex items-center h-7 px-2 text-[10px] font-mono uppercase font-semibold rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                  >
+                    {prefs.tagMatchMode === "all" ? "ALL" : "ANY"}
+                  </button>
+                )}
                 {selectedTags.map((tag) => (
                   <button
                     key={tag}
@@ -3292,7 +3544,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 ))}
               </div>
 
-              {/* Right: Sort · View · Options ▾ · Select (Unified 32px Controls) */}
+              {/* Right: Sort · Options ▾ · Select (Unified 32px Controls) */}
               <div className="flex items-center gap-1.5 shrink-0">
                 {/* Desktop Sort + Direction */}
                 <div className="hidden lg:flex items-center gap-1">
@@ -3356,42 +3608,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </button>
                 </div>
 
-                {/* Desktop View Mode Segmented Control */}
-                <div className="hidden lg:inline-flex items-center h-8 p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                  <button
-                    type="button"
-                    onClick={() => updateUiPrefs({ viewMode: "grid" })}
-                    title="Grid view"
-                    aria-label="Grid view"
-                    className={`h-full px-2 rounded-md transition-colors cursor-pointer ${
-                      prefs.viewMode === "grid"
-                        ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateUiPrefs({ viewMode: "table" })}
-                    title="Table view"
-                    aria-label="Table view"
-                    className={`h-full px-2 rounded-md transition-colors cursor-pointer ${
-                      prefs.viewMode === "table"
-                        ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {/* Consolidated Options Popover (Format, Group, Display, Tags, Categories, Storage, Backup) */}
+                {/* Consolidated Options Popover (View Mode, Format, Group, Display, Categories, Storage, Backup) */}
                 {(() => {
                   const activeOptionsCount =
                     (formatFilter !== "all" ? 1 : 0) +
-                    (prefs.groupBy !== "none" ? 1 : 0) +
-                    selectedTags.length;
+                    (prefs.groupBy !== "none" ? 1 : 0);
                   const totalBytes = books.reduce(
                     (sum, b) => sum + (b.fileSize || 0),
                     0,
@@ -3402,7 +3623,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setDisplayPopoverOpen((v) => !v)}
-                        title="Format, grouping, cover display, tags, backup & storage"
+                        title="View mode, format, grouping, cover display, backup & storage"
                         className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                           displayPopoverOpen || activeOptionsCount > 0
                             ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
@@ -3427,17 +3648,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           />
                           <div className="absolute right-0 top-10 z-40">
                             <LibraryOptionsPopover
+                              viewMode={prefs.viewMode}
                               formatFilter={formatFilter}
                               groupBy={prefs.groupBy}
                               coverSize={prefs.coverSize}
                               cardDetails={prefs.cardDetails}
-                              allTags={allTags}
-                              selectedTags={selectedTags}
                               categories={categories}
                               activeFilter={activeFilter}
                               totalBytes={totalBytes}
                               isExportingBackup={isExportingBackup}
                               isParsingBackup={isParsingBackup}
+                              onViewModeChange={(viewMode) =>
+                                updateUiPrefs({ viewMode })
+                              }
                               onFormatFilterChange={setFormatFilter}
                               onGroupByChange={(groupBy) =>
                                 updateUiPrefs({ groupBy })
@@ -3446,14 +3669,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                 updateUiPrefs({ coverSize })
                               }
                               onCardDetailsChange={updateCardDetails}
-                              onToggleTag={(tag) =>
-                                setSelectedTags((prev) =>
-                                  prev.includes(tag)
-                                    ? prev.filter((t) => t !== tag)
-                                    : [...prev, tag],
-                                )
-                              }
-                              onClearTags={() => setSelectedTags([])}
                               onSelectCategory={(categoryId) =>
                                 setActiveFilter({
                                   kind: "category",
@@ -3666,179 +3881,301 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           </div>
                         )}
 
-                        {/* Desktop Grid or Table */}
-                        <div className="hidden lg:block">
-                          {prefs.viewMode === "table" ? (
-                            <BookTable
-                              books={group.books}
-                              categories={categories}
-                              folders={folders}
-                              selectedIds={selectedIds}
-                              allSelected={
-                                group.books.length > 0 &&
-                                group.books.every((b) => selectedIds.has(b.id))
-                              }
-                              inspectorOpen={inspectorOpen}
-                              inspectedBookId={inspectedBookId}
-                              sortField={prefs.sortField}
-                              sortDirection={prefs.sortDirection}
-                              isCustomSort={prefs.sortField === "custom"}
-                              activeDragBookIds={activeDragBookIds}
-                              activePointerDropTarget={activeDropTarget}
-                              onBookPointerDown={handleBookPointerDown}
-                              shouldSuppressClick={shouldSuppressClick}
-                              missingBookIds={missingBookIds}
-                              brokenAndroidBookIds={brokenAndroidBookIds}
-                              downloadingBookIds={downloadingBookIds}
-                              canDownloadCloudBooks={isBookSyncConfigured}
-                              onReorderBooks={handleReorderBooks}
-                              onSortChange={(field) => {
-                                if (prefs.sortField === field) {
-                                  updateUiPrefs({
-                                    sortDirection:
-                                      prefs.sortDirection === "asc"
-                                        ? "desc"
-                                        : "asc",
-                                  });
-                                } else {
-                                  updateUiPrefs({
-                                    sortField: field,
-                                    sortDirection: "asc",
-                                  });
-                                }
-                              }}
-                              onToggleSelect={handleToggleSelectBook}
-                              onToggleSelectAll={() => {
-                                const allInGroup = group.books.every((b) =>
-                                  selectedIds.has(b.id),
-                                );
-                                setSelectedIds((prev) => {
-                                  const next = new Set(prev);
-                                  for (const b of group.books) {
-                                    if (allInGroup) next.delete(b.id);
-                                    else next.add(b.id);
+                        {/* Desktop & Mobile Book Display Modes */}
+                        {(() => {
+                          const renderMode = (
+                            mode: "grid" | "list" | "wall" | "table",
+                          ) => {
+                            if (mode === "table") {
+                              return (
+                                <BookTable
+                                  books={group.books}
+                                  categories={categories}
+                                  folders={folders}
+                                  selectedIds={selectedIds}
+                                  allSelected={
+                                    group.books.length > 0 &&
+                                    group.books.every((b) =>
+                                      selectedIds.has(b.id),
+                                    )
                                   }
-                                  return next;
-                                });
-                              }}
-                              onOpenBook={(book) => handleOpenBook(book)}
-                              onInspectBook={(book) => {
-                                setInspectedBookId(book.id);
-                                setInspectorOpen(true);
-                              }}
-                              onEditBook={(book) => setEditingBookId(book.id)}
-                              onRelinkBook={
-                                isAndroidApp
-                                  ? (book) => void handleRelinkBook(book)
-                                  : undefined
-                              }
-                              onDownloadBook={(book) => void downloadBook(book)}
-                              onToggleFavorite={handleToggleFavorite}
-                              onContextMenuBook={(book, e) => {
-                                e.preventDefault();
-                                const targetIds = selectedIds.has(book.id)
-                                  ? Array.from(selectedIds)
-                                  : [book.id];
-                                setContextMenu({
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  targetBookIds: targetIds,
-                                  primaryBookId: book.id,
-                                });
-                              }}
-                            />
-                          ) : (
-                            <BookGrid
-                              books={group.books}
-                              categories={categories}
-                              selectedIds={selectedIds}
-                              isSelectionMode={selectedIds.size > 0}
-                              coverSize={prefs.coverSize}
-                              cardDetails={prefs.cardDetails}
-                              inspectorOpen={inspectorOpen}
-                              inspectedBookId={inspectedBookId}
-                              isCustomSort={prefs.sortField === "custom"}
-                              activeDragBookIds={activeDragBookIds}
-                              activePointerDropTarget={activeDropTarget}
-                              onBookPointerDown={handleBookPointerDown}
-                              shouldSuppressClick={shouldSuppressClick}
-                              missingBookIds={missingBookIds}
-                              brokenAndroidBookIds={brokenAndroidBookIds}
-                              downloadingBookIds={downloadingBookIds}
-                              canDownloadCloudBooks={isBookSyncConfigured}
-                              onReorderBooks={handleReorderBooks}
-                              onOpenBook={(book) => handleOpenBook(book)}
-                              onInspectBook={(book) => {
-                                setInspectedBookId(book.id);
-                                setInspectorOpen(true);
-                              }}
-                              onEditBook={(book) => setEditingBookId(book.id)}
-                              onRelinkBook={
-                                isAndroidApp
-                                  ? (book) => void handleRelinkBook(book)
-                                  : undefined
-                              }
-                              onDownloadBook={(book) => void downloadBook(book)}
-                              onToggleFavorite={handleToggleFavorite}
-                              onToggleSelect={handleToggleSelectBook}
-                              onRemoveFromFolder={
-                                drilledViewFolder
-                                  ? (book) =>
-                                      handleToggleViewFolderMembership(
-                                        [book.id],
-                                        drilledViewFolder.id,
-                                        false,
-                                      )
-                                  : undefined
-                              }
-                              onQuickAction={(book) =>
-                                setMobileActionBook(book)
-                              }
-                              onContextMenuBook={(book, e) => {
-                                e.preventDefault();
-                                const targetIds = selectedIds.has(book.id)
-                                  ? Array.from(selectedIds)
-                                  : [book.id];
-                                setContextMenu({
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  targetBookIds: targetIds,
-                                  primaryBookId: book.id,
-                                });
-                              }}
-                            />
-                          )}
-                        </div>
-
-                        {/* Mobile & Tablet Compact List (<lg) */}
-                        <div className="lg:hidden">
-                          <MobileBookList
-                            books={group.books}
-                            categories={categories}
-                            cardDetails={prefs.cardDetails}
-                            selectedIds={selectedIds}
-                            isSelectionMode={selectedIds.size > 0}
-                            isCustomSort={prefs.sortField === "custom"}
-                            activeDragBookIds={activeDragBookIds}
-                            activePointerDropTarget={activeDropTarget}
-                            onBookPointerDown={handleBookPointerDown}
-                            shouldSuppressClick={shouldSuppressClick}
-                            missingBookIds={missingBookIds}
-                            brokenAndroidBookIds={brokenAndroidBookIds}
-                            downloadingBookIds={downloadingBookIds}
-                            canDownloadCloudBooks={isBookSyncConfigured}
-                            onReorderBooks={handleReorderBooks}
-                            onOpenBook={(book) => handleOpenBook(book)}
-                            onRelinkBook={
-                              isAndroidApp
-                                ? (book) => void handleRelinkBook(book)
-                                : undefined
+                                  inspectorOpen={inspectorOpen}
+                                  inspectedBookId={inspectedBookId}
+                                  sortField={prefs.sortField}
+                                  sortDirection={prefs.sortDirection}
+                                  isCustomSort={prefs.sortField === "custom"}
+                                  activeDragBookIds={activeDragBookIds}
+                                  activePointerDropTarget={activeDropTarget}
+                                  onBookPointerDown={handleBookPointerDown}
+                                  shouldSuppressClick={shouldSuppressClick}
+                                  missingBookIds={missingBookIds}
+                                  brokenAndroidBookIds={brokenAndroidBookIds}
+                                  downloadingBookIds={downloadingBookIds}
+                                  canDownloadCloudBooks={isBookSyncConfigured}
+                                  onReorderBooks={handleReorderBooks}
+                                  onSortChange={(field) => {
+                                    if (prefs.sortField === field) {
+                                      updateUiPrefs({
+                                        sortDirection:
+                                          prefs.sortDirection === "asc"
+                                            ? "desc"
+                                            : "asc",
+                                      });
+                                    } else {
+                                      updateUiPrefs({
+                                        sortField: field,
+                                        sortDirection: "asc",
+                                      });
+                                    }
+                                  }}
+                                  onToggleSelect={handleToggleSelectBook}
+                                  onToggleSelectAll={() => {
+                                    const allInGroup = group.books.every((b) =>
+                                      selectedIds.has(b.id),
+                                    );
+                                    setSelectedIds((prev) => {
+                                      const next = new Set(prev);
+                                      for (const b of group.books) {
+                                        if (allInGroup) next.delete(b.id);
+                                        else next.add(b.id);
+                                      }
+                                      return next;
+                                    });
+                                  }}
+                                  onOpenBook={(book) => handleOpenBook(book)}
+                                  onInspectBook={(book) => {
+                                    setInspectedBookId(book.id);
+                                    setInspectorOpen(true);
+                                  }}
+                                  onEditBook={(book) =>
+                                    setEditingBookId(book.id)
+                                  }
+                                  onRelinkBook={
+                                    isAndroidApp
+                                      ? (book) => void handleRelinkBook(book)
+                                      : undefined
+                                  }
+                                  onDownloadBook={(book) =>
+                                    void downloadBook(book)
+                                  }
+                                  onToggleFavorite={handleToggleFavorite}
+                                  onContextMenuBook={(book, e) => {
+                                    e.preventDefault();
+                                    const targetIds = selectedIds.has(book.id)
+                                      ? Array.from(selectedIds)
+                                      : [book.id];
+                                    setContextMenu({
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      targetBookIds: targetIds,
+                                      primaryBookId: book.id,
+                                    });
+                                  }}
+                                />
+                              );
                             }
-                            onDownloadBook={(book) => void downloadBook(book)}
-                            onQuickAction={(book) => setMobileActionBook(book)}
-                            onToggleSelect={handleToggleSelectBook}
-                          />
-                        </div>
+
+                            if (mode === "list") {
+                              return (
+                                <MobileBookList
+                                  books={group.books}
+                                  categories={categories}
+                                  cardDetails={prefs.cardDetails}
+                                  selectedIds={selectedIds}
+                                  isSelectionMode={selectedIds.size > 0}
+                                  inspectorOpen={inspectorOpen}
+                                  inspectedBookId={inspectedBookId}
+                                  isCustomSort={prefs.sortField === "custom"}
+                                  activeDragBookIds={activeDragBookIds}
+                                  activePointerDropTarget={activeDropTarget}
+                                  onBookPointerDown={handleBookPointerDown}
+                                  shouldSuppressClick={shouldSuppressClick}
+                                  missingBookIds={missingBookIds}
+                                  brokenAndroidBookIds={brokenAndroidBookIds}
+                                  downloadingBookIds={downloadingBookIds}
+                                  canDownloadCloudBooks={isBookSyncConfigured}
+                                  onReorderBooks={handleReorderBooks}
+                                  onOpenBook={(book) => handleOpenBook(book)}
+                                  onInspectBook={(book) => {
+                                    setInspectedBookId(book.id);
+                                    setInspectorOpen(true);
+                                  }}
+                                  onEditBook={(book) =>
+                                    setEditingBookId(book.id)
+                                  }
+                                  onToggleFavorite={handleToggleFavorite}
+                                  onRelinkBook={
+                                    isAndroidApp
+                                      ? (book) => void handleRelinkBook(book)
+                                      : undefined
+                                  }
+                                  onDownloadBook={(book) =>
+                                    void downloadBook(book)
+                                  }
+                                  onQuickAction={(book) =>
+                                    setMobileActionBook(book)
+                                  }
+                                  onToggleSelect={handleToggleSelectBook}
+                                  onContextMenuBook={(book, e) => {
+                                    e.preventDefault();
+                                    const targetIds = selectedIds.has(book.id)
+                                      ? Array.from(selectedIds)
+                                      : [book.id];
+                                    setContextMenu({
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      targetBookIds: targetIds,
+                                      primaryBookId: book.id,
+                                    });
+                                  }}
+                                />
+                              );
+                            }
+
+                            if (mode === "wall") {
+                              return (
+                                <BookShelfWall
+                                  books={group.books}
+                                  selectedIds={selectedIds}
+                                  isSelectionMode={selectedIds.size > 0}
+                                  coverSize={prefs.coverSize}
+                                  showProgressBar={prefs.cardDetails.progress}
+                                  inspectorOpen={inspectorOpen}
+                                  inspectedBookId={inspectedBookId}
+                                  isCustomSort={prefs.sortField === "custom"}
+                                  activeDragBookIds={activeDragBookIds}
+                                  activePointerDropTarget={activeDropTarget}
+                                  onBookPointerDown={handleBookPointerDown}
+                                  shouldSuppressClick={shouldSuppressClick}
+                                  missingBookIds={missingBookIds}
+                                  brokenAndroidBookIds={brokenAndroidBookIds}
+                                  downloadingBookIds={downloadingBookIds}
+                                  canDownloadCloudBooks={isBookSyncConfigured}
+                                  onOpenBook={(book) => handleOpenBook(book)}
+                                  onInspectBook={(book) => {
+                                    setInspectedBookId(book.id);
+                                    setInspectorOpen(true);
+                                  }}
+                                  onEditBook={(book) =>
+                                    setEditingBookId(book.id)
+                                  }
+                                  onRelinkBook={
+                                    isAndroidApp
+                                      ? (book) => void handleRelinkBook(book)
+                                      : undefined
+                                  }
+                                  onDownloadBook={(book) =>
+                                    void downloadBook(book)
+                                  }
+                                  onToggleFavorite={handleToggleFavorite}
+                                  onToggleSelect={handleToggleSelectBook}
+                                  onRemoveFromFolder={
+                                    drilledViewFolder
+                                      ? (book) =>
+                                          handleToggleViewFolderMembership(
+                                            [book.id],
+                                            drilledViewFolder.id,
+                                            false,
+                                          )
+                                      : undefined
+                                  }
+                                  onQuickAction={(book) =>
+                                    setMobileActionBook(book)
+                                  }
+                                  onContextMenuBook={(book, e) => {
+                                    e.preventDefault();
+                                    const targetIds = selectedIds.has(book.id)
+                                      ? Array.from(selectedIds)
+                                      : [book.id];
+                                    setContextMenu({
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      targetBookIds: targetIds,
+                                      primaryBookId: book.id,
+                                    });
+                                  }}
+                                />
+                              );
+                            }
+
+                            return (
+                              <BookGrid
+                                books={group.books}
+                                categories={categories}
+                                selectedIds={selectedIds}
+                                isSelectionMode={selectedIds.size > 0}
+                                coverSize={prefs.coverSize}
+                                cardDetails={prefs.cardDetails}
+                                inspectorOpen={inspectorOpen}
+                                inspectedBookId={inspectedBookId}
+                                isCustomSort={prefs.sortField === "custom"}
+                                activeDragBookIds={activeDragBookIds}
+                                activePointerDropTarget={activeDropTarget}
+                                onBookPointerDown={handleBookPointerDown}
+                                shouldSuppressClick={shouldSuppressClick}
+                                missingBookIds={missingBookIds}
+                                brokenAndroidBookIds={brokenAndroidBookIds}
+                                downloadingBookIds={downloadingBookIds}
+                                canDownloadCloudBooks={isBookSyncConfigured}
+                                onReorderBooks={handleReorderBooks}
+                                onOpenBook={(book) => handleOpenBook(book)}
+                                onInspectBook={(book) => {
+                                  setInspectedBookId(book.id);
+                                  setInspectorOpen(true);
+                                }}
+                                onEditBook={(book) =>
+                                  setEditingBookId(book.id)
+                                }
+                                onRelinkBook={
+                                  isAndroidApp
+                                    ? (book) => void handleRelinkBook(book)
+                                    : undefined
+                                }
+                                onDownloadBook={(book) =>
+                                  void downloadBook(book)
+                                }
+                                onToggleFavorite={handleToggleFavorite}
+                                onToggleSelect={handleToggleSelectBook}
+                                onRemoveFromFolder={
+                                  drilledViewFolder
+                                    ? (book) =>
+                                        handleToggleViewFolderMembership(
+                                          [book.id],
+                                          drilledViewFolder.id,
+                                          false,
+                                        )
+                                    : undefined
+                                }
+                                onQuickAction={(book) =>
+                                  setMobileActionBook(book)
+                                }
+                                onContextMenuBook={(book, e) => {
+                                  e.preventDefault();
+                                  const targetIds = selectedIds.has(book.id)
+                                    ? Array.from(selectedIds)
+                                    : [book.id];
+                                  setContextMenu({
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    targetBookIds: targetIds,
+                                    primaryBookId: book.id,
+                                  });
+                                }}
+                              />
+                            );
+                          };
+
+                          return (
+                            <>
+                              <div className="hidden lg:block">
+                                {renderMode(prefs.viewMode)}
+                              </div>
+                              <div className="lg:hidden">
+                                {renderMode(prefs.mobileViewMode)}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </section>
                     ))}
                   </div>
@@ -4229,6 +4566,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       <MobileFilterSortSheet
         isOpen={mobileFilterSheetOpen}
+        viewMode={prefs.mobileViewMode}
         formatFilter={formatFilter}
         groupBy={prefs.groupBy}
         sortField={prefs.sortField}
@@ -4238,6 +4576,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         hasViewFolders={currentViewFolders.length > 0}
         hideFiledBooks={prefs.hideFiledBooks}
         hasActiveFilters={hasActiveFilters}
+        onViewModeChange={(mobileViewMode) => updateUiPrefs({ mobileViewMode })}
         onFormatChange={setFormatFilter}
         onGroupByChange={(groupBy) => updateUiPrefs({ groupBy })}
         onSortFieldChange={(sortField) =>

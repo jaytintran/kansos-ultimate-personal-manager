@@ -4,10 +4,13 @@ import type {
   CardDetailOptions,
   CoverSize,
   GroupByField,
+  LibraryBookViewMode,
   ReaderPreferences,
   SidebarSectionKey,
   SortDirection,
   SortField,
+  TagMatchMode,
+  TagSortMode,
   ViewFolderCardLayout,
   ViewFolderDisplayMode,
 } from "../types/library";
@@ -17,6 +20,13 @@ export const MIN_SIDEBAR_WIDTH = 200;
 export const MAX_SIDEBAR_WIDTH = 340;
 
 const STORAGE_KEY = "kanso_library_studio_prefs_v1";
+
+const VALID_VIEW_MODES = new Set<LibraryBookViewMode>([
+  "grid",
+  "list",
+  "wall",
+  "table",
+]);
 
 export const DEFAULT_READER_PREFS: ReaderPreferences = {
   theme: "kanso",
@@ -56,7 +66,10 @@ export const DEFAULT_CARD_DETAILS: CardDetailOptions = {
 
 export interface LibraryStudioUiPreferences {
   reader: ReaderPreferences;
-  viewMode: "grid" | "table";
+  viewMode: LibraryBookViewMode;
+  mobileViewMode: LibraryBookViewMode;
+  tagMatchMode: TagMatchMode;
+  tagSortMode: TagSortMode;
   coverSize: CoverSize;
   cardDetails: CardDetailOptions;
   sortField: SortField;
@@ -73,6 +86,9 @@ export interface LibraryStudioUiPreferences {
 const DEFAULT_UI_PREFS: LibraryStudioUiPreferences = {
   reader: DEFAULT_READER_PREFS,
   viewMode: "grid",
+  mobileViewMode: "list",
+  tagMatchMode: "any",
+  tagSortMode: "count",
   coverSize: "standard",
   cardDetails: DEFAULT_CARD_DETAILS,
   sortField: "lastReadAt",
@@ -100,6 +116,16 @@ function normalizeReaderPrefs(
   return merged;
 }
 
+function normalizeViewMode(
+  val: unknown,
+  fallback: LibraryBookViewMode,
+): LibraryBookViewMode {
+  return typeof val === "string" &&
+    VALID_VIEW_MODES.has(val as LibraryBookViewMode)
+    ? (val as LibraryBookViewMode)
+    : fallback;
+}
+
 function loadPrefs(): LibraryStudioUiPreferences {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -108,6 +134,13 @@ function loadPrefs(): LibraryStudioUiPreferences {
     return {
       ...DEFAULT_UI_PREFS,
       ...parsed,
+      viewMode: normalizeViewMode(parsed.viewMode, DEFAULT_UI_PREFS.viewMode),
+      mobileViewMode: normalizeViewMode(
+        parsed.mobileViewMode,
+        DEFAULT_UI_PREFS.mobileViewMode,
+      ),
+      tagMatchMode: parsed.tagMatchMode === "all" ? "all" : "any",
+      tagSortMode: parsed.tagSortMode === "alpha" ? "alpha" : "count",
       reader: normalizeReaderPrefs(parsed.reader),
       cardDetails: { ...DEFAULT_CARD_DETAILS, ...(parsed.cardDetails ?? {}) },
       collapsedSections: {

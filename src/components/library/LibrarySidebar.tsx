@@ -18,7 +18,6 @@ import {
   Plus,
   Search,
   Star,
-  Tag,
   Trash2,
   Upload,
   X,
@@ -60,17 +59,13 @@ export interface LibraryWorkspaceTreeProps {
   books: BookRecord[];
   folders: FolderRecord[];
   categories: CategoryRecord[];
-  allTags: Array<{ name: string; count: number }>;
   totalHighlightsCount: number;
   activeFilter: ActiveLibraryFilter;
-  selectedTags: string[];
   collapsedSections: Record<SidebarSectionKey, boolean>;
   isExportingBackup: boolean;
   isParsingBackup: boolean;
   onToggleSection: (section: SidebarSectionKey) => void;
   onSelectFilter: (filter: ActiveLibraryFilter) => void;
-  onToggleTag: (tag: string) => void;
-  onClearTags: () => void;
   onCreateFolder: (
     name: string,
     parentId?: string | null,
@@ -98,14 +93,8 @@ export interface LibraryWorkspaceTreeProps {
     targetId: string,
     position: "before" | "after",
   ) => void;
-  onReorderTag: (
-    draggedTag: string,
-    targetTag: string,
-    position: "before" | "after",
-  ) => void;
   onDropBooksToFolder: (bookIds: string[], folderId: string) => void;
   onDropBooksToCategory: (bookIds: string[], categoryId: string) => void;
-  onDropBooksToTag: (bookIds: string[], tagName: string) => void;
   onDropBooksToFavorites: (bookIds: string[]) => void;
   onExportBackup: () => void;
   onSelectImportBackupFile: (file: File) => void;
@@ -128,7 +117,6 @@ interface LibraryWorkspaceTabProps extends LibraryWorkspaceTreeProps {
 
 const FOLDER_DRAG_MIME = "application/x-kanso-lib-folder-id";
 const CATEGORY_DRAG_MIME = "application/x-kanso-lib-category-id";
-const TAG_DRAG_MIME = "application/x-kanso-lib-tag";
 
 function extractDraggedBookIds(dt: DataTransfer): string[] {
   const multiRaw = dt.getData("application/x-folio-book-ids");
@@ -161,17 +149,13 @@ const LibraryWorkspaceTreeBody: React.FC<
   books,
   folders,
   categories,
-  allTags,
   totalHighlightsCount,
   activeFilter,
-  selectedTags,
   collapsedSections,
   isExportingBackup,
   isParsingBackup,
   onToggleSection,
   onSelectFilter,
-  onToggleTag,
-  onClearTags,
   onCreateFolder,
   onUpdateFolder,
   onDeleteFolder,
@@ -180,10 +164,8 @@ const LibraryWorkspaceTreeBody: React.FC<
   onUpdateCategory,
   onDeleteCategory,
   onReorderCategory,
-  onReorderTag,
   onDropBooksToFolder,
   onDropBooksToCategory,
-  onDropBooksToTag,
   onDropBooksToFavorites,
   onExportBackup,
   onSelectImportBackupFile,
@@ -237,10 +219,9 @@ const LibraryWorkspaceTreeBody: React.FC<
   // Book drag-over highlight target
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
 
-  // Folder / Category / Tag reorder state (desktop HTML5 DnD + mobile grip pointer DnD)
+  // Folder & Category reorder state (desktop HTML5 DnD + mobile grip pointer DnD)
   const dragFolderIdRef = useRef<string | null>(null);
   const dragCategoryIdRef = useRef<string | null>(null);
-  const dragTagNameRef = useRef<string | null>(null);
 
   const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null);
   const [draggingFolderHasParent, setDraggingFolderHasParent] = useState(false);
@@ -258,17 +239,10 @@ const LibraryWorkspaceTreeBody: React.FC<
     position: "before" | "after";
   } | null>(null);
 
-  const [draggingTagName, setDraggingTagName] = useState<string | null>(null);
-  const [tagDropTarget, setTagDropTarget] = useState<{
-    name: string;
-    position: "before" | "after";
-  } | null>(null);
-
   // Row refs for mobile grip pointer drag resolution
   const folderRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const folderRootDropRef = useRef<HTMLDivElement | null>(null);
   const categoryRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const tagRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // Right-click context menu for sidebar folders & categories
   const [sidebarContextMenu, setSidebarContextMenu] = useState<
@@ -405,13 +379,6 @@ const LibraryWorkspaceTreeBody: React.FC<
     );
   }, [orderedCategories, normalizedSearch]);
 
-  const filteredTags = useMemo(() => {
-    if (!normalizedSearch) return allTags;
-    return allTags.filter((t) =>
-      t.name.toLowerCase().includes(normalizedSearch),
-    );
-  }, [allTags, normalizedSearch]);
-
   const folderBookCountMap = useMemo(() => {
     const counts = new Map<string, number>();
     for (const folder of folders) {
@@ -429,25 +396,17 @@ const LibraryWorkspaceTreeBody: React.FC<
   const resetAllDragStates = () => {
     dragFolderIdRef.current = null;
     dragCategoryIdRef.current = null;
-    dragTagNameRef.current = null;
     setDraggingFolderId(null);
     setDraggingFolderHasParent(false);
     setFolderDropTarget(null);
     setRootDropHighlight(false);
     setDraggingCategoryId(null);
     setCategoryDropTarget(null);
-    setDraggingTagName(null);
-    setTagDropTarget(null);
     setDragOverKey(null);
   };
 
   const selectAndClose = (filter: ActiveLibraryFilter) => {
     onSelectFilter(filter);
-    onRequestCloseWorkspace?.();
-  };
-
-  const toggleTagAndClose = (tagName: string) => {
-    onToggleTag(tagName);
     onRequestCloseWorkspace?.();
   };
 
@@ -595,25 +554,6 @@ const LibraryWorkspaceTreeBody: React.FC<
       if (clientY >= rect.top && clientY <= rect.bottom) {
         return {
           id: cat.id,
-          position: clientY < rect.top + rect.height / 2 ? "before" : "after",
-        };
-      }
-    }
-    return null;
-  };
-
-  const resolveMobileTagTargetAtY = (
-    clientY: number,
-    activeName: string,
-  ): { name: string; position: "before" | "after" } | null => {
-    for (const tag of filteredTags) {
-      if (tag.name === activeName) continue;
-      const el = tagRowRefs.current.get(tag.name);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      if (clientY >= rect.top && clientY <= rect.bottom) {
-        return {
-          name: tag.name,
           position: clientY < rect.top + rect.height / 2 ? "before" : "after",
         };
       }
@@ -1118,7 +1058,6 @@ const LibraryWorkspaceTreeBody: React.FC<
     !normalizedSearch || hasVisibleFolders || addingFolderParentId !== undefined;
   const showCategoriesSection =
     !normalizedSearch || filteredCategories.length > 0 || addingCategory;
-  const showTagsSection = !normalizedSearch || filteredTags.length > 0;
 
   return (
     <>
@@ -1149,7 +1088,7 @@ const LibraryWorkspaceTreeBody: React.FC<
             type="text"
             value={sidebarSearch}
             onChange={(e) => setSidebarSearch(e.target.value)}
-            placeholder="Search shelves, folders, tags..."
+            placeholder="Search shelves, folders..."
             aria-label="Search library workspace"
             className={`w-full pl-8 pr-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] ${
               isTab ? "h-9 text-xs" : "h-7 text-[11.5px]"
@@ -1758,229 +1697,12 @@ const LibraryWorkspaceTreeBody: React.FC<
           </div>
         )}
 
-        {/* Tags Section (Drag-to-Order + Book Drop) */}
-        {showTagsSection && (
-          <div>
-            <div className="px-1.5 mb-1 flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => onToggleSection("tags")}
-                className="flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                {collapsedSections.tags && !normalizedSearch ? (
-                  <ChevronRight className="w-3 h-3" />
-                ) : (
-                  <ChevronDown className="w-3 h-3" />
-                )}
-                <span>Tags</span>
-              </button>
-              {selectedTags.length > 0 && (
-                <button
-                  type="button"
-                  onClick={onClearTags}
-                  className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </div>
-
-            {(!collapsedSections.tags || normalizedSearch) &&
-              (allTags.length === 0 ? (
-                <p className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
-                  Add tags via Edit Metadata
-                </p>
-              ) : (
-                <div className="space-y-0.5">
-                  {filteredTags.map((tag) => {
-                    const isSelected = selectedTags.includes(tag.name);
-                    const dropKey = `tag:${tag.name}`;
-                    const isBookDragOver =
-                      dragOverKey === dropKey ||
-                      (activePointerDropTarget?.kind === "sidebar-tag" &&
-                        activePointerDropTarget.id === tag.name);
-                    const isBeingDragged = draggingTagName === tag.name;
-                    const dropPos =
-                      tagDropTarget?.name === tag.name
-                        ? tagDropTarget.position
-                        : null;
-
-                    return (
-                      <div
-                        key={tag.name}
-                        ref={(el) => {
-                          if (el) tagRowRefs.current.set(tag.name, el);
-                          else tagRowRefs.current.delete(tag.name);
-                        }}
-                        draggable={isDesktop && canReorder}
-                        onDragStart={(e) => {
-                          if (!isDesktop || !canReorder) {
-                            e.preventDefault();
-                            return;
-                          }
-                          e.dataTransfer.setData(TAG_DRAG_MIME, tag.name);
-                          e.dataTransfer.effectAllowed = "move";
-                          dragTagNameRef.current = tag.name;
-                          setDraggingTagName(tag.name);
-                        }}
-                        onDragEnd={resetAllDragStates}
-                        data-library-drop-kind="sidebar-tag"
-                        data-library-drop-id={tag.name}
-                        data-library-drop-label={tag.name}
-                        onDragOver={(e) => {
-                          if (hasDraggedBookPayload(e.dataTransfer)) {
-                            e.preventDefault();
-                            setDragOverKey(dropKey);
-                            return;
-                          }
-                          if (
-                            isDesktop &&
-                            canReorder &&
-                            e.dataTransfer.types.includes(TAG_DRAG_MIME)
-                          ) {
-                            const draggedTag = dragTagNameRef.current;
-                            if (!draggedTag || draggedTag === tag.name) return;
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = "move";
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            setTagDropTarget({
-                              name: tag.name,
-                              position:
-                                e.clientY < rect.top + rect.height / 2
-                                  ? "before"
-                                  : "after",
-                            });
-                          }
-                        }}
-                        onDragLeave={() => {
-                          if (dragOverKey === dropKey) setDragOverKey(null);
-                          if (tagDropTarget?.name === tag.name) {
-                            setTagDropTarget(null);
-                          }
-                        }}
-                        onDrop={(e) => {
-                          const ids = extractDraggedBookIds(e.dataTransfer);
-                          if (ids.length > 0) {
-                            e.preventDefault();
-                            onDropBooksToTag(ids, tag.name);
-                            setDragOverKey(null);
-                            return;
-                          }
-                          const draggedTag =
-                            e.dataTransfer.getData(TAG_DRAG_MIME) ||
-                            dragTagNameRef.current;
-                          if (
-                            isDesktop &&
-                            canReorder &&
-                            draggedTag &&
-                            draggedTag !== tag.name
-                          ) {
-                            e.preventDefault();
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const pos =
-                              e.clientY < rect.top + rect.height / 2
-                                ? "before"
-                                : "after";
-                            onReorderTag(draggedTag, tag.name, pos);
-                          }
-                          resetAllDragStates();
-                        }}
-                        style={
-                          dropPos
-                            ? {
-                                boxShadow:
-                                  dropPos === "before"
-                                    ? "inset 0 2px 0 var(--accent)"
-                                    : "inset 0 -2px 0 var(--accent)",
-                              }
-                            : undefined
-                        }
-                        className={`flex items-center justify-between gap-1 ${
-                          isTab
-                            ? "px-1.5 py-1 min-h-[40px] rounded-lg"
-                            : "px-2 py-1.5 rounded-md"
-                        } text-xs transition-colors ${
-                          isBeingDragged
-                            ? "opacity-55 bg-[var(--bg-accent-subtle)]"
-                            : isBookDragOver
-                              ? "ring-1 ring-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                              : isSelected
-                                ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)] font-medium"
-                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                        }`}
-                      >
-                        {isTab && canReorder && (
-                          <div
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`Reorder tag ${tag.name}`}
-                            onClick={(e) => e.stopPropagation()}
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              e.currentTarget.setPointerCapture(e.pointerId);
-                              dragTagNameRef.current = tag.name;
-                              setDraggingTagName(tag.name);
-                              setTagDropTarget(null);
-                            }}
-                            onPointerMove={(e) => {
-                              if (dragTagNameRef.current !== tag.name) return;
-                              setTagDropTarget(
-                                resolveMobileTagTargetAtY(e.clientY, tag.name),
-                              );
-                            }}
-                            onPointerUp={(e) => {
-                              e.stopPropagation();
-                              if (dragTagNameRef.current === tag.name) {
-                                const target =
-                                  resolveMobileTagTargetAtY(
-                                    e.clientY,
-                                    tag.name,
-                                  ) ?? tagDropTarget;
-                                if (target && target.name !== tag.name) {
-                                  onReorderTag(
-                                    tag.name,
-                                    target.name,
-                                    target.position,
-                                  );
-                                }
-                              }
-                              resetAllDragStates();
-                            }}
-                            onPointerCancel={resetAllDragStates}
-                            className="touch-none select-none min-w-[28px] min-h-[36px] flex items-center justify-center rounded text-[var(--text-muted)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0"
-                          >
-                            <GripVertical className="w-4 h-4" />
-                          </div>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => toggleTagAndClose(tag.name)}
-                          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer py-0.5 pr-1"
-                        >
-                          <span className="flex items-center gap-2 truncate">
-                            <Tag className="w-3 h-3 shrink-0 opacity-75" />
-                            <span className="truncate">{tag.name}</span>
-                          </span>
-                          <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
-                            {tag.count}
-                          </span>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-          </div>
-        )}
-
         {normalizedSearch &&
           !showSmartSection &&
           !showFoldersSection &&
-          !showCategoriesSection &&
-          !showTagsSection && (
+          !showCategoriesSection && (
             <p className="px-2 py-4 text-xs text-center text-[var(--text-muted)]">
-              No matching shelves, folders, categories, or tags.
+              No matching shelves, folders, or categories.
             </p>
           )}
       </div>

@@ -2,8 +2,12 @@ import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
   Check,
+  Grid3x3,
   GripVertical,
+  LayoutGrid,
+  List,
   RotateCcw,
+  Table2,
 } from "lucide-react";
 import React from "react";
 import type {
@@ -11,6 +15,7 @@ import type {
   CardDetailOptions,
   CoverSize,
   GroupByField,
+  LibraryBookViewMode,
   SortDirection,
   SortField,
 } from "../../types/library";
@@ -18,6 +23,7 @@ import { BottomSheet } from "../ui/BottomSheet";
 
 interface MobileFilterSortSheetProps {
   isOpen: boolean;
+  viewMode: LibraryBookViewMode;
   formatFilter: "all" | BookFormat;
   groupBy: GroupByField;
   sortField: SortField;
@@ -27,6 +33,7 @@ interface MobileFilterSortSheetProps {
   hasViewFolders: boolean;
   hideFiledBooks: boolean;
   hasActiveFilters: boolean;
+  onViewModeChange: (mode: LibraryBookViewMode) => void;
   onFormatChange: (fmt: "all" | BookFormat) => void;
   onGroupByChange: (groupBy: GroupByField) => void;
   onSortFieldChange: (field: SortField) => void;
@@ -37,6 +44,17 @@ interface MobileFilterSortSheetProps {
   onResetFilters: () => void;
   onClose: () => void;
 }
+
+const VIEW_MODE_OPTIONS: Array<{
+  id: LibraryBookViewMode;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { id: "list", label: "Row List", icon: <List className="w-4 h-4" /> },
+  { id: "grid", label: "Cards", icon: <LayoutGrid className="w-4 h-4" /> },
+  { id: "wall", label: "Shelf Wall", icon: <Grid3x3 className="w-4 h-4" /> },
+  { id: "table", label: "Table", icon: <Table2 className="w-4 h-4" /> },
+];
 
 const SORT_OPTIONS: Array<{ id: SortField; label: string }> = [
   { id: "custom", label: "Custom Order" },
@@ -67,6 +85,7 @@ const DETAIL_TOGGLES: Array<{ key: keyof CardDetailOptions; label: string }> = [
 
 export const MobileFilterSortSheet: React.FC<MobileFilterSortSheetProps> = ({
   isOpen,
+  viewMode,
   formatFilter,
   groupBy,
   sortField,
@@ -76,6 +95,7 @@ export const MobileFilterSortSheet: React.FC<MobileFilterSortSheetProps> = ({
   hasViewFolders,
   hideFiledBooks,
   hasActiveFilters,
+  onViewModeChange,
   onFormatChange,
   onGroupByChange,
   onSortFieldChange,
@@ -115,6 +135,36 @@ export const MobileFilterSortSheet: React.FC<MobileFilterSortSheetProps> = ({
       }
     >
       <div className="p-4 space-y-6">
+        {/* Book View Mode */}
+        <section>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+            View Mode
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            {VIEW_MODE_OPTIONS.map((opt) => {
+              const active = viewMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onViewModeChange(opt.id)}
+                  className={`min-h-[42px] px-3 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                    active
+                      ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {opt.icon}
+                    <span>{opt.label}</span>
+                  </span>
+                  {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         {/* Format Filter */}
         <section>
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">

@@ -1,4 +1,14 @@
-import { Download, HardDrive, Plus, Trash2, Upload } from "lucide-react";
+import {
+  Download,
+  Grid3x3,
+  HardDrive,
+  LayoutGrid,
+  List,
+  Plus,
+  Table2,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import React, { useRef, useState } from "react";
 import { formatFileSize } from "../../lib/formatters";
 import type {
@@ -7,27 +17,26 @@ import type {
   CategoryRecord,
   CoverSize,
   GroupByField,
+  LibraryBookViewMode,
 } from "../../types/library";
 import type { ActiveLibraryFilter } from "./LibrarySidebar";
 
 interface LibraryOptionsPopoverProps {
+  viewMode: LibraryBookViewMode;
   formatFilter: "all" | BookFormat;
   groupBy: GroupByField;
   coverSize: CoverSize;
   cardDetails: CardDetailOptions;
-  allTags: Array<{ name: string; count: number }>;
-  selectedTags: string[];
   categories: CategoryRecord[];
   activeFilter: ActiveLibraryFilter;
   totalBytes: number;
   isExportingBackup: boolean;
   isParsingBackup: boolean;
+  onViewModeChange: (mode: LibraryBookViewMode) => void;
   onFormatFilterChange: (fmt: "all" | BookFormat) => void;
   onGroupByChange: (group: GroupByField) => void;
   onCoverSizeChange: (size: CoverSize) => void;
   onCardDetailsChange: (patch: Partial<CardDetailOptions>) => void;
-  onToggleTag: (tag: string) => void;
-  onClearTags: () => void;
   onSelectCategory: (categoryId: string) => void;
   onCreateCategory: (name: string) => void;
   onDeleteCategory: (id: string) => void;
@@ -37,26 +46,35 @@ interface LibraryOptionsPopoverProps {
   onClose: () => void;
 }
 
+const VIEW_MODE_OPTIONS: Array<{
+  id: LibraryBookViewMode;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { id: "grid", label: "Cards", icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+  { id: "list", label: "List", icon: <List className="w-3.5 h-3.5" /> },
+  { id: "wall", label: "Wall", icon: <Grid3x3 className="w-3.5 h-3.5" /> },
+  { id: "table", label: "Table", icon: <Table2 className="w-3.5 h-3.5" /> },
+];
+
 const COVER_SIZE_STEPS: CoverSize[] = ["compact", "standard", "large"];
 
 export const LibraryOptionsPopover: React.FC<LibraryOptionsPopoverProps> = ({
+  viewMode,
   formatFilter,
   groupBy,
   coverSize,
   cardDetails,
-  allTags,
-  selectedTags,
   categories,
   activeFilter,
   totalBytes,
   isExportingBackup,
   isParsingBackup,
+  onViewModeChange,
   onFormatFilterChange,
   onGroupByChange,
   onCoverSizeChange,
   onCardDetailsChange,
-  onToggleTag,
-  onClearTags,
   onSelectCategory,
   onCreateCategory,
   onDeleteCategory,
@@ -98,8 +116,32 @@ export const LibraryOptionsPopover: React.FC<LibraryOptionsPopoverProps> = ({
         }}
       />
 
-      {/* Format Filter */}
+      {/* View Mode */}
       <div className="space-y-1.5">
+        <span className="block text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+          View Mode
+        </span>
+        <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+          {VIEW_MODE_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onViewModeChange(opt.id)}
+              className={`h-8 rounded-md text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                viewMode === opt.id
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {opt.icon}
+              <span>{opt.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Format Filter */}
+      <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
         <span className="block text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
           Format
         </span>
@@ -204,48 +246,6 @@ export const LibraryOptionsPopover: React.FC<LibraryOptionsPopoverProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Tags Filter */}
-      {allTags.length > 0 && (
-        <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
-              Filter by Tags
-            </span>
-            {selectedTags.length > 0 && (
-              <button
-                type="button"
-                onClick={onClearTags}
-                className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
-              >
-                Clear ({selectedTags.length})
-              </button>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-            {allTags.slice(0, 24).map((tag) => {
-              const active = selectedTags.includes(tag.name);
-              return (
-                <button
-                  key={tag.name}
-                  type="button"
-                  onClick={() => onToggleTag(tag.name)}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors cursor-pointer ${
-                    active
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
-                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <span>#{tag.name}</span>
-                  <span className="font-mono tabular-nums text-[10px] opacity-70">
-                    {tag.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {/* Categories Quick Manager */}
       <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
