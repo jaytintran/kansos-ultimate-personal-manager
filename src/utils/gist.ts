@@ -224,7 +224,7 @@ function base64ToUint8(base64: string): Uint8Array {
   return bytes;
 }
 
-async function readStreamToUint8(
+export async function readStreamToUint8(
   stream: ReadableStream<Uint8Array>,
 ): Promise<Uint8Array> {
   const response = new Response(stream);
@@ -294,7 +294,7 @@ export async function decompressPayloadString(
   return payload;
 }
 
-async function computeTextSha256(text: string): Promise<string> {
+export async function computeTextSha256(text: string): Promise<string> {
   const buf = new TextEncoder().encode(text).buffer;
   return computeSha256Hex(buf);
 }
@@ -436,7 +436,7 @@ function packIntoSizeBoundedBuckets<T>(
   return { buckets: orderedBuckets, nextAssignment };
 }
 
-function stripAiTurnThinking(record: AiChatBodyRecord): AiChatBodyRecord {
+export function stripAiTurnThinking(record: AiChatBodyRecord): AiChatBodyRecord {
   return {
     ...record,
     turns: (record.turns || []).map((turn) => {
@@ -453,7 +453,7 @@ function stripAiTurnThinking(record: AiChatBodyRecord): AiChatBodyRecord {
 // Canonical Section & Shard Serialization (Deterministic Hashing)
 // ============================================================================
 
-function stableStringify(value: unknown): string {
+export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value);
   }
@@ -473,7 +473,7 @@ function stableStringify(value: unknown): string {
   return `{${entries.join(",")}}`;
 }
 
-function canonicalNoteBody(rec: NoteBodyRecord): NoteBodyRecord {
+export function canonicalNoteBody(rec: NoteBodyRecord): NoteBodyRecord {
   return {
     noteId: rec.noteId,
     content: rec.content,
@@ -482,7 +482,7 @@ function canonicalNoteBody(rec: NoteBodyRecord): NoteBodyRecord {
   };
 }
 
-function canonicalListItemBody(rec: ListItemBodyRecord): ListItemBodyRecord {
+export function canonicalListItemBody(rec: ListItemBodyRecord): ListItemBodyRecord {
   return {
     itemId: rec.itemId,
     content: rec.content,
@@ -491,7 +491,7 @@ function canonicalListItemBody(rec: ListItemBodyRecord): ListItemBodyRecord {
   };
 }
 
-function canonicalNoteImage(img: StoredNoteImage): StoredNoteImage {
+export function canonicalNoteImage(img: StoredNoteImage): StoredNoteImage {
   return {
     id: img.id,
     dataUrl: img.dataUrl,
@@ -501,7 +501,7 @@ function canonicalNoteImage(img: StoredNoteImage): StoredNoteImage {
   };
 }
 
-interface WorkspaceSectionsDataMap {
+export interface WorkspaceSectionsDataMap {
   core: {
     version: number;
     settings: KansoWorkspace["settings"];
@@ -555,7 +555,7 @@ interface WorkspaceSectionsDataMap {
   };
 }
 
-function buildWorkspaceSectionsData(params: {
+export function buildWorkspaceSectionsData(params: {
   workspace: KansoWorkspace;
   slimEntries: Entry[];
   slimListItems: ListItem[];
@@ -631,7 +631,7 @@ function buildWorkspaceSectionsData(params: {
   };
 }
 
-function buildLocalSlimWorkspaceSlices(workspace: KansoWorkspace): {
+export function buildLocalSlimWorkspaceSlices(workspace: KansoWorkspace): {
   slimEntries: Entry[];
   slimListItems: ListItem[];
 } {
@@ -676,7 +676,7 @@ function buildLocalSlimWorkspaceSlices(workspace: KansoWorkspace): {
   return { slimEntries, slimListItems };
 }
 
-function assembleWorkspaceFromSections(
+export function assembleWorkspaceFromSections(
   sections: WorkspaceSectionsDataMap,
   updatedAt: string,
 ): KansoWorkspace {

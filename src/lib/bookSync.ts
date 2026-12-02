@@ -131,7 +131,7 @@ export const DEFAULT_BOOK_SYNC_CONFIG: BookSyncConfig = {
   lastPulledAt: null,
 };
 
-export const CLOUDFLARE_R2_WORKER_TEMPLATE = `// Cloudflare Worker for Kanso Library Book Sync (R2)
+export const CLOUDFLARE_R2_WORKER_TEMPLATE = `// Cloudflare Worker for Kanso Sync (Workspace + Library Books via R2)
 // Bind an R2 bucket as BOOKS_BUCKET and set an AUTH_TOKEN secret.
 
 const CORS_HEADERS = {
@@ -140,6 +140,8 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
   "Access-Control-Max-Age": "86400",
 };
+
+const WORKSPACE_KINDS = new Set(["note", "li", "img", "ai"]);
 
 function withCors(response) {
   const headers = new Headers(response.headers);
@@ -178,9 +180,33 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\\/+$/, "") || "/";
 
+    if (path === "/health") {
+      return withCors(Response.json({ ok: true, workspaceV1: true }));
+    }
+
+    // List workspace objects in R2 for orphan cleanup
+    if (path === "/workspace/list" && request.method === "GET") {
+      const keys = [];
+      let cursor = undefined;
+      do {
+        const listed = await env.BOOKS_BUCKET.list({
+          prefix: "workspace/",
+          cursor,
+        });
+        for (const obj of listed.objects || []) {
+          keys.push(obj.key);
+        }
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor);
+      return withCors(Response.json({ keys }));
+    }
+
     let key = null;
+    let isManifest = false;
+
     if (path === "/manifest") {
       key = "manifest.json";
+      isManifest = true;
     } else if (path.startsWith("/files/")) {
       const hash = path.slice("/files/".length);
       if (!/^[a-zA-Z0-9_-]{8,128}$/.test(hash)) {
@@ -193,8 +219,27 @@ export default {
         return withCors(Response.json({ error: "Invalid cover key" }, { status: 400 }));
       }
       key = \`covers/\${coverKey}\`;
-    } else if (path === "/health") {
-      return withCors(Response.json({ ok: true }));
+    } else if (path === "/workspace/manifest") {
+      key = "workspace/manifest.json";
+      isManifest = true;
+    } else if (path.startsWith("/workspace/sections/")) {
+      const sec = decodeURIComponent(path.slice("/workspace/sections/".length));
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(sec)) {
+        return withCors(Response.json({ error: "Invalid section key" }, { status: 400 }));
+      }
+      key = \`workspace/sections/\${sec}.bin\`;
+    } else if (path.startsWith("/workspace/objects/")) {
+      const rest = path.slice("/workspace/objects/".length);
+      const slashIdx = rest.indexOf("/");
+      if (slashIdx <= 0) {
+        return withCors(Response.json({ error: "Invalid object path" }, { status: 400 }));
+      }
+      const kind = rest.slice(0, slashIdx);
+      const id = decodeURIComponent(rest.slice(slashIdx + 1));
+      if (!WORKSPACE_KINDS.has(kind) || !/^[a-zA-Z0-9_.:-]{1,180}$/.test(id)) {
+        return withCors(Response.json({ error: "Invalid object key" }, { status: 400 }));
+      }
+      key = \`workspace/objects/\${kind}/\${id}.bin\`;
     } else {
       return withCors(Response.json({ error: "Not found" }, { status: 404 }));
     }
@@ -218,15 +263,14 @@ export default {
       if (!obj) {
         return withCors(Response.json({ error: "Not found" }, { status: 404 }));
       }
-      return withCors(
-        new Response(obj.body, {
-          status: 200,
-          headers: {
-            "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream",
-            "Content-Length": String(obj.size),
-          },
-        })
-      );
+      const headers = {
+        "Content-Type": obj.httpMetadata?.contentType || "application/octet-stream",
+        "Content-Length": String(obj.size),
+      };
+      if (isManifest) {
+        headers["Cache-Control"] = "no-store";
+      }
+      return withCors(new Response(obj.body, { status: 200, headers }));
     }
 
     if (request.method === "PUT") {
@@ -297,10 +341,17 @@ export function loadBookSyncConfig(): BookSyncConfig {
   }
 }
 
+export const BOOK_SYNC_CONFIG_CHANGED_EVENT = "kanso:book-sync-config-changed";
+
 export function saveBookSyncConfig(config: BookSyncConfig): void {
   if (typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(BOOK_SYNC_CONFIG_KEY, JSON.stringify(config));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(BOOK_SYNC_CONFIG_CHANGED_EVENT, { detail: config }),
+      );
+    }
   } catch {
     // Ignore localStorage quota/private-mode errors
   }

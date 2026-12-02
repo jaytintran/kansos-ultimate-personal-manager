@@ -132,9 +132,12 @@ interface RailTooltipState {
 const KansoShell: React.FC = () => {
   const {
     workspace,
+    syncProvider,
     gistConfig,
-    quickPushGist,
-    quickPullGist,
+    r2SyncConfig,
+    isR2WorkspaceConfigured,
+    quickPushWorkspace,
+    quickPullWorkspace,
     pushToast,
     updateSettings,
   } = useWorkspace();
@@ -849,8 +852,29 @@ const KansoShell: React.FC = () => {
   const hasGistId = Boolean(gistConfig.gistId.trim());
   const isGistConfigured = hasGistToken || hasGistId;
 
+  const isR2Active = syncProvider === "r2";
+  const isActiveSyncConfigured = isR2Active
+    ? isR2WorkspaceConfigured
+    : isGistConfigured;
+  const canPushActiveSync = isR2Active
+    ? isR2WorkspaceConfigured
+    : hasGistToken;
+  const canPullActiveSync = isR2Active
+    ? isR2WorkspaceConfigured
+    : hasGistId;
+  const activeLastSyncedAt = isR2Active
+    ? r2SyncConfig.lastSyncedAt
+    : gistConfig.lastSyncedAt;
+  const activeLastDirection = isR2Active
+    ? r2SyncConfig.lastDirection
+    : gistConfig.lastDirection;
+  const syncFullLabel = isR2Active ? "Cloudflare R2" : "GitHub Gist";
+  const syncShortLabel = isR2Active ? "R2" : "Gist";
+  const syncSetupLabel = isR2Active ? "R2 Sync" : "Gist Sync";
+
   const autoPushActive =
-    Boolean(gistConfig.autoPushEnabled) && hasGistToken && hasGistId;
+    Boolean(gistConfig.autoPushEnabled) &&
+    (isR2Active ? isR2WorkspaceConfigured : hasGistToken && hasGistId);
   const autoPushIndicatorOn =
     autoPushActive && gistConfig.autoPushIndicatorEnabled !== false;
   const autoPushIndicatorStyle =
@@ -870,7 +894,9 @@ const KansoShell: React.FC = () => {
     autoPushStatus.phase === "checking" ||
     autoPushStatus.phase === "pushing";
 
-  const autoPullActive = Boolean(gistConfig.autoPullEnabled) && hasGistId;
+  const autoPullActive =
+    Boolean(gistConfig.autoPullEnabled) &&
+    (isR2Active ? isR2WorkspaceConfigured : hasGistId);
   const autoPullIndicatorOn =
     autoPullActive && gistConfig.autoPullIndicatorEnabled !== false;
   const autoPullIndicatorStyle =
@@ -1321,14 +1347,14 @@ const KansoShell: React.FC = () => {
                 onMouseEnter={(e) =>
                   showRailTooltip(
                     e,
-                    "Gist Sync",
+                    syncSetupLabel,
                     gistSyncBusy
                       ? gistSyncBusy === "push"
                         ? "Pushing..."
                         : "Pulling..."
-                      : isGistConfigured
-                        ? gistConfig.lastSyncedAt
-                          ? `Synced ${new Date(gistConfig.lastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                      : isActiveSyncConfigured
+                        ? activeLastSyncedAt
+                          ? `Synced ${new Date(activeLastSyncedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
                           : "Configured"
                         : "Setup",
                   )
@@ -1336,8 +1362,8 @@ const KansoShell: React.FC = () => {
                 onFocus={(e) =>
                   showRailTooltip(
                     e,
-                    "Gist Sync",
-                    isGistConfigured ? "Configured" : "Setup",
+                    syncSetupLabel,
+                    isActiveSyncConfigured ? "Configured" : "Setup",
                   )
                 }
                 onMouseLeave={hideRailTooltip}
@@ -1348,7 +1374,7 @@ const KansoShell: React.FC = () => {
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-secondary)",
                 }}
-                aria-label="Open GitHub Gist Sync"
+                aria-label={`Open ${syncFullLabel} Sync`}
               >
                 {gistSyncBusy !== null ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1447,7 +1473,7 @@ const KansoShell: React.FC = () => {
               style={{ borderColor: "var(--border-subtle)" }}
             >
               {/* Top Row: Inline Push & Pull Buttons */}
-              {isGistConfigured ? (
+              {isActiveSyncConfigured ? (
                 <div className="space-y-1.5">
                   {showSidebarLineIndicator &&
                     autoPushStatus.phase !== "idle" && (
@@ -1486,7 +1512,7 @@ const KansoShell: React.FC = () => {
                             autoPushStatus.secondsRemaining !== null
                               ? `Auto-push in ${autoPushStatus.secondsRemaining}s`
                               : autoPushStatus.phase === "checking"
-                                ? "Checking Gist..."
+                                ? `Checking ${syncShortLabel}...`
                                 : autoPushStatus.phase === "pushing"
                                   ? "Auto-pushing..."
                                   : autoPushStatus.phase === "conflict"
@@ -1536,7 +1562,7 @@ const KansoShell: React.FC = () => {
                           />
                           <span className="truncate">
                             {autoPullStatus.phase === "checking"
-                              ? "Checking Gist..."
+                              ? `Checking ${syncShortLabel}...`
                               : autoPullStatus.phase === "pulling"
                                 ? "Auto-pulling..."
                                 : autoPullStatus.phase === "conflict"
@@ -1557,8 +1583,8 @@ const KansoShell: React.FC = () => {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      disabled={gistSyncBusy !== null || !hasGistToken}
-                      onClick={() => void quickPushGist()}
+                      disabled={gistSyncBusy !== null || !canPushActiveSync}
+                      onClick={() => void quickPushWorkspace()}
                       className="h-9 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 cursor-pointer min-w-0"
                       style={{
                         backgroundColor:
@@ -1585,14 +1611,16 @@ const KansoShell: React.FC = () => {
                       }}
                       title={
                         isAutoPushConflict
-                          ? "Remote Gist is newer — Pull first or click Push to force overwrite"
-                          : hasGistToken
-                            ? gistConfig.lastSyncedAt
-                              ? `Push to GitHub Gist (Last ${gistConfig.lastDirection || "sync"}: ${new Date(gistConfig.lastSyncedAt).toLocaleString()})`
-                              : "Push to GitHub Gist"
-                            : "Add GitHub token in Settings → Sync to push"
+                          ? `Remote ${syncShortLabel} is newer — Pull first or click Push to force overwrite`
+                          : canPushActiveSync
+                            ? activeLastSyncedAt
+                              ? `Push to ${syncFullLabel} (Last ${activeLastDirection || "sync"}: ${new Date(activeLastSyncedAt).toLocaleString()})`
+                              : `Push to ${syncFullLabel}`
+                            : isR2Active
+                              ? "Configure Cloudflare Worker URL & Token in Settings → Sync to push"
+                              : "Add GitHub token in Settings → Sync to push"
                       }
-                      aria-label="Push to GitHub Gist"
+                      aria-label={`Push to ${syncFullLabel}`}
                     >
                       {isAutoPushWorking ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -1636,8 +1664,8 @@ const KansoShell: React.FC = () => {
 
                     <button
                       type="button"
-                      disabled={gistSyncBusy !== null || !hasGistId}
-                      onClick={() => void quickPullGist()}
+                      disabled={gistSyncBusy !== null || !canPullActiveSync}
+                      onClick={() => void quickPullWorkspace()}
                       className="h-9 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 cursor-pointer min-w-0"
                       style={{
                         backgroundColor:
@@ -1667,12 +1695,14 @@ const KansoShell: React.FC = () => {
                       }}
                       title={
                         isAutoPullConflict
-                          ? "Remote Gist is newer, but local edits were kept safe — click Pull to overwrite or review in Settings → Sync"
-                          : hasGistId
-                            ? "Pull from GitHub Gist"
-                            : "Push once or add Gist ID in Settings → Sync to pull"
+                          ? `Remote ${syncShortLabel} is newer, but local edits were kept safe — click Pull to overwrite or review in Settings → Sync`
+                          : canPullActiveSync
+                            ? `Pull from ${syncFullLabel}`
+                            : isR2Active
+                              ? "Configure Cloudflare Worker URL & Token in Settings → Sync to pull"
+                              : "Push once or add Gist ID in Settings → Sync to pull"
                       }
-                      aria-label="Pull from GitHub Gist"
+                      aria-label={`Pull from ${syncFullLabel}`}
                     >
                       {isAutoPullWorking ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -1722,7 +1752,7 @@ const KansoShell: React.FC = () => {
                 >
                   <span className="flex items-center gap-2">
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Gist Sync</span>
+                    <span>{syncSetupLabel}</span>
                   </span>
                   <span style={{ color: "var(--text-muted)" }}>Setup</span>
                 </button>
@@ -1821,12 +1851,12 @@ const KansoShell: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {isGistConfigured ? (
+              {isActiveSyncConfigured ? (
                 <>
                   <button
                     type="button"
-                    disabled={gistSyncBusy !== null || !hasGistToken}
-                    onClick={() => void quickPushGist()}
+                    disabled={gistSyncBusy !== null || !canPushActiveSync}
+                    onClick={() => void quickPushWorkspace()}
                     className="h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-opacity disabled:opacity-40 cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor:
@@ -1836,8 +1866,8 @@ const KansoShell: React.FC = () => {
                           : "var(--accent)",
                       color: "var(--accent-fg)",
                     }}
-                    aria-label="Push to GitHub Gist"
-                    title="Push to GitHub Gist"
+                    aria-label={`Push to ${syncFullLabel}`}
+                    title={`Push to ${syncFullLabel}`}
                   >
                     {isAutoPushWorking ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -1863,8 +1893,8 @@ const KansoShell: React.FC = () => {
 
                   <button
                     type="button"
-                    disabled={gistSyncBusy !== null || !hasGistId}
-                    onClick={() => void quickPullGist()}
+                    disabled={gistSyncBusy !== null || !canPullActiveSync}
+                    onClick={() => void quickPullWorkspace()}
                     className="h-7 px-2.5 rounded-md border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor:
@@ -1889,8 +1919,8 @@ const KansoShell: React.FC = () => {
                             ? "var(--accent)"
                             : "var(--text-primary)",
                     }}
-                    aria-label="Pull from GitHub Gist"
-                    title="Pull from GitHub Gist"
+                    aria-label={`Pull from ${syncFullLabel}`}
+                    title={`Pull from ${syncFullLabel}`}
                   >
                     {isAutoPullWorking ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -1929,7 +1959,7 @@ const KansoShell: React.FC = () => {
                     borderColor: "var(--border-subtle)",
                     color: "var(--text-primary)",
                   }}
-                  aria-label="GitHub Gist Sync"
+                  aria-label={`${syncFullLabel} Sync`}
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Sync</span>
@@ -2499,7 +2529,7 @@ const KansoShell: React.FC = () => {
               className="pt-3 border-t space-y-2"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              {isGistConfigured ? (
+              {isActiveSyncConfigured ? (
                 <div className="space-y-1.5">
                   {showSidebarLineIndicator &&
                     autoPushStatus.phase !== "idle" && (
@@ -2521,7 +2551,7 @@ const KansoShell: React.FC = () => {
                           autoPushStatus.secondsRemaining !== null
                             ? `Auto-push in ${autoPushStatus.secondsRemaining}s`
                             : autoPushStatus.phase === "checking"
-                              ? "Checking Gist..."
+                              ? `Checking ${syncShortLabel}...`
                               : autoPushStatus.phase === "pushing"
                                 ? "Auto-pushing..."
                                 : autoPushStatus.phase === "conflict"
@@ -2555,7 +2585,7 @@ const KansoShell: React.FC = () => {
                       >
                         <span className="truncate">
                           {autoPullStatus.phase === "checking"
-                            ? "Checking Gist..."
+                            ? `Checking ${syncShortLabel}...`
                             : autoPullStatus.phase === "pulling"
                               ? "Auto-pulling..."
                               : autoPullStatus.phase === "conflict"
@@ -2575,8 +2605,8 @@ const KansoShell: React.FC = () => {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      disabled={gistSyncBusy !== null || !hasGistToken}
-                      onClick={() => void quickPushGist()}
+                      disabled={gistSyncBusy !== null || !canPushActiveSync}
+                      onClick={() => void quickPushWorkspace()}
                       className="h-10 px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
                       style={{
                         backgroundColor: "var(--accent)",
@@ -2599,8 +2629,8 @@ const KansoShell: React.FC = () => {
 
                     <button
                       type="button"
-                      disabled={gistSyncBusy !== null || !hasGistId}
-                      onClick={() => void quickPullGist()}
+                      disabled={gistSyncBusy !== null || !canPullActiveSync}
+                      onClick={() => void quickPullWorkspace()}
                       className="h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer"
                       style={{
                         backgroundColor:
@@ -2669,7 +2699,7 @@ const KansoShell: React.FC = () => {
                 >
                   <span className="flex items-center gap-2">
                     <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Gist Sync</span>
+                    <span>{syncSetupLabel}</span>
                   </span>
                   <span style={{ color: "var(--text-muted)" }}>Setup</span>
                 </button>
@@ -3167,16 +3197,16 @@ const KansoShell: React.FC = () => {
                       autoPushStatus.secondsRemaining !== null
                         ? `Auto-push in ${autoPushStatus.secondsRemaining}s`
                         : autoPushStatus.phase === "checking"
-                          ? "Checking remote Gist..."
+                          ? `Checking remote ${syncShortLabel}...`
                           : autoPushStatus.phase === "pushing"
-                            ? "Auto-pushing to Gist..."
+                            ? `Auto-pushing to ${syncShortLabel}...`
                             : autoPushStatus.phase === "conflict"
                               ? "Auto-push paused"
                               : autoPushStatus.phase === "offline"
                                 ? "Offline · changes queued"
                                 : autoPushStatus.phase === "error"
                                   ? "Auto-push failed"
-                                  : "Auto-pushed to Gist"}
+                                  : `Auto-pushed to ${syncShortLabel}`}
                     </span>
                   </div>
 
@@ -3198,7 +3228,7 @@ const KansoShell: React.FC = () => {
                     <button
                       type="button"
                       disabled={gistSyncBusy !== null}
-                      onClick={() => void quickPullGist()}
+                      onClick={() => void quickPullWorkspace()}
                       className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
                       style={{
                         backgroundColor: "var(--accent)",
@@ -3275,16 +3305,16 @@ const KansoShell: React.FC = () => {
                       }}
                     >
                       {autoPullStatus.phase === "checking"
-                        ? "Checking Gist for updates..."
+                        ? `Checking ${syncShortLabel} for updates...`
                         : autoPullStatus.phase === "pulling"
-                          ? "Auto-pulling from Gist..."
+                          ? `Auto-pulling from ${syncShortLabel}...`
                           : autoPullStatus.phase === "conflict"
                             ? "Auto-pull paused (local edits)"
                             : autoPullStatus.phase === "offline"
                               ? "Offline · waiting to check"
                               : autoPullStatus.phase === "error"
                                 ? "Auto-pull failed"
-                                : "Auto-pulled from Gist"}
+                                : `Auto-pulled from ${syncShortLabel}`}
                     </span>
                   </div>
 
@@ -3306,7 +3336,7 @@ const KansoShell: React.FC = () => {
                     <button
                       type="button"
                       disabled={gistSyncBusy !== null}
-                      onClick={() => void quickPullGist()}
+                      onClick={() => void quickPullWorkspace()}
                       className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
                       style={{
                         backgroundColor: "var(--accent)",
@@ -3334,7 +3364,7 @@ const KansoShell: React.FC = () => {
         </div>
       )}
 
-      {/* Themes, Settings & GitHub Gist Sync Modal */}
+      {/* Themes, Settings & Cloud Sync Modal */}
       <SettingsSyncModal
         open={settingsOpen}
         initialTab={settingsInitialTab}

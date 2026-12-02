@@ -639,6 +639,68 @@ export interface GistPayloadDiagnostics {
   computedAt: string;
 }
 
+export type WorkspaceSyncProvider = "r2" | "gist";
+
+export interface R2WorkspaceSyncConfig {
+  lastSyncedAt: string | null;
+  lastRemoteUpdatedAt?: string | null;
+  lastDirection: "push" | "pull" | "full" | null;
+  syncNoteBodies?: boolean;
+  syncAiChats?: boolean;
+}
+
+export type R2WorkspaceObjectKind = "note" | "li" | "img" | "ai";
+
+export interface R2WorkspaceSectionManifestEntry {
+  section: GistWorkspaceSectionKey;
+  sha256: string;
+  rawBytes: number;
+  compressedBytes: number;
+  encoding: "gzip" | "json";
+  updatedAt: string;
+}
+
+export interface R2WorkspaceObjectManifestEntry {
+  key: string;
+  kind: R2WorkspaceObjectKind;
+  id: string;
+  sha256: string;
+  rawBytes: number;
+  compressedBytes: number;
+  encoding: "gzip" | "json";
+  updatedAt: string;
+}
+
+export interface R2WorkspaceManifest {
+  version: 1;
+  updatedAt: string;
+  syncedKinds: {
+    noteBodies: boolean;
+    aiChats: boolean;
+  };
+  sections: Record<GistWorkspaceSectionKey, R2WorkspaceSectionManifestEntry>;
+  objects: Record<string, R2WorkspaceObjectManifestEntry>;
+}
+
+export interface R2ObjectBreakdown {
+  objectCount: number;
+  uncompressedBytes: number;
+  compressedBytes: number;
+}
+
+export interface R2PayloadDiagnostics {
+  sectionCount: number;
+  workspaceUncompressedBytes: number;
+  workspaceCompressedBytes: number;
+  notes: R2ObjectBreakdown;
+  images: R2ObjectBreakdown;
+  ai: R2ObjectBreakdown;
+  totalUncompressedBytes: number;
+  totalCompressedBytes: number;
+  savingsPercent: number;
+  computedAt: string;
+}
+
 // ==========================================================================
 // Contacts (Personal CRM) & Finance (Standalone Personal Financial Tracker)
 // ==========================================================================

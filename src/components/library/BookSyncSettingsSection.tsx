@@ -24,7 +24,13 @@ import {
 import { isAndroidCapacitor, pickAndroidBookFolder } from "../../utils/androidSaf";
 import { BookSyncProgressBanner } from "./BookSyncProgressBanner";
 
-export const BookSyncSettingsSection: React.FC = () => {
+export interface BookSyncSettingsSectionProps {
+  hideWorkerConfig?: boolean;
+}
+
+export const BookSyncSettingsSection: React.FC<
+  BookSyncSettingsSectionProps
+> = ({ hideWorkerConfig = false }) => {
   const {
     bookSyncConfig,
     isConfigured,
@@ -118,13 +124,15 @@ export const BookSyncSettingsSection: React.FC = () => {
             className="text-xs mt-1 leading-relaxed"
             style={{ color: "var(--text-muted)" }}
           >
-            Manual Push &amp; Pull for EPUB, PDF, and MOBI book files via your
-            own Cloudflare R2 Worker. Completely separate from GitHub Gist Sync.
+            {hideWorkerConfig
+              ? "Manual Push & Pull for EPUB, PDF, and MOBI book files using your shared Cloudflare R2 Worker above (kept separate from Workspace Sync)."
+              : "Manual Push & Pull for EPUB, PDF, and MOBI book files via your own Cloudflare R2 Worker. Completely separate from GitHub Gist Sync."}
           </p>
         </div>
       </div>
 
       {/* Worker URL & Token Inputs */}
+      {!hideWorkerConfig && (
       <div
         className="p-3.5 rounded-xl border space-y-3"
         style={{
@@ -241,6 +249,7 @@ export const BookSyncSettingsSection: React.FC = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* Opt-in Toggle: Sync Library Metadata, Covers, Folders & Annotations via R2 */}
       <div
@@ -495,6 +504,8 @@ export const BookSyncSettingsSection: React.FC = () => {
       )}
 
       {/* Collapsible Step-by-Step Setup Guide */}
+      {!hideWorkerConfig && (
+      <>
       <div
         className="rounded-xl border overflow-hidden"
         style={{
@@ -686,6 +697,8 @@ export const BookSyncSettingsSection: React.FC = () => {
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 };

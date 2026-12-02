@@ -65,6 +65,7 @@ import {
   NoteBodyRecord,
   NoteNotebook,
   NoteStatus,
+  R2WorkspaceSyncConfig,
   ScratchpadCard,
   StackSlot,
   StreamChannelMeta,
@@ -75,6 +76,7 @@ import {
   StreamerState,
   ToastMessage,
   WorkspaceSettings,
+  WorkspaceSyncProvider,
 } from "../types";
 import { pruneBookVoicePreferences, pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
 import { getContactDisplayName, getDeterministicAvatarColor, getNextOccurrenceInfo } from "../lib/contactUtils";
@@ -109,6 +111,7 @@ import {
   type SyncDirtyKind,
 } from "../lib/bodyStore";
 import {
+  BOOK_SYNC_CONFIG_CHANGED_EVENT,
   deleteBooksFromR2,
   isBookSyncConfigured,
   loadBookSyncConfig,
@@ -140,6 +143,11 @@ import {
   pullWorkspaceFromGist,
   pushWorkspaceToGist,
 } from "../utils/gist";
+import {
+  fetchRemoteR2UpdatedAt,
+  pullWorkspaceFromR2,
+  pushWorkspaceToR2,
+} from "../utils/r2Sync";
 import { syncNativeStatusBar } from "../utils/nativeStatusBar";
 import { extractUrlFromListInput, parseNlpInput } from "../utils/nlp";
 import { removeListItemBookLinks } from "../utils/listBookLinks";
@@ -159,6 +167,8 @@ import { applySyncedViewPreferences } from "../utils/viewPreferences";
 const STORAGE_WORKSPACE_KEY = "kanso_workspace_v1";
 const STORAGE_GIST_KEY = "kanso_gist_config_v1";
 const STORAGE_GIST_DIRTY_KEY = "kanso_gist_dirty_v1";
+const STORAGE_SYNC_PROVIDER_KEY = "kanso_sync_provider_v1";
+const STORAGE_R2_SYNC_KEY = "kanso_r2_sync_config_v1";
 const VIEW_PREFERENCE_STORAGE_KEYS = [
   "kanso_habits_view_mode_v1",
   "kanso_habits_range_v1",
@@ -192,6 +202,14 @@ const DEFAULT_GIST_CONFIG: GistSyncConfig = {
   autoPullCooldownSeconds: 15,
   autoPullIndicatorEnabled: true,
   autoPullIndicatorStyle: "pull-button",
+  syncNoteBodies: true,
+  syncAiChats: false,
+};
+
+const DEFAULT_R2_SYNC_CONFIG: R2WorkspaceSyncConfig = {
+  lastSyncedAt: null,
+  lastRemoteUpdatedAt: null,
+  lastDirection: null,
   syncNoteBodies: true,
   syncAiChats: false,
 };
@@ -1013,6 +1031,37 @@ function loadInitialGistConfig(): GistSyncConfig {
   return DEFAULT_GIST_CONFIG;
 }
 
+function loadInitialSyncProvider(gistCfg: GistSyncConfig): WorkspaceSyncProvider {
+  try {
+    const saved = localStorage.getItem(STORAGE_SYNC_PROVIDER_KEY);
+    if (saved === "r2" || saved === "gist") {
+      return saved;
+    }
+  } catch {
+    // Ignore
+  }
+  if (gistCfg.token.trim() || gistCfg.gistId.trim()) {
+    return "gist";
+  }
+  return "r2";
+}
+
+function loadInitialR2SyncConfig(gistCfg: GistSyncConfig): R2WorkspaceSyncConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_R2_SYNC_KEY);
+    if (raw) {
+      return { ...DEFAULT_R2_SYNC_CONFIG, ...JSON.parse(raw) };
+    }
+  } catch {
+    // Ignore
+  }
+  return {
+    ...DEFAULT_R2_SYNC_CONFIG,
+    syncNoteBodies: gistCfg.syncNoteBodies !== false,
+    syncAiChats: Boolean(gistCfg.syncAiChats),
+  };
+}
+
 interface ToastContextValue {
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
@@ -1056,6 +1105,8 @@ export interface AutoPullStatus {
 }
 
 interface GistSyncStatusContextValue {
+  syncProvider: WorkspaceSyncProvider;
+  isR2WorkspaceConfigured: boolean;
   gistSyncBusy: "push" | "pull" | null;
   autoPushStatus: AutoPushStatus;
   dismissAutoPushNotice: () => void;
@@ -1066,6 +1117,11 @@ interface GistSyncStatusContextValue {
 
 interface WorkspaceContextValue {
   workspace: KansoWorkspace;
+  syncProvider: WorkspaceSyncProvider;
+  setSyncProvider: (provider: WorkspaceSyncProvider) => void;
+  r2SyncConfig: R2WorkspaceSyncConfig;
+  updateR2SyncConfig: (patch: Partial<R2WorkspaceSyncConfig>) => void;
+  isR2WorkspaceConfigured: boolean;
   gistConfig: GistSyncConfig;
   pushToast: (text: string, tone?: ToastMessage["tone"]) => void;
 
@@ -1564,6 +1620,10 @@ interface WorkspaceContextValue {
   ) => number;
 
   // Settings, Sync & Reset
+  quickPushWorkspace: () => Promise<boolean>;
+  quickPullWorkspace: () => Promise<boolean>;
+  quickPushR2: (options?: { forceFull?: boolean }) => Promise<boolean>;
+  quickPullR2: () => Promise<boolean>;
   quickPushGist: () => Promise<boolean>;
   quickPullGist: () => Promise<boolean>;
   rebuildAndCompactGistShards: () => Promise<boolean>;
@@ -1607,6 +1667,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const [gistConfig, setGistConfig] = useState<GistSyncConfig>(
     loadInitialGistConfig,
   );
+  const [syncProvider, setSyncProviderState] = useState<WorkspaceSyncProvider>(
+    () => loadInitialSyncProvider(loadInitialGistConfig()),
+  );
+  const [r2SyncConfig, setR2SyncConfig] = useState<R2WorkspaceSyncConfig>(
+    () => loadInitialR2SyncConfig(loadInitialGistConfig()),
+  );
+  const [r2WorkerConfigured, setR2WorkerConfigured] = useState<boolean>(() =>
+    isBookSyncConfigured(loadBookSyncConfig()),
+  );
   const [gistSyncBusy, setGistSyncBusy] = useState<"push" | "pull" | null>(
     null,
   );
@@ -1632,6 +1701,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   latestWorkspaceRef.current = workspace;
   const latestGistConfigRef = useRef<GistSyncConfig>(gistConfig);
   latestGistConfigRef.current = gistConfig;
+  const latestSyncProviderRef = useRef<WorkspaceSyncProvider>(syncProvider);
+  latestSyncProviderRef.current = syncProvider;
+  const latestR2SyncConfigRef = useRef<R2WorkspaceSyncConfig>(r2SyncConfig);
+  latestR2SyncConfigRef.current = r2SyncConfig;
+  const latestR2WorkerConfiguredRef = useRef<boolean>(r2WorkerConfigured);
+  latestR2WorkerConfiguredRef.current = r2WorkerConfigured;
   const latestGistSyncBusyRef = useRef<"push" | "pull" | null>(gistSyncBusy);
   latestGistSyncBusyRef.current = gistSyncBusy;
   const hasUserMutatedRef = useRef(false);
@@ -1745,7 +1820,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [enqueueIdbWorkspaceSave]);
 
-  // Persist gist config locally
+  // Persist gist, R2 workspace sync, and active provider configs locally
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_GIST_KEY, JSON.stringify(gistConfig));
@@ -1753,6 +1828,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       // Ignore
     }
   }, [gistConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_R2_SYNC_KEY, JSON.stringify(r2SyncConfig));
+    } catch {
+      // Ignore
+    }
+  }, [r2SyncConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_SYNC_PROVIDER_KEY, syncProvider);
+    } catch {
+      // Ignore
+    }
+  }, [syncProvider]);
+
+  useEffect(() => {
+    const syncR2Ready = () => {
+      setR2WorkerConfigured(isBookSyncConfigured(loadBookSyncConfig()));
+    };
+    window.addEventListener(BOOK_SYNC_CONFIG_CHANGED_EVENT, syncR2Ready);
+    window.addEventListener("storage", syncR2Ready);
+    return () => {
+      window.removeEventListener(BOOK_SYNC_CONFIG_CHANGED_EVENT, syncR2Ready);
+      window.removeEventListener("storage", syncR2Ready);
+    };
+  }, []);
 
   const clearAutoPushTimers = useCallback(() => {
     if (autoPushTimerRef.current !== null) {
@@ -1788,7 +1891,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const runSafeAutoPush = useCallback(async () => {
     const cfg = latestGistConfigRef.current;
-    if (!cfg.autoPushEnabled || !cfg.token.trim() || !cfg.gistId.trim()) {
+    const provider = latestSyncProviderRef.current;
+    const r2Cfg = latestR2SyncConfigRef.current;
+    const isProviderReady =
+      provider === "r2"
+        ? latestR2WorkerConfiguredRef.current
+        : Boolean(cfg.token.trim() && cfg.gistId.trim());
+
+    if (!cfg.autoPushEnabled || !isProviderReady) {
       clearAutoPushTimers();
       return;
     }
@@ -1811,6 +1921,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
 
+    const providerLabel = provider === "r2" ? "Cloudflare R2" : "Gist";
     clearAutoPushTimers();
     latestGistSyncBusyRef.current = "push";
     setGistSyncBusy("push");
@@ -1819,12 +1930,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       phase: "checking",
       secondsRemaining: null,
       hasPendingChanges: true,
-      message: "Checking remote Gist...",
+      message:
+        provider === "r2" ? "Checking remote R2..." : "Checking remote Gist...",
     }));
 
     try {
-      const remoteUpdatedAt = await fetchRemoteGistUpdatedAt(cfg);
-      const knownSyncStr = cfg.lastRemoteUpdatedAt || cfg.lastSyncedAt;
+      const workerCfg = provider === "r2" ? loadBookSyncConfig() : undefined;
+      const remoteUpdatedAt =
+        provider === "r2"
+          ? await fetchRemoteR2UpdatedAt(workerCfg)
+          : await fetchRemoteGistUpdatedAt(cfg);
+      const knownSyncStr =
+        provider === "r2"
+          ? r2Cfg.lastRemoteUpdatedAt || r2Cfg.lastSyncedAt
+          : cfg.lastRemoteUpdatedAt || cfg.lastSyncedAt;
       const remoteMs = remoteUpdatedAt ? Date.parse(remoteUpdatedAt) : NaN;
       const knownMs = knownSyncStr ? Date.parse(knownSyncStr) : NaN;
 
@@ -1842,12 +1961,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           secondsRemaining: null,
           hasPendingChanges: true,
           conflictRemoteUpdatedAt: remoteUpdatedAt,
-          message: "Remote Gist is newer. Pull before pushing.",
+          message: `Remote ${providerLabel} is newer. Pull before pushing.`,
         }));
         if (!autoPushConflictToastShownRef.current) {
           autoPushConflictToastShownRef.current = true;
           pushToast(
-            "Auto-push paused: remote Gist has newer changes. Pull before pushing.",
+            `Auto-push paused: remote ${providerLabel} has newer changes. Pull before pushing.`,
             "error",
           );
         }
@@ -1863,19 +1982,45 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }));
 
       const snapshot = latestWorkspaceRef.current;
-      const result = await pushWorkspaceToGist(snapshot, cfg);
+      let updatedAt: string;
+      let changedFilesCount: number;
+      let skippedNoChanges = false;
+
+      if (provider === "r2") {
+        const result = await pushWorkspaceToR2(snapshot, r2Cfg, workerCfg);
+        updatedAt = result.updatedAt;
+        skippedNoChanges = result.skippedNoChanges;
+        changedFilesCount =
+          result.uploadedSectionCount +
+          result.uploadedObjectCount +
+          result.deletedObjectCount;
+        setR2SyncConfig((prev) => ({
+          ...prev,
+          lastSyncedAt: result.updatedAt,
+          lastRemoteUpdatedAt: result.updatedAt,
+          lastDirection: "push",
+        }));
+      } else {
+        const result = await pushWorkspaceToGist(snapshot, cfg);
+        updatedAt = result.updatedAt;
+        skippedNoChanges = Boolean(result.skippedNoChanges);
+        changedFilesCount =
+          result.uploadedSectionCount +
+          result.uploadedShardCount +
+          result.deletedShardCount;
+        setGistConfig((prev) => ({
+          ...prev,
+          gistId: result.gistId,
+          lastSyncedAt: result.updatedAt,
+          lastRemoteUpdatedAt: result.updatedAt,
+          lastDirection: "push",
+        }));
+      }
+
       const editedDuringPush = hasSyncableWorkspaceChanged(
         snapshot,
         latestWorkspaceRef.current,
       );
-
-      setGistConfig((prev) => ({
-        ...prev,
-        gistId: result.gistId,
-        lastSyncedAt: result.updatedAt,
-        lastRemoteUpdatedAt: result.updatedAt,
-        lastDirection: "push",
-      }));
 
       autoPushConflictRef.current = false;
       autoPushConflictToastShownRef.current = false;
@@ -1886,7 +2031,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               ...prev,
               phase: "idle",
               hasRemoteUpdate: false,
-              remoteUpdatedAt: result.updatedAt,
+              remoteUpdatedAt: updatedAt,
               message: null,
             }
           : prev,
@@ -1901,28 +2046,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
       autoPushDirtyRef.current = false;
       persistGistDirtyFlag(false);
-      const changedFilesCount =
-        result.uploadedSectionCount +
-        result.uploadedShardCount +
-        result.deletedShardCount;
+      const unitLabel = provider === "r2" ? "part" : "file";
       setAutoPushStatus({
         phase: "synced",
         secondsRemaining: null,
         hasPendingChanges: false,
-        lastAutoPushedAt: result.updatedAt,
+        lastAutoPushedAt: updatedAt,
         conflictRemoteUpdatedAt: null,
-        message: result.skippedNoChanges
+        message: skippedNoChanges
           ? "Up to date"
-          : `Auto-pushed (${changedFilesCount} file${changedFilesCount === 1 ? "" : "s"})`,
+          : `Auto-pushed (${changedFilesCount} ${unitLabel}${changedFilesCount === 1 ? "" : "s"})`,
       });
 
       if (
-        !result.skippedNoChanges &&
+        !skippedNoChanges &&
         cfg.autoPushIndicatorEnabled !== false &&
         cfg.autoPushIndicatorStyle === "toast"
       ) {
         pushToast(
-          `Auto-pushed ${changedFilesCount} updated file${changedFilesCount === 1 ? "" : "s"} to GitHub Gist`,
+          `Auto-pushed ${changedFilesCount} updated ${unitLabel}${changedFilesCount === 1 ? "" : "s"} to ${provider === "r2" ? "Cloudflare R2" : "GitHub Gist"}`,
           "success",
         );
       }
@@ -1955,12 +2097,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const scheduleAutoPushCountdown = useCallback(
     (overrideDelaySec?: number) => {
       const cfg = latestGistConfigRef.current;
-      if (
-        !cfg.autoPushEnabled ||
-        !cfg.token.trim() ||
-        !cfg.gistId.trim() ||
-        autoPushConflictRef.current
-      ) {
+      const provider = latestSyncProviderRef.current;
+      const isProviderReady =
+        provider === "r2"
+          ? latestR2WorkerConfiguredRef.current
+          : Boolean(cfg.token.trim() && cfg.gistId.trim());
+      if (!cfg.autoPushEnabled || !isProviderReady || autoPushConflictRef.current) {
         return;
       }
 
@@ -2032,7 +2174,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     autoPushDirtyRef.current = true;
     persistGistDirtyFlag(true);
     const cfg = latestGistConfigRef.current;
-    if (!cfg.autoPushEnabled || !cfg.token.trim() || !cfg.gistId.trim()) {
+    const provider = latestSyncProviderRef.current;
+    const isProviderReady =
+      provider === "r2"
+        ? latestR2WorkerConfiguredRef.current
+        : Boolean(cfg.token.trim() && cfg.gistId.trim());
+    if (!cfg.autoPushEnabled || !isProviderReady) {
       return;
     }
     if (autoPushConflictRef.current) {
@@ -2053,12 +2200,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         e as CustomEvent<{ kind?: SyncDirtyKind; id?: string }>
       ).detail;
       const cfg = latestGistConfigRef.current;
-      if (detail?.kind === "ai" && !cfg.syncAiChats) return;
+      const provider = latestSyncProviderRef.current;
+      const r2Cfg = latestR2SyncConfigRef.current;
+      const syncAi =
+        provider === "r2" ? Boolean(r2Cfg.syncAiChats) : Boolean(cfg.syncAiChats);
+      const syncNotes =
+        provider === "r2"
+          ? r2Cfg.syncNoteBodies !== false
+          : cfg.syncNoteBodies !== false;
+      if (detail?.kind === "ai" && !syncAi) return;
       if (
         (detail?.kind === "note" ||
           detail?.kind === "listItem" ||
           detail?.kind === "image") &&
-        cfg.syncNoteBodies === false
+        !syncNotes
       ) {
         return;
       }
@@ -2066,7 +2221,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       hasUserMutatedRef.current = true;
       autoPushDirtyRef.current = true;
       persistGistDirtyFlag(true);
-      if (!cfg.autoPushEnabled || !cfg.token.trim() || !cfg.gistId.trim()) {
+      const isProviderReady =
+        provider === "r2"
+          ? latestR2WorkerConfiguredRef.current
+          : Boolean(cfg.token.trim() && cfg.gistId.trim());
+      if (!cfg.autoPushEnabled || !isProviderReady) {
         return;
       }
       if (autoPushConflictRef.current) {
@@ -2088,8 +2247,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     const isActive =
       Boolean(gistConfig.autoPushEnabled) &&
-      Boolean(gistConfig.token.trim()) &&
-      Boolean(gistConfig.gistId.trim());
+      (syncProvider === "r2"
+        ? r2WorkerConfigured
+        : Boolean(gistConfig.token.trim()) && Boolean(gistConfig.gistId.trim()));
 
     if (!isActive) {
       clearAutoPushTimers();
@@ -2118,6 +2278,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       scheduleAutoPushCountdown();
     }
   }, [
+    syncProvider,
+    r2WorkerConfigured,
     gistConfig.autoPushEnabled,
     gistConfig.autoPushDelaySeconds,
     gistConfig.token,
@@ -2129,10 +2291,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     const handleOnline = () => {
       const cfg = latestGistConfigRef.current;
+      const provider = latestSyncProviderRef.current;
+      const isProviderReady =
+        provider === "r2"
+          ? latestR2WorkerConfiguredRef.current
+          : Boolean(cfg.token.trim() && cfg.gistId.trim());
       if (
         cfg.autoPushEnabled &&
-        cfg.token.trim() &&
-        cfg.gistId.trim() &&
+        isProviderReady &&
         autoPushDirtyRef.current &&
         !autoPushConflictRef.current
       ) {
@@ -2202,7 +2368,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const runSafeAutoPullCheck = useCallback(
     async (trigger: "boot" | "resume" | "reconnect" | "manual") => {
       const cfg = latestGistConfigRef.current;
-      if (!cfg.autoPullEnabled || !cfg.gistId.trim()) {
+      const provider = latestSyncProviderRef.current;
+      const r2Cfg = latestR2SyncConfigRef.current;
+      const isPullReady =
+        provider === "r2"
+          ? latestR2WorkerConfiguredRef.current
+          : Boolean(cfg.gistId.trim());
+
+      if (!cfg.autoPullEnabled || !isPullReady) {
         clearAutoPullTimers();
         return;
       }
@@ -2252,19 +2425,29 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         autoPullPulledClearRef.current = null;
       }
 
+      const shortLabel = provider === "r2" ? "R2" : "Gist";
+      const fullLabel = provider === "r2" ? "Cloudflare R2" : "GitHub Gist";
+
       lastAutoPullCheckAtRef.current = Date.now();
       latestGistSyncBusyRef.current = "pull";
       setGistSyncBusy("pull");
       setAutoPullStatus((prev) => ({
         ...prev,
         phase: "checking",
-        message: "Checking Gist...",
+        message: `Checking ${shortLabel}...`,
       }));
 
       try {
-        const remoteUpdatedAt = await fetchRemoteGistUpdatedAt(cfg);
+        const workerCfg = provider === "r2" ? loadBookSyncConfig() : undefined;
+        const remoteUpdatedAt =
+          provider === "r2"
+            ? await fetchRemoteR2UpdatedAt(workerCfg)
+            : await fetchRemoteGistUpdatedAt(cfg);
         const nowIso = new Date().toISOString();
-        const knownSyncStr = cfg.lastRemoteUpdatedAt || cfg.lastSyncedAt;
+        const knownSyncStr =
+          provider === "r2"
+            ? r2Cfg.lastRemoteUpdatedAt || r2Cfg.lastSyncedAt
+            : cfg.lastRemoteUpdatedAt || cfg.lastSyncedAt;
         const remoteMs = remoteUpdatedAt ? Date.parse(remoteUpdatedAt) : NaN;
         const knownMs = knownSyncStr ? Date.parse(knownSyncStr) : NaN;
 
@@ -2293,12 +2476,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             hasRemoteUpdate: true,
             lastCheckedAt: nowIso,
             remoteUpdatedAt,
-            message: "Remote Gist is newer — local edits kept safe",
+            message: `Remote ${shortLabel} is newer — local edits kept safe`,
           }));
           if (lastAutoPullConflictRemoteRef.current !== remoteUpdatedAt) {
             lastAutoPullConflictRemoteRef.current = remoteUpdatedAt;
             pushToast(
-              "Auto-pull paused: remote Gist is newer, but this device has unpushed local edits.",
+              `Auto-pull paused: remote ${shortLabel} is newer, but this device has unpushed local edits.`,
               "error",
             );
           }
@@ -2314,10 +2497,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           message: "Auto-pulling...",
         }));
 
-        const preview = await pullWorkspaceFromGist(
-          cfg,
-          latestWorkspaceRef.current,
-        );
+        const preview =
+          provider === "r2"
+            ? await pullWorkspaceFromR2(workerCfg, latestWorkspaceRef.current)
+            : await pullWorkspaceFromGist(cfg, latestWorkspaceRef.current);
 
         // Guard against edits made while the pull request was in flight
         if (autoPushDirtyRef.current) {
@@ -2328,7 +2511,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             hasRemoteUpdate: true,
             lastCheckedAt: new Date().toISOString(),
             remoteUpdatedAt: preview.remoteUpdatedAt,
-            message: "Remote Gist is newer — local edits kept safe",
+            message: `Remote ${shortLabel} is newer — local edits kept safe`,
           }));
           if (lastAutoPullConflictRemoteRef.current !== preview.remoteUpdatedAt) {
             lastAutoPullConflictRemoteRef.current = preview.remoteUpdatedAt;
@@ -2361,12 +2544,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           },
         });
 
-        setGistConfig((prev) => ({
-          ...prev,
-          lastSyncedAt: preview.remoteUpdatedAt,
-          lastRemoteUpdatedAt: preview.remoteUpdatedAt,
-          lastDirection: "pull",
-        }));
+        if (provider === "r2") {
+          setR2SyncConfig((prev) => ({
+            ...prev,
+            lastSyncedAt: preview.remoteUpdatedAt,
+            lastRemoteUpdatedAt: preview.remoteUpdatedAt,
+            lastDirection: "pull",
+          }));
+        } else {
+          setGistConfig((prev) => ({
+            ...prev,
+            lastSyncedAt: preview.remoteUpdatedAt,
+            lastRemoteUpdatedAt: preview.remoteUpdatedAt,
+            lastDirection: "pull",
+          }));
+        }
 
         setAutoPushStatus((prev) => ({
           phase: "idle",
@@ -2391,7 +2583,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           cfg.autoPullIndicatorStyle === "toast"
         ) {
           pushToast(
-            "Auto-pulled latest workspace from GitHub Gist",
+            `Auto-pulled latest workspace from ${fullLabel}`,
             "success",
           );
         }
@@ -2434,7 +2626,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   // Trigger Clean-State Auto-Pull on initial boot / toggle enable, app resume, and reconnect
   useEffect(() => {
     const isActive =
-      Boolean(gistConfig.autoPullEnabled) && Boolean(gistConfig.gistId.trim());
+      Boolean(gistConfig.autoPullEnabled) &&
+      (syncProvider === "r2"
+        ? r2WorkerConfigured
+        : Boolean(gistConfig.gistId.trim()));
 
     if (!isActive) {
       initialAutoPullCheckedRef.current = false;
@@ -2482,6 +2677,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       clearAutoPullTimers();
     };
   }, [
+    syncProvider,
+    r2WorkerConfigured,
     gistConfig.autoPullEnabled,
     gistConfig.gistId,
     gistConfig.autoPullCheckMode,
@@ -8793,8 +8990,97 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         }));
       }
       setGistConfig((prev) => ({ ...prev, ...patch }));
+      if (
+        patch.syncNoteBodies !== undefined ||
+        patch.syncAiChats !== undefined
+      ) {
+        setR2SyncConfig((prev) => ({
+          ...prev,
+          ...(patch.syncNoteBodies !== undefined
+            ? { syncNoteBodies: patch.syncNoteBodies }
+            : {}),
+          ...(patch.syncAiChats !== undefined
+            ? { syncAiChats: patch.syncAiChats }
+            : {}),
+        }));
+      }
     },
     [clearAutoPushTimers],
+  );
+
+  const updateR2SyncConfig = useCallback(
+    (patch: Partial<R2WorkspaceSyncConfig>) => {
+      if (
+        patch.lastDirection === "push" ||
+        patch.lastDirection === "pull" ||
+        patch.lastDirection === "full"
+      ) {
+        autoPushDirtyRef.current = false;
+        persistGistDirtyFlag(false);
+        autoPushConflictRef.current = false;
+        autoPushConflictToastShownRef.current = false;
+        lastAutoPullConflictRemoteRef.current = null;
+        clearAutoPushTimers();
+        setAutoPushStatus((prev) => ({
+          phase: "idle",
+          secondsRemaining: null,
+          hasPendingChanges: false,
+          lastAutoPushedAt: prev.lastAutoPushedAt,
+          conflictRemoteUpdatedAt: null,
+          message: null,
+        }));
+        setAutoPullStatus((prev) => ({
+          ...prev,
+          phase: "idle",
+          hasRemoteUpdate: false,
+          message: null,
+        }));
+      }
+      setR2SyncConfig((prev) => ({ ...prev, ...patch }));
+      if (
+        patch.syncNoteBodies !== undefined ||
+        patch.syncAiChats !== undefined
+      ) {
+        setGistConfig((prev) => ({
+          ...prev,
+          ...(patch.syncNoteBodies !== undefined
+            ? { syncNoteBodies: patch.syncNoteBodies }
+            : {}),
+          ...(patch.syncAiChats !== undefined
+            ? { syncAiChats: patch.syncAiChats }
+            : {}),
+        }));
+      }
+    },
+    [clearAutoPushTimers],
+  );
+
+  const setSyncProvider = useCallback(
+    (nextProvider: WorkspaceSyncProvider) => {
+      if (nextProvider === latestSyncProviderRef.current) return;
+      clearAutoPushTimers();
+      clearAutoPullTimers();
+      autoPushConflictRef.current = false;
+      autoPushConflictToastShownRef.current = false;
+      lastAutoPullConflictRemoteRef.current = null;
+      initialAutoPullCheckedRef.current = false;
+      setAutoPushStatus((prev) => ({
+        phase: "idle",
+        secondsRemaining: null,
+        hasPendingChanges: autoPushDirtyRef.current,
+        lastAutoPushedAt: prev.lastAutoPushedAt,
+        conflictRemoteUpdatedAt: null,
+        message: null,
+      }));
+      setAutoPullStatus((prev) => ({
+        ...prev,
+        phase: "idle",
+        hasRemoteUpdate: false,
+        message: null,
+      }));
+      setSyncProviderState(nextProvider);
+    },
+    [clearAutoPullTimers, clearAutoPushTimers],
   );
 
   const replaceWorkspace = useCallback(
@@ -9321,7 +9607,149 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       latestGistSyncBusyRef.current = null;
       setGistSyncBusy(null);
     }
-  }, [clearAutoPullTimers, clearAutoPushTimers, replaceWorkspace, updateGistConfig, pushToast]);
+  }, [
+    clearAutoPullTimers,
+    clearAutoPushTimers,
+    replaceWorkspace,
+    updateGistConfig,
+    pushToast,
+  ]);
+
+  const quickPushR2 = useCallback(
+    async (options?: { forceFull?: boolean }): Promise<boolean> => {
+      if (latestGistSyncBusyRef.current !== null) return false;
+      clearAutoPushTimers();
+      latestGistSyncBusyRef.current = "push";
+      setGistSyncBusy("push");
+      try {
+        const snapshot = latestWorkspaceRef.current;
+        const result = await pushWorkspaceToR2(
+          snapshot,
+          latestR2SyncConfigRef.current,
+          loadBookSyncConfig(),
+          options,
+        );
+        autoPushDirtyRef.current = false;
+        persistGistDirtyFlag(false);
+        autoPushConflictRef.current = false;
+        autoPushConflictToastShownRef.current = false;
+        lastAutoPullConflictRemoteRef.current = null;
+        updateR2SyncConfig({
+          lastSyncedAt: result.updatedAt,
+          lastRemoteUpdatedAt: result.updatedAt,
+          lastDirection: options?.forceFull ? "full" : "push",
+        });
+        const changedParts =
+          result.uploadedSectionCount + result.uploadedObjectCount;
+        const summaryParts: string[] = [];
+        if (changedParts > 0) {
+          summaryParts.push(
+            `${changedParts} updated part${changedParts === 1 ? "" : "s"}`,
+          );
+        }
+        if (result.deletedObjectCount > 0) {
+          summaryParts.push(`${result.deletedObjectCount} pruned`);
+        }
+        pushToast(
+          result.skippedNoChanges
+            ? "Already up to date with Cloudflare R2"
+            : options?.forceFull
+              ? `Force-synced ${changedParts} part${changedParts === 1 ? "" : "s"} to Cloudflare R2`
+              : `Pushed ${summaryParts.join(" · ")} to Cloudflare R2`,
+          "success",
+        );
+        return true;
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? err.message : "Cloudflare R2 push failed.",
+          "error",
+        );
+        return false;
+      } finally {
+        latestGistSyncBusyRef.current = null;
+        setGistSyncBusy(null);
+      }
+    },
+    [clearAutoPushTimers, updateR2SyncConfig, pushToast],
+  );
+
+  const quickPullR2 = useCallback(async (): Promise<boolean> => {
+    if (latestGistSyncBusyRef.current !== null) return false;
+    clearAutoPushTimers();
+    clearAutoPullTimers();
+    latestGistSyncBusyRef.current = "pull";
+    setGistSyncBusy("pull");
+    try {
+      const preview = await pullWorkspaceFromR2(
+        loadBookSyncConfig(),
+        latestWorkspaceRef.current,
+      );
+      autoPushDirtyRef.current = false;
+      persistGistDirtyFlag(false);
+      autoPushConflictRef.current = false;
+      autoPushConflictToastShownRef.current = false;
+      lastAutoPullConflictRemoteRef.current = null;
+      const fetchedParts =
+        preview.deltaSummary.downloadedSections +
+        preview.deltaSummary.downloadedObjects;
+      const totalParts =
+        preview.deltaSummary.totalSections + preview.deltaSummary.totalObjects;
+      replaceWorkspace(
+        preview.workspace,
+        preview.warnings.length > 0
+          ? `Pulled from Cloudflare R2 (${preview.warnings.length} warning)`
+          : fetchedParts === 0
+            ? "Already up to date with Cloudflare R2"
+            : `Pulled ${fetchedParts}/${totalParts} updated part${fetchedParts === 1 ? "" : "s"} from Cloudflare R2`,
+        {
+          preserveLocalLibrary: true,
+          pulledBodies: {
+            noteBodies: preview.noteBodies,
+            listItemBodies: preview.listItemBodies,
+            noteImages: preview.noteImages,
+            aiBodies: preview.aiBodies,
+            syncedKinds: preview.syncedKinds,
+            applyMode: preview.applyMode,
+            validBodyIds: preview.validBodyIds,
+            isLegacyV1: preview.isLegacyV1,
+          },
+        },
+      );
+      updateR2SyncConfig({
+        lastSyncedAt: preview.remoteUpdatedAt,
+        lastRemoteUpdatedAt: preview.remoteUpdatedAt,
+        lastDirection: "pull",
+      });
+      return true;
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : "Cloudflare R2 pull failed.",
+        "error",
+      );
+      return false;
+    } finally {
+      latestGistSyncBusyRef.current = null;
+      setGistSyncBusy(null);
+    }
+  }, [
+    clearAutoPullTimers,
+    clearAutoPushTimers,
+    replaceWorkspace,
+    updateR2SyncConfig,
+    pushToast,
+  ]);
+
+  const quickPushWorkspace = useCallback(async (): Promise<boolean> => {
+    return latestSyncProviderRef.current === "r2"
+      ? quickPushR2()
+      : quickPushGist();
+  }, [quickPushR2, quickPushGist]);
+
+  const quickPullWorkspace = useCallback(async (): Promise<boolean> => {
+    return latestSyncProviderRef.current === "r2"
+      ? quickPullR2()
+      : quickPullGist();
+  }, [quickPullR2, quickPullGist]);
 
   const clearWorkspaceData = useCallback(() => {
     hasUserMutatedRef.current = true;
@@ -9393,6 +9821,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const gistSyncStatusValue = useMemo<GistSyncStatusContextValue>(
     () => ({
+      syncProvider,
+      isR2WorkspaceConfigured: r2WorkerConfigured,
       gistSyncBusy,
       autoPushStatus,
       dismissAutoPushNotice,
@@ -9401,6 +9831,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       checkAutoPullNow,
     }),
     [
+      syncProvider,
+      r2WorkerConfigured,
       gistSyncBusy,
       autoPushStatus,
       dismissAutoPushNotice,
@@ -9413,6 +9845,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const workspaceContextValue = useMemo<WorkspaceContextValue>(
     () => ({
       workspace,
+      syncProvider,
+      setSyncProvider,
+      r2SyncConfig,
+      updateR2SyncConfig,
+      isR2WorkspaceConfigured: r2WorkerConfigured,
       gistConfig,
       pushToast,
       addFocusItem,
@@ -9597,6 +10034,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteLanguageItem,
       reviewLanguageItem,
       importLanguageItems,
+      quickPushWorkspace,
+      quickPullWorkspace,
+      quickPushR2,
+      quickPullR2,
       quickPushGist,
       quickPullGist,
       rebuildAndCompactGistShards,
@@ -9609,6 +10050,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }),
     [
       workspace,
+      syncProvider,
+      setSyncProvider,
+      r2SyncConfig,
+      updateR2SyncConfig,
+      r2WorkerConfigured,
       gistConfig,
       pushToast,
       addFocusItem,
@@ -9793,6 +10239,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteLanguageItem,
       reviewLanguageItem,
       importLanguageItems,
+      quickPushWorkspace,
+      quickPullWorkspace,
+      quickPushR2,
+      quickPullR2,
       quickPushGist,
       quickPullGist,
       rebuildAndCompactGistShards,

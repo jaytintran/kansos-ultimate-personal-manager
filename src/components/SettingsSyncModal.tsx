@@ -3,15 +3,20 @@ import {
   AlertTriangle,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
   CloudDownload,
   CloudUpload,
+  Copy,
   Database,
   Download,
+  Eraser,
   Eye,
   EyeOff,
   FileText,
   HardDrive,
   Headphones,
+  HelpCircle,
   Languages,
   Layers,
   ListTodo,
@@ -19,6 +24,7 @@ import {
   Moon,
   Palette,
   RefreshCw,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -28,7 +34,9 @@ import {
   Users,
   Wallet,
   X,
+  Zap,
 } from "lucide-react";
+import { useBookSync } from "../context/BookSyncContext";
 import { useGistSyncStatus, useWorkspace } from "../context/WorkspaceContext";
 import { DEFAULT_AUDIO_STATE } from "../data/seedData";
 import { pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
@@ -36,6 +44,7 @@ import { exportAudioBackupZip } from "../lib/audioBackup";
 import { findOrphanedMissingAudioIds } from "../lib/audioFileLoader";
 import { exportLibraryBackupZip } from "../lib/backup";
 import { findOrphanedMissingBookIds } from "../lib/bookFileLoader";
+import { CLOUDFLARE_R2_WORKER_TEMPLATE } from "../lib/bookSync";
 import {
   audioDb,
   libraryDb,
@@ -50,6 +59,7 @@ import {
   ColorMode,
   EntryType,
   GistPayloadDiagnostics,
+  R2PayloadDiagnostics,
   ThemeId,
   TimelineDisplayMode,
   ViewId,
@@ -73,6 +83,14 @@ import {
   pushWorkspaceToGist,
   validateWorkspacePayload,
 } from "../utils/gist";
+import {
+  cleanupOrphanedR2Objects,
+  computeR2PayloadDiagnostics,
+  pullWorkspaceFromR2,
+  type R2PullPreview,
+  type R2UnifiedConnectionResult,
+  testR2UnifiedConnection,
+} from "../utils/r2Sync";
 import { KansoLogo } from "./KansoLogo";
 import { BookSyncSettingsSection } from "./library/BookSyncSettingsSection";
 import { EventComposerStylePicker } from "./events/EventComposerStylePicker";
@@ -174,6 +192,10 @@ const TIMELINE_DEFAULT_TYPES: { id: EntryType; label: string }[] = [
 
 const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
   kanso_workspace_v1: "Primary Workspace JSON",
+  kanso_sync_provider_v1: "Active Cloud Sync Provider",
+  kanso_r2_sync_config_v1: "Cloudflare R2 Workspace Sync Metadata",
+  kanso_r2_hash_cache_v1: "Cloudflare R2 Local SHA-256 Hash Cache",
+  kanso_book_sync_config_v1: "Cloudflare R2 Worker URL, Token & Book Sync Config",
   kanso_gist_config_v1: "GitHub Gist Sync Config & Token",
   kanso_habits_view_mode_v1: "Habits View Mode",
   kanso_habits_range_v1: "Habits Matrix Range",
@@ -225,7 +247,16 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
 }) => {
   const {
     workspace,
+    syncProvider,
+    setSyncProvider,
+    r2SyncConfig,
+    updateR2SyncConfig,
+    isR2WorkspaceConfigured,
     gistConfig,
+    quickPushWorkspace,
+    quickPullWorkspace,
+    quickPushR2,
+    quickPullR2,
     quickPushGist,
     quickPullGist,
     rebuildAndCompactGistShards,
@@ -248,9 +279,16 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     dismissAutoPullNotice,
     checkAutoPullNow,
   } = useGistSyncStatus();
+  const {
+    bookSyncConfig,
+    updateBookSyncConfig,
+    syncBusy: bookSyncBusy,
+    clearSyncError: clearBookSyncError,
+  } = useBookSync();
 
   const [tab, setTab] = useState<SettingsModalTab>(initialTab);
   const [showToken, setShowToken] = useState(false);
+  const [showR2Token, setShowR2Token] = useState(false);
   const [syncBusyLocal, setSyncBusyLocal] = useState<"push" | "pull" | null>(
     null,
   );
@@ -260,6 +298,26 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     useState<GistPayloadDiagnostics | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [compactingShards, setCompactingShards] = useState(false);
+
+  // Cloudflare R2 Workspace Sync UI state
+  const [r2Testing, setR2Testing] = useState(false);
+  const [r2TestResult, setR2TestResult] =
+    useState<R2UnifiedConnectionResult | null>(null);
+  const [r2SyncError, setR2SyncError] = useState<string | null>(null);
+  const [r2PullPreview, setR2PullPreview] = useState<R2PullPreview | null>(
+    null,
+  );
+  const [r2Diagnostics, setR2Diagnostics] =
+    useState<R2PayloadDiagnostics | null>(null);
+  const [r2DiagnosticsLoading, setR2DiagnosticsLoading] = useState(false);
+  const [r2ForcePushing, setR2ForcePushing] = useState(false);
+  const [r2CleaningOrphans, setR2CleaningOrphans] = useState(false);
+  const [showR2SetupGuide, setShowR2SetupGuide] = useState(false);
+  const [showR2WorkerTemplate, setShowR2WorkerTemplate] = useState(false);
+  const [copiedR2Template, setCopiedR2Template] = useState(false);
+  const [legacyGistExpanded, setLegacyGistExpanded] = useState(
+    () => syncProvider === "gist",
+  );
   const [confirmClear, setConfirmClear] = useState(false);
   const [orphanedMissingBookIds, setOrphanedMissingBookIds] = useState<
     string[]
@@ -361,8 +419,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
       setTab(initialTab);
       setSyncError(null);
       setPullPreview(null);
+      setR2SyncError(null);
+      setR2PullPreview(null);
       setConfirmClear(false);
       setConfirmActionKey(null);
+      setLegacyGistExpanded(syncProvider === "gist");
       if (isAndroidApp) {
         setAndroidImportModeState(getAndroidImportMode());
         setAndroidLinkedFolderCount(getAndroidLinkedFolders().length);
@@ -372,7 +433,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         );
       }
     }
-  }, [open, initialTab, isAndroidApp]);
+  }, [open, initialTab, isAndroidApp, syncProvider]);
 
   const refreshSyncDiagnostics = useCallback(async () => {
     setDiagnosticsLoading(true);
@@ -386,14 +447,37 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     }
   }, [workspace, gistConfig]);
 
+  const refreshR2Diagnostics = useCallback(async () => {
+    setR2DiagnosticsLoading(true);
+    try {
+      const diag = await computeR2PayloadDiagnostics(workspace, r2SyncConfig);
+      setR2Diagnostics(diag);
+    } catch {
+      // Ignore diagnostics calculation errors
+    } finally {
+      setR2DiagnosticsLoading(false);
+    }
+  }, [workspace, r2SyncConfig]);
+
   useEffect(() => {
     if (open && tab === "storage") {
       void refreshStorageAudit();
     }
     if (open && tab === "sync") {
-      void refreshSyncDiagnostics();
+      if (syncProvider === "r2") {
+        void refreshR2Diagnostics();
+      } else {
+        void refreshSyncDiagnostics();
+      }
     }
-  }, [open, tab, refreshStorageAudit, refreshSyncDiagnostics]);
+  }, [
+    open,
+    tab,
+    syncProvider,
+    refreshStorageAudit,
+    refreshSyncDiagnostics,
+    refreshR2Diagnostics,
+  ]);
 
   useEffect(() => {
     if (!open || tab !== "storage") return;
@@ -689,6 +773,98 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
       await refreshSyncDiagnostics();
     } finally {
       setCompactingShards(false);
+    }
+  };
+
+  const handleTestR2Connection = async () => {
+    setR2Testing(true);
+    setR2TestResult(null);
+    setR2SyncError(null);
+    clearBookSyncError();
+    const res = await testR2UnifiedConnection(bookSyncConfig);
+    setR2TestResult(res);
+    setR2Testing(false);
+  };
+
+  const handleCopyR2Template = async () => {
+    try {
+      await navigator.clipboard.writeText(CLOUDFLARE_R2_WORKER_TEMPLATE);
+      setCopiedR2Template(true);
+      window.setTimeout(() => setCopiedR2Template(false), 2000);
+    } catch {
+      // Clipboard access denied
+    }
+  };
+
+  const handleFetchR2PullPreview = async () => {
+    setR2SyncError(null);
+    setR2PullPreview(null);
+    setSyncBusyLocal("pull");
+    try {
+      const preview = await pullWorkspaceFromR2(bookSyncConfig, workspace);
+      setR2PullPreview(preview);
+    } catch (err) {
+      setR2SyncError(err instanceof Error ? err.message : "R2 pull failed.");
+    } finally {
+      setSyncBusyLocal(null);
+    }
+  };
+
+  const handleConfirmR2ReplacePull = () => {
+    if (!r2PullPreview) return;
+    replaceWorkspace(
+      r2PullPreview.workspace,
+      "Replaced local workspace from Cloudflare R2 (Library & Audio preserved)",
+      {
+        preserveLocalLibrary: true,
+        pulledBodies: {
+          noteBodies: r2PullPreview.noteBodies,
+          listItemBodies: r2PullPreview.listItemBodies,
+          noteImages: r2PullPreview.noteImages,
+          aiBodies: r2PullPreview.aiBodies,
+          syncedKinds: r2PullPreview.syncedKinds,
+          applyMode: r2PullPreview.applyMode,
+          validBodyIds: r2PullPreview.validBodyIds,
+          isLegacyV1: r2PullPreview.isLegacyV1,
+        },
+      },
+    );
+    updateR2SyncConfig({
+      lastSyncedAt: r2PullPreview.remoteUpdatedAt,
+      lastRemoteUpdatedAt: r2PullPreview.remoteUpdatedAt,
+      lastDirection: "pull",
+    });
+    setR2PullPreview(null);
+  };
+
+  const handleR2ForceFullPush = async () => {
+    setR2SyncError(null);
+    setR2ForcePushing(true);
+    try {
+      await quickPushR2({ forceFull: true });
+      await refreshR2Diagnostics();
+    } finally {
+      setR2ForcePushing(false);
+    }
+  };
+
+  const handleCleanupOrphanedR2Objects = async () => {
+    setR2SyncError(null);
+    setR2CleaningOrphans(true);
+    try {
+      const res = await cleanupOrphanedR2Objects(bookSyncConfig);
+      pushToast(
+        res.deletedCount > 0
+          ? `Cleaned ${res.deletedCount} orphaned R2 ${res.deletedCount === 1 ? "object" : "objects"} (scanned ${res.scannedKeys})`
+          : `No orphaned R2 objects found (scanned ${res.scannedKeys})`,
+        "success",
+      );
+    } catch (err) {
+      setR2SyncError(
+        err instanceof Error ? err.message : "Failed to clean orphaned R2 objects.",
+      );
+    } finally {
+      setR2CleaningOrphans(false);
     }
   };
 
@@ -1370,302 +1546,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
             </>
           )}
 
-          {/* ================= GITHUB GIST SYNC TAB ================= */}
+          {/* ================= CLOUD SYNC TAB (R2 + LEGACY GIST) ================= */}
           {tab === "sync" && (
-            <div className="space-y-4">
-              <p
-                className="text-xs leading-relaxed"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Kanso runs 100% offline. Connect a GitHub Personal Access Token
-                with the <span className="font-mono">gist</span> scope to sync
-                your workspace using compressed multi-file Gist shards (replace-only
-                on pull). Tasks, Focus, Habits, Lists, Events, Notes (including
-                book-linked notes &amp; inline images), Streamer Vault, AI Vault
-                (optional), and all App &amp; View settings sync seamlessly.
-              </p>
-
-              <div
-                className="p-3 rounded-xl border flex items-start gap-2.5 text-xs leading-relaxed"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <BookOpen
-                  className="w-4 h-4 shrink-0 mt-0.5"
-                  style={{ color: "var(--accent)" }}
-                />
-                <div>
-                  <span
-                    className="font-semibold"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    Library binaries &amp; Audio stay local per device:
-                  </span>{" "}
-                  Library book files, folders, highlights/bookmarks, and Audio
-                  tracks &amp; mixes remain local on each device (book-linked
-                  Notes do sync). Pulling from Gist leaves your local Library
-                  &amp; Audio untouched. Use{" "}
-                  <span className="font-medium" style={{ color: "var(--text-primary)" }}>
-                    Storage → Export Library / Audio ZIP
-                  </span>{" "}
-                  to transfer in-app files between devices.
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div className="space-y-1">
-                  <label
-                    className="text-xs font-medium block"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    GitHub Personal Access Token (gist scope)
-                  </label>
-                  <div className="relative flex items-center">
-                    <input
-                      type={showToken ? "text" : "password"}
-                      autoCapitalize="off"
-                      value={gistConfig.token}
-                      onChange={(e) =>
-                        updateGistConfig({ token: e.target.value })
-                      }
-                      placeholder="ghp_... or github_pat_..."
-                      className="w-full pl-3 pr-10 py-2 rounded-xl border text-xs font-mono outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowToken((s) => !s)}
-                      className="absolute right-2 h-7 w-7 flex items-center justify-center rounded-md"
-                      style={{ color: "var(--text-muted)" }}
-                      aria-label={showToken ? "Hide token" : "Show token"}
-                    >
-                      {showToken ? (
-                        <EyeOff className="w-3.5 h-3.5" />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label
-                      className="text-xs font-medium block"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Gist ID (optional on first push)
-                    </label>
-                    <input
-                      type="text"
-                      autoCapitalize="off"
-                      value={gistConfig.gistId}
-                      onChange={(e) =>
-                        updateGistConfig({ gistId: e.target.value })
-                      }
-                      placeholder="Auto-filled on first push"
-                      className="w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label
-                      className="text-xs font-medium block"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Backup Filename
-                    </label>
-                    <input
-                      type="text"
-                      autoCapitalize="off"
-                      value={gistConfig.filename}
-                      onChange={(e) =>
-                        updateGistConfig({ filename: e.target.value })
-                      }
-                      placeholder="kanso-workspace.json"
-                      className="w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Sync Content Scope Toggles */}
-              <div
-                className="p-3.5 rounded-xl border space-y-3"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="text-xs font-semibold">Sharded Body Sync</div>
-
-                {/* Sync Note Bodies */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-0.5 min-w-0">
-                    <div
-                      className="text-xs font-medium"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      Sync Note Bodies
-                    </div>
-                    <p
-                      className="text-[11px] leading-relaxed"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Sync full Note HTML, book-linked notes, long entry details
-                      (&gt;2k chars), list item rich notes, and pasted note images
-                      across compressed shards.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={gistConfig.syncNoteBodies !== false}
-                    aria-label="Sync Note Bodies"
-                    onClick={() =>
-                      updateGistConfig({
-                        syncNoteBodies: gistConfig.syncNoteBodies === false,
-                      })
-                    }
-                    className="h-6 w-10 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        gistConfig.syncNoteBodies !== false
-                          ? "var(--accent)"
-                          : "var(--border-strong)",
-                      justifyContent:
-                        gistConfig.syncNoteBodies !== false
-                          ? "flex-end"
-                          : "flex-start",
-                    }}
-                  >
-                    <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
-                  </button>
-                </div>
-
-                {/* Sync AI Chat Transcripts */}
-                <div
-                  className="pt-2.5 border-t flex items-start justify-between gap-3"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <div className="space-y-0.5 min-w-0">
-                    <div
-                      className="text-xs font-medium"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      Sync AI Chat Transcripts
-                    </div>
-                    <p
-                      className="text-[11px] leading-relaxed"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Include AI Vault conversation turns &amp; annotations in
-                      dedicated compressed shards. Model thinking traces remain
-                      local per device.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={Boolean(gistConfig.syncAiChats)}
-                    aria-label="Sync AI Chat Transcripts"
-                    onClick={() =>
-                      updateGistConfig({
-                        syncAiChats: !gistConfig.syncAiChats,
-                      })
-                    }
-                    className="h-6 w-10 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
-                    style={{
-                      backgroundColor: gistConfig.syncAiChats
-                        ? "var(--accent)"
-                        : "var(--border-strong)",
-                      justifyContent: gistConfig.syncAiChats
-                        ? "flex-end"
-                        : "flex-start",
-                    }}
-                  >
-                    <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Manual Push & Pull Buttons */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={effectiveBusy !== null || compactingShards}
-                  onClick={() => void quickPushGist()}
-                  className="h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
-                  }}
-                >
-                  <CloudUpload className="w-4 h-4" />
-                  <span>
-                    {effectiveBusy === "push" ? "Pushing..." : "Push Now"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={effectiveBusy !== null || compactingShards}
-                  onClick={() => void quickPullGist()}
-                  className="h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-strong)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  <CloudDownload className="w-4 h-4" />
-                  <span>
-                    {effectiveBusy === "pull" ? "Pulling..." : "Instant Pull"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={effectiveBusy !== null || compactingShards}
-                  onClick={() => void handleFetchPullPreview()}
-                  className="h-10 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <span>Preview Remote</span>
-                </button>
-              </div>
-
-              {gistConfig.lastSyncedAt && (
-                <div
-                  className="text-xs font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Last {gistConfig.lastDirection || "sync"}:{" "}
-                  {new Date(gistConfig.lastSyncedAt).toLocaleString()}
-                </div>
-              )}
-
-              {/* Sync Payload & Shard Diagnostics */}
+            <div className="space-y-5">
+              {/* Top Active Provider Selector */}
               <div
                 className="p-3.5 rounded-xl border space-y-2.5"
                 style={{
@@ -1674,285 +1558,978 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold">
-                    <Database
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    <span>Sync Payload &amp; Shard Diagnostics</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={diagnosticsLoading}
-                      onClick={() => void refreshSyncDiagnostics()}
-                      className="h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
-                      style={{
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
+                  <div>
+                    <div className="text-xs font-semibold">
+                      Active Workspace Sync Provider
+                    </div>
+                    <p
+                      className="text-[11px] mt-0.5 leading-snug"
+                      style={{ color: "var(--text-muted)" }}
                     >
-                      <RefreshCw
-                        className={`w-3 h-3 ${diagnosticsLoading ? "animate-spin" : ""}`}
-                      />
-                      <span>Refresh</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        compactingShards ||
-                        effectiveBusy !== null ||
-                        !gistConfig.token.trim()
-                      }
-                      onClick={() => void handleRebuildAndCompactShards()}
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
-                      style={{
-                        borderColor: "var(--border-strong)",
-                        color: "var(--text-primary)",
-                      }}
-                      title="Re-pack all shards from scratch and delete obsolete shard files from the Gist"
-                    >
-                      <Layers className="w-3 h-3" />
-                      <span>
-                        {compactingShards
-                          ? "Compacting..."
-                          : "Rebuild & Compact Shards"}
-                      </span>
-                    </button>
+                      Quick Push/Pull buttons and Auto-Sync automatically route to
+                      your selected provider.
+                    </p>
                   </div>
                 </div>
 
-                {syncDiagnostics ? (
-                  <div
-                    className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums"
-                    style={{ color: "var(--text-secondary)" }}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSyncProvider("r2");
+                      setSyncError(null);
+                      setPullPreview(null);
+                      setLegacyGistExpanded(false);
+                    }}
+                    className="p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-start justify-between gap-2"
+                    style={{
+                      backgroundColor:
+                        syncProvider === "r2"
+                          ? "var(--accent-soft)"
+                          : "var(--bg-canvas)",
+                      borderColor:
+                        syncProvider === "r2"
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                    }}
                   >
-                    <div
-                      className="p-2 rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <div
-                        className="text-[10px] font-sans"
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <Zap
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{
+                            color:
+                              syncProvider === "r2"
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                          }}
+                        />
+                        <span
+                          className="text-xs font-semibold"
+                          style={{
+                            color:
+                              syncProvider === "r2"
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                          }}
+                        >
+                          Cloudflare R2
+                        </span>
+                        <span
+                          className="text-[10px] font-medium px-1.5 py-0.5 rounded"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            color: "var(--accent)",
+                          }}
+                        >
+                          Recommended
+                        </span>
+                      </div>
+                      <p
+                        className="text-[11px] leading-snug"
                         style={{ color: "var(--text-muted)" }}
                       >
-                        Workspace Index
-                      </div>
-                      <div className="font-semibold text-[var(--text-primary)]">
-                        {formatFileSize(
-                          syncDiagnostics.workspaceCompressedBytes,
-                        )}
-                      </div>
-                      <div
-                        className="text-[10px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        raw{" "}
-                        {formatFileSize(
-                          syncDiagnostics.workspaceUncompressedBytes,
-                        )}
-                      </div>
+                        True per-note, image &amp; AI partial sync with raw gzip
+                        and parallel batches.
+                      </p>
                     </div>
+                    {syncProvider === "r2" && (
+                      <Check
+                        className="w-4 h-4 shrink-0 mt-0.5"
+                        style={{ color: "var(--accent)" }}
+                      />
+                    )}
+                  </button>
 
-                    <div
-                      className="p-2 rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <div
-                        className="text-[10px] font-sans"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Note Shards ({syncDiagnostics.notes.shardCount})
-                      </div>
-                      <div className="font-semibold text-[var(--text-primary)]">
-                        {formatFileSize(syncDiagnostics.notes.compressedBytes)}
-                      </div>
-                      <div
-                        className="text-[10px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {syncDiagnostics.notes.itemCount} bodies
-                      </div>
-                    </div>
-
-                    <div
-                      className="p-2 rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <div
-                        className="text-[10px] font-sans"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Image Shards ({syncDiagnostics.images.shardCount})
-                      </div>
-                      <div className="font-semibold text-[var(--text-primary)]">
-                        {formatFileSize(syncDiagnostics.images.compressedBytes)}
-                      </div>
-                      <div
-                        className="text-[10px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {syncDiagnostics.images.itemCount} images
-                      </div>
-                    </div>
-
-                    <div
-                      className="p-2 rounded-lg border"
-                      style={{
-                        backgroundColor: "var(--bg-surface-subtle)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <div
-                        className="text-[10px] font-sans"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        AI Shards ({syncDiagnostics.ai.shardCount})
-                      </div>
-                      <div className="font-semibold text-[var(--text-primary)]">
-                        {formatFileSize(syncDiagnostics.ai.compressedBytes)}
-                      </div>
-                      <div
-                        className="text-[10px]"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {syncDiagnostics.ai.itemCount} chats
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    className="text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSyncProvider("gist");
+                      setR2SyncError(null);
+                      setR2PullPreview(null);
+                      setLegacyGistExpanded(true);
+                    }}
+                    className="p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-start justify-between gap-2"
+                    style={{
+                      backgroundColor:
+                        syncProvider === "gist"
+                          ? "var(--accent-soft)"
+                          : "var(--bg-canvas)",
+                      borderColor:
+                        syncProvider === "gist"
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                    }}
                   >
-                    Calculating gzip payload size...
-                  </div>
-                )}
-
-                {syncDiagnostics && (
-                  <div
-                    className="text-[11px] font-mono tabular-nums flex flex-wrap items-center justify-between gap-2 pt-0.5"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <span>
-                      Total Gist payload:{" "}
-                      <strong className="text-[var(--text-primary)]">
-                        {formatFileSize(syncDiagnostics.totalCompressedBytes)}
-                      </strong>{" "}
-                      (raw{" "}
-                      {formatFileSize(syncDiagnostics.totalUncompressedBytes)})
-                    </span>
-                    <span style={{ color: "var(--accent)" }}>
-                      {syncDiagnostics.savingsPercent}% gzip savings
-                    </span>
-                  </div>
-                )}
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <Server
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{
+                            color:
+                              syncProvider === "gist"
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                          }}
+                        />
+                        <span
+                          className="text-xs font-semibold"
+                          style={{
+                            color:
+                              syncProvider === "gist"
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                          }}
+                        >
+                          Legacy: GitHub Gist
+                        </span>
+                      </div>
+                      <p
+                        className="text-[11px] leading-snug"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Existing multi-file Gist v3 shards with Base64
+                        compression.
+                      </p>
+                    </div>
+                    {syncProvider === "gist" && (
+                      <Check
+                        className="w-4 h-4 shrink-0 mt-0.5"
+                        style={{ color: "var(--accent)" }}
+                      />
+                    )}
+                  </button>
+                </div>
               </div>
 
-              {syncError && (
-                <div
-                  className="p-3 rounded-xl border text-xs"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--danger)",
-                    color: "var(--danger)",
-                  }}
-                >
-                  {syncError}
-                </div>
-              )}
-
-              {/* Pull Confirmation Preview */}
-              {pullPreview && (
-                <div
-                  className="p-4 rounded-xl border space-y-3"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--accent)",
-                  }}
-                >
-                  <div className="text-xs font-semibold">
-                    Remote Gist Snapshot Ready{" "}
-                    {pullPreview.formatVersion === 3
-                      ? "(Delta v3)"
-                      : pullPreview.isLegacyV1
-                        ? "(Legacy v1)"
-                        : "(Compressed v2)"}
-                  </div>
-                  <div
-                    className="text-xs space-y-1"
+              {/* ================= CLOUDFLARE R2 WORKSPACE SYNC ================= */}
+              {syncProvider === "r2" && (
+                <div className="space-y-4">
+                  <p
+                    className="text-xs leading-relaxed"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    <div className="font-mono tabular-nums">
-                      Updated:{" "}
-                      {new Date(pullPreview.remoteUpdatedAt).toLocaleString()}
-                      {pullPreview.summary.shardCount > 0
-                        ? ` · ${pullPreview.summary.shardCount} shards (${formatFileSize(pullPreview.summary.compressedBytes)})`
-                        : ""}
-                      {pullPreview.deltaSummary.isDelta
-                        ? ` · Fetched ${pullPreview.deltaSummary.downloadedSections}/${pullPreview.deltaSummary.totalSections} sections, ${pullPreview.deltaSummary.downloadedShards}/${pullPreview.deltaSummary.totalShards} shards (${formatFileSize(pullPreview.deltaSummary.downloadedBytes)})`
-                        : ""}
-                    </div>
-                    <div className="font-mono tabular-nums">
-                      {pullPreview.summary.entries} entries (
-                      {pullPreview.summary.noteBodies} note bodies,{" "}
-                      {pullPreview.summary.noteImages} images) ·{" "}
-                      {pullPreview.summary.habits} habits ·{" "}
-                      {pullPreview.summary.lists} lists (
-                      {pullPreview.summary.listItems} items,{" "}
-                      {pullPreview.summary.listItemBodies} rich bodies) ·{" "}
-                      {pullPreview.summary.aiChats} AI chats (
-                      {pullPreview.summary.aiChatBodies} transcripts) ·{" "}
-                      {pullPreview.summary.contacts} contacts ·{" "}
-                      {pullPreview.summary.financeTransactions} transactions ·{" "}
-                      {pullPreview.summary.languageItems} language items ·{" "}
-                      {pullPreview.summary.scratchpads} pads ·{" "}
-                      {pullPreview.summary.customTabs} tabs
-                    </div>
-                    {pullPreview.warnings.length > 0 && (
-                      <div
-                        className="pt-1 text-[11px] space-y-0.5"
-                        style={{ color: "var(--warning)" }}
+                    Sync your entire workspace directly to your private
+                    Cloudflare R2 bucket in 9 domain sections plus individual
+                    gzipped objects for every note, rich list item, image, and AI
+                    chat transcript. Only changed items are transferred.
+                  </p>
+
+                  <div
+                    className="p-3 rounded-xl border flex items-start gap-2.5 text-xs leading-relaxed"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <BookOpen
+                      className="w-4 h-4 shrink-0 mt-0.5"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <div>
+                      <span
+                        className="font-semibold"
+                        style={{ color: "var(--text-primary)" }}
                       >
-                        {pullPreview.warnings.map((w, idx) => (
-                          <div key={idx}>Warning: {w}</div>
-                        ))}
+                        Workspace Sync &amp; Book files stay separate:
+                      </span>{" "}
+                      Sharing the same Worker URL &amp; bucket lets you manage
+                      one endpoint, while heavy EPUB/PDF/Audio binaries remain
+                      strictly separate from quick Workspace Push/Pull.
+                    </div>
+                  </div>
+
+                  {/* Shared Worker URL & Token (Device-Local) */}
+                  <div
+                    className="p-3.5 rounded-xl border space-y-3"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="r2-ws-worker-url"
+                        className="text-xs font-medium"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        Shared Cloudflare Worker Endpoint URL (Device-Local)
+                      </label>
+                      <input
+                        id="r2-ws-worker-url"
+                        type="url"
+                        value={bookSyncConfig.workerUrl}
+                        onChange={(e) => {
+                          setR2TestResult(null);
+                          setR2SyncError(null);
+                          clearBookSyncError();
+                          updateBookSyncConfig({ workerUrl: e.target.value });
+                        }}
+                        placeholder="https://kanso-books.yourname.workers.dev"
+                        className="w-full h-9 px-3 rounded-lg border text-xs font-mono outline-none"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="r2-ws-worker-token"
+                        className="text-xs font-medium"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        Worker Bearer Token (Device-Local)
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="r2-ws-worker-token"
+                          type={showR2Token ? "text" : "password"}
+                          value={bookSyncConfig.token}
+                          onChange={(e) => {
+                            setR2TestResult(null);
+                            setR2SyncError(null);
+                            clearBookSyncError();
+                            updateBookSyncConfig({ token: e.target.value });
+                          }}
+                          placeholder="AUTH_TOKEN secret"
+                          className="flex-1 h-9 px-3 rounded-lg border text-xs font-mono outline-none"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowR2Token((v) => !v)}
+                          aria-label={
+                            showR2Token
+                              ? "Hide bearer token"
+                              : "Show bearer token"
+                          }
+                          className="h-9 w-9 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          {showR2Token ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            !isR2WorkspaceConfigured ||
+                            r2Testing ||
+                            effectiveBusy !== null ||
+                            Boolean(bookSyncBusy)
+                          }
+                          onClick={() => void handleTestR2Connection()}
+                          className="h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${r2Testing ? "animate-spin" : ""}`}
+                          />
+                          <span>{r2Testing ? "Testing…" : "Test"}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {r2TestResult && (
+                      <div
+                        className="text-xs px-2.5 py-2 rounded-lg border space-y-1"
+                        style={{
+                          backgroundColor:
+                            r2TestResult.ok &&
+                            r2TestResult.workerSupportsWorkspace
+                              ? "var(--accent-soft)"
+                              : "color-mix(in srgb, var(--danger) 10%, transparent)",
+                          borderColor:
+                            r2TestResult.ok &&
+                            r2TestResult.workerSupportsWorkspace
+                              ? "var(--accent)"
+                              : "var(--danger)",
+                          color:
+                            r2TestResult.ok &&
+                            r2TestResult.workerSupportsWorkspace
+                              ? "var(--accent)"
+                              : "var(--danger)",
+                        }}
+                      >
+                        <div className="flex items-start gap-2">
+                          {r2TestResult.ok &&
+                          r2TestResult.workerSupportsWorkspace ? (
+                            <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          )}
+                          <span>
+                            {!r2TestResult.ok
+                              ? r2TestResult.error || "Connection failed."
+                              : !r2TestResult.workerSupportsWorkspace
+                                ? `Worker reachable (${r2TestResult.bookFilesCount} books), but it is missing Workspace Sync routes. Update your Worker with the template below and click Deploy.`
+                                : `Connected · ${r2TestResult.hasWorkspaceSnapshot ? `Workspace snapshot (${r2TestResult.workspaceSectionCount} sections, ${r2TestResult.workspaceObjectCount} objects)` : "No workspace snapshot pushed yet"} · ${r2TestResult.bookFilesCount} book ${r2TestResult.bookFilesCount === 1 ? "file" : "files"}`}
+                          </span>
+                        </div>
                       </div>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+
+                  {/* Scope Toggles for R2 Partial Objects */}
+                  <div
+                    className="p-3.5 rounded-xl border space-y-3"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="text-xs font-semibold">
+                      Partial Object Sync Scope
+                    </div>
+
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div
+                          className="text-xs font-medium"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          Sync Note Bodies &amp; Pasted Images
+                        </div>
+                        <p
+                          className="text-[11px] leading-relaxed"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Store each externalized Note, rich list item, and pasted
+                          note image as its own compressed R2 object.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={r2SyncConfig.syncNoteBodies !== false}
+                        aria-label="Sync Note Bodies in R2"
+                        onClick={() =>
+                          updateR2SyncConfig({
+                            syncNoteBodies:
+                              r2SyncConfig.syncNoteBodies === false,
+                          })
+                        }
+                        className="h-6 w-10 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            r2SyncConfig.syncNoteBodies !== false
+                              ? "var(--accent)"
+                              : "var(--border-strong)",
+                          justifyContent:
+                            r2SyncConfig.syncNoteBodies !== false
+                              ? "flex-end"
+                              : "flex-start",
+                        }}
+                      >
+                        <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                      </button>
+                    </div>
+
+                    <div
+                      className="pt-2.5 border-t flex items-start justify-between gap-3"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div
+                          className="text-xs font-medium"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          Sync AI Chat Transcripts
+                        </div>
+                        <p
+                          className="text-[11px] leading-relaxed"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Sync each AI Vault conversation individually in R2
+                          (thinking traces stay local per device).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(r2SyncConfig.syncAiChats)}
+                        aria-label="Sync AI Chat Transcripts in R2"
+                        onClick={() =>
+                          updateR2SyncConfig({
+                            syncAiChats: !r2SyncConfig.syncAiChats,
+                          })
+                        }
+                        className="h-6 w-10 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
+                        style={{
+                          backgroundColor: r2SyncConfig.syncAiChats
+                            ? "var(--accent)"
+                            : "var(--border-strong)",
+                          justifyContent: r2SyncConfig.syncAiChats
+                            ? "flex-end"
+                            : "flex-start",
+                        }}
+                      >
+                        <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* R2 Manual Push / Pull / Preview Controls */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={handleConfirmReplacePull}
-                      className="h-8 px-3 rounded-lg text-xs font-semibold"
+                      disabled={
+                        !isR2WorkspaceConfigured ||
+                        effectiveBusy !== null ||
+                        r2ForcePushing
+                      }
+                      onClick={() => {
+                        setR2SyncError(null);
+                        void quickPushR2();
+                      }}
+                      className="h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       style={{
                         backgroundColor: "var(--accent)",
                         color: "var(--accent-fg)",
                       }}
                     >
-                      Replace Local with Gist
+                      <CloudUpload className="w-4 h-4" />
+                      <span>
+                        {effectiveBusy === "push" ? "Pushing..." : "Push Now"}
+                      </span>
                     </button>
+
                     <button
                       type="button"
-                      onClick={() => setPullPreview(null)}
-                      className="h-8 px-3 rounded-lg text-xs"
+                      disabled={
+                        !isR2WorkspaceConfigured ||
+                        effectiveBusy !== null ||
+                        r2ForcePushing
+                      }
+                      onClick={() => {
+                        setR2SyncError(null);
+                        void quickPullR2();
+                      }}
+                      className="h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-strong)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <CloudDownload className="w-4 h-4" />
+                      <span>
+                        {effectiveBusy === "pull"
+                          ? "Pulling..."
+                          : "Instant Pull"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={
+                        !isR2WorkspaceConfigured ||
+                        effectiveBusy !== null ||
+                        r2ForcePushing
+                      }
+                      onClick={() => void handleFetchR2PullPreview()}
+                      className="h-10 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span>Preview Remote</span>
+                    </button>
+                  </div>
+
+                  {r2SyncConfig.lastSyncedAt && (
+                    <div
+                      className="text-xs font-mono tabular-nums"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Cancel
+                      Last R2 {r2SyncConfig.lastDirection || "sync"}:{" "}
+                      {new Date(r2SyncConfig.lastSyncedAt).toLocaleString()}
+                    </div>
+                  )}
+
+                  {r2SyncError && (
+                    <div
+                      className="p-3 rounded-xl border text-xs"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--danger)",
+                        color: "var(--danger)",
+                      }}
+                    >
+                      {r2SyncError}
+                    </div>
+                  )}
+
+                  {/* R2 Pull Confirmation Preview */}
+                  {r2PullPreview && (
+                    <div
+                      className="p-4 rounded-xl border space-y-3"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--accent)",
+                      }}
+                    >
+                      <div className="text-xs font-semibold">
+                        Remote R2 Snapshot Ready (Delta Sync)
+                      </div>
+                      <div
+                        className="text-xs space-y-1"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <div className="font-mono tabular-nums">
+                          Updated:{" "}
+                          {new Date(
+                            r2PullPreview.remoteUpdatedAt,
+                          ).toLocaleString()}
+                          {` · ${r2PullPreview.summary.objectCount} objects (${formatFileSize(r2PullPreview.summary.compressedBytes)})`}
+                          {` · Fetched ${r2PullPreview.deltaSummary.downloadedSections}/${r2PullPreview.deltaSummary.totalSections} sections, ${r2PullPreview.deltaSummary.downloadedObjects}/${r2PullPreview.deltaSummary.totalObjects} objects (${formatFileSize(r2PullPreview.deltaSummary.downloadedBytes)})`}
+                        </div>
+                        <div className="font-mono tabular-nums">
+                          {r2PullPreview.summary.entries} entries (
+                          {r2PullPreview.summary.noteBodies} note bodies,{" "}
+                          {r2PullPreview.summary.noteImages} images) ·{" "}
+                          {r2PullPreview.summary.habits} habits ·{" "}
+                          {r2PullPreview.summary.lists} lists (
+                          {r2PullPreview.summary.listItems} items,{" "}
+                          {r2PullPreview.summary.listItemBodies} rich bodies) ·{" "}
+                          {r2PullPreview.summary.aiChats} AI chats (
+                          {r2PullPreview.summary.aiChatBodies} transcripts) ·{" "}
+                          {r2PullPreview.summary.contacts} contacts ·{" "}
+                          {r2PullPreview.summary.financeTransactions}{" "}
+                          transactions · {r2PullPreview.summary.languageItems}{" "}
+                          language items · {r2PullPreview.summary.scratchpads}{" "}
+                          pads · {r2PullPreview.summary.customTabs} tabs
+                        </div>
+                        {r2PullPreview.warnings.length > 0 && (
+                          <div
+                            className="pt-1 text-[11px] space-y-0.5"
+                            style={{ color: "var(--warning)" }}
+                          >
+                            {r2PullPreview.warnings.map((w, idx) => (
+                              <div key={idx}>Warning: {w}</div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleConfirmR2ReplacePull}
+                          className="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          Replace Local with R2
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setR2PullPreview(null)}
+                          className="h-8 px-3 rounded-lg text-xs cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* R2 Payload & Object Diagnostics */}
+                  <div
+                    className="p-3.5 rounded-xl border space-y-2.5"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <Database
+                          className="w-3.5 h-3.5"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <span>R2 Sync Payload &amp; Object Diagnostics</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={r2DiagnosticsLoading}
+                          onClick={() => void refreshR2Diagnostics()}
+                          className="h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${r2DiagnosticsLoading ? "animate-spin" : ""}`}
+                          />
+                          <span>Refresh</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            !isR2WorkspaceConfigured ||
+                            r2ForcePushing ||
+                            effectiveBusy !== null
+                          }
+                          onClick={() => void handleR2ForceFullPush()}
+                          className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-strong)",
+                            color: "var(--text-primary)",
+                          }}
+                          title="Recompute hashes and upload every section and object from scratch"
+                        >
+                          <Layers className="w-3 h-3" />
+                          <span>
+                            {r2ForcePushing
+                              ? "Syncing..."
+                              : "Force Full Re-sync"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            !isR2WorkspaceConfigured ||
+                            r2CleaningOrphans ||
+                            effectiveBusy !== null
+                          }
+                          onClick={() => void handleCleanupOrphanedR2Objects()}
+                          className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                          title="Scan R2 workspace keys and remove any orphaned blobs not referenced by the active manifest"
+                        >
+                          <Eraser className="w-3 h-3" />
+                          <span>
+                            {r2CleaningOrphans
+                              ? "Cleaning..."
+                              : "Clean Orphans"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {r2Diagnostics ? (
+                      <div
+                        className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <div
+                          className="p-2 rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <div
+                            className="text-[10px] font-sans"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Sections ({r2Diagnostics.sectionCount})
+                          </div>
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {formatFileSize(
+                              r2Diagnostics.workspaceCompressedBytes,
+                            )}
+                          </div>
+                          <div
+                            className="text-[10px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            raw{" "}
+                            {formatFileSize(
+                              r2Diagnostics.workspaceUncompressedBytes,
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          className="p-2 rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <div
+                            className="text-[10px] font-sans"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Note Objects ({r2Diagnostics.notes.objectCount})
+                          </div>
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {formatFileSize(
+                              r2Diagnostics.notes.compressedBytes,
+                            )}
+                          </div>
+                          <div
+                            className="text-[10px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            raw{" "}
+                            {formatFileSize(
+                              r2Diagnostics.notes.uncompressedBytes,
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          className="p-2 rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <div
+                            className="text-[10px] font-sans"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Image Objects ({r2Diagnostics.images.objectCount})
+                          </div>
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {formatFileSize(
+                              r2Diagnostics.images.compressedBytes,
+                            )}
+                          </div>
+                          <div
+                            className="text-[10px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            raw{" "}
+                            {formatFileSize(
+                              r2Diagnostics.images.uncompressedBytes,
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          className="p-2 rounded-lg border"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <div
+                            className="text-[10px] font-sans"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            AI Objects ({r2Diagnostics.ai.objectCount})
+                          </div>
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {formatFileSize(r2Diagnostics.ai.compressedBytes)}
+                          </div>
+                          <div
+                            className="text-[10px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            raw{" "}
+                            {formatFileSize(r2Diagnostics.ai.uncompressedBytes)}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        className="text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Calculating raw gzip payload metrics...
+                      </div>
+                    )}
+
+                    {r2Diagnostics && (
+                      <div
+                        className="text-[11px] font-mono tabular-nums flex flex-wrap items-center justify-between gap-2 pt-0.5"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <span>
+                          Total R2 payload:{" "}
+                          <strong className="text-[var(--text-primary)]">
+                            {formatFileSize(r2Diagnostics.totalCompressedBytes)}
+                          </strong>{" "}
+                          (raw{" "}
+                          {formatFileSize(r2Diagnostics.totalUncompressedBytes)}
+                          )
+                        </span>
+                        <span style={{ color: "var(--accent)" }}>
+                          {r2Diagnostics.savingsPercent}% raw gzip savings
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Collapsible Step-by-Step Guide & Worker Template */}
+                  <div
+                    className="rounded-xl border overflow-hidden"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setShowR2SetupGuide((v) => !v)}
+                      aria-expanded={showR2SetupGuide}
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-medium cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <HelpCircle
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <span>R2 Step-by-Step Setup Guide</span>
+                      </span>
+                      {showR2SetupGuide ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
                     </button>
+
+                    {showR2SetupGuide && (
+                      <div
+                        className="px-3.5 pb-3.5 pt-2.5 border-t space-y-2 text-[11px] leading-relaxed"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <ol className="space-y-1.5 list-decimal pl-4">
+                          <li>
+                            Use your existing Cloudflare Worker + R2 bucket (bound as{" "}
+                            <code className="font-mono">BOOKS_BUCKET</code> with{" "}
+                            <code className="font-mono">AUTH_TOKEN</code> secret), or
+                            create a new R2 bucket and Worker in the Cloudflare Dashboard.
+                          </li>
+                          <li>
+                            Expand{" "}
+                            <button
+                              type="button"
+                              onClick={() => setShowR2WorkerTemplate(true)}
+                              className="underline font-medium cursor-pointer"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              Unified Cloudflare Worker Setup Template
+                            </button>{" "}
+                            below, copy the script, paste it in your Worker&apos;s{" "}
+                            <span className="font-medium">Edit code</span> view, and click{" "}
+                            <span className="font-medium">Deploy</span>.
+                          </li>
+                          <li>
+                            Paste your Worker URL and Bearer Token above on each device,
+                            click <span className="font-medium">Test</span>, then click{" "}
+                            <span className="font-medium">Push Now</span> on your primary
+                            device and <span className="font-medium">Instant Pull</span>{" "}
+                            on secondary devices.
+                          </li>
+                        </ol>
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    className="rounded-xl border overflow-hidden"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setShowR2WorkerTemplate((v) => !v)}
+                      aria-expanded={showR2WorkerTemplate}
+                      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-medium cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <span>Unified Cloudflare Worker Setup Template</span>
+                      {showR2WorkerTemplate ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+
+                    {showR2WorkerTemplate && (
+                      <div
+                        className="px-3.5 pb-3.5 pt-2 border-t space-y-2.5"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p
+                            className="text-[11px] leading-relaxed"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Supports both Workspace Sync (
+                            <code className="font-mono">/workspace/*</code>) and Book
+                            Sync (<code className="font-mono">/files/*</code>,{" "}
+                            <code className="font-mono">/covers/*</code>) using{" "}
+                            <code className="font-mono">BOOKS_BUCKET</code> &amp;{" "}
+                            <code className="font-mono">AUTH_TOKEN</code>.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyR2Template()}
+                            className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              borderColor: "var(--border-strong)",
+                              color: "var(--text-primary)",
+                            }}
+                          >
+                            {copiedR2Template ? (
+                              <>
+                                <Check className="w-3 h-3 text-[var(--accent)]" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy Script</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <pre
+                          className="p-2.5 rounded-lg border text-[10px] font-mono overflow-x-auto max-h-56 leading-relaxed"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          {CLOUDFLARE_R2_WORKER_TEMPLATE}
+                        </pre>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
 
-              {/* Safe Hybrid Auto-Push Settings */}
+              {/* ================= SHARED AUTOMATION: AUTO-PUSH & AUTO-PULL ================= */}
               <div
                 className="pt-4 border-t space-y-3"
                 style={{ borderColor: "var(--border-subtle)" }}
@@ -1967,8 +2544,12 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         Safe Hybrid Auto-Push
                       </span>
                       {gistConfig.autoPushEnabled &&
-                        gistConfig.token.trim() &&
-                        gistConfig.gistId.trim() && (
+                        (syncProvider === "r2"
+                          ? isR2WorkspaceConfigured
+                          : Boolean(
+                              gistConfig.token.trim() &&
+                                gistConfig.gistId.trim(),
+                            )) && (
                           <span
                             className="text-[11px] font-mono tabular-nums"
                             style={{
@@ -1999,9 +2580,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       className="text-[11px] leading-relaxed"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Waits for an idle pause after you edit, checks the remote
-                      Gist timestamp first, and automatically pauses if another
-                      device pushed newer changes.
+                      Waits for an idle pause after you edit, checks the remote{" "}
+                      {syncProvider === "r2" ? "R2 manifest" : "Gist"} timestamp
+                      first, and automatically pauses if another device pushed
+                      newer changes.
                     </p>
                   </div>
 
@@ -2030,7 +2612,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 </div>
 
                 {gistConfig.autoPushEnabled &&
-                  (!gistConfig.token.trim() || !gistConfig.gistId.trim()) && (
+                  (syncProvider === "r2"
+                    ? !isR2WorkspaceConfigured
+                    : !gistConfig.token.trim() || !gistConfig.gistId.trim()) && (
                     <div
                       className="p-2.5 rounded-xl border text-[11px] leading-relaxed"
                       style={{
@@ -2039,9 +2623,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         color: "var(--text-secondary)",
                       }}
                     >
-                      {!gistConfig.token.trim()
-                        ? "Add your GitHub Personal Access Token above and push once to activate Auto-Push."
-                        : "Click Push Now once (or paste an existing Gist ID) so Auto-Push knows which Gist to watch and update."}
+                      {syncProvider === "r2"
+                        ? "Enter your Cloudflare Worker URL & Bearer Token above and push once to activate Auto-Push."
+                        : !gistConfig.token.trim()
+                          ? "Add your GitHub Personal Access Token below in Legacy GitHub Gist and push once to activate Auto-Push."
+                          : "Click Push Now once (or paste an existing Gist ID) in Legacy GitHub Gist so Auto-Push knows which Gist to update."}
                     </div>
                   )}
 
@@ -2058,13 +2644,18 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       style={{ color: "var(--danger)" }}
                     >
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      <span>Auto-Push Paused — Remote Gist Is Newer</span>
+                      <span>
+                        Auto-Push Paused — Remote{" "}
+                        {syncProvider === "r2" ? "Cloudflare R2" : "Gist"} Is
+                        Newer
+                      </span>
                     </div>
                     <p
                       className="text-[11px] leading-relaxed"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      Another device updated your Gist
+                      Another device updated your{" "}
+                      {syncProvider === "r2" ? "Cloudflare R2 workspace" : "Gist"}
                       {autoPushStatus.conflictRemoteUpdatedAt
                         ? ` at ${new Date(autoPushStatus.conflictRemoteUpdatedAt).toLocaleString()}`
                         : ""}
@@ -2075,7 +2666,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       <button
                         type="button"
                         disabled={effectiveBusy !== null}
-                        onClick={() => void quickPullGist()}
+                        onClick={() => void quickPullWorkspace()}
                         className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         style={{
                           backgroundColor: "var(--accent)",
@@ -2333,41 +2924,45 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       >
                         Clean-State Auto-Pull
                       </span>
-                      {gistConfig.autoPullEnabled && gistConfig.gistId.trim() && (
-                        <span
-                          className="text-[11px] font-mono tabular-nums"
-                          style={{
-                            color:
-                              autoPullStatus.phase === "conflict" ||
-                              autoPullStatus.phase === "error"
-                                ? "var(--danger)"
-                                : "var(--accent)",
-                          }}
-                        >
-                          ·{" "}
-                          {autoPullStatus.phase === "checking"
-                            ? "Checking..."
-                            : autoPullStatus.phase === "pulling"
-                              ? "Pulling..."
-                              : autoPullStatus.phase === "pulled"
-                                ? "Synced"
-                                : autoPullStatus.phase === "conflict"
-                                  ? "Paused (Local edits)"
-                                  : autoPullStatus.phase === "offline"
-                                    ? "Offline"
-                                    : autoPullStatus.phase === "error"
-                                      ? "Error"
-                                      : "Ready"}
-                        </span>
-                      )}
+                      {gistConfig.autoPullEnabled &&
+                        (syncProvider === "r2"
+                          ? isR2WorkspaceConfigured
+                          : Boolean(gistConfig.gistId.trim())) && (
+                          <span
+                            className="text-[11px] font-mono tabular-nums"
+                            style={{
+                              color:
+                                autoPullStatus.phase === "conflict" ||
+                                autoPullStatus.phase === "error"
+                                  ? "var(--danger)"
+                                  : "var(--accent)",
+                            }}
+                          >
+                            ·{" "}
+                            {autoPullStatus.phase === "checking"
+                              ? "Checking..."
+                              : autoPullStatus.phase === "pulling"
+                                ? "Pulling..."
+                                : autoPullStatus.phase === "pulled"
+                                  ? "Synced"
+                                  : autoPullStatus.phase === "conflict"
+                                    ? "Paused (Local edits)"
+                                    : autoPullStatus.phase === "offline"
+                                      ? "Offline"
+                                      : autoPullStatus.phase === "error"
+                                        ? "Error"
+                                        : "Ready"}
+                          </span>
+                        )}
                     </div>
                     <p
                       className="text-[11px] leading-relaxed"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Checks for newer Gist updates on launch, app resume, and
-                      reconnect. Automatically pulls only when this device has
-                      no unpushed local edits.
+                      Checks for newer{" "}
+                      {syncProvider === "r2" ? "Cloudflare R2" : "Gist"} updates
+                      on launch, app resume, and reconnect. Automatically pulls
+                      only when this device has no unpushed local edits.
                     </p>
                   </div>
 
@@ -2395,19 +2990,23 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   </button>
                 </div>
 
-                {gistConfig.autoPullEnabled && !gistConfig.gistId.trim() && (
-                  <div
-                    className="p-2.5 rounded-xl border text-[11px] leading-relaxed"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    Paste your existing Gist ID above (or push once from your
-                    primary device) so Auto-Pull knows which Gist to watch.
-                  </div>
-                )}
+                {gistConfig.autoPullEnabled &&
+                  (syncProvider === "r2"
+                    ? !isR2WorkspaceConfigured
+                    : !gistConfig.gistId.trim()) && (
+                    <div
+                      className="p-2.5 rounded-xl border text-[11px] leading-relaxed"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      {syncProvider === "r2"
+                        ? "Enter your Cloudflare Worker URL & Bearer Token above so Auto-Pull can check R2 for updates."
+                        : "Paste your existing Gist ID in Legacy GitHub Gist below (or push once from your primary device) so Auto-Pull knows which Gist to watch."}
+                    </div>
+                  )}
 
                 {autoPullStatus.phase === "conflict" && (
                   <div
@@ -2428,7 +3027,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       className="text-[11px] leading-relaxed"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      Remote Gist was updated
+                      Remote {syncProvider === "r2" ? "R2 workspace" : "Gist"}{" "}
+                      was updated
                       {autoPullStatus.remoteUpdatedAt
                         ? ` at ${new Date(autoPullStatus.remoteUpdatedAt).toLocaleString()}`
                         : ""}
@@ -2439,7 +3039,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       <button
                         type="button"
                         disabled={effectiveBusy !== null}
-                        onClick={() => void quickPullGist()}
+                        onClick={() => void quickPullWorkspace()}
                         className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         style={{
                           backgroundColor: "var(--accent)",
@@ -2447,13 +3047,15 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         }}
                       >
                         <CloudDownload className="w-3.5 h-3.5" />
-                        <span>Pull & Overwrite Local</span>
+                        <span>Pull &amp; Overwrite Local</span>
                       </button>
-                      {gistConfig.token.trim() && (
+                      {(syncProvider === "r2"
+                        ? isR2WorkspaceConfigured
+                        : Boolean(gistConfig.token.trim())) && (
                         <button
                           type="button"
                           disabled={effectiveBusy !== null}
-                          onClick={() => void quickPushGist()}
+                          onClick={() => void quickPushWorkspace()}
                           className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           style={{
                             borderColor: "var(--border-subtle)",
@@ -2496,7 +3098,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         >
                           When to Check for Remote Updates
                         </span>
-                        {gistConfig.gistId.trim() && (
+                        {(syncProvider === "r2"
+                          ? isR2WorkspaceConfigured
+                          : Boolean(gistConfig.gistId.trim())) && (
                           <button
                             type="button"
                             disabled={effectiveBusy !== null}
@@ -2825,8 +3429,717 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 )}
               </div>
 
-              {/* Book Sync (Cloudflare R2 — Separate from Gist) */}
-              <BookSyncSettingsSection />
+              {/* Book Sync (Cloudflare R2 — Separate from Workspace Sync) */}
+              <BookSyncSettingsSection
+                hideWorkerConfig={syncProvider === "r2"}
+              />
+
+              {/* ================= COLLAPSIBLE LEGACY: GITHUB GIST SYNC ================= */}
+              <div
+                className="rounded-xl border overflow-hidden"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor:
+                    syncProvider === "gist"
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setLegacyGistExpanded((v) => !v)}
+                  aria-expanded={legacyGistExpanded}
+                  className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Server
+                      className="w-4 h-4 shrink-0"
+                      style={{
+                        color:
+                          syncProvider === "gist"
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className="text-xs font-semibold"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          Legacy: GitHub Gist Sync
+                        </span>
+                        <span
+                          className="text-[10px] font-medium px-1.5 py-0.5 rounded"
+                          style={{
+                            backgroundColor:
+                              syncProvider === "gist"
+                                ? "var(--accent-soft)"
+                                : "var(--bg-canvas)",
+                            color:
+                              syncProvider === "gist"
+                                ? "var(--accent)"
+                                : "var(--text-muted)",
+                          }}
+                        >
+                          {syncProvider === "gist"
+                            ? "Active Provider"
+                            : gistConfig.token.trim() || gistConfig.gistId.trim()
+                              ? "Configured · Standby"
+                              : "Legacy"}
+                        </span>
+                      </div>
+                      <p
+                        className="text-[11px] truncate mt-0.5"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Original compressed multi-file Gist v3 shard sync (kept
+                        intact for backward compatibility).
+                      </p>
+                    </div>
+                  </div>
+                  {legacyGistExpanded ? (
+                    <ChevronUp
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                  ) : (
+                    <ChevronDown
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                  )}
+                </button>
+
+                {legacyGistExpanded && (
+                  <div
+                    className="p-3.5 border-t space-y-4"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  >
+                    {syncProvider !== "gist" && (
+                      <div
+                        className="p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <span>
+                          Cloudflare R2 is currently active for quick Push/Pull &amp;
+                          Auto-Sync. You can still manually trigger Legacy Gist
+                          below or switch back.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSyncProvider("gist")}
+                          className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer"
+                          style={{
+                            borderColor: "var(--accent)",
+                            color: "var(--accent)",
+                            backgroundColor: "var(--accent-soft)",
+                          }}
+                        >
+                          Use Legacy Gist
+                        </button>
+                      </div>
+                    )}
+
+                    <p
+                      className="text-xs leading-relaxed"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Connect a GitHub Personal Access Token with the{" "}
+                      <span className="font-mono">gist</span> scope to sync
+                      your workspace using compressed multi-file Gist shards
+                      (replace-only on pull).
+                    </p>
+
+                    <div
+                      className="p-3 rounded-xl border flex items-start gap-2.5 text-xs leading-relaxed"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <BookOpen
+                        className="w-4 h-4 shrink-0 mt-0.5"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <div>
+                        <span
+                          className="font-semibold"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          Library binaries &amp; Audio stay local per device:
+                        </span>{" "}
+                        Library book files, folders, highlights/bookmarks, and
+                        Audio tracks &amp; mixes remain local on each device
+                        (book-linked Notes do sync). Pulling from Gist leaves
+                        your local Library &amp; Audio untouched.
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <label
+                          className="text-xs font-medium block"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          GitHub Personal Access Token (gist scope)
+                        </label>
+                        <div className="relative flex items-center">
+                          <input
+                            type={showToken ? "text" : "password"}
+                            autoCapitalize="off"
+                            value={gistConfig.token}
+                            onChange={(e) =>
+                              updateGistConfig({ token: e.target.value })
+                            }
+                            placeholder="ghp_... or github_pat_..."
+                            className="w-full pl-3 pr-10 py-2 rounded-xl border text-xs font-mono outline-none"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-primary)",
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowToken((s) => !s)}
+                            className="absolute right-2 h-7 w-7 flex items-center justify-center rounded-md"
+                            style={{ color: "var(--text-muted)" }}
+                            aria-label={showToken ? "Hide token" : "Show token"}
+                          >
+                            {showToken ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label
+                            className="text-xs font-medium block"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            Gist ID (optional on first push)
+                          </label>
+                          <input
+                            type="text"
+                            autoCapitalize="off"
+                            value={gistConfig.gistId}
+                            onChange={(e) =>
+                              updateGistConfig({ gistId: e.target.value })
+                            }
+                            placeholder="Auto-filled on first push"
+                            className="w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-primary)",
+                            }}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            className="text-xs font-medium block"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            Backup Filename
+                          </label>
+                          <input
+                            type="text"
+                            autoCapitalize="off"
+                            value={gistConfig.filename}
+                            onChange={(e) =>
+                              updateGistConfig({ filename: e.target.value })
+                            }
+                            placeholder="kanso-workspace.json"
+                            className="w-full px-3 py-2 rounded-xl border text-xs font-mono outline-none"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-primary)",
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Sync Content Scope Toggles */}
+                    <div
+                      className="p-3.5 rounded-xl border space-y-3"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="text-xs font-semibold">
+                        Sharded Body Sync
+                      </div>
+
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-0.5 min-w-0">
+                          <div
+                            className="text-xs font-medium"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            Sync Note Bodies
+                          </div>
+                          <p
+                            className="text-[11px] leading-relaxed"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Sync full Note HTML, book-linked notes, long entry
+                            details (&gt;2k chars), list item rich notes, and
+                            pasted note images across compressed shards.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={gistConfig.syncNoteBodies !== false}
+                          aria-label="Sync Note Bodies"
+                          onClick={() =>
+                            updateGistConfig({
+                              syncNoteBodies: gistConfig.syncNoteBodies === false,
+                            })
+                          }
+                          className="h-6 w-10 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              gistConfig.syncNoteBodies !== false
+                                ? "var(--accent)"
+                                : "var(--border-strong)",
+                            justifyContent:
+                              gistConfig.syncNoteBodies !== false
+                                ? "flex-end"
+                                : "flex-start",
+                          }}
+                        >
+                          <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                        </button>
+                      </div>
+
+                      <div
+                        className="pt-2.5 border-t flex items-start justify-between gap-3"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <div
+                            className="text-xs font-medium"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            Sync AI Chat Transcripts
+                          </div>
+                          <p
+                            className="text-[11px] leading-relaxed"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Include AI Vault conversation turns &amp; annotations
+                            in dedicated compressed shards. Model thinking traces
+                            remain local per device.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(gistConfig.syncAiChats)}
+                          aria-label="Sync AI Chat Transcripts"
+                          onClick={() =>
+                            updateGistConfig({
+                              syncAiChats: !gistConfig.syncAiChats,
+                            })
+                          }
+                          className="h-6 w-10 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: gistConfig.syncAiChats
+                              ? "var(--accent)"
+                              : "var(--border-strong)",
+                            justifyContent: gistConfig.syncAiChats
+                              ? "flex-end"
+                              : "flex-start",
+                          }}
+                        >
+                          <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Manual Legacy Gist Push & Pull Buttons */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={effectiveBusy !== null || compactingShards}
+                        onClick={() => void quickPushGist()}
+                        className="h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <CloudUpload className="w-4 h-4" />
+                        <span>
+                          {effectiveBusy === "push"
+                            ? "Pushing..."
+                            : "Push Gist Now"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={effectiveBusy !== null || compactingShards}
+                        onClick={() => void quickPullGist()}
+                        className="h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-strong)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <CloudDownload className="w-4 h-4" />
+                        <span>
+                          {effectiveBusy === "pull"
+                            ? "Pulling..."
+                            : "Pull Gist Now"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={effectiveBusy !== null || compactingShards}
+                        onClick={() => void handleFetchPullPreview()}
+                        className="h-10 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <span>Preview Remote</span>
+                      </button>
+                    </div>
+
+                    {gistConfig.lastSyncedAt && (
+                      <div
+                        className="text-xs font-mono tabular-nums"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Last Gist {gistConfig.lastDirection || "sync"}:{" "}
+                        {new Date(gistConfig.lastSyncedAt).toLocaleString()}
+                      </div>
+                    )}
+
+                    {/* Sync Payload & Shard Diagnostics */}
+                    <div
+                      className="p-3.5 rounded-xl border space-y-2.5"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold">
+                          <Database
+                            className="w-3.5 h-3.5"
+                            style={{ color: "var(--accent)" }}
+                          />
+                          <span>Gist Payload &amp; Shard Diagnostics</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={diagnosticsLoading}
+                            onClick={() => void refreshSyncDiagnostics()}
+                            className="h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${diagnosticsLoading ? "animate-spin" : ""}`}
+                            />
+                            <span>Refresh</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              compactingShards ||
+                              effectiveBusy !== null ||
+                              !gistConfig.token.trim()
+                            }
+                            onClick={() => void handleRebuildAndCompactShards()}
+                            className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 cursor-pointer"
+                            style={{
+                              borderColor: "var(--border-strong)",
+                              color: "var(--text-primary)",
+                            }}
+                            title="Re-pack all shards from scratch and delete obsolete shard files from the Gist"
+                          >
+                            <Layers className="w-3 h-3" />
+                            <span>
+                              {compactingShards
+                                ? "Compacting..."
+                                : "Rebuild & Compact Shards"}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {syncDiagnostics ? (
+                        <div
+                          className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <div
+                            className="p-2 rounded-lg border"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <div
+                              className="text-[10px] font-sans"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Workspace Index
+                            </div>
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {formatFileSize(
+                                syncDiagnostics.workspaceCompressedBytes,
+                              )}
+                            </div>
+                            <div
+                              className="text-[10px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              raw{" "}
+                              {formatFileSize(
+                                syncDiagnostics.workspaceUncompressedBytes,
+                              )}
+                            </div>
+                          </div>
+
+                          <div
+                            className="p-2 rounded-lg border"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <div
+                              className="text-[10px] font-sans"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Note Shards ({syncDiagnostics.notes.shardCount})
+                            </div>
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {formatFileSize(
+                                syncDiagnostics.notes.compressedBytes,
+                              )}
+                            </div>
+                            <div
+                              className="text-[10px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {syncDiagnostics.notes.itemCount} bodies
+                            </div>
+                          </div>
+
+                          <div
+                            className="p-2 rounded-lg border"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <div
+                              className="text-[10px] font-sans"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Image Shards ({syncDiagnostics.images.shardCount})
+                            </div>
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {formatFileSize(
+                                syncDiagnostics.images.compressedBytes,
+                              )}
+                            </div>
+                            <div
+                              className="text-[10px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {syncDiagnostics.images.itemCount} images
+                            </div>
+                          </div>
+
+                          <div
+                            className="p-2 rounded-lg border"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <div
+                              className="text-[10px] font-sans"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              AI Shards ({syncDiagnostics.ai.shardCount})
+                            </div>
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {formatFileSize(
+                                syncDiagnostics.ai.compressedBytes,
+                              )}
+                            </div>
+                            <div
+                              className="text-[10px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {syncDiagnostics.ai.itemCount} chats
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          className="text-[11px]"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Click Refresh to calculate Gist gzip payload size.
+                        </div>
+                      )}
+
+                      {syncDiagnostics && (
+                        <div
+                          className="text-[11px] font-mono tabular-nums flex flex-wrap items-center justify-between gap-2 pt-0.5"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <span>
+                            Total Gist payload:{" "}
+                            <strong className="text-[var(--text-primary)]">
+                              {formatFileSize(
+                                syncDiagnostics.totalCompressedBytes,
+                              )}
+                            </strong>{" "}
+                            (raw{" "}
+                            {formatFileSize(
+                              syncDiagnostics.totalUncompressedBytes,
+                            )}
+                            )
+                          </span>
+                          <span style={{ color: "var(--accent)" }}>
+                            {syncDiagnostics.savingsPercent}% gzip savings
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {syncError && (
+                      <div
+                        className="p-3 rounded-xl border text-xs"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--danger)",
+                          color: "var(--danger)",
+                        }}
+                      >
+                        {syncError}
+                      </div>
+                    )}
+
+                    {/* Legacy Gist Pull Confirmation Preview */}
+                    {pullPreview && (
+                      <div
+                        className="p-4 rounded-xl border space-y-3"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--accent)",
+                        }}
+                      >
+                        <div className="text-xs font-semibold">
+                          Remote Gist Snapshot Ready{" "}
+                          {pullPreview.formatVersion === 3
+                            ? "(Delta v3)"
+                            : pullPreview.isLegacyV1
+                              ? "(Legacy v1)"
+                              : "(Compressed v2)"}
+                        </div>
+                        <div
+                          className="text-xs space-y-1"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <div className="font-mono tabular-nums">
+                            Updated:{" "}
+                            {new Date(
+                              pullPreview.remoteUpdatedAt,
+                            ).toLocaleString()}
+                            {pullPreview.summary.shardCount > 0
+                              ? ` · ${pullPreview.summary.shardCount} shards (${formatFileSize(pullPreview.summary.compressedBytes)})`
+                              : ""}
+                            {pullPreview.deltaSummary.isDelta
+                              ? ` · Fetched ${pullPreview.deltaSummary.downloadedSections}/${pullPreview.deltaSummary.totalSections} sections, ${pullPreview.deltaSummary.downloadedShards}/${pullPreview.deltaSummary.totalShards} shards (${formatFileSize(pullPreview.deltaSummary.downloadedBytes)})`
+                              : ""}
+                          </div>
+                          <div className="font-mono tabular-nums">
+                            {pullPreview.summary.entries} entries (
+                            {pullPreview.summary.noteBodies} note bodies,{" "}
+                            {pullPreview.summary.noteImages} images) ·{" "}
+                            {pullPreview.summary.habits} habits ·{" "}
+                            {pullPreview.summary.lists} lists (
+                            {pullPreview.summary.listItems} items,{" "}
+                            {pullPreview.summary.listItemBodies} rich bodies) ·{" "}
+                            {pullPreview.summary.aiChats} AI chats (
+                            {pullPreview.summary.aiChatBodies} transcripts) ·{" "}
+                            {pullPreview.summary.contacts} contacts ·{" "}
+                            {pullPreview.summary.financeTransactions}{" "}
+                            transactions · {pullPreview.summary.languageItems}{" "}
+                            language items · {pullPreview.summary.scratchpads}{" "}
+                            pads · {pullPreview.summary.customTabs} tabs
+                          </div>
+                          {pullPreview.warnings.length > 0 && (
+                            <div
+                              className="pt-1 text-[11px] space-y-0.5"
+                              style={{ color: "var(--warning)" }}
+                            >
+                              {pullPreview.warnings.map((w, idx) => (
+                                <div key={idx}>Warning: {w}</div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleConfirmReplacePull}
+                            className="h-8 px-3 rounded-lg text-xs font-semibold"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            Replace Local with Gist
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPullPreview(null)}
+                            className="h-8 px-3 rounded-lg text-xs"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Local Offline JSON Export / Import */}
               <div
