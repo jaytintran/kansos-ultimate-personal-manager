@@ -258,6 +258,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     quickPullWorkspace,
     quickPushR2,
     quickPullR2,
+    openWorkspaceR2PushConflictPrompt,
     quickPushGist,
     quickPullGist,
     rebuildAndCompactGistShards,
@@ -2665,19 +2666,37 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       overwritten.
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={effectiveBusy !== null}
-                        onClick={() => void quickPullWorkspace()}
-                        className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <CloudDownload className="w-3.5 h-3.5" />
-                        <span>Instant Pull Now</span>
-                      </button>
+                      {syncProvider === "r2" ? (
+                        <button
+                          type="button"
+                          disabled={effectiveBusy !== null}
+                          onClick={() =>
+                            void openWorkspaceR2PushConflictPrompt()
+                          }
+                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>Resolve Conflict</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={effectiveBusy !== null}
+                          onClick={() => void quickPullWorkspace()}
+                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <CloudDownload className="w-3.5 h-3.5" />
+                          <span>Instant Pull Now</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={dismissAutoPushNotice}

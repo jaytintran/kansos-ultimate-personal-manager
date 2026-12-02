@@ -29,6 +29,7 @@ import type {
   NoteBodyRecord,
   R2ObjectBreakdown,
   R2PayloadDiagnostics,
+  R2WorkspaceItemCounts,
   R2WorkspaceManifest,
   R2WorkspaceObjectKind,
   R2WorkspaceObjectManifestEntry,
@@ -131,6 +132,29 @@ export interface R2OrphanCleanupResult {
   scannedKeys: number;
   deletedCount: number;
   deletedKeys: string[];
+}
+
+export interface R2WorkspacePushConflictInfo {
+  reason: "fresh-device" | "remote-newer";
+  cloudUpdatedAt: string | null;
+  localLastSyncedAt: string | null;
+  cloudCounts: R2WorkspaceItemCounts;
+  localCounts: R2WorkspaceItemCounts;
+  manifest: R2WorkspaceManifest;
+}
+
+export interface R2MergedWorkspaceResult {
+  mergedWorkspace: KansoWorkspace;
+  filteredPulledBodies: {
+    noteBodies: NoteBodyRecord[];
+    listItemBodies: ListItemBodyRecord[];
+    noteImages: StoredNoteImage[];
+    aiBodies: AiChatBodyRecord[];
+    syncedKinds: {
+      noteBodies: boolean;
+      aiChats: boolean;
+    };
+  };
 }
 
 // ============================================================================
@@ -801,6 +825,7 @@ async function fetchRemoteWorkspaceManifest(
       noteBodies: parsed.syncedKinds?.noteBodies ?? true,
       aiChats: Boolean(parsed.syncedKinds?.aiChats),
     },
+    itemCounts: parsed.itemCounts,
     sections: parsed.sections,
     objects:
       parsed.objects && typeof parsed.objects === "object"
@@ -914,14 +939,19 @@ export async function pushWorkspaceToR2(
   workspace: KansoWorkspace,
   r2Config: Pick<R2WorkspaceSyncConfig, "syncNoteBodies" | "syncAiChats">,
   workerConfig?: BookSyncConfig,
-  options?: { forceFull?: boolean },
+  options?: {
+    forceFull?: boolean;
+    prefetchedManifest?: R2WorkspaceManifest | null;
+  },
 ): Promise<R2PushResult> {
   const { baseUrl, token } = assertR2Configured(workerConfig);
   const forceFull = Boolean(options?.forceFull);
 
   const [health, remoteManifest, prepared] = await Promise.all([
     checkWorkerHealth(baseUrl, token),
-    fetchRemoteWorkspaceManifest(baseUrl, token),
+    options && "prefetchedManifest" in options
+      ? Promise.resolve(options.prefetchedManifest ?? null)
+      : fetchRemoteWorkspaceManifest(baseUrl, token),
     prepareR2WorkspaceSnapshot(workspace, r2Config, {
       forceRecompute: forceFull,
     }),
@@ -1127,6 +1157,7 @@ export async function pushWorkspaceToR2(
     version: 1,
     updatedAt: prepared.updatedAt,
     syncedKinds: prepared.syncedKinds,
+    itemCounts: computeWorkspaceItemCounts(workspace),
     sections: manifestSections,
     objects: manifestObjects,
   };
@@ -1182,9 +1213,12 @@ async function fetchAndDecodeR2Json<T>(
 export async function pullWorkspaceFromR2(
   workerConfig?: BookSyncConfig,
   localWorkspace?: KansoWorkspace,
+  options?: { prefetchedManifest?: R2WorkspaceManifest | null },
 ): Promise<R2PullPreview> {
   const { baseUrl, token } = assertR2Configured(workerConfig);
-  const manifest = await fetchRemoteWorkspaceManifest(baseUrl, token);
+  const manifest =
+    options?.prefetchedManifest ??
+    (await fetchRemoteWorkspaceManifest(baseUrl, token));
   if (!manifest) {
     throw new Error(
       "No Kanso workspace snapshot found in Cloudflare R2 yet. Push from your primary device first.",
@@ -1649,6 +1683,426 @@ export async function cleanupOrphanedR2Objects(
     scannedKeys: bucketKeys.length,
     deletedCount: deletedKeys.length,
     deletedKeys,
+  };
+}
+
+// ============================================================================
+// Pre-Push Conflict Inspection & Safe Pull-Then-Push Merge
+// ============================================================================
+
+export function computeWorkspaceItemCounts(
+  workspace: KansoWorkspace,
+): R2WorkspaceItemCounts {
+  const entriesList = Array.isArray(workspace.entries) ? workspace.entries : [];
+  let notes = 0;
+  let entries = 0;
+  for (const item of entriesList) {
+    if (item.type === "note") notes += 1;
+    else entries += 1;
+  }
+  return {
+    entries,
+    notes,
+    lists: Array.isArray(workspace.lists) ? workspace.lists.length : 0,
+    listItems: Array.isArray(workspace.listItems)
+      ? workspace.listItems.length
+      : 0,
+    habits: Array.isArray(workspace.habits) ? workspace.habits.length : 0,
+    streams: Array.isArray(workspace.streams) ? workspace.streams.length : 0,
+    aiChats: Array.isArray(workspace.aiChats) ? workspace.aiChats.length : 0,
+    contacts: Array.isArray(workspace.contacts) ? workspace.contacts.length : 0,
+  };
+}
+
+async function resolveRemoteWorkspaceCounts(
+  baseUrl: string,
+  token: string,
+  manifest: R2WorkspaceManifest,
+): Promise<R2WorkspaceItemCounts> {
+  if (manifest.itemCounts) {
+    return manifest.itemCounts;
+  }
+
+  // Fallback for existing manifests without cached itemCounts: fetch lightweight metadata slices in parallel
+  const fetchSec = async <T,>(section: GistWorkspaceSectionKey): Promise<T | null> => {
+    if (!manifest.sections?.[section]) return null;
+    try {
+      const { data } = await fetchAndDecodeR2Json<T>(
+        baseUrl,
+        token,
+        `/workspace/sections/${encodeURIComponent(section)}`,
+      );
+      return data;
+    } catch {
+      return null;
+    }
+  };
+
+  const [entriesSec, listsSec, habitsSec, streamerSec, aiMetaSec, contactsSec] =
+    await Promise.all([
+      fetchSec<WorkspaceSectionsDataMap["entries"]>("entries"),
+      fetchSec<WorkspaceSectionsDataMap["lists"]>("lists"),
+      fetchSec<WorkspaceSectionsDataMap["habits"]>("habits"),
+      fetchSec<WorkspaceSectionsDataMap["streamer"]>("streamer"),
+      fetchSec<WorkspaceSectionsDataMap["aiMeta"]>("aiMeta"),
+      fetchSec<WorkspaceSectionsDataMap["contacts"]>("contacts"),
+    ]);
+
+  const rawEntries = Array.isArray(entriesSec?.entries) ? entriesSec.entries : [];
+  let notes = 0;
+  let entries = 0;
+  for (const item of rawEntries) {
+    if (item?.type === "note") notes += 1;
+    else entries += 1;
+  }
+
+  return {
+    entries,
+    notes,
+    lists: Array.isArray(listsSec?.lists) ? listsSec.lists.length : 0,
+    listItems: Array.isArray(listsSec?.listItems) ? listsSec.listItems.length : 0,
+    habits: Array.isArray(habitsSec?.habits) ? habitsSec.habits.length : 0,
+    streams: Array.isArray(streamerSec?.streams) ? streamerSec.streams.length : 0,
+    aiChats: Array.isArray(aiMetaSec?.aiChats) ? aiMetaSec.aiChats.length : 0,
+    contacts: Array.isArray(contactsSec?.contacts)
+      ? contactsSec.contacts.length
+      : 0,
+  };
+}
+
+export async function inspectR2WorkspacePushConflict(
+  localWorkspace: KansoWorkspace,
+  workerConfig?: BookSyncConfig,
+  r2Config?: Pick<R2WorkspaceSyncConfig, "lastSyncedAt" | "lastRemoteUpdatedAt">,
+): Promise<{
+  conflict: R2WorkspacePushConflictInfo | null;
+  manifest: R2WorkspaceManifest | null;
+}> {
+  const { baseUrl, token } = assertR2Configured(workerConfig);
+  const manifest = await fetchRemoteWorkspaceManifest(baseUrl, token);
+  if (!manifest) {
+    return { conflict: null, manifest: null };
+  }
+
+  const knownSyncStr =
+    r2Config?.lastRemoteUpdatedAt || r2Config?.lastSyncedAt || null;
+  const knownMs = knownSyncStr ? Date.parse(knownSyncStr) : NaN;
+  const remoteMs = manifest.updatedAt ? Date.parse(manifest.updatedAt) : NaN;
+
+  const isFreshDevice = !knownSyncStr || Number.isNaN(knownMs);
+  const isRemoteNewer =
+    !isFreshDevice && !Number.isNaN(remoteMs) && remoteMs > knownMs + 1000;
+
+  if (!isFreshDevice && !isRemoteNewer) {
+    return { conflict: null, manifest };
+  }
+
+  const [cloudCounts, localCounts] = await Promise.all([
+    resolveRemoteWorkspaceCounts(baseUrl, token, manifest),
+    Promise.resolve(computeWorkspaceItemCounts(localWorkspace)),
+  ]);
+
+  return {
+    manifest,
+    conflict: {
+      reason: isFreshDevice ? "fresh-device" : "remote-newer",
+      cloudUpdatedAt: manifest.updatedAt || null,
+      localLastSyncedAt: knownSyncStr,
+      cloudCounts,
+      localCounts,
+      manifest,
+    },
+  };
+}
+
+function getRecordTimestampMs(record: unknown): number {
+  if (!record || typeof record !== "object") return 0;
+  const r = record as Record<string, unknown>;
+  const candidates = [
+    r.updatedAt,
+    r.lastTurnAt,
+    r.lastPlayedAt,
+    r.completedAt,
+    r.addedAt,
+    r.createdAt,
+  ];
+  let best = 0;
+  for (const c of candidates) {
+    if (typeof c === "number" && Number.isFinite(c) && c > best) {
+      best = c;
+    } else if (typeof c === "string" && c) {
+      const parsed = Date.parse(c);
+      if (!Number.isNaN(parsed) && parsed > best) {
+        best = parsed;
+      }
+    }
+  }
+  return best;
+}
+
+function mergeArrayByIdNewer<T extends { id: string }>(
+  remoteArr: T[] | undefined,
+  localArr: T[] | undefined,
+  onKeepLocal?: (id: string) => void,
+): T[] {
+  const remote = Array.isArray(remoteArr) ? remoteArr : [];
+  const local = Array.isArray(localArr) ? localArr : [];
+  const map = new Map<string, T>();
+  const remoteTsMap = new Map<string, number>();
+
+  for (const item of remote) {
+    if (!item?.id) continue;
+    map.set(item.id, item);
+    remoteTsMap.set(item.id, getRecordTimestampMs(item));
+  }
+
+  for (const localItem of local) {
+    if (!localItem?.id) continue;
+    if (!map.has(localItem.id)) {
+      map.set(localItem.id, localItem);
+      onKeepLocal?.(localItem.id);
+      continue;
+    }
+    const localTs = getRecordTimestampMs(localItem);
+    const remoteTs = remoteTsMap.get(localItem.id) ?? 0;
+    if (localTs > remoteTs) {
+      map.set(localItem.id, localItem);
+      onKeepLocal?.(localItem.id);
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+function mergeHabitsNewer(
+  remoteArr: KansoWorkspace["habits"],
+  localArr: KansoWorkspace["habits"],
+): KansoWorkspace["habits"] {
+  const remote = Array.isArray(remoteArr) ? remoteArr : [];
+  const local = Array.isArray(localArr) ? localArr : [];
+  const map = new Map<string, KansoWorkspace["habits"][number]>();
+  for (const h of remote) {
+    if (h?.id) map.set(h.id, h);
+  }
+  for (const localHabit of local) {
+    if (!localHabit?.id) continue;
+    const remoteHabit = map.get(localHabit.id);
+    if (!remoteHabit) {
+      map.set(localHabit.id, localHabit);
+      continue;
+    }
+    const localTs = getRecordTimestampMs(localHabit);
+    const remoteTs = getRecordTimestampMs(remoteHabit);
+    const base = localTs > remoteTs ? localHabit : remoteHabit;
+    map.set(localHabit.id, {
+      ...base,
+      completions: {
+        ...(remoteHabit.completions ?? {}),
+        ...(localHabit.completions ?? {}),
+      },
+      missedDates:
+        remoteHabit.missedDates || localHabit.missedDates
+          ? {
+              ...(remoteHabit.missedDates ?? {}),
+              ...(localHabit.missedDates ?? {}),
+            }
+          : undefined,
+    });
+  }
+  return Array.from(map.values());
+}
+
+export function mergeR2WorkspaceForPullThenPush(
+  localWorkspace: KansoWorkspace,
+  pullPreview: R2PullPreview,
+): R2MergedWorkspaceResult {
+  const remote = pullPreview.workspace;
+  const newerLocalNoteIds = new Set<string>();
+  const newerLocalListItemIds = new Set<string>();
+  const newerLocalAiChatIds = new Set<string>();
+
+  const mergedEntries = mergeArrayByIdNewer(
+    remote.entries,
+    localWorkspace.entries,
+    (id) => {
+      newerLocalNoteIds.add(id);
+    },
+  );
+  const mergedListItems = mergeArrayByIdNewer(
+    remote.listItems,
+    localWorkspace.listItems,
+    (id) => {
+      newerLocalListItemIds.add(id);
+    },
+  );
+  const mergedAiChats = mergeArrayByIdNewer(
+    remote.aiChats,
+    localWorkspace.aiChats,
+    (id) => {
+      newerLocalAiChatIds.add(id);
+    },
+  );
+
+  const localWorkspaceMs = Date.parse(localWorkspace.updatedAt || "");
+  const remoteWorkspaceMs = Date.parse(remote.updatedAt || "");
+  const localOverallNewer =
+    !Number.isNaN(localWorkspaceMs) &&
+    (Number.isNaN(remoteWorkspaceMs) || localWorkspaceMs > remoteWorkspaceMs);
+
+  const mergedStreamTopicOrder = Array.from(
+    new Set([
+      ...(localWorkspace.streamTopicOrder ?? []),
+      ...(remote.streamTopicOrder ?? []),
+    ]),
+  );
+
+  const mergedWorkspace: KansoWorkspace = {
+    ...(localOverallNewer ? remote : localWorkspace),
+    ...(localOverallNewer ? localWorkspace : remote),
+    version: Math.max(localWorkspace.version || 3, remote.version || 3),
+    updatedAt: new Date().toISOString(),
+    entries: mergedEntries,
+    scratchpads: mergeArrayByIdNewer(
+      remote.scratchpads,
+      localWorkspace.scratchpads,
+    ),
+    customTabs: mergeArrayByIdNewer(
+      remote.customTabs,
+      localWorkspace.customTabs,
+    ),
+    noteNotebooks: mergeArrayByIdNewer(
+      remote.noteNotebooks,
+      localWorkspace.noteNotebooks,
+    ),
+    aiChats: mergedAiChats,
+    aiChatFolders: mergeArrayByIdNewer(
+      remote.aiChatFolders,
+      localWorkspace.aiChatFolders,
+    ),
+    habits: mergeHabitsNewer(remote.habits, localWorkspace.habits),
+    habitLogs: mergeArrayByIdNewer(remote.habitLogs, localWorkspace.habitLogs),
+    lists: mergeArrayByIdNewer(remote.lists, localWorkspace.lists),
+    listItems: mergedListItems,
+    // Keep local Library books/audio untouched; synced shelf orders merged cleanly
+    books: localWorkspace.books,
+    libraryFolders: localWorkspace.libraryFolders,
+    libraryCategories: localWorkspace.libraryCategories,
+    libraryViewFolders: localWorkspace.libraryViewFolders,
+    bookBookmarks: localWorkspace.bookBookmarks,
+    bookHighlights: localWorkspace.bookHighlights,
+    libraryFolderOrder: {
+      ...(remote.libraryFolderOrder ?? {}),
+      ...(localWorkspace.libraryFolderOrder ?? {}),
+    },
+    libraryCategoryOrder: {
+      ...(remote.libraryCategoryOrder ?? {}),
+      ...(localWorkspace.libraryCategoryOrder ?? {}),
+    },
+    libraryTagOrder:
+      localOverallNewer && localWorkspace.libraryTagOrder?.length
+        ? localWorkspace.libraryTagOrder
+        : remote.libraryTagOrder ?? localWorkspace.libraryTagOrder,
+    streams: mergeArrayByIdNewer(remote.streams, localWorkspace.streams),
+    streamFolders: mergeArrayByIdNewer(
+      remote.streamFolders,
+      localWorkspace.streamFolders,
+    ),
+    streamPlaylistFolders: mergeArrayByIdNewer(
+      remote.streamPlaylistFolders,
+      localWorkspace.streamPlaylistFolders,
+    ),
+    streamTopicIcons: {
+      ...(remote.streamTopicIcons ?? {}),
+      ...(localWorkspace.streamTopicIcons ?? {}),
+    },
+    streamTopicOrder: mergedStreamTopicOrder,
+    streamChannels: {
+      ...(remote.streamChannels ?? {}),
+      ...(localWorkspace.streamChannels ?? {}),
+    },
+    streamPresets: mergeArrayByIdNewer(
+      remote.streamPresets,
+      localWorkspace.streamPresets,
+    ),
+    audioTracks: localWorkspace.audioTracks,
+    audioFolders: localWorkspace.audioFolders,
+    audioPlaylists: localWorkspace.audioPlaylists,
+    audioMixPresets: localWorkspace.audioMixPresets,
+    audioState: localWorkspace.audioState,
+    contacts: mergeArrayByIdNewer(remote.contacts, localWorkspace.contacts),
+    contactCircles: mergeArrayByIdNewer(
+      remote.contactCircles,
+      localWorkspace.contactCircles,
+    ),
+    financeAccounts: mergeArrayByIdNewer(
+      remote.financeAccounts,
+      localWorkspace.financeAccounts,
+    ),
+    financeCategories: mergeArrayByIdNewer(
+      remote.financeCategories,
+      localWorkspace.financeCategories,
+    ),
+    financeTransactions: mergeArrayByIdNewer(
+      remote.financeTransactions,
+      localWorkspace.financeTransactions,
+    ),
+    financeSubscriptions: mergeArrayByIdNewer(
+      remote.financeSubscriptions,
+      localWorkspace.financeSubscriptions,
+    ),
+    financeSettings: localOverallNewer
+      ? localWorkspace.financeSettings ?? remote.financeSettings
+      : remote.financeSettings ?? localWorkspace.financeSettings,
+    languages: mergeArrayByIdNewer(remote.languages, localWorkspace.languages),
+    languageDecks: mergeArrayByIdNewer(
+      remote.languageDecks,
+      localWorkspace.languageDecks,
+    ),
+    languageItems: mergeArrayByIdNewer(
+      remote.languageItems,
+      localWorkspace.languageItems,
+    ),
+    languageDailyStats: (() => {
+      const statsMap = new Map<
+        string,
+        NonNullable<KansoWorkspace["languageDailyStats"]>[number]
+      >();
+      for (const s of [
+        ...(remote.languageDailyStats ?? []),
+        ...(localWorkspace.languageDailyStats ?? []),
+      ]) {
+        const key = `${s.dateKey}::${s.languageId}`;
+        const prev = statsMap.get(key);
+        if (!prev) {
+          statsMap.set(key, s);
+        } else {
+          statsMap.set(key, {
+            dateKey: s.dateKey,
+            languageId: s.languageId,
+            reviewedCount: Math.max(prev.reviewedCount || 0, s.reviewedCount || 0),
+            capturedCount: Math.max(prev.capturedCount || 0, s.capturedCount || 0),
+          });
+        }
+      }
+      return Array.from(statsMap.values());
+    })(),
+  };
+
+  return {
+    mergedWorkspace,
+    filteredPulledBodies: {
+      noteBodies: pullPreview.noteBodies.filter(
+        (b) => !newerLocalNoteIds.has(b.noteId),
+      ),
+      listItemBodies: pullPreview.listItemBodies.filter(
+        (b) => !newerLocalListItemIds.has(b.itemId),
+      ),
+      noteImages: pullPreview.noteImages,
+      aiBodies: pullPreview.aiBodies.filter(
+        (b) => !newerLocalAiChatIds.has(b.chatId),
+      ),
+      syncedKinds: pullPreview.syncedKinds,
+    },
   };
 }
 

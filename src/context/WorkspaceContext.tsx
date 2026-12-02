@@ -66,6 +66,7 @@ import {
   NoteBodyRecord,
   NoteNotebook,
   NoteStatus,
+  R2WorkspaceManifest,
   R2WorkspaceSyncConfig,
   ScratchpadCard,
   StackSlot,
@@ -151,9 +152,16 @@ import {
   pushWorkspaceToGist,
 } from "../utils/gist";
 import {
+  R2PushConflictModal,
+  type R2ConflictAction,
+} from "../components/R2PushConflictModal";
+import {
   fetchRemoteR2UpdatedAt,
+  inspectR2WorkspacePushConflict,
+  mergeR2WorkspaceForPullThenPush,
   pullWorkspaceFromR2,
   pushWorkspaceToR2,
+  type R2WorkspacePushConflictInfo,
 } from "../utils/r2Sync";
 import { syncNativeStatusBar } from "../utils/nativeStatusBar";
 import { extractUrlFromListInput, parseNlpInput } from "../utils/nlp";
@@ -1773,8 +1781,12 @@ interface WorkspaceContextValue {
   // Settings, Sync & Reset
   quickPushWorkspace: () => Promise<boolean>;
   quickPullWorkspace: () => Promise<boolean>;
-  quickPushR2: (options?: { forceFull?: boolean }) => Promise<boolean>;
+  quickPushR2: (options?: {
+    forceFull?: boolean;
+    bypassConflictCheck?: boolean;
+  }) => Promise<boolean>;
   quickPullR2: () => Promise<boolean>;
+  openWorkspaceR2PushConflictPrompt: () => Promise<boolean>;
   quickPushGist: () => Promise<boolean>;
   quickPullGist: () => Promise<boolean>;
   rebuildAndCompactGistShards: () => Promise<boolean>;
@@ -1847,6 +1859,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     message: null,
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [r2PushConflictPrompt, setR2PushConflictPrompt] = useState<{
+    conflict: R2WorkspacePushConflictInfo;
+    busyAction: R2ConflictAction | null;
+    forceFull?: boolean;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+  const r2ConflictModalOpenRef = useRef(false);
 
   const latestWorkspaceRef = useRef<KansoWorkspace>(workspace);
   latestWorkspaceRef.current = workspace;
@@ -9916,80 +9935,91 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     pushToast,
   ]);
 
-  const quickPushR2 = useCallback(
-    async (options?: { forceFull?: boolean }): Promise<boolean> => {
-      if (latestGistSyncBusyRef.current !== null) return false;
-      clearAutoPushTimers();
-      latestGistSyncBusyRef.current = "push";
-      setGistSyncBusy("push");
-      try {
-        const snapshot = latestWorkspaceRef.current;
-        const result = await pushWorkspaceToR2(
-          snapshot,
-          latestR2SyncConfigRef.current,
-          loadBookSyncConfig(),
-          options,
-        );
-        autoPushDirtyRef.current = false;
-        persistGistDirtyFlag(false);
-        autoPushConflictRef.current = false;
-        autoPushConflictToastShownRef.current = false;
-        lastAutoPullConflictRemoteRef.current = null;
-        updateR2SyncConfig({
-          lastSyncedAt: result.updatedAt,
-          lastRemoteUpdatedAt: result.updatedAt,
-          lastDirection: options?.forceFull ? "full" : "push",
-        });
-        const changedParts =
-          result.uploadedSectionCount + result.uploadedObjectCount;
-        const summaryParts: string[] = [];
-        if (changedParts > 0) {
-          summaryParts.push(
-            `${changedParts} updated part${changedParts === 1 ? "" : "s"}`,
-          );
-        }
-        if (result.deletedObjectCount > 0) {
-          summaryParts.push(`${result.deletedObjectCount} pruned`);
-        }
-        pushToast(
-          result.skippedNoChanges
-            ? "Already up to date with Cloudflare R2"
-            : options?.forceFull
-              ? `Force-synced ${changedParts} part${changedParts === 1 ? "" : "s"} to Cloudflare R2`
-              : `Pushed ${summaryParts.join(" · ")} to Cloudflare R2`,
-          "success",
-        );
-        return true;
-      } catch (err) {
-        pushToast(
-          err instanceof Error ? err.message : "Cloudflare R2 push failed.",
-          "error",
-        );
-        return false;
-      } finally {
-        latestGistSyncBusyRef.current = null;
-        setGistSyncBusy(null);
-      }
-    },
-    [clearAutoPushTimers, updateR2SyncConfig, pushToast],
-  );
-
-  const quickPullR2 = useCallback(async (): Promise<boolean> => {
-    if (latestGistSyncBusyRef.current !== null) return false;
-    clearAutoPushTimers();
-    clearAutoPullTimers();
-    latestGistSyncBusyRef.current = "pull";
-    setGistSyncBusy("pull");
-    try {
-      const preview = await pullWorkspaceFromR2(
+  const executeDirectR2Push = useCallback(
+    async (
+      snapshot: KansoWorkspace,
+      options?: {
+        forceFull?: boolean;
+        prefetchedManifest?: R2WorkspaceManifest | null;
+      },
+    ): Promise<boolean> => {
+      const result = await pushWorkspaceToR2(
+        snapshot,
+        latestR2SyncConfigRef.current,
         loadBookSyncConfig(),
-        latestWorkspaceRef.current,
+        options,
       );
       autoPushDirtyRef.current = false;
       persistGistDirtyFlag(false);
       autoPushConflictRef.current = false;
       autoPushConflictToastShownRef.current = false;
       lastAutoPullConflictRemoteRef.current = null;
+      setAutoPushStatus((prev) =>
+        prev.phase === "conflict" || prev.phase === "error" || prev.phase === "pending"
+          ? {
+              ...prev,
+              phase: "idle",
+              secondsRemaining: null,
+              hasPendingChanges: false,
+              lastAutoPushedAt: result.updatedAt,
+              conflictRemoteUpdatedAt: null,
+              message: null,
+            }
+          : prev,
+      );
+      updateR2SyncConfig({
+        lastSyncedAt: result.updatedAt,
+        lastRemoteUpdatedAt: result.updatedAt,
+        lastDirection: options?.forceFull ? "full" : "push",
+      });
+      const changedParts =
+        result.uploadedSectionCount + result.uploadedObjectCount;
+      const summaryParts: string[] = [];
+      if (changedParts > 0) {
+        summaryParts.push(
+          `${changedParts} updated part${changedParts === 1 ? "" : "s"}`,
+        );
+      }
+      if (result.deletedObjectCount > 0) {
+        summaryParts.push(`${result.deletedObjectCount} pruned`);
+      }
+      pushToast(
+        result.skippedNoChanges
+          ? "Already up to date with Cloudflare R2"
+          : options?.forceFull
+            ? `Force-synced ${changedParts} part${changedParts === 1 ? "" : "s"} to Cloudflare R2`
+            : `Pushed ${summaryParts.join(" · ")} to Cloudflare R2`,
+        "success",
+      );
+      return true;
+    },
+    [updateR2SyncConfig, pushToast],
+  );
+
+  const executeDirectR2Pull = useCallback(
+    async (prefetchedManifest?: R2WorkspaceManifest | null): Promise<boolean> => {
+      const preview = await pullWorkspaceFromR2(
+        loadBookSyncConfig(),
+        latestWorkspaceRef.current,
+        prefetchedManifest ? { prefetchedManifest } : undefined,
+      );
+      autoPushDirtyRef.current = false;
+      persistGistDirtyFlag(false);
+      autoPushConflictRef.current = false;
+      autoPushConflictToastShownRef.current = false;
+      lastAutoPullConflictRemoteRef.current = null;
+      setAutoPushStatus((prev) =>
+        prev.phase === "conflict"
+          ? {
+              ...prev,
+              phase: "idle",
+              secondsRemaining: null,
+              hasPendingChanges: false,
+              conflictRemoteUpdatedAt: null,
+              message: null,
+            }
+          : prev,
+      );
       const fetchedParts =
         preview.deltaSummary.downloadedSections +
         preview.deltaSummary.downloadedObjects;
@@ -10022,6 +10052,293 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         lastDirection: "pull",
       });
       return true;
+    },
+    [replaceWorkspace, updateR2SyncConfig],
+  );
+
+  const openR2ConflictDialog = useCallback(
+    (
+      conflict: R2WorkspacePushConflictInfo,
+      forceFull?: boolean,
+    ): Promise<boolean> => {
+      r2ConflictModalOpenRef.current = true;
+      return new Promise<boolean>((resolve) => {
+        setR2PushConflictPrompt({
+          conflict,
+          busyAction: null,
+          forceFull,
+          resolve,
+        });
+      });
+    },
+    [],
+  );
+
+  const handleR2PushConflictAction = useCallback(
+    async (action: R2ConflictAction) => {
+      const activePrompt = r2PushConflictPrompt;
+      if (!activePrompt || activePrompt.busyAction !== null) return;
+
+      if (action === "cancel") {
+        r2ConflictModalOpenRef.current = false;
+        setR2PushConflictPrompt(null);
+        activePrompt.resolve(false);
+        return;
+      }
+
+      clearAutoPushTimers();
+      clearAutoPullTimers();
+      setR2PushConflictPrompt((prev) =>
+        prev ? { ...prev, busyAction: action } : null,
+      );
+      const busyKind: "push" | "pull" = action === "pull" ? "pull" : "push";
+      latestGistSyncBusyRef.current = busyKind;
+      setGistSyncBusy(busyKind);
+
+      try {
+        if (action === "overwrite") {
+          const ok = await executeDirectR2Push(latestWorkspaceRef.current, {
+            forceFull: activePrompt.forceFull,
+            prefetchedManifest: activePrompt.conflict.manifest,
+          });
+          r2ConflictModalOpenRef.current = false;
+          setR2PushConflictPrompt(null);
+          activePrompt.resolve(ok);
+          return;
+        }
+
+        if (action === "pull") {
+          const ok = await executeDirectR2Pull(activePrompt.conflict.manifest);
+          r2ConflictModalOpenRef.current = false;
+          setR2PushConflictPrompt(null);
+          activePrompt.resolve(ok);
+          return;
+        }
+
+        // action === "pull-and-push"
+        const localSnapshot = latestWorkspaceRef.current;
+        const preview = await pullWorkspaceFromR2(
+          loadBookSyncConfig(),
+          localSnapshot,
+          { prefetchedManifest: activePrompt.conflict.manifest },
+        );
+        const { mergedWorkspace, filteredPulledBodies } =
+          mergeR2WorkspaceForPullThenPush(localSnapshot, preview);
+
+        if (filteredPulledBodies.syncedKinds.noteBodies) {
+          await applyPulledNoteBodies(filteredPulledBodies.noteBodies, "merge");
+          await applyPulledListItemBodies(
+            filteredPulledBodies.listItemBodies,
+            "merge",
+          );
+          if (
+            !preview.isLegacyV1 ||
+            filteredPulledBodies.noteImages.length > 0
+          ) {
+            await applyPulledNoteImages(filteredPulledBodies.noteImages, "merge");
+          }
+        }
+        if (filteredPulledBodies.syncedKinds.aiChats) {
+          await applyPulledAiBodies(filteredPulledBodies.aiBodies, "merge");
+        }
+
+        replaceWorkspace(mergedWorkspace, undefined, {
+          preserveLocalLibrary: true,
+        });
+
+        const pushRes = await pushWorkspaceToR2(
+          mergedWorkspace,
+          latestR2SyncConfigRef.current,
+          loadBookSyncConfig(),
+          {
+            forceFull: activePrompt.forceFull,
+            prefetchedManifest: activePrompt.conflict.manifest,
+          },
+        );
+
+        autoPushDirtyRef.current = false;
+        persistGistDirtyFlag(false);
+        autoPushConflictRef.current = false;
+        autoPushConflictToastShownRef.current = false;
+        lastAutoPullConflictRemoteRef.current = null;
+        setAutoPushStatus((prev) => ({
+          ...prev,
+          phase: "idle",
+          secondsRemaining: null,
+          hasPendingChanges: false,
+          lastAutoPushedAt: pushRes.updatedAt,
+          conflictRemoteUpdatedAt: null,
+          message: null,
+        }));
+        updateR2SyncConfig({
+          lastSyncedAt: pushRes.updatedAt,
+          lastRemoteUpdatedAt: pushRes.updatedAt,
+          lastDirection: activePrompt.forceFull ? "full" : "push",
+        });
+        pushToast("Pulled, merged & pushed to Cloudflare R2", "success");
+
+        r2ConflictModalOpenRef.current = false;
+        setR2PushConflictPrompt(null);
+        activePrompt.resolve(true);
+      } catch (err) {
+        pushToast(
+          err instanceof Error
+            ? err.message
+            : "Failed to resolve Cloudflare R2 sync conflict.",
+          "error",
+        );
+        setR2PushConflictPrompt((prev) =>
+          prev ? { ...prev, busyAction: null } : null,
+        );
+      } finally {
+        latestGistSyncBusyRef.current = null;
+        setGistSyncBusy(null);
+      }
+    },
+    [
+      r2PushConflictPrompt,
+      clearAutoPushTimers,
+      clearAutoPullTimers,
+      executeDirectR2Push,
+      executeDirectR2Pull,
+      replaceWorkspace,
+      updateR2SyncConfig,
+      pushToast,
+    ],
+  );
+
+  const quickPushR2 = useCallback(
+    async (options?: {
+      forceFull?: boolean;
+      bypassConflictCheck?: boolean;
+    }): Promise<boolean> => {
+      if (
+        latestGistSyncBusyRef.current !== null ||
+        r2ConflictModalOpenRef.current
+      ) {
+        return false;
+      }
+      clearAutoPushTimers();
+      latestGistSyncBusyRef.current = "push";
+      setGistSyncBusy("push");
+
+      let handedOffToModal = false;
+      try {
+        const snapshot = latestWorkspaceRef.current;
+        const workerCfg = loadBookSyncConfig();
+
+        if (options?.bypassConflictCheck) {
+          return await executeDirectR2Push(snapshot, {
+            forceFull: options.forceFull,
+          });
+        }
+
+        const inspection = await inspectR2WorkspacePushConflict(
+          snapshot,
+          workerCfg,
+          latestR2SyncConfigRef.current,
+        );
+
+        if (inspection.conflict) {
+          handedOffToModal = true;
+          latestGistSyncBusyRef.current = null;
+          setGistSyncBusy(null);
+          return await openR2ConflictDialog(
+            inspection.conflict,
+            options?.forceFull,
+          );
+        }
+
+        return await executeDirectR2Push(snapshot, {
+          forceFull: options?.forceFull,
+          prefetchedManifest: inspection.manifest,
+        });
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? err.message : "Cloudflare R2 push failed.",
+          "error",
+        );
+        return false;
+      } finally {
+        if (!handedOffToModal) {
+          latestGistSyncBusyRef.current = null;
+          setGistSyncBusy(null);
+        }
+      }
+    },
+    [clearAutoPushTimers, executeDirectR2Push, openR2ConflictDialog, pushToast],
+  );
+
+  const openWorkspaceR2PushConflictPrompt = useCallback(async (): Promise<boolean> => {
+    if (
+      latestGistSyncBusyRef.current !== null ||
+      r2ConflictModalOpenRef.current
+    ) {
+      return false;
+    }
+    const workerCfg = loadBookSyncConfig();
+    if (!isBookSyncConfigured(workerCfg)) {
+      pushToast(
+        "Configure Cloudflare Worker URL and Bearer Token in Settings → Sync first.",
+        "error",
+      );
+      return false;
+    }
+
+    latestGistSyncBusyRef.current = "push";
+    setGistSyncBusy("push");
+    let handedOffToModal = false;
+    try {
+      const inspection = await inspectR2WorkspacePushConflict(
+        latestWorkspaceRef.current,
+        workerCfg,
+        latestR2SyncConfigRef.current,
+      );
+      if (inspection.conflict) {
+        handedOffToModal = true;
+        latestGistSyncBusyRef.current = null;
+        setGistSyncBusy(null);
+        return await openR2ConflictDialog(inspection.conflict);
+      }
+
+      autoPushConflictRef.current = false;
+      setAutoPushStatus((prev) =>
+        prev.phase === "conflict"
+          ? {
+              ...prev,
+              phase: "idle",
+              secondsRemaining: null,
+              conflictRemoteUpdatedAt: null,
+              message: null,
+            }
+          : prev,
+      );
+      pushToast("Cloudflare R2 is now up to date — no conflict found.", "success");
+      return true;
+    } catch (err) {
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : "Failed to inspect Cloudflare R2 conflict.",
+        "error",
+      );
+      return false;
+    } finally {
+      if (!handedOffToModal) {
+        latestGistSyncBusyRef.current = null;
+        setGistSyncBusy(null);
+      }
+    }
+  }, [openR2ConflictDialog, pushToast]);
+
+  const quickPullR2 = useCallback(async (): Promise<boolean> => {
+    if (latestGistSyncBusyRef.current !== null) return false;
+    clearAutoPushTimers();
+    clearAutoPullTimers();
+    latestGistSyncBusyRef.current = "pull";
+    setGistSyncBusy("pull");
+    try {
+      return await executeDirectR2Pull();
     } catch (err) {
       pushToast(
         err instanceof Error ? err.message : "Cloudflare R2 pull failed.",
@@ -10032,13 +10349,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       latestGistSyncBusyRef.current = null;
       setGistSyncBusy(null);
     }
-  }, [
-    clearAutoPullTimers,
-    clearAutoPushTimers,
-    replaceWorkspace,
-    updateR2SyncConfig,
-    pushToast,
-  ]);
+  }, [clearAutoPullTimers, clearAutoPushTimers, executeDirectR2Pull, pushToast]);
 
   const quickPushWorkspace = useCallback(async (): Promise<boolean> => {
     return latestSyncProviderRef.current === "r2"
@@ -10340,6 +10651,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       quickPullWorkspace,
       quickPushR2,
       quickPullR2,
+      openWorkspaceR2PushConflictPrompt,
       quickPushGist,
       quickPullGist,
       rebuildAndCompactGistShards,
@@ -10546,6 +10858,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       quickPullWorkspace,
       quickPushR2,
       quickPullR2,
+      openWorkspaceR2PushConflictPrompt,
       quickPushGist,
       quickPullGist,
       rebuildAndCompactGistShards,
@@ -10563,6 +10876,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       <GistSyncStatusContext.Provider value={gistSyncStatusValue}>
         <ToastContext.Provider value={toastContextValue}>
           {children}
+          {r2PushConflictPrompt && (
+            <R2PushConflictModal
+              isOpen
+              mode="workspace"
+              reason={r2PushConflictPrompt.conflict.reason}
+              cloudTimestamp={r2PushConflictPrompt.conflict.cloudUpdatedAt}
+              localTimestamp={r2PushConflictPrompt.conflict.localLastSyncedAt}
+              cloudCounts={r2PushConflictPrompt.conflict.cloudCounts}
+              localCounts={r2PushConflictPrompt.conflict.localCounts}
+              busyAction={r2PushConflictPrompt.busyAction}
+              onAction={(action) => void handleR2PushConflictAction(action)}
+            />
+          )}
         </ToastContext.Provider>
       </GistSyncStatusContext.Provider>
     </WorkspaceContext.Provider>

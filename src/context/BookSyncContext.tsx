@@ -6,17 +6,24 @@ import React, {
   useRef,
   useState,
 } from "react";
+import {
+  R2PushConflictModal,
+  type R2ConflictAction,
+} from "../components/R2PushConflictModal";
 import { AndroidPullDestinationModal } from "../components/library/AndroidPullDestinationModal";
 import {
   downloadSingleBookFromR2,
+  inspectBookPushConflict,
   isBookSyncConfigured,
   loadBookSyncConfig,
   pullLibraryFromR2,
   pushLibraryToR2,
   saveBookSyncConfig,
+  type BookPushConflictInfo,
   type BookSyncConfig,
   type BookSyncProgress,
   type BookSyncSnapshotInput,
+  type R2Manifest,
   type ResolvedAndroidPullDestination,
 } from "../lib/bookSync";
 import type { BookRecord } from "../types/library";
@@ -49,6 +56,11 @@ interface PendingPullPrompt {
   } | null) => void;
 }
 
+interface PendingBookPushConflictPrompt {
+  conflict: BookPushConflictInfo;
+  resolve: (action: R2ConflictAction) => void;
+}
+
 export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
@@ -76,6 +88,8 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
   const [lastSyncSummary, setLastSyncSummary] = useState<string | null>(null);
   const [pendingPullPrompt, setPendingPullPrompt] =
     useState<PendingPullPrompt | null>(null);
+  const [pendingPushConflict, setPendingPushConflict] =
+    useState<PendingBookPushConflictPrompt | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const configRef = useRef<BookSyncConfig>(bookSyncConfig);
@@ -175,8 +189,115 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [workspace]);
 
+  const executePullBooks = useCallback(
+    async (prefetchedManifest?: R2Manifest): Promise<boolean> => {
+      const cfg = configRef.current;
+      if (!isBookSyncConfigured(cfg)) {
+        const msg = "Configure Cloudflare Worker URL and Bearer Token first.";
+        setSyncError(msg);
+        pushToast(msg, "error");
+        return false;
+      }
+
+      const destination = await resolvePullDestination();
+      if (!destination) {
+        return false;
+      }
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      setSyncBusy("pull");
+      setSyncError(null);
+      setSyncProgress({
+        direction: "pull",
+        phase: "preparing",
+        message: "Connecting to Cloudflare R2...",
+        currentItem: 0,
+        totalItems: 0,
+        bytesTransferred: 0,
+        totalBytes: 0,
+      });
+
+      try {
+        const result = await pullLibraryFromR2(
+          buildSnapshot(),
+          cfg,
+          destination,
+          {
+            signal: controller.signal,
+            onProgress: (p) => setSyncProgress(p),
+            prefetchedManifest,
+          },
+        );
+
+        if (result.mergedLibrary) {
+          applyBookSyncPulledLibrary(result.mergedLibrary);
+        } else if (result.updatedBookPatches.size > 0) {
+          updateLibraryState((prev) => ({
+            books: prev.books.map((b) => {
+              const patch = result.updatedBookPatches.get(b.id);
+              return patch ? { ...b, ...patch } : b;
+            }),
+          }));
+        }
+
+        updateBookSyncConfig({
+          lastPulledAt: result.updatedAt,
+          lastRemoteManifestUpdatedAt:
+            result.remoteManifestUpdatedAt > 0
+              ? result.remoteManifestUpdatedAt
+              : cfg.lastRemoteManifestUpdatedAt ?? null,
+        });
+
+        const parts: string[] = [];
+        if (result.downloadedFilesCount > 0) {
+          parts.push(
+            `downloaded ${result.downloadedFilesCount} ${result.downloadedFilesCount === 1 ? "book" : "books"}`,
+          );
+        }
+        if (result.metadataMerged) {
+          parts.push("metadata & annotations merged");
+        }
+        if (result.downloadedFilesCount === 0 && result.alreadyLocalCount > 0) {
+          parts.push(`${result.alreadyLocalCount} already local`);
+        }
+        const summary =
+          parts.length > 0
+            ? `Pull complete: ${parts.join(", ")}`
+            : "Pull complete: Library is up to date";
+
+        setLastSyncSummary(summary);
+        pushToast(summary, "success");
+        return true;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setLastSyncSummary("Pull cancelled");
+          pushToast("Book pull cancelled", "neutral");
+          return false;
+        }
+        const message =
+          err instanceof Error ? err.message : "Book sync pull failed.";
+        setSyncError(message);
+        pushToast(message, "error");
+        return false;
+      } finally {
+        abortControllerRef.current = null;
+        setSyncBusy(null);
+        setSyncProgress(null);
+      }
+    },
+    [
+      resolvePullDestination,
+      buildSnapshot,
+      applyBookSyncPulledLibrary,
+      updateLibraryState,
+      updateBookSyncConfig,
+      pushToast,
+    ],
+  );
+
   const pushBooks = useCallback(async (): Promise<boolean> => {
-    if (syncBusy) return false;
+    if (syncBusy || pendingPushConflict) return false;
     const cfg = configRef.current;
     if (!isBookSyncConfigured(cfg)) {
       const msg = "Configure Cloudflare Worker URL and Bearer Token first.";
@@ -185,30 +306,195 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       return false;
     }
 
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+    const initialSnapshot = buildSnapshot();
+    const checkController = new AbortController();
+    abortControllerRef.current = checkController;
     setSyncBusy("push");
     setSyncError(null);
     setSyncProgress({
       direction: "push",
-      phase: "preparing",
-      message: "Preparing books to push...",
+      phase: "checking",
+      message: "Checking Cloudflare R2 library status...",
       currentItem: 0,
       totalItems: 0,
       bytesTransferred: 0,
       totalBytes: 0,
     });
 
+    let activeManifest: R2Manifest | undefined;
+
     try {
-      const result = await pushLibraryToR2(buildSnapshot(), cfg, {
-        signal: controller.signal,
+      const inspection = await inspectBookPushConflict(
+        initialSnapshot,
+        cfg,
+        checkController.signal,
+      );
+      activeManifest = inspection.manifest;
+
+      if (inspection.conflict) {
+        abortControllerRef.current = null;
+        setSyncBusy(null);
+        setSyncProgress(null);
+
+        const choice = await new Promise<R2ConflictAction>((resolve) => {
+          setPendingPushConflict({
+            conflict: inspection.conflict!,
+            resolve,
+          });
+        });
+
+        if (choice === "cancel") {
+          return false;
+        }
+
+        if (choice === "pull") {
+          return executePullBooks(inspection.conflict.manifest);
+        }
+
+        if (choice === "pull-and-push") {
+          const destination = await resolvePullDestination();
+          if (!destination) {
+            return false;
+          }
+
+          const mergeController = new AbortController();
+          abortControllerRef.current = mergeController;
+          setSyncBusy("pull");
+          setSyncError(null);
+          setSyncProgress({
+            direction: "pull",
+            phase: "preparing",
+            message: "Pulling & merging newer cloud books...",
+            currentItem: 0,
+            totalItems: 0,
+            bytesTransferred: 0,
+            totalBytes: 0,
+          });
+
+          try {
+            const pullResult = await pullLibraryFromR2(
+              initialSnapshot,
+              cfg,
+              destination,
+              {
+                signal: mergeController.signal,
+                onProgress: (p) => setSyncProgress(p),
+                prefetchedManifest: inspection.conflict.manifest,
+              },
+            );
+
+            let snapshotToPush: BookSyncSnapshotInput = initialSnapshot;
+            if (pullResult.mergedLibrary) {
+              applyBookSyncPulledLibrary(pullResult.mergedLibrary);
+              snapshotToPush = pullResult.mergedLibrary;
+            } else if (pullResult.updatedBookPatches.size > 0) {
+              const patchedBooks = initialSnapshot.books.map((b) => {
+                const patch = pullResult.updatedBookPatches.get(b.id);
+                return patch ? { ...b, ...patch } : b;
+              });
+              updateLibraryState((prev) => ({
+                books: prev.books.map((b) => {
+                  const patch = pullResult.updatedBookPatches.get(b.id);
+                  return patch ? { ...b, ...patch } : b;
+                }),
+              }));
+              snapshotToPush = {
+                ...initialSnapshot,
+                books: patchedBooks,
+              };
+            }
+
+            setSyncBusy("push");
+            setSyncProgress({
+              direction: "push",
+              phase: "preparing",
+              message: "Pushing merged library to Cloudflare R2...",
+              currentItem: 0,
+              totalItems: 0,
+              bytesTransferred: 0,
+              totalBytes: 0,
+            });
+
+            const pushResult = await pushLibraryToR2(snapshotToPush, cfg, {
+              signal: mergeController.signal,
+              onProgress: (p) => setSyncProgress(p),
+              onBookHashResolved: (bookId, fileHash) => {
+                updateBook(bookId, { fileHash });
+              },
+              prefetchedManifest: inspection.conflict.manifest,
+            });
+
+            updateBookSyncConfig({
+              lastPulledAt: pullResult.updatedAt,
+              lastPushedAt: pushResult.updatedAt,
+              lastRemoteManifestUpdatedAt: pushResult.updatedAt,
+            });
+
+            const parts: string[] = [];
+            if (pullResult.downloadedFilesCount > 0) {
+              parts.push(`pulled ${pullResult.downloadedFilesCount}`);
+            }
+            if (pullResult.metadataMerged) {
+              parts.push("merged library");
+            }
+            if (pushResult.uploadedFilesCount > 0) {
+              parts.push(`pushed ${pushResult.uploadedFilesCount}`);
+            }
+            const summary =
+              parts.length > 0
+                ? `Pull & Push complete: ${parts.join(", ")}`
+                : "Pull & Push complete: library is up to date";
+
+            setLastSyncSummary(summary);
+            pushToast(summary, "success");
+            return true;
+          } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") {
+              setLastSyncSummary("Sync cancelled");
+              pushToast("Book sync cancelled", "neutral");
+              return false;
+            }
+            const message =
+              err instanceof Error ? err.message : "Pull & Push failed.";
+            setSyncError(message);
+            pushToast(message, "error");
+            return false;
+          } finally {
+            abortControllerRef.current = null;
+            setSyncBusy(null);
+            setSyncProgress(null);
+          }
+        }
+        // choice === "overwrite": fall through and run push with prefetched manifest
+        const overwriteController = new AbortController();
+        abortControllerRef.current = overwriteController;
+        setSyncBusy("push");
+        setSyncError(null);
+        setSyncProgress({
+          direction: "push",
+          phase: "preparing",
+          message: "Preparing books to overwrite R2...",
+          currentItem: 0,
+          totalItems: 0,
+          bytesTransferred: 0,
+          totalBytes: 0,
+        });
+      }
+
+      const activeController = abortControllerRef.current!;
+      const result = await pushLibraryToR2(initialSnapshot, cfg, {
+        signal: activeController.signal,
         onProgress: (p) => setSyncProgress(p),
         onBookHashResolved: (bookId, fileHash) => {
           updateBook(bookId, { fileHash });
         },
+        prefetchedManifest: activeManifest,
       });
 
-      updateBookSyncConfig({ lastPushedAt: result.updatedAt });
+      updateBookSyncConfig({
+        lastPushedAt: result.updatedAt,
+        lastRemoteManifestUpdatedAt: result.updatedAt,
+      });
 
       const parts: string[] = [];
       if (result.uploadedFilesCount > 0) {
@@ -251,114 +537,25 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [
     syncBusy,
+    pendingPushConflict,
     buildSnapshot,
+    executePullBooks,
+    resolvePullDestination,
+    applyBookSyncPulledLibrary,
+    updateLibraryState,
     updateBook,
     updateBookSyncConfig,
     pushToast,
   ]);
 
   const pullBooks = useCallback(async (): Promise<boolean> => {
-    if (syncBusy) return false;
-    const cfg = configRef.current;
-    if (!isBookSyncConfigured(cfg)) {
-      const msg = "Configure Cloudflare Worker URL and Bearer Token first.";
-      setSyncError(msg);
-      pushToast(msg, "error");
-      return false;
-    }
-
-    const destination = await resolvePullDestination();
-    if (!destination) {
-      return false;
-    }
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    setSyncBusy("pull");
-    setSyncError(null);
-    setSyncProgress({
-      direction: "pull",
-      phase: "preparing",
-      message: "Connecting to Cloudflare R2...",
-      currentItem: 0,
-      totalItems: 0,
-      bytesTransferred: 0,
-      totalBytes: 0,
-    });
-
-    try {
-      const result = await pullLibraryFromR2(
-        buildSnapshot(),
-        cfg,
-        destination,
-        {
-          signal: controller.signal,
-          onProgress: (p) => setSyncProgress(p),
-        },
-      );
-
-      if (result.mergedLibrary) {
-        applyBookSyncPulledLibrary(result.mergedLibrary);
-      } else if (result.updatedBookPatches.size > 0) {
-        updateLibraryState((prev) => ({
-          books: prev.books.map((b) => {
-            const patch = result.updatedBookPatches.get(b.id);
-            return patch ? { ...b, ...patch } : b;
-          }),
-        }));
-      }
-
-      updateBookSyncConfig({ lastPulledAt: result.updatedAt });
-
-      const parts: string[] = [];
-      if (result.downloadedFilesCount > 0) {
-        parts.push(
-          `downloaded ${result.downloadedFilesCount} ${result.downloadedFilesCount === 1 ? "book" : "books"}`,
-        );
-      }
-      if (result.metadataMerged) {
-        parts.push("metadata & annotations merged");
-      }
-      if (result.downloadedFilesCount === 0 && result.alreadyLocalCount > 0) {
-        parts.push(`${result.alreadyLocalCount} already local`);
-      }
-      const summary =
-        parts.length > 0
-          ? `Pull complete: ${parts.join(", ")}`
-          : "Pull complete: Library is up to date";
-
-      setLastSyncSummary(summary);
-      pushToast(summary, "success");
-      return true;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        setLastSyncSummary("Pull cancelled");
-        pushToast("Book pull cancelled", "neutral");
-        return false;
-      }
-      const message =
-        err instanceof Error ? err.message : "Book sync pull failed.";
-      setSyncError(message);
-      pushToast(message, "error");
-      return false;
-    } finally {
-      abortControllerRef.current = null;
-      setSyncBusy(null);
-      setSyncProgress(null);
-    }
-  }, [
-    syncBusy,
-    resolvePullDestination,
-    buildSnapshot,
-    applyBookSyncPulledLibrary,
-    updateLibraryState,
-    updateBookSyncConfig,
-    pushToast,
-  ]);
+    if (syncBusy || pendingPushConflict) return false;
+    return executePullBooks();
+  }, [syncBusy, pendingPushConflict, executePullBooks]);
 
   const downloadBook = useCallback(
     async (book: BookRecord): Promise<boolean> => {
-      if (syncBusy) {
+      if (syncBusy || pendingPushConflict) {
         pushToast("Another book sync transfer is currently running.", "neutral");
         return false;
       }
@@ -425,7 +622,7 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       }
     },
-    [syncBusy, resolvePullDestination, updateBook, pushToast],
+    [syncBusy, pendingPushConflict, resolvePullDestination, updateBook, pushToast],
   );
 
   const value = useMemo<BookSyncContextValue>(
@@ -480,6 +677,23 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           pending?.resolve(null);
         }}
       />
+      {pendingPushConflict && (
+        <R2PushConflictModal
+          isOpen
+          mode="books"
+          reason={pendingPushConflict.conflict.reason}
+          cloudTimestamp={pendingPushConflict.conflict.cloudUpdatedAt}
+          localTimestamp={pendingPushConflict.conflict.localLastSyncedAt}
+          cloudCounts={pendingPushConflict.conflict.cloudCounts}
+          localCounts={pendingPushConflict.conflict.localCounts}
+          busyAction={null}
+          onAction={(action) => {
+            const pending = pendingPushConflict;
+            setPendingPushConflict(null);
+            pending.resolve(action);
+          }}
+        />
+      )}
     </BookSyncContext.Provider>
   );
 };

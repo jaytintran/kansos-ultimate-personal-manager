@@ -25,6 +25,7 @@ export interface BookSyncConfig {
   androidPullFolderName?: string;
   lastPushedAt: number | null;
   lastPulledAt: number | null;
+  lastRemoteManifestUpdatedAt?: number | null;
 }
 
 export interface BookSyncProgress {
@@ -95,6 +96,22 @@ export interface BookSyncSnapshotInput {
   bookHighlights: HighlightRecord[];
 }
 
+export interface BookSyncConflictCounts {
+  books: number;
+  files: number;
+  folders: number;
+  highlights: number;
+}
+
+export interface BookPushConflictInfo {
+  reason: "fresh-device" | "remote-newer";
+  cloudUpdatedAt: number | null;
+  localLastSyncedAt: number | null;
+  cloudCounts: BookSyncConflictCounts;
+  localCounts: BookSyncConflictCounts;
+  manifest: R2Manifest;
+}
+
 export interface BookPushResult {
   uploadedFilesCount: number;
   skippedDuplicateFilesCount: number;
@@ -112,6 +129,7 @@ export interface BookPullResult {
   mergedLibrary?: BookSyncSnapshotInput;
   updatedBookPatches: Map<string, Partial<BookRecord>>;
   updatedAt: number;
+  remoteManifestUpdatedAt: number;
 }
 
 export interface ResolvedAndroidPullDestination {
@@ -129,6 +147,7 @@ export const DEFAULT_BOOK_SYNC_CONFIG: BookSyncConfig = {
   androidPullTarget: "ask",
   lastPushedAt: null,
   lastPulledAt: null,
+  lastRemoteManifestUpdatedAt: null,
 };
 
 export const CLOUDFLARE_R2_WORKER_TEMPLATE = `// Cloudflare Worker for Kanso Sync (Workspace + Library Books via R2)
@@ -335,6 +354,10 @@ export function loadBookSyncConfig(): BookSyncConfig {
         typeof parsed.lastPushedAt === "number" ? parsed.lastPushedAt : null,
       lastPulledAt:
         typeof parsed.lastPulledAt === "number" ? parsed.lastPulledAt : null,
+      lastRemoteManifestUpdatedAt:
+        typeof parsed.lastRemoteManifestUpdatedAt === "number"
+          ? parsed.lastRemoteManifestUpdatedAt
+          : null,
     };
   } catch {
     return { ...DEFAULT_BOOK_SYNC_CONFIG };
@@ -685,7 +708,7 @@ async function deleteObjectFromR2(
   }
 }
 
-const BOOK_UPLOAD_CONCURRENCY = 2;
+const BOOK_UPLOAD_CONCURRENCY = 4;
 const COVER_UPLOAD_CONCURRENCY = 8;
 const MANIFEST_CHECKPOINT_INTERVAL = 5;
 
@@ -744,6 +767,89 @@ async function runWithConcurrency<T>(
   }
 }
 
+export function computeLocalBookConflictCounts(
+  snapshot: BookSyncSnapshotInput,
+): BookSyncConflictCounts {
+  const nonSampleBooks = snapshot.books.filter((b) => !isBuiltInSampleBook(b));
+  const files = nonSampleBooks.filter(
+    (b) => Boolean(b.fileHash) || b.storageMode === "indexeddb" || b.storageMode === "android-uri",
+  ).length;
+  return {
+    books: nonSampleBooks.length,
+    files,
+    folders: snapshot.libraryFolders.length,
+    highlights: snapshot.bookHighlights.length,
+  };
+}
+
+export async function inspectBookPushConflict(
+  snapshot: BookSyncSnapshotInput,
+  config: BookSyncConfig,
+  signal?: AbortSignal,
+): Promise<{ conflict: BookPushConflictInfo | null; manifest: R2Manifest }> {
+  const manifest = await fetchR2Manifest(config, signal);
+  const remoteFileCount = Object.keys(manifest.files).length;
+  const remoteLib = manifest.library ?? null;
+  const hasCloudBackup =
+    manifest.updatedAt > 0 ||
+    remoteFileCount > 0 ||
+    Boolean(remoteLib && remoteLib.books.length > 0);
+
+  if (!hasCloudBackup) {
+    return { conflict: null, manifest };
+  }
+
+  const fallbackLastSync = Math.max(
+    config.lastPushedAt ?? 0,
+    config.lastPulledAt ?? 0,
+  );
+  const knownRemoteMs =
+    typeof config.lastRemoteManifestUpdatedAt === "number" &&
+    config.lastRemoteManifestUpdatedAt > 0
+      ? config.lastRemoteManifestUpdatedAt
+      : fallbackLastSync > 0
+        ? fallbackLastSync
+        : null;
+
+  const cloudCounts: BookSyncConflictCounts = {
+    books: remoteLib ? remoteLib.books.length : remoteFileCount,
+    files: remoteFileCount,
+    folders: remoteLib ? remoteLib.libraryFolders.length : 0,
+    highlights: remoteLib ? remoteLib.bookHighlights.length : 0,
+  };
+  const localCounts = computeLocalBookConflictCounts(snapshot);
+
+  if (knownRemoteMs === null) {
+    return {
+      manifest,
+      conflict: {
+        reason: "fresh-device",
+        cloudUpdatedAt: manifest.updatedAt > 0 ? manifest.updatedAt : null,
+        localLastSyncedAt: null,
+        cloudCounts,
+        localCounts,
+        manifest,
+      },
+    };
+  }
+
+  if (manifest.updatedAt > knownRemoteMs + 1000) {
+    return {
+      manifest,
+      conflict: {
+        reason: "remote-newer",
+        cloudUpdatedAt: manifest.updatedAt,
+        localLastSyncedAt: knownRemoteMs,
+        cloudCounts,
+        localCounts,
+        manifest,
+      },
+    };
+  }
+
+  return { conflict: null, manifest };
+}
+
 export async function pushLibraryToR2(
   snapshot: BookSyncSnapshotInput,
   config: BookSyncConfig,
@@ -751,9 +857,11 @@ export async function pushLibraryToR2(
     signal?: AbortSignal;
     onProgress?: (p: BookSyncProgress) => void;
     onBookHashResolved?: (bookId: string, fileHash: string) => void;
+    prefetchedManifest?: R2Manifest;
   },
 ): Promise<BookPushResult> {
-  const { signal, onProgress, onBookHashResolved } = options ?? {};
+  const { signal, onProgress, onBookHashResolved, prefetchedManifest } =
+    options ?? {};
   const { baseUrl, token } = assertConfigured(config);
   assertNotAborted(signal);
 
@@ -768,7 +876,13 @@ export async function pushLibraryToR2(
   });
 
   const [manifest, availability] = await Promise.all([
-    fetchR2Manifest(config, signal),
+    prefetchedManifest
+      ? Promise.resolve({
+          ...prefetchedManifest,
+          files: { ...prefetchedManifest.files },
+          covers: { ...prefetchedManifest.covers },
+        })
+      : fetchR2Manifest(config, signal),
     auditLocalBookAvailability(snapshot.books),
   ]);
   assertNotAborted(signal);
@@ -1370,9 +1484,10 @@ export async function pullLibraryFromR2(
   options?: {
     signal?: AbortSignal;
     onProgress?: (p: BookSyncProgress) => void;
+    prefetchedManifest?: R2Manifest;
   },
 ): Promise<BookPullResult> {
-  const { signal, onProgress } = options ?? {};
+  const { signal, onProgress, prefetchedManifest } = options ?? {};
   const { baseUrl, token } = assertConfigured(config);
   assertNotAborted(signal);
 
@@ -1386,7 +1501,7 @@ export async function pullLibraryFromR2(
     totalBytes: 0,
   });
 
-  const manifest = await fetchR2Manifest(config, signal);
+  const manifest = prefetchedManifest ?? (await fetchR2Manifest(config, signal));
   assertNotAborted(signal);
 
   let workingSnapshot: BookSyncSnapshotInput = snapshot;
@@ -1554,6 +1669,7 @@ export async function pullLibraryFromR2(
     mergedLibrary: metadataMerged ? workingSnapshot : undefined,
     updatedBookPatches,
     updatedAt: Date.now(),
+    remoteManifestUpdatedAt: manifest.updatedAt,
   };
 }
 

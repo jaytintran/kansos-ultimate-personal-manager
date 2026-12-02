@@ -671,6 +671,17 @@ export interface R2WorkspaceObjectManifestEntry {
   updatedAt: string;
 }
 
+export interface R2WorkspaceItemCounts {
+  entries: number;
+  notes: number;
+  lists: number;
+  listItems: number;
+  habits: number;
+  streams: number;
+  aiChats: number;
+  contacts: number;
+}
+
 export interface R2WorkspaceManifest {
   version: 1;
   updatedAt: string;
@@ -678,6 +689,7 @@ export interface R2WorkspaceManifest {
     noteBodies: boolean;
     aiChats: boolean;
   };
+  itemCounts?: R2WorkspaceItemCounts;
   sections: Record<GistWorkspaceSectionKey, R2WorkspaceSectionManifestEntry>;
   objects: Record<string, R2WorkspaceObjectManifestEntry>;
 }

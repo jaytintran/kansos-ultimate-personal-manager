@@ -282,6 +282,7 @@ const KansoShell: React.FC = () => {
     isR2WorkspaceConfigured,
     quickPushWorkspace,
     quickPullWorkspace,
+    openWorkspaceR2PushConflictPrompt,
     pushToast,
     updateSettings,
   } = useWorkspace();
@@ -1747,7 +1748,13 @@ const KansoShell: React.FC = () => {
                     autoPushStatus.phase !== "idle" && (
                       <button
                         type="button"
-                        onClick={() => openModal("sync")}
+                        onClick={() => {
+                          if (isR2Active && isAutoPushConflict) {
+                            void openWorkspaceR2PushConflictPrompt();
+                          } else {
+                            openModal("sync");
+                          }
+                        }}
                         className="w-full px-1 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-left cursor-pointer hover:opacity-85"
                         style={{
                           color:
@@ -1757,7 +1764,11 @@ const KansoShell: React.FC = () => {
                                 ? "var(--accent)"
                                 : "var(--text-muted)",
                         }}
-                        title="Open Cloud Sync settings"
+                        title={
+                          isR2Active && isAutoPushConflict
+                            ? "Resolve Cloudflare R2 sync conflict"
+                            : "Open Cloud Sync settings"
+                        }
                       >
                         <span className="flex items-center gap-1.5 min-w-0">
                           <span
@@ -2933,7 +2944,13 @@ const KansoShell: React.FC = () => {
                     autoPushStatus.phase !== "idle" && (
                       <button
                         type="button"
-                        onClick={() => openModal("sync")}
+                        onClick={() => {
+                          if (isR2Active && isAutoPushConflict) {
+                            void openWorkspaceR2PushConflictPrompt();
+                          } else {
+                            openModal("sync");
+                          }
+                        }}
                         className="w-full px-1 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-left cursor-pointer"
                         style={{
                           color:
@@ -3623,19 +3640,35 @@ const KansoShell: React.FC = () => {
 
                 {isAutoPushConflict && (
                   <div className="flex items-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      disabled={gistSyncBusy !== null}
-                      onClick={() => void quickPullWorkspace()}
-                      className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-fg)",
-                      }}
-                    >
-                      <CloudDownload className="w-3 h-3" />
-                      <span>Pull Now</span>
-                    </button>
+                    {isR2Active ? (
+                      <button
+                        type="button"
+                        disabled={gistSyncBusy !== null}
+                        onClick={() => void openWorkspaceR2PushConflictPrompt()}
+                        className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <AlertTriangle className="w-3 h-3" />
+                        <span>Resolve</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={gistSyncBusy !== null}
+                        onClick={() => void quickPullWorkspace()}
+                        className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <CloudDownload className="w-3 h-3" />
+                        <span>Pull Now</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openModal("sync")}
