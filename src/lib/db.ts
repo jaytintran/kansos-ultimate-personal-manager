@@ -1322,6 +1322,33 @@ export const noteImageDb = {
     });
   },
 
+  async pruneImages(validIds: Set<string>): Promise<string[]> {
+    if (typeof indexedDB === "undefined") return [];
+    const deleted: string[] = [];
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(NOTE_IMAGES_STORE, "readwrite");
+        const store = tx.objectStore(NOTE_IMAGES_STORE);
+        const keysReq = store.getAllKeys();
+        keysReq.onsuccess = () => {
+          for (const key of keysReq.result || []) {
+            const id = String(key);
+            if (!validIds.has(id)) {
+              store.delete(key);
+              deleted.push(id);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {
+      // Ignore
+    }
+    return deleted;
+  },
+
   async clearAllImages(): Promise<void> {
     if (typeof indexedDB === "undefined") return;
     try {
@@ -1553,6 +1580,34 @@ export const aiVaultDb = {
     });
     notifyAiVaultBodyChanged();
   },
+
+  async pruneBodies(validIds: Set<string>): Promise<string[]> {
+    if (typeof indexedDB === "undefined") return [];
+    const deleted: string[] = [];
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(AI_VAULT_STORE, "readwrite");
+        const store = tx.objectStore(AI_VAULT_STORE);
+        const keysReq = store.getAllKeys();
+        keysReq.onsuccess = () => {
+          for (const key of keysReq.result || []) {
+            const id = String(key);
+            if (!validIds.has(id)) {
+              store.delete(key);
+              deleted.push(id);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of deleted) notifyAiVaultBodyChanged(id);
+    } catch {
+      // Ignore
+    }
+    return deleted;
+  },
 };
 
 export const NOTE_BODY_CHANGE_EVENT = "kanso:note-body-changed";
@@ -1673,6 +1728,34 @@ export const noteBodiesDb = {
     } catch {
       // Ignore
     }
+  },
+
+  async pruneBodies(validIds: Set<string>): Promise<string[]> {
+    if (typeof indexedDB === "undefined") return [];
+    const deleted: string[] = [];
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(NOTE_BODIES_STORE, "readwrite");
+        const store = tx.objectStore(NOTE_BODIES_STORE);
+        const keysReq = store.getAllKeys();
+        keysReq.onsuccess = () => {
+          for (const key of keysReq.result || []) {
+            const id = String(key);
+            if (!validIds.has(id)) {
+              store.delete(key);
+              deleted.push(id);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of deleted) notifyNoteBodyChanged(id);
+    } catch {
+      // Ignore
+    }
+    return deleted;
   },
 
   async clearAllBodies(): Promise<void> {
@@ -1810,6 +1893,34 @@ export const listItemBodiesDb = {
     } catch {
       // Ignore
     }
+  },
+
+  async pruneBodies(validIds: Set<string>): Promise<string[]> {
+    if (typeof indexedDB === "undefined") return [];
+    const deleted: string[] = [];
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(LIST_ITEM_BODIES_STORE, "readwrite");
+        const store = tx.objectStore(LIST_ITEM_BODIES_STORE);
+        const keysReq = store.getAllKeys();
+        keysReq.onsuccess = () => {
+          for (const key of keysReq.result || []) {
+            const id = String(key);
+            if (!validIds.has(id)) {
+              store.delete(key);
+              deleted.push(id);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of deleted) notifyListItemBodyChanged(id);
+    } catch {
+      // Ignore
+    }
+    return deleted;
   },
 
   async clearAllBodies(): Promise<void> {

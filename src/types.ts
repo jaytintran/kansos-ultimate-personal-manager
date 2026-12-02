@@ -569,6 +569,26 @@ export interface ListItemBodyRecord {
 
 export type GistShardKind = "notes" | "images" | "ai";
 
+export type GistWorkspaceSectionKey =
+  | "core"
+  | "entries"
+  | "habits"
+  | "lists"
+  | "streamer"
+  | "aiMeta"
+  | "contacts"
+  | "finance"
+  | "languages";
+
+export interface GistSectionManifestEntry {
+  filename: string;
+  section: GistWorkspaceSectionKey;
+  sha256: string;
+  uncompressedBytes: number;
+  compressedBytes: number;
+  updatedAt: string;
+}
+
 export interface GistShardManifestEntry {
   filename: string;
   kind: GistShardKind;
@@ -586,6 +606,17 @@ export interface GistSyncManifest {
     noteBodies: boolean;
     aiChats: boolean;
   };
+  shards: Record<string, GistShardManifestEntry>;
+}
+
+export interface GistSyncManifestV3 {
+  version: 3;
+  filenamePrefix: string;
+  syncedKinds: {
+    noteBodies: boolean;
+    aiChats: boolean;
+  };
+  sections: Record<GistWorkspaceSectionKey, GistSectionManifestEntry>;
   shards: Record<string, GistShardManifestEntry>;
 }
 

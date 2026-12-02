@@ -18,12 +18,16 @@ import type {
   AiChatBodyRecord,
   Entry,
   GistPayloadDiagnostics,
+  GistSectionManifestEntry,
   GistShardBreakdown,
   GistShardKind,
   GistShardManifestEntry,
   GistSyncConfig,
   GistSyncManifest,
+  GistSyncManifestV3,
+  GistWorkspaceSectionKey,
   KansoWorkspace,
+  ListItem,
   ListItemBodyRecord,
   NoteBodyRecord,
 } from "../types";
@@ -34,6 +38,18 @@ const SHARD_MAP_STORAGE_KEY = "kanso_gist_shard_map_v1";
 const TARGET_TEXT_SHARD_RAW_BYTES = 450_000;
 const TARGET_IMAGE_SHARD_RAW_BYTES = 350_000;
 const MAX_COMPRESSED_B64_BYTES = 680_000;
+
+export const WORKSPACE_SECTION_KEYS: GistWorkspaceSectionKey[] = [
+  "core",
+  "entries",
+  "habits",
+  "lists",
+  "streamer",
+  "aiMeta",
+  "contacts",
+  "finance",
+  "languages",
+];
 
 export function isBookLinkedNote(entry: Entry): boolean {
   return entry.type === "note" && Boolean(entry.bookLink);
@@ -51,6 +67,20 @@ export interface KansoGistEnvelopeV2 {
   updatedAt: string;
   payload: string;
   manifest: GistSyncManifest;
+}
+
+export interface KansoGistEnvelopeV3 {
+  kansoFormat: "kanso-gist-v3";
+  updatedAt: string;
+  manifest: GistSyncManifestV3;
+}
+
+export interface KansoGistSectionEnvelopeV3 {
+  kansoFormat: "kanso-gist-section-v3";
+  section: GistWorkspaceSectionKey;
+  encoding: "gzip+base64" | "utf8";
+  updatedAt: string;
+  payload: string;
 }
 
 export interface KansoGistShardEnvelopeV2 {
@@ -80,8 +110,26 @@ export interface GistPushResult {
   updatedAt: string;
   createdNew: boolean;
   diagnostics: GistPayloadDiagnostics;
+  uploadedSectionCount: number;
   uploadedShardCount: number;
   deletedShardCount: number;
+  skippedNoChanges?: boolean;
+}
+
+export interface GistPullValidBodyIds {
+  noteIds: string[];
+  listItemIds: string[];
+  imageIds: string[];
+  aiChatIds: string[];
+}
+
+export interface GistPullDeltaSummary {
+  isDelta: boolean;
+  downloadedSections: number;
+  totalSections: number;
+  downloadedShards: number;
+  totalShards: number;
+  downloadedBytes: number;
 }
 
 export interface GistPullPreview {
@@ -97,7 +145,11 @@ export interface GistPullPreview {
     noteBodies: boolean;
     aiChats: boolean;
   };
+  applyMode: "replace" | "delta";
+  validBodyIds?: GistPullValidBodyIds;
+  formatVersion: 1 | 2 | 3;
   isLegacyV1: boolean;
+  deltaSummary: GistPullDeltaSummary;
   warnings: string[];
   diagnostics: GistPayloadDiagnostics;
   summary: {
@@ -398,6 +450,286 @@ function stripAiTurnThinking(record: AiChatBodyRecord): AiChatBodyRecord {
 }
 
 // ============================================================================
+// Canonical Section & Shard Serialization (Deterministic Hashing)
+// ============================================================================
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    const parts = value.map((item) =>
+      item === undefined ? "null" : stableStringify(item),
+    );
+    return `[${parts.join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  const entries = keys.map(
+    (k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`,
+  );
+  return `{${entries.join(",")}}`;
+}
+
+function canonicalNoteBody(rec: NoteBodyRecord): NoteBodyRecord {
+  return {
+    noteId: rec.noteId,
+    content: rec.content,
+    searchText: rec.searchText,
+    updatedAt: rec.updatedAt,
+  };
+}
+
+function canonicalListItemBody(rec: ListItemBodyRecord): ListItemBodyRecord {
+  return {
+    itemId: rec.itemId,
+    content: rec.content,
+    searchText: rec.searchText,
+    updatedAt: rec.updatedAt,
+  };
+}
+
+function canonicalNoteImage(img: StoredNoteImage): StoredNoteImage {
+  return {
+    id: img.id,
+    dataUrl: img.dataUrl,
+    mimeType: img.mimeType,
+    byteLength: img.byteLength,
+    createdAt: img.createdAt,
+  };
+}
+
+interface WorkspaceSectionsDataMap {
+  core: {
+    version: number;
+    settings: KansoWorkspace["settings"];
+    viewPreferences: Record<string, string>;
+    customTabs: NonNullable<KansoWorkspace["customTabs"]>;
+    scratchpads: NonNullable<KansoWorkspace["scratchpads"]>;
+  };
+  entries: {
+    entries: Entry[];
+    noteNotebooks: NonNullable<KansoWorkspace["noteNotebooks"]>;
+  };
+  habits: {
+    habits: KansoWorkspace["habits"];
+    habitLogs: NonNullable<KansoWorkspace["habitLogs"]>;
+  };
+  lists: {
+    lists: KansoWorkspace["lists"];
+    listItems: ListItem[];
+  };
+  streamer: {
+    streams: KansoWorkspace["streams"];
+    streamFolders: NonNullable<KansoWorkspace["streamFolders"]>;
+    streamPlaylistFolders: NonNullable<KansoWorkspace["streamPlaylistFolders"]>;
+    streamTopicIcons: NonNullable<KansoWorkspace["streamTopicIcons"]>;
+    streamTopicOrder: NonNullable<KansoWorkspace["streamTopicOrder"]>;
+    streamChannels: NonNullable<KansoWorkspace["streamChannels"]>;
+    streamPresets: KansoWorkspace["streamPresets"];
+    streamerState: KansoWorkspace["streamerState"];
+  };
+  aiMeta: {
+    aiChats: NonNullable<KansoWorkspace["aiChats"]>;
+    aiChatFolders: NonNullable<KansoWorkspace["aiChatFolders"]>;
+  };
+  contacts: {
+    contacts: NonNullable<KansoWorkspace["contacts"]>;
+    contactCircles: NonNullable<KansoWorkspace["contactCircles"]>;
+  };
+  finance: {
+    financeAccounts: NonNullable<KansoWorkspace["financeAccounts"]>;
+    financeCategories: NonNullable<KansoWorkspace["financeCategories"]>;
+    financeTransactions: NonNullable<KansoWorkspace["financeTransactions"]>;
+    financeSubscriptions: NonNullable<KansoWorkspace["financeSubscriptions"]>;
+    financeSettings: KansoWorkspace["financeSettings"] | null;
+  };
+  languages: {
+    languages: NonNullable<KansoWorkspace["languages"]>;
+    languageDecks: NonNullable<KansoWorkspace["languageDecks"]>;
+    languageItems: NonNullable<KansoWorkspace["languageItems"]>;
+    languageDailyStats: NonNullable<KansoWorkspace["languageDailyStats"]>;
+    languageActiveId: string | null;
+  };
+}
+
+function buildWorkspaceSectionsData(params: {
+  workspace: KansoWorkspace;
+  slimEntries: Entry[];
+  slimListItems: ListItem[];
+  viewPreferences: Record<string, string>;
+}): WorkspaceSectionsDataMap {
+  const { workspace, slimEntries, slimListItems, viewPreferences } = params;
+  const sanitizedStreamPresets = Array.isArray(workspace.streamPresets)
+    ? workspace.streamPresets.map((preset) => ({
+        ...preset,
+        ...DEFAULT_STREAMER_TAB_LAYOUT,
+      }))
+    : [];
+  const sanitizedStreamerState = workspace.streamerState
+    ? {
+        ...workspace.streamerState,
+        ...DEFAULT_STREAMER_TAB_LAYOUT,
+        sidebarOpen: true,
+      }
+    : workspace.streamerState;
+
+  return {
+    core: {
+      version: workspace.version ?? 3,
+      settings: workspace.settings,
+      viewPreferences,
+      customTabs: workspace.customTabs ?? [],
+      scratchpads: workspace.scratchpads ?? [],
+    },
+    entries: {
+      entries: slimEntries,
+      noteNotebooks: workspace.noteNotebooks ?? [],
+    },
+    habits: {
+      habits: workspace.habits ?? [],
+      habitLogs: workspace.habitLogs ?? [],
+    },
+    lists: {
+      lists: workspace.lists ?? [],
+      listItems: slimListItems,
+    },
+    streamer: {
+      streams: workspace.streams ?? [],
+      streamFolders: workspace.streamFolders ?? [],
+      streamPlaylistFolders: workspace.streamPlaylistFolders ?? [],
+      streamTopicIcons: workspace.streamTopicIcons ?? {},
+      streamTopicOrder: workspace.streamTopicOrder ?? [],
+      streamChannels: workspace.streamChannels ?? {},
+      streamPresets: sanitizedStreamPresets,
+      streamerState: sanitizedStreamerState,
+    },
+    aiMeta: {
+      aiChats: workspace.aiChats ?? [],
+      aiChatFolders: workspace.aiChatFolders ?? [],
+    },
+    contacts: {
+      contacts: workspace.contacts ?? [],
+      contactCircles: workspace.contactCircles ?? [],
+    },
+    finance: {
+      financeAccounts: workspace.financeAccounts ?? [],
+      financeCategories: workspace.financeCategories ?? [],
+      financeTransactions: workspace.financeTransactions ?? [],
+      financeSubscriptions: workspace.financeSubscriptions ?? [],
+      financeSettings: workspace.financeSettings ?? null,
+    },
+    languages: {
+      languages: workspace.languages ?? [],
+      languageDecks: workspace.languageDecks ?? [],
+      languageItems: workspace.languageItems ?? [],
+      languageDailyStats: workspace.languageDailyStats ?? [],
+      languageActiveId: workspace.languageActiveId ?? null,
+    },
+  };
+}
+
+function buildLocalSlimWorkspaceSlices(workspace: KansoWorkspace): {
+  slimEntries: Entry[];
+  slimListItems: ListItem[];
+} {
+  const slimEntries = workspace.entries.map((entry) => {
+    const inlineHtml = entry.content || "";
+    const isExt =
+      Boolean(entry.bodyExternalized) ||
+      shouldExternalizeEntryBody(entry.type, inlineHtml);
+    if (isExt && inlineHtml.length > 0) {
+      const derived = computeEntryDerivedFields(inlineHtml);
+      return {
+        ...entry,
+        content: "",
+        bodyExternalized: true,
+        contentPreview: entry.contentPreview ?? derived.contentPreview,
+        wordCount: entry.wordCount ?? derived.wordCount,
+        wikilinkIds: entry.wikilinkIds ?? derived.wikilinkIds,
+        wikilinkTitles: entry.wikilinkTitles ?? derived.wikilinkTitles,
+      };
+    }
+    return entry;
+  });
+
+  const slimListItems = workspace.listItems.map((item) => {
+    const inlineHtml = item.content || "";
+    const isExt =
+      Boolean(item.bodyExternalized) ||
+      shouldExternalizeListItemBody(inlineHtml);
+    if (isExt && inlineHtml.length > 0) {
+      const derived = computeListItemDerivedFields(inlineHtml);
+      return {
+        ...item,
+        content: "",
+        bodyExternalized: true,
+        contentPreview: item.contentPreview ?? derived.contentPreview,
+        wordCount: item.wordCount ?? derived.wordCount,
+      };
+    }
+    return item;
+  });
+
+  return { slimEntries, slimListItems };
+}
+
+function assembleWorkspaceFromSections(
+  sections: WorkspaceSectionsDataMap,
+  updatedAt: string,
+): KansoWorkspace {
+  return {
+    version: sections.core.version ?? 3,
+    updatedAt,
+    settings: sections.core.settings,
+    viewPreferences: sections.core.viewPreferences,
+    customTabs: sections.core.customTabs ?? [],
+    scratchpads: sections.core.scratchpads ?? [],
+    entries: sections.entries.entries ?? [],
+    noteNotebooks: sections.entries.noteNotebooks ?? [],
+    habits: sections.habits.habits ?? [],
+    habitLogs: sections.habits.habitLogs ?? [],
+    lists: sections.lists.lists ?? [],
+    listItems: sections.lists.listItems ?? [],
+    streams: sections.streamer.streams ?? [],
+    streamFolders: sections.streamer.streamFolders ?? [],
+    streamPlaylistFolders: sections.streamer.streamPlaylistFolders ?? [],
+    streamTopicIcons: sections.streamer.streamTopicIcons ?? {},
+    streamTopicOrder: sections.streamer.streamTopicOrder ?? [],
+    streamChannels: sections.streamer.streamChannels ?? {},
+    streamPresets: sections.streamer.streamPresets ?? [],
+    streamerState: sections.streamer.streamerState,
+    aiChats: sections.aiMeta.aiChats ?? [],
+    aiChatFolders: sections.aiMeta.aiChatFolders ?? [],
+    contacts: sections.contacts.contacts ?? [],
+    contactCircles: sections.contacts.contactCircles ?? [],
+    financeAccounts: sections.finance.financeAccounts ?? [],
+    financeCategories: sections.finance.financeCategories ?? [],
+    financeTransactions: sections.finance.financeTransactions ?? [],
+    financeSubscriptions: sections.finance.financeSubscriptions ?? [],
+    financeSettings: sections.finance.financeSettings ?? undefined,
+    languages: sections.languages.languages ?? [],
+    languageDecks: sections.languages.languageDecks ?? [],
+    languageItems: sections.languages.languageItems ?? [],
+    languageDailyStats: sections.languages.languageDailyStats ?? [],
+    languageActiveId: sections.languages.languageActiveId ?? null,
+    books: [],
+    libraryFolders: [],
+    libraryCategories: [],
+    libraryViewFolders: [],
+    bookBookmarks: [],
+    bookHighlights: [],
+    audioTracks: [],
+    audioFolders: [],
+    audioPlaylists: [],
+    audioMixPresets: [],
+    audioState: undefined,
+  };
+}
+
+// ============================================================================
 // Bundle Builder & Diagnostics
 // ============================================================================
 
@@ -407,10 +739,18 @@ interface BuiltShardFile {
   manifestEntry: GistShardManifestEntry;
 }
 
+interface BuiltSectionFile {
+  section: GistWorkspaceSectionKey;
+  filename: string;
+  content: string;
+  manifestEntry: GistSectionManifestEntry;
+}
+
 interface BuiltGistBundle {
   mainFilename: string;
   mainContent: string;
-  manifest: GistSyncManifest;
+  manifest: GistSyncManifestV3;
+  sections: BuiltSectionFile[];
   shards: BuiltShardFile[];
   diagnostics: GistPayloadDiagnostics;
   updatedAt: string;
@@ -530,7 +870,7 @@ export async function buildGistPayloadBundle(
     aiChatBodies = await aiVaultDb.getAllBodies();
   }
 
-  // Collect note/entry bodies + slim entries for main workspace payload
+  // Collect note/entry bodies + slim entries for workspace payload
   type NoteShardItem =
     | { kind: "note"; record: NoteBodyRecord }
     | { kind: "listItem"; record: ListItemBodyRecord };
@@ -557,13 +897,13 @@ export async function buildGistPayloadBundle(
       const derived = computeEntryDerivedFields(effectiveHtml);
       if (syncNoteBodies && effectiveHtml.length > 0) {
         collectImagesFromHtml(effectiveHtml);
-        const rec: NoteBodyRecord = {
+        const rec = canonicalNoteBody({
           noteId: entry.id,
           content: effectiveHtml,
           searchText: dbRec?.searchText ?? derived.searchText,
           updatedAt:
             dbRec?.updatedAt || entry.updatedAt || entry.createdAt || updatedAt,
-        };
+        });
         noteShardPackItems.push({
           key: `note:${entry.id}`,
           id: `note:${entry.id}`,
@@ -601,13 +941,13 @@ export async function buildGistPayloadBundle(
       const derived = computeListItemDerivedFields(effectiveHtml);
       if (syncNoteBodies && effectiveHtml.length > 0) {
         collectImagesFromHtml(effectiveHtml);
-        const rec: ListItemBodyRecord = {
+        const rec = canonicalListItemBody({
           itemId: item.id,
           content: effectiveHtml,
           searchText: dbRec?.searchText ?? derived.searchText,
           updatedAt:
             dbRec?.updatedAt || item.updatedAt || item.createdAt || updatedAt,
-        };
+        });
         noteShardPackItems.push({
           key: `li:${item.id}`,
           id: `li:${item.id}`,
@@ -633,11 +973,13 @@ export async function buildGistPayloadBundle(
     for (const imgId of Array.from(referencedImageIds).sort()) {
       const img = existingImagesMap.get(imgId);
       if (!img) continue;
+      const canonicalImg = canonicalNoteImage(img);
       imagePackItems.push({
-        key: img.id,
-        id: img.id,
-        rawBytes: new TextEncoder().encode(JSON.stringify(img)).byteLength,
-        data: img,
+        key: canonicalImg.id,
+        id: canonicalImg.id,
+        rawBytes: new TextEncoder().encode(JSON.stringify(canonicalImg))
+          .byteLength,
+        data: canonicalImg,
       });
     }
   }
@@ -686,7 +1028,46 @@ export async function buildGistPayloadBundle(
     });
   }
 
-  const [notesBuilt, imagesBuilt, aiBuilt] = await Promise.all([
+  // Build workspace domain sections + heavy content shards in parallel
+  const sectionsMap = buildWorkspaceSectionsData({
+    workspace,
+    slimEntries,
+    slimListItems,
+    viewPreferences: collectSyncedViewPreferences(),
+  });
+
+  const [sectionFiles, notesBuilt, imagesBuilt, aiBuilt] = await Promise.all([
+    Promise.all(
+      WORKSPACE_SECTION_KEYS.map(async (sectionKey): Promise<BuiltSectionFile> => {
+        const rawJson = stableStringify(sectionsMap[sectionKey]);
+        const [compressed, sha256] = await Promise.all([
+          compressStringToBase64(rawJson),
+          computeTextSha256(rawJson),
+        ]);
+        const filename = `${prefix}.ws-${sectionKey}.json`;
+        const secEnvelope: KansoGistSectionEnvelopeV3 = {
+          kansoFormat: "kanso-gist-section-v3",
+          section: sectionKey,
+          encoding: compressed.encoding,
+          updatedAt,
+          payload: compressed.payload,
+        };
+        const content = JSON.stringify(secEnvelope);
+        return {
+          section: sectionKey,
+          filename,
+          content,
+          manifestEntry: {
+            filename,
+            section: sectionKey,
+            sha256,
+            uncompressedBytes: compressed.rawBytes,
+            compressedBytes: content.length,
+            updatedAt,
+          },
+        };
+      }),
+    ),
     buildEncodedShardFiles({
       kind: "notes",
       prefix,
@@ -729,6 +1110,18 @@ export async function buildGistPayloadBundle(
     }),
   ]);
 
+  const manifestSections = {} as Record<
+    GistWorkspaceSectionKey,
+    GistSectionManifestEntry
+  >;
+  let workspaceUncompressedBytes = 0;
+  let workspaceSectionsCompressedBytes = 0;
+  for (const s of sectionFiles) {
+    manifestSections[s.section] = s.manifestEntry;
+    workspaceUncompressedBytes += s.manifestEntry.uncompressedBytes;
+    workspaceSectionsCompressedBytes += s.manifestEntry.compressedBytes;
+  }
+
   const allShardFiles = [
     ...notesBuilt.files,
     ...imagesBuilt.files,
@@ -739,72 +1132,33 @@ export async function buildGistPayloadBundle(
     manifestShards[s.filename] = s.manifestEntry;
   }
 
-  const manifest: GistSyncManifest = {
-    version: 2,
+  const manifest: GistSyncManifestV3 = {
+    version: 3,
     filenamePrefix: prefix,
     syncedKinds: {
       noteBodies: syncNoteBodies,
       aiChats: syncAiChats,
     },
+    sections: manifestSections,
     shards: manifestShards,
   };
 
-  // Library binaries/books/annotations and Audio stay device-local.
-  // Book-linked notes ARE synced alongside standard notes.
-  // Streamer per-tab card rendering layout (viewMode, layoutMode, customRows/Cols,
-  // sizingMode, playerMode) also stays device-local so desktop and mobile stay independent.
-  const sanitizedStreamPresets = Array.isArray(workspace.streamPresets)
-    ? workspace.streamPresets.map((preset) => ({
-        ...preset,
-        ...DEFAULT_STREAMER_TAB_LAYOUT,
-      }))
-    : [];
-  const sanitizedStreamerState = workspace.streamerState
-    ? {
-        ...workspace.streamerState,
-        ...DEFAULT_STREAMER_TAB_LAYOUT,
-      }
-    : workspace.streamerState;
-
-  const mainWorkspacePayload: KansoWorkspace = {
-    ...workspace,
-    entries: slimEntries,
-    listItems: slimListItems,
-    streamPresets: sanitizedStreamPresets,
-    streamerState: sanitizedStreamerState,
-    books: [],
-    libraryFolders: [],
-    libraryCategories: [],
-    libraryViewFolders: [],
-    bookBookmarks: [],
-    bookHighlights: [],
-    audioTracks: [],
-    audioFolders: [],
-    audioPlaylists: [],
-    audioMixPresets: [],
-    audioState: undefined,
-    viewPreferences: collectSyncedViewPreferences(),
+  const envelope: KansoGistEnvelopeV3 = {
+    kansoFormat: "kanso-gist-v3",
     updatedAt,
-  };
-
-  const mainRawJson = JSON.stringify(mainWorkspacePayload);
-  const compressedMain = await compressStringToBase64(mainRawJson);
-  const envelope: KansoGistEnvelopeV2 = {
-    kansoFormat: "kanso-gist-v2",
-    encoding: compressedMain.encoding,
-    updatedAt,
-    payload: compressedMain.payload,
     manifest,
   };
   const mainContent = JSON.stringify(envelope);
 
+  const totalWorkspaceCompressedBytes =
+    mainContent.length + workspaceSectionsCompressedBytes;
   const totalUncompressedBytes =
-    compressedMain.rawBytes +
+    workspaceUncompressedBytes +
     notesBuilt.breakdown.uncompressedBytes +
     imagesBuilt.breakdown.uncompressedBytes +
     aiBuilt.breakdown.uncompressedBytes;
   const totalCompressedBytes =
-    mainContent.length +
+    totalWorkspaceCompressedBytes +
     notesBuilt.breakdown.compressedBytes +
     imagesBuilt.breakdown.compressedBytes +
     aiBuilt.breakdown.compressedBytes;
@@ -824,11 +1178,12 @@ export async function buildGistPayloadBundle(
     mainFilename,
     mainContent,
     manifest,
+    sections: sectionFiles,
     shards: allShardFiles,
     updatedAt,
     diagnostics: {
-      workspaceUncompressedBytes: compressedMain.rawBytes,
-      workspaceCompressedBytes: mainContent.length,
+      workspaceUncompressedBytes,
+      workspaceCompressedBytes: totalWorkspaceCompressedBytes,
       notes: notesBuilt.breakdown,
       images: imagesBuilt.breakdown,
       ai: aiBuilt.breakdown,
@@ -891,8 +1246,15 @@ function isManagedShardFilename(filename: string, prefix: string): boolean {
   );
 }
 
+function isManagedSectionFilename(filename: string, prefix: string): boolean {
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escaped}\\.ws-[a-z0-9-]+\\.json$`, "i").test(
+    filename,
+  );
+}
+
 // ============================================================================
-// Push & Pull
+// Push & Pull (Incremental Section + Shard Diffing)
 // ============================================================================
 
 export async function pushWorkspaceToGist(
@@ -926,7 +1288,10 @@ export async function pushWorkspaceToGist(
   };
 
   let existingRemoteFilenames = new Set<string>();
-  let prevRemoteManifest: GistSyncManifest | null = null;
+  let prevRemoteV3Manifest: GistSyncManifestV3 | null = null;
+  let prevRemoteV2Manifest: GistSyncManifest | null = null;
+  let remoteGistHtmlUrl = "";
+  let remoteGistUpdatedAt = "";
 
   if (gistId) {
     try {
@@ -944,6 +1309,8 @@ export async function pushWorkspaceToGist(
       );
       if (inspectRes.ok) {
         const inspectJson = await inspectRes.json();
+        remoteGistHtmlUrl = inspectJson.html_url || "";
+        remoteGistUpdatedAt = inspectJson.updated_at || "";
         const remoteFiles: Record<string, GitHubGistFileEntry> =
           inspectJson.files || {};
         existingRemoteFilenames = new Set(Object.keys(remoteFiles));
@@ -951,35 +1318,62 @@ export async function pushWorkspaceToGist(
         if (mainFile) {
           try {
             const rawMain = await readGitHubGistFileText(mainFile, token);
-            const parsedMain = JSON.parse(rawMain) as Partial<KansoGistEnvelopeV2>;
+            const parsedMain = JSON.parse(rawMain) as
+              | Partial<KansoGistEnvelopeV3>
+              | Partial<KansoGistEnvelopeV2>;
             if (
+              parsedMain?.kansoFormat === "kanso-gist-v3" &&
+              parsedMain.manifest?.version === 3
+            ) {
+              prevRemoteV3Manifest = parsedMain.manifest;
+            } else if (
               parsedMain?.kansoFormat === "kanso-gist-v2" &&
               parsedMain.manifest?.version === 2
             ) {
-              prevRemoteManifest = parsedMain.manifest;
+              prevRemoteV2Manifest = parsedMain.manifest;
             }
           } catch {
-            // Ignore corrupt/legacy remote manifest; push all shards cleanly
+            // Ignore corrupt/legacy remote manifest; push all sections/shards cleanly
           }
         }
       }
     } catch {
-      // Non-fatal; proceed to upload all shards
+      // Non-fatal; proceed to upload all sections and shards
     }
   }
 
-  const filesPatch: Record<string, { content: string } | null> = {
-    [bundle.mainFilename]: {
-      content: bundle.mainContent,
-    },
-  };
+  const prevRemoteShards =
+    prevRemoteV3Manifest?.shards ?? prevRemoteV2Manifest?.shards ?? {};
 
+  const filesPatch: Record<string, { content: string } | null> = {};
+
+  // 1. Upload only changed or missing workspace sections
+  let uploadedSectionCount = 0;
+  const newSectionNameSet = new Set(bundle.sections.map((s) => s.filename));
+
+  for (const secFile of bundle.sections) {
+    const existsRemotely = existingRemoteFilenames.has(secFile.filename);
+    const prevHash =
+      prevRemoteV3Manifest?.sections?.[secFile.section]?.sha256;
+    if (
+      !options?.forceCompact &&
+      existsRemotely &&
+      prevHash &&
+      prevHash === secFile.manifestEntry.sha256
+    ) {
+      continue;
+    }
+    filesPatch[secFile.filename] = { content: secFile.content };
+    uploadedSectionCount += 1;
+  }
+
+  // 2. Upload only changed or missing content shards
   let uploadedShardCount = 0;
   const newShardNameSet = new Set(bundle.shards.map((s) => s.filename));
 
   for (const shard of bundle.shards) {
     const existsRemotely = existingRemoteFilenames.has(shard.filename);
-    const prevHash = prevRemoteManifest?.shards?.[shard.filename]?.sha256;
+    const prevHash = prevRemoteShards[shard.filename]?.sha256;
     if (
       !options?.forceCompact &&
       existsRemotely &&
@@ -992,25 +1386,60 @@ export async function pushWorkspaceToGist(
     uploadedShardCount += 1;
   }
 
-  // Delete obsolete shard files no longer referenced by the new manifest
+  // 3. Delete obsolete section & shard files no longer referenced by the manifest
   let deletedShardCount = 0;
   if (gistId) {
     const prefix = bundle.manifest.filenamePrefix;
-    const candidateOldShards = new Set<string>(
-      Object.keys(prevRemoteManifest?.shards ?? {}),
-    );
+    const candidateOldFiles = new Set<string>(Object.keys(prevRemoteShards));
+    for (const sec of Object.values(prevRemoteV3Manifest?.sections ?? {})) {
+      if (sec?.filename) candidateOldFiles.add(sec.filename);
+    }
     for (const remoteName of existingRemoteFilenames) {
-      if (isManagedShardFilename(remoteName, prefix)) {
-        candidateOldShards.add(remoteName);
+      if (
+        isManagedShardFilename(remoteName, prefix) ||
+        isManagedSectionFilename(remoteName, prefix)
+      ) {
+        candidateOldFiles.add(remoteName);
       }
     }
-    for (const oldName of candidateOldShards) {
-      if (!newShardNameSet.has(oldName) && existingRemoteFilenames.has(oldName)) {
+    for (const oldName of candidateOldFiles) {
+      if (
+        !newShardNameSet.has(oldName) &&
+        !newSectionNameSet.has(oldName) &&
+        existingRemoteFilenames.has(oldName)
+      ) {
         filesPatch[oldName] = null;
         deletedShardCount += 1;
       }
     }
   }
+
+  // Skip PATCH entirely if remote v3 Gist already matches every section & shard hash
+  if (
+    gistId &&
+    !options?.forceCompact &&
+    prevRemoteV3Manifest !== null &&
+    uploadedSectionCount === 0 &&
+    uploadedShardCount === 0 &&
+    deletedShardCount === 0
+  ) {
+    return {
+      gistId,
+      htmlUrl: remoteGistHtmlUrl || `https://gist.github.com/${gistId}`,
+      updatedAt: remoteGistUpdatedAt || bundle.updatedAt,
+      createdNew: false,
+      diagnostics: bundle.diagnostics,
+      uploadedSectionCount: 0,
+      uploadedShardCount: 0,
+      deletedShardCount: 0,
+      skippedNoChanges: true,
+    };
+  }
+
+  // Include tiny manifest index file when creating or patching changes
+  filesPatch[bundle.mainFilename] = {
+    content: bundle.mainContent,
+  };
 
   const body = {
     description: "Kanso — Personal Productivity Workspace Backup",
@@ -1052,8 +1481,10 @@ export async function pushWorkspaceToGist(
     updatedAt: json.updated_at || bundle.updatedAt,
     createdNew: !gistId,
     diagnostics: bundle.diagnostics,
+    uploadedSectionCount,
     uploadedShardCount,
     deletedShardCount,
+    skippedNoChanges: false,
   };
 }
 
@@ -1123,8 +1554,316 @@ async function runWithConcurrency<T>(
   return results;
 }
 
+function extractValidBodyIdsFromManifest(
+  shards: Record<string, GistShardManifestEntry>,
+): GistPullValidBodyIds {
+  const noteIds: string[] = [];
+  const listItemIds: string[] = [];
+  const imageIds: string[] = [];
+  const aiChatIds: string[] = [];
+
+  for (const shardMeta of Object.values(shards)) {
+    const ids = Array.isArray(shardMeta.itemIds) ? shardMeta.itemIds : [];
+    if (shardMeta.kind === "notes") {
+      for (const id of ids) {
+        if (id.startsWith("note:")) noteIds.push(id.slice(5));
+        else if (id.startsWith("li:")) listItemIds.push(id.slice(3));
+      }
+    } else if (shardMeta.kind === "images") {
+      for (const id of ids) {
+        if (id) imageIds.push(id);
+      }
+    } else if (shardMeta.kind === "ai") {
+      for (const id of ids) {
+        if (id) aiChatIds.push(id);
+      }
+    }
+  }
+
+  return { noteIds, listItemIds, imageIds, aiChatIds };
+}
+
+function summarizeShardCountsFromManifest(
+  shardEntries: GistShardManifestEntry[],
+): {
+  noteBodiesCount: number;
+  listItemBodiesCount: number;
+  noteImagesCount: number;
+  aiChatBodiesCount: number;
+  notesBreakdown: GistShardBreakdown;
+  imagesBreakdown: GistShardBreakdown;
+  aiBreakdown: GistShardBreakdown;
+} {
+  let noteBodiesCount = 0;
+  let listItemBodiesCount = 0;
+  let noteImagesCount = 0;
+  let aiChatBodiesCount = 0;
+
+  const notesBreakdown = emptyBreakdown();
+  const imagesBreakdown = emptyBreakdown();
+  const aiBreakdown = emptyBreakdown();
+
+  for (const shardMeta of shardEntries) {
+    const ids = Array.isArray(shardMeta.itemIds) ? shardMeta.itemIds : [];
+    const bd =
+      shardMeta.kind === "notes"
+        ? notesBreakdown
+        : shardMeta.kind === "images"
+          ? imagesBreakdown
+          : aiBreakdown;
+    bd.shardCount += 1;
+    bd.itemCount += ids.length;
+    bd.uncompressedBytes += shardMeta.uncompressedBytes || 0;
+    bd.compressedBytes += shardMeta.compressedBytes || 0;
+
+    if (shardMeta.kind === "notes") {
+      for (const id of ids) {
+        if (id.startsWith("note:")) noteBodiesCount += 1;
+        else if (id.startsWith("li:")) listItemBodiesCount += 1;
+      }
+    } else if (shardMeta.kind === "images") {
+      noteImagesCount += ids.length;
+    } else if (shardMeta.kind === "ai") {
+      aiChatBodiesCount += ids.length;
+    }
+  }
+
+  return {
+    noteBodiesCount,
+    listItemBodiesCount,
+    noteImagesCount,
+    aiChatBodiesCount,
+    notesBreakdown,
+    imagesBreakdown,
+    aiBreakdown,
+  };
+}
+
+async function resolveChangedShardsOnly(params: {
+  shardEntries: GistShardManifestEntry[];
+  files: Record<string, GitHubGistFileEntry>;
+  token: string;
+}): Promise<{
+  noteBodies: NoteBodyRecord[];
+  listItemBodies: ListItemBodyRecord[];
+  noteImages: StoredNoteImage[];
+  aiBodies: AiChatBodyRecord[];
+  downloadedShardCount: number;
+  downloadedShardBytes: number;
+  warnings: string[];
+}> {
+  const { shardEntries, files, token } = params;
+  const warnings: string[] = [];
+
+  const hasNotesShards = shardEntries.some((s) => s.kind === "notes");
+  const hasImagesShards = shardEntries.some((s) => s.kind === "images");
+  const hasAiShards = shardEntries.some((s) => s.kind === "ai");
+
+  const [localNotes, localListItems, localImages, localAi] = await Promise.all([
+    hasNotesShards ? noteBodiesDb.getAllBodies() : Promise.resolve([]),
+    hasNotesShards ? listItemBodiesDb.getAllBodies() : Promise.resolve([]),
+    hasImagesShards ? noteImageDb.listAllImages() : Promise.resolve([]),
+    hasAiShards ? aiVaultDb.getAllBodies() : Promise.resolve([]),
+  ]);
+
+  const localNoteMap = new Map<string, NoteBodyRecord>();
+  for (const r of localNotes) localNoteMap.set(r.noteId, r);
+  const localListMap = new Map<string, ListItemBodyRecord>();
+  for (const r of localListItems) localListMap.set(r.itemId, r);
+  const localImgMap = new Map<string, StoredNoteImage>();
+  for (const img of localImages) localImgMap.set(img.id, img);
+  const localAiMap = new Map<string, AiChatBodyRecord>();
+  for (const c of localAi) localAiMap.set(c.chatId, c);
+
+  const shardsToDownload: GistShardManifestEntry[] = [];
+
+  for (const shardMeta of shardEntries) {
+    if (!shardMeta.sha256 || !Array.isArray(shardMeta.itemIds)) {
+      shardsToDownload.push(shardMeta);
+      continue;
+    }
+
+    let matchedLocally = false;
+
+    if (shardMeta.kind === "notes") {
+      const noteBodies: NoteBodyRecord[] = [];
+      const listItemBodies: ListItemBodyRecord[] = [];
+      let allPresent = true;
+      for (const id of shardMeta.itemIds) {
+        if (id.startsWith("note:")) {
+          const rec = localNoteMap.get(id.slice(5));
+          if (!rec) {
+            allPresent = false;
+            break;
+          }
+          noteBodies.push(canonicalNoteBody(rec));
+        } else if (id.startsWith("li:")) {
+          const rec = localListMap.get(id.slice(3));
+          if (!rec) {
+            allPresent = false;
+            break;
+          }
+          listItemBodies.push(canonicalListItemBody(rec));
+        } else {
+          allPresent = false;
+          break;
+        }
+      }
+      if (allPresent) {
+        const localJson = JSON.stringify({ noteBodies, listItemBodies });
+        const localHash = await computeTextSha256(localJson);
+        matchedLocally = localHash === shardMeta.sha256;
+      }
+    } else if (shardMeta.kind === "images") {
+      const images: StoredNoteImage[] = [];
+      let allPresent = true;
+      for (const id of shardMeta.itemIds) {
+        const img = localImgMap.get(id);
+        if (!img) {
+          allPresent = false;
+          break;
+        }
+        images.push(canonicalNoteImage(img));
+      }
+      if (allPresent) {
+        const localJson = JSON.stringify({ images });
+        const localHash = await computeTextSha256(localJson);
+        matchedLocally = localHash === shardMeta.sha256;
+      }
+    } else if (shardMeta.kind === "ai") {
+      const chats: AiChatBodyRecord[] = [];
+      let allPresent = true;
+      for (const id of shardMeta.itemIds) {
+        const chat = localAiMap.get(id);
+        if (!chat) {
+          allPresent = false;
+          break;
+        }
+        chats.push(stripAiTurnThinking(chat));
+      }
+      if (allPresent) {
+        const localJson = JSON.stringify({ chats });
+        const localHash = await computeTextSha256(localJson);
+        matchedLocally = localHash === shardMeta.sha256;
+      }
+    }
+
+    if (!matchedLocally) {
+      shardsToDownload.push(shardMeta);
+    }
+  }
+
+  const noteBodies: NoteBodyRecord[] = [];
+  const listItemBodies: ListItemBodyRecord[] = [];
+  const noteImages: StoredNoteImage[] = [];
+  const aiBodies: AiChatBodyRecord[] = [];
+  let downloadedShardCount = 0;
+  let downloadedShardBytes = 0;
+
+  const tasks = shardsToDownload.map((shardMeta) => async () => {
+    const fileObj = files[shardMeta.filename];
+    if (!fileObj) {
+      warnings.push(
+        `Missing shard "${shardMeta.filename}" — affected bodies were left empty.`,
+      );
+      return;
+    }
+    try {
+      const rawShardText = await readGitHubGistFileText(fileObj, token);
+      downloadedShardCount += 1;
+      downloadedShardBytes += rawShardText.length;
+
+      const shardEnv = JSON.parse(
+        rawShardText,
+      ) as Partial<KansoGistShardEnvelopeV2>;
+      if (
+        shardEnv?.kansoFormat !== "kanso-gist-shard-v2" ||
+        typeof shardEnv.payload !== "string"
+      ) {
+        warnings.push(
+          `Invalid shard envelope in "${shardMeta.filename}" — affected bodies were left empty.`,
+        );
+        return;
+      }
+      const decodedShardJson = await decompressPayloadString(
+        shardEnv.encoding,
+        shardEnv.payload,
+      );
+      const payload = JSON.parse(decodedShardJson);
+
+      if (shardMeta.kind === "notes") {
+        const typed = payload as Partial<NotesShardPayload>;
+        const nb = Array.isArray(typed.noteBodies) ? typed.noteBodies : [];
+        const lb = Array.isArray(typed.listItemBodies)
+          ? typed.listItemBodies
+          : [];
+        noteBodies.push(...nb);
+        listItemBodies.push(...lb);
+      } else if (shardMeta.kind === "images") {
+        const typed = payload as Partial<ImagesShardPayload>;
+        const imgs = Array.isArray(typed.images) ? typed.images : [];
+        noteImages.push(...imgs);
+      } else if (shardMeta.kind === "ai") {
+        const typed = payload as Partial<AiShardPayload>;
+        const chats = Array.isArray(typed.chats) ? typed.chats : [];
+        aiBodies.push(...chats);
+      }
+    } catch (err) {
+      warnings.push(
+        `Failed to decode shard "${shardMeta.filename}" (${
+          err instanceof Error ? err.message : "corrupt data"
+        }) — affected bodies were left empty.`,
+      );
+    }
+  });
+
+  if (tasks.length > 0) {
+    await runWithConcurrency(tasks, 4);
+  }
+
+  return {
+    noteBodies,
+    listItemBodies,
+    noteImages,
+    aiBodies,
+    downloadedShardCount,
+    downloadedShardBytes,
+    warnings,
+  };
+}
+
+function persistPulledShardBucketMap(
+  shardEntries: GistShardManifestEntry[],
+): void {
+  const pulledNotesAssign: Record<string, number> = {};
+  const pulledImagesAssign: Record<string, number> = {};
+  const pulledAiAssign: Record<string, number> = {};
+  let nIdx = 0;
+  let iIdx = 0;
+  let aIdx = 0;
+  for (const s of shardEntries) {
+    const ids = Array.isArray(s.itemIds) ? s.itemIds : [];
+    if (s.kind === "notes") {
+      nIdx += 1;
+      for (const id of ids) pulledNotesAssign[id] = nIdx;
+    } else if (s.kind === "images") {
+      iIdx += 1;
+      for (const id of ids) pulledImagesAssign[id] = iIdx;
+    } else if (s.kind === "ai") {
+      aIdx += 1;
+      for (const id of ids) pulledAiAssign[id] = aIdx;
+    }
+  }
+  saveShardBucketMap({
+    notes: pulledNotesAssign,
+    images: pulledImagesAssign,
+    ai: pulledAiAssign,
+  });
+}
+
 export async function pullWorkspaceFromGist(
   config: GistSyncConfig,
+  localWorkspace?: KansoWorkspace | null,
 ): Promise<GistPullPreview> {
   if (!navigator.onLine) {
     throw new Error(
@@ -1198,7 +1937,238 @@ export async function pullWorkspaceFromGist(
     throw new Error(`Could not parse JSON inside "${filename}".`);
   }
 
-  // Handle V2 Compressed + Sharded Gist Envelope
+  // ==========================================================================
+  // V3 Section-Sharded + Hash-Diffed Pull
+  // ==========================================================================
+  if (
+    parsedRaw &&
+    typeof parsedRaw === "object" &&
+    (parsedRaw as Partial<KansoGistEnvelopeV3>).kansoFormat === "kanso-gist-v3"
+  ) {
+    const envelope = parsedRaw as KansoGistEnvelopeV3;
+    const manifest = envelope.manifest;
+    if (!manifest || manifest.version !== 3 || !manifest.sections) {
+      throw new Error(`Invalid v3 Gist manifest inside "${filename}".`);
+    }
+
+    const remoteUpdatedAt =
+      json.updated_at || envelope.updatedAt || new Date().toISOString();
+
+    // Build canonical local section payloads when localWorkspace is available
+    let localSections: WorkspaceSectionsDataMap | null = null;
+    const localSectionHashes: Partial<Record<GistWorkspaceSectionKey, string>> =
+      {};
+
+    if (localWorkspace) {
+      const { slimEntries, slimListItems } =
+        buildLocalSlimWorkspaceSlices(localWorkspace);
+      localSections = buildWorkspaceSectionsData({
+        workspace: localWorkspace,
+        slimEntries,
+        slimListItems,
+        viewPreferences: collectSyncedViewPreferences(),
+      });
+      await Promise.all(
+        WORKSPACE_SECTION_KEYS.map(async (secKey) => {
+          localSectionHashes[secKey] = await computeTextSha256(
+            stableStringify(localSections![secKey]),
+          );
+        }),
+      );
+    }
+
+    const resolvedSections = {} as WorkspaceSectionsDataMap;
+    const sectionsToFetch: GistSectionManifestEntry[] = [];
+    let workspaceUncompressedBytes = 0;
+    let workspaceSectionsCompressedBytes = 0;
+
+    for (const secKey of WORKSPACE_SECTION_KEYS) {
+      const secMeta = manifest.sections[secKey];
+      if (!secMeta) {
+        if (localSections) {
+          resolvedSections[secKey] = localSections[secKey] as never;
+        }
+        continue;
+      }
+      workspaceUncompressedBytes += secMeta.uncompressedBytes || 0;
+      workspaceSectionsCompressedBytes += secMeta.compressedBytes || 0;
+
+      if (
+        localSections &&
+        localSectionHashes[secKey] &&
+        localSectionHashes[secKey] === secMeta.sha256
+      ) {
+        resolvedSections[secKey] = localSections[secKey] as never;
+      } else {
+        sectionsToFetch.push(secMeta);
+      }
+    }
+
+    let downloadedSectionCount = 0;
+    let downloadedSectionBytes = 0;
+
+    const sectionTasks = sectionsToFetch.map((secMeta) => async () => {
+      const fileObj = files[secMeta.filename];
+      if (!fileObj) {
+        throw new Error(
+          `Missing workspace section "${secMeta.filename}" in Gist.`,
+        );
+      }
+      const rawSecText = await readGitHubGistFileText(fileObj, token);
+      downloadedSectionCount += 1;
+      downloadedSectionBytes += rawSecText.length;
+
+      const secEnv = JSON.parse(
+        rawSecText,
+      ) as Partial<KansoGistSectionEnvelopeV3>;
+      if (
+        secEnv?.kansoFormat !== "kanso-gist-section-v3" ||
+        typeof secEnv.payload !== "string"
+      ) {
+        throw new Error(
+          `Invalid workspace section envelope in "${secMeta.filename}".`,
+        );
+      }
+      const decodedJson = await decompressPayloadString(
+        secEnv.encoding,
+        secEnv.payload,
+      );
+      resolvedSections[secMeta.section] = JSON.parse(decodedJson);
+    });
+
+    const shardEntries = Object.values(manifest.shards || {});
+
+    const [, shardResult] = await Promise.all([
+      sectionTasks.length > 0
+        ? runWithConcurrency(sectionTasks, 4)
+        : Promise.resolve([]),
+      resolveChangedShardsOnly({
+        shardEntries,
+        files,
+        token,
+      }),
+    ]);
+
+    const workspaceObj = assembleWorkspaceFromSections(
+      resolvedSections,
+      envelope.updatedAt || remoteUpdatedAt,
+    );
+    if (!validateWorkspacePayload(workspaceObj)) {
+      throw new Error(
+        "Reconstructed Gist workspace does not match a valid Kanso schema.",
+      );
+    }
+
+    persistPulledShardBucketMap(shardEntries);
+
+    const shardCounts = summarizeShardCountsFromManifest(shardEntries);
+    const totalWorkspaceCompressedBytes =
+      mainText.length + workspaceSectionsCompressedBytes;
+    const totalUncompressedBytes =
+      workspaceUncompressedBytes +
+      shardCounts.notesBreakdown.uncompressedBytes +
+      shardCounts.imagesBreakdown.uncompressedBytes +
+      shardCounts.aiBreakdown.uncompressedBytes;
+    const totalCompressedBytes =
+      totalWorkspaceCompressedBytes +
+      shardCounts.notesBreakdown.compressedBytes +
+      shardCounts.imagesBreakdown.compressedBytes +
+      shardCounts.aiBreakdown.compressedBytes;
+    const savingsPercent =
+      totalUncompressedBytes > 0
+        ? Math.max(
+            0,
+            Math.round(
+              ((totalUncompressedBytes - totalCompressedBytes) /
+                totalUncompressedBytes) *
+                100,
+            ),
+          )
+        : 0;
+
+    return {
+      gistId: json.id,
+      htmlUrl: json.html_url,
+      remoteUpdatedAt,
+      workspace: workspaceObj,
+      noteBodies: shardResult.noteBodies,
+      listItemBodies: shardResult.listItemBodies,
+      noteImages: shardResult.noteImages,
+      aiBodies: shardResult.aiBodies,
+      syncedKinds: {
+        noteBodies: manifest.syncedKinds?.noteBodies ?? true,
+        aiChats: Boolean(manifest.syncedKinds?.aiChats),
+      },
+      applyMode: "delta",
+      validBodyIds: extractValidBodyIdsFromManifest(manifest.shards || {}),
+      formatVersion: 3,
+      isLegacyV1: false,
+      deltaSummary: {
+        isDelta: true,
+        downloadedSections: downloadedSectionCount,
+        totalSections: WORKSPACE_SECTION_KEYS.length,
+        downloadedShards: shardResult.downloadedShardCount,
+        totalShards: shardEntries.length,
+        downloadedBytes:
+          mainText.length +
+          downloadedSectionBytes +
+          shardResult.downloadedShardBytes,
+      },
+      warnings: shardResult.warnings,
+      diagnostics: {
+        workspaceUncompressedBytes,
+        workspaceCompressedBytes: totalWorkspaceCompressedBytes,
+        notes: shardCounts.notesBreakdown,
+        images: shardCounts.imagesBreakdown,
+        ai: shardCounts.aiBreakdown,
+        totalUncompressedBytes,
+        totalCompressedBytes,
+        savingsPercent,
+        computedAt: new Date().toISOString(),
+      },
+      summary: {
+        entries: workspaceObj.entries.length,
+        notes: workspaceObj.entries.filter((e) => e.type === "note").length,
+        noteBodies: shardCounts.noteBodiesCount,
+        listItemBodies: shardCounts.listItemBodiesCount,
+        noteImages: shardCounts.noteImagesCount,
+        aiChats: Array.isArray(workspaceObj.aiChats)
+          ? workspaceObj.aiChats.length
+          : 0,
+        aiChatBodies: shardCounts.aiChatBodiesCount,
+        habits: workspaceObj.habits.length,
+        lists: workspaceObj.lists.length,
+        listItems: workspaceObj.listItems.length,
+        scratchpads: Array.isArray(workspaceObj.scratchpads)
+          ? workspaceObj.scratchpads.length
+          : 0,
+        customTabs: Array.isArray(workspaceObj.customTabs)
+          ? workspaceObj.customTabs.length
+          : 0,
+        books: 0,
+        audioTracks: 0,
+        streams: Array.isArray(workspaceObj.streams)
+          ? workspaceObj.streams.length
+          : 0,
+        contacts: Array.isArray(workspaceObj.contacts)
+          ? workspaceObj.contacts.length
+          : 0,
+        financeTransactions: Array.isArray(workspaceObj.financeTransactions)
+          ? workspaceObj.financeTransactions.length
+          : 0,
+        languageItems: Array.isArray(workspaceObj.languageItems)
+          ? workspaceObj.languageItems.length
+          : 0,
+        shardCount: shardEntries.length,
+        compressedBytes: totalCompressedBytes,
+        uncompressedBytes: totalUncompressedBytes,
+      },
+    };
+  }
+
+  // ==========================================================================
+  // V2 Compressed + Sharded Gist Envelope (with Delta Shard Pull!)
+  // ==========================================================================
   if (
     parsedRaw &&
     typeof parsedRaw === "object" &&
@@ -1235,122 +2205,26 @@ export async function pullWorkspaceFromGist(
       shards: {},
     };
 
-    const noteBodies: NoteBodyRecord[] = [];
-    const listItemBodies: ListItemBodyRecord[] = [];
-    const noteImages: StoredNoteImage[] = [];
-    const aiBodies: AiChatBodyRecord[] = [];
-    const warnings: string[] = [];
-
-    const notesBreakdown = emptyBreakdown();
-    const imagesBreakdown = emptyBreakdown();
-    const aiBreakdown = emptyBreakdown();
-
     const shardEntries = Object.values(manifest.shards || {});
-    const tasks = shardEntries.map((shardMeta) => async () => {
-      const fileObj = files[shardMeta.filename];
-      if (!fileObj) {
-        warnings.push(
-          `Missing shard "${shardMeta.filename}" — affected bodies were left empty.`,
-        );
-        return;
-      }
-      try {
-        const rawShardText = await readGitHubGistFileText(fileObj, token);
-        const shardEnv = JSON.parse(
-          rawShardText,
-        ) as Partial<KansoGistShardEnvelopeV2>;
-        if (
-          shardEnv?.kansoFormat !== "kanso-gist-shard-v2" ||
-          typeof shardEnv.payload !== "string"
-        ) {
-          warnings.push(
-            `Invalid shard envelope in "${shardMeta.filename}" — affected bodies were left empty.`,
-          );
-          return;
-        }
-        const decodedShardJson = await decompressPayloadString(
-          shardEnv.encoding,
-          shardEnv.payload,
-        );
-        const payload = JSON.parse(decodedShardJson);
-
-        const bd =
-          shardMeta.kind === "notes"
-            ? notesBreakdown
-            : shardMeta.kind === "images"
-              ? imagesBreakdown
-              : aiBreakdown;
-        bd.shardCount += 1;
-        bd.uncompressedBytes +=
-          shardMeta.uncompressedBytes || decodedShardJson.length;
-        bd.compressedBytes += shardMeta.compressedBytes || rawShardText.length;
-
-        if (shardMeta.kind === "notes") {
-          const typed = payload as Partial<NotesShardPayload>;
-          const nb = Array.isArray(typed.noteBodies) ? typed.noteBodies : [];
-          const lb = Array.isArray(typed.listItemBodies)
-            ? typed.listItemBodies
-            : [];
-          noteBodies.push(...nb);
-          listItemBodies.push(...lb);
-          bd.itemCount += nb.length + lb.length;
-        } else if (shardMeta.kind === "images") {
-          const typed = payload as Partial<ImagesShardPayload>;
-          const imgs = Array.isArray(typed.images) ? typed.images : [];
-          noteImages.push(...imgs);
-          bd.itemCount += imgs.length;
-        } else if (shardMeta.kind === "ai") {
-          const typed = payload as Partial<AiShardPayload>;
-          const chats = Array.isArray(typed.chats) ? typed.chats : [];
-          aiBodies.push(...chats);
-          bd.itemCount += chats.length;
-        }
-      } catch (err) {
-        warnings.push(
-          `Failed to decode shard "${shardMeta.filename}" (${
-            err instanceof Error ? err.message : "corrupt data"
-          }) — affected bodies were left empty.`,
-        );
-      }
+    const shardResult = await resolveChangedShardsOnly({
+      shardEntries,
+      files,
+      token,
     });
 
-    await runWithConcurrency(tasks, 4);
+    persistPulledShardBucketMap(shardEntries);
 
-    // Update local shard bucket assignment map to mirror pulled layout cleanly
-    const pulledNotesAssign: Record<string, number> = {};
-    const pulledImagesAssign: Record<string, number> = {};
-    const pulledAiAssign: Record<string, number> = {};
-    let nIdx = 0;
-    let iIdx = 0;
-    let aIdx = 0;
-    for (const s of shardEntries) {
-      if (s.kind === "notes") {
-        nIdx += 1;
-        for (const id of s.itemIds) pulledNotesAssign[id] = nIdx;
-      } else if (s.kind === "images") {
-        iIdx += 1;
-        for (const id of s.itemIds) pulledImagesAssign[id] = iIdx;
-      } else if (s.kind === "ai") {
-        aIdx += 1;
-        for (const id of s.itemIds) pulledAiAssign[id] = aIdx;
-      }
-    }
-    saveShardBucketMap({
-      notes: pulledNotesAssign,
-      images: pulledImagesAssign,
-      ai: pulledAiAssign,
-    });
-
+    const shardCounts = summarizeShardCountsFromManifest(shardEntries);
     const totalUncompressedBytes =
       decodedMainJson.length +
-      notesBreakdown.uncompressedBytes +
-      imagesBreakdown.uncompressedBytes +
-      aiBreakdown.uncompressedBytes;
+      shardCounts.notesBreakdown.uncompressedBytes +
+      shardCounts.imagesBreakdown.uncompressedBytes +
+      shardCounts.aiBreakdown.uncompressedBytes;
     const totalCompressedBytes =
       mainText.length +
-      notesBreakdown.compressedBytes +
-      imagesBreakdown.compressedBytes +
-      aiBreakdown.compressedBytes;
+      shardCounts.notesBreakdown.compressedBytes +
+      shardCounts.imagesBreakdown.compressedBytes +
+      shardCounts.aiBreakdown.compressedBytes;
     const savingsPercent =
       totalUncompressedBytes > 0
         ? Math.max(
@@ -1369,22 +2243,33 @@ export async function pullWorkspaceFromGist(
       remoteUpdatedAt:
         json.updated_at || workspaceObj.updatedAt || new Date().toISOString(),
       workspace: workspaceObj,
-      noteBodies,
-      listItemBodies,
-      noteImages,
-      aiBodies,
+      noteBodies: shardResult.noteBodies,
+      listItemBodies: shardResult.listItemBodies,
+      noteImages: shardResult.noteImages,
+      aiBodies: shardResult.aiBodies,
       syncedKinds: {
         noteBodies: manifest.syncedKinds?.noteBodies ?? true,
         aiChats: Boolean(manifest.syncedKinds?.aiChats),
       },
+      applyMode: "delta",
+      validBodyIds: extractValidBodyIdsFromManifest(manifest.shards || {}),
+      formatVersion: 2,
       isLegacyV1: false,
-      warnings,
+      deltaSummary: {
+        isDelta: true,
+        downloadedSections: 1,
+        totalSections: 1,
+        downloadedShards: shardResult.downloadedShardCount,
+        totalShards: shardEntries.length,
+        downloadedBytes: mainText.length + shardResult.downloadedShardBytes,
+      },
+      warnings: shardResult.warnings,
       diagnostics: {
         workspaceUncompressedBytes: decodedMainJson.length,
         workspaceCompressedBytes: mainText.length,
-        notes: notesBreakdown,
-        images: imagesBreakdown,
-        ai: aiBreakdown,
+        notes: shardCounts.notesBreakdown,
+        images: shardCounts.imagesBreakdown,
+        ai: shardCounts.aiBreakdown,
         totalUncompressedBytes,
         totalCompressedBytes,
         savingsPercent,
@@ -1393,13 +2278,13 @@ export async function pullWorkspaceFromGist(
       summary: {
         entries: workspaceObj.entries.length,
         notes: workspaceObj.entries.filter((e) => e.type === "note").length,
-        noteBodies: noteBodies.length,
-        listItemBodies: listItemBodies.length,
-        noteImages: noteImages.length,
+        noteBodies: shardCounts.noteBodiesCount,
+        listItemBodies: shardCounts.listItemBodiesCount,
+        noteImages: shardCounts.noteImagesCount,
         aiChats: Array.isArray(workspaceObj.aiChats)
           ? workspaceObj.aiChats.length
           : 0,
-        aiChatBodies: aiBodies.length,
+        aiChatBodies: shardCounts.aiChatBodiesCount,
         habits: workspaceObj.habits.length,
         lists: workspaceObj.lists.length,
         listItems: workspaceObj.listItems.length,
@@ -1452,7 +2337,17 @@ export async function pullWorkspaceFromGist(
       noteBodies: true,
       aiChats: false,
     },
+    applyMode: "replace",
+    formatVersion: 1,
     isLegacyV1: true,
+    deltaSummary: {
+      isDelta: false,
+      downloadedSections: 1,
+      totalSections: 1,
+      downloadedShards: 0,
+      totalShards: 0,
+      downloadedBytes: rawBytes,
+    },
     warnings: [],
     diagnostics: {
       workspaceUncompressedBytes: rawBytes,

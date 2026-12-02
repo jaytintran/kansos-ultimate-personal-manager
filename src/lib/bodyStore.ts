@@ -502,12 +502,19 @@ export async function migrateInlineBodiesToIndexedDb(params: {
 export async function applyPulledNoteBodies(
   records: NoteBodyRecord[],
   mode: "replace" | "merge" = "replace",
+  pruneValidIds?: string[],
 ): Promise<void> {
   if (mode === "replace") {
     noteBodyCache.clear();
     await noteBodiesDb.replaceAllBodies(records);
   } else {
-    await noteBodiesDb.saveManyBodies(records);
+    if (records.length > 0) {
+      await noteBodiesDb.saveManyBodies(records);
+    }
+    if (pruneValidIds !== undefined) {
+      const deleted = await noteBodiesDb.pruneBodies(new Set(pruneValidIds));
+      for (const id of deleted) noteBodyCache.delete(id);
+    }
   }
   for (const rec of records) {
     noteBodyCache.set(rec.noteId, rec.content);
@@ -517,12 +524,19 @@ export async function applyPulledNoteBodies(
 export async function applyPulledListItemBodies(
   records: ListItemBodyRecord[],
   mode: "replace" | "merge" = "replace",
+  pruneValidIds?: string[],
 ): Promise<void> {
   if (mode === "replace") {
     listItemBodyCache.clear();
     await listItemBodiesDb.replaceAllBodies(records);
   } else {
-    await listItemBodiesDb.saveManyBodies(records);
+    if (records.length > 0) {
+      await listItemBodiesDb.saveManyBodies(records);
+    }
+    if (pruneValidIds !== undefined) {
+      const deleted = await listItemBodiesDb.pruneBodies(new Set(pruneValidIds));
+      for (const id of deleted) listItemBodyCache.delete(id);
+    }
   }
   for (const rec of records) {
     listItemBodyCache.set(rec.itemId, rec.content);
@@ -532,11 +546,17 @@ export async function applyPulledListItemBodies(
 export async function applyPulledNoteImages(
   images: StoredNoteImage[],
   mode: "replace" | "merge" = "replace",
+  pruneValidIds?: string[],
 ): Promise<void> {
   if (mode === "replace") {
     await noteImageDb.replaceAllImages(images);
   } else {
-    await noteImageDb.saveManyImages(images);
+    if (images.length > 0) {
+      await noteImageDb.saveManyImages(images);
+    }
+    if (pruneValidIds !== undefined) {
+      await noteImageDb.pruneImages(new Set(pruneValidIds));
+    }
   }
 }
 
@@ -547,7 +567,41 @@ export async function applyPulledNoteImages(
 export async function applyPulledAiBodies(
   remoteBodies: AiChatBodyRecord[],
   mode: "replace" | "merge" = "replace",
+  pruneValidIds?: string[],
 ): Promise<void> {
+  if (mode === "merge") {
+    if (remoteBodies.length > 0) {
+      const existingRecords = await Promise.all(
+        remoteBodies.map((r) => aiVaultDb.getBody(r.chatId)),
+      );
+      const merged: AiChatBodyRecord[] = remoteBodies.map((rec, idx) => {
+        const localRec = existingRecords[idx];
+        if (!localRec) return rec;
+        const turnMap = new Map<string, string>();
+        for (const t of localRec.turns || []) {
+          if (t.thinkingText) turnMap.set(t.id, t.thinkingText);
+        }
+        if (turnMap.size === 0) return rec;
+        return {
+          ...rec,
+          turns: (rec.turns || []).map((t) => {
+            const preservedThinking = t.thinkingText ?? turnMap.get(t.id);
+            return preservedThinking ? { ...t, thinkingText: preservedThinking } : t;
+          }),
+        };
+      });
+      await aiVaultDb.saveManyBodies(merged);
+      for (const rec of merged) {
+        aiChatBodyCache.set(rec.chatId, rec);
+      }
+    }
+    if (pruneValidIds !== undefined) {
+      const deleted = await aiVaultDb.pruneBodies(new Set(pruneValidIds));
+      for (const id of deleted) aiChatBodyCache.delete(id);
+    }
+    return;
+  }
+
   const existing = await aiVaultDb.getAllBodies();
   const thinkingByChatAndTurn = new Map<string, Map<string, string>>();
   for (const rec of existing) {
@@ -574,14 +628,8 @@ export async function applyPulledAiBodies(
     };
   });
 
-  if (mode === "replace") {
-    aiChatBodyCache.clear();
-    await aiVaultDb.replaceAllBodies(merged);
-  } else {
-    for (const rec of merged) {
-      await aiVaultDb.saveBody(rec);
-    }
-  }
+  aiChatBodyCache.clear();
+  await aiVaultDb.replaceAllBodies(merged);
   for (const rec of merged) {
     aiChatBodyCache.set(rec.chatId, rec);
   }

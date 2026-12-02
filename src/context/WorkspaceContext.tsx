@@ -136,6 +136,7 @@ import {
 import { releaseAndroidUri } from "../utils/androidSaf";
 import {
   fetchRemoteGistUpdatedAt,
+  type GistPullValidBodyIds,
   pullWorkspaceFromGist,
   pushWorkspaceToGist,
 } from "../utils/gist";
@@ -241,6 +242,8 @@ export interface PulledBodiesPayload {
     noteBodies: boolean;
     aiChats: boolean;
   };
+  applyMode?: "replace" | "delta";
+  validBodyIds?: GistPullValidBodyIds;
   isLegacyV1?: boolean;
 }
 
@@ -1898,20 +1901,30 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
       autoPushDirtyRef.current = false;
       persistGistDirtyFlag(false);
+      const changedFilesCount =
+        result.uploadedSectionCount +
+        result.uploadedShardCount +
+        result.deletedShardCount;
       setAutoPushStatus({
         phase: "synced",
         secondsRemaining: null,
         hasPendingChanges: false,
         lastAutoPushedAt: result.updatedAt,
         conflictRemoteUpdatedAt: null,
-        message: "Auto-pushed",
+        message: result.skippedNoChanges
+          ? "Up to date"
+          : `Auto-pushed (${changedFilesCount} file${changedFilesCount === 1 ? "" : "s"})`,
       });
 
       if (
+        !result.skippedNoChanges &&
         cfg.autoPushIndicatorEnabled !== false &&
         cfg.autoPushIndicatorStyle === "toast"
       ) {
-        pushToast("Auto-pushed workspace to GitHub Gist", "success");
+        pushToast(
+          `Auto-pushed ${changedFilesCount} updated file${changedFilesCount === 1 ? "" : "s"} to GitHub Gist`,
+          "success",
+        );
       }
 
       autoPushSyncedClearRef.current = window.setTimeout(() => {
@@ -2301,7 +2314,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           message: "Auto-pulling...",
         }));
 
-        const preview = await pullWorkspaceFromGist(cfg);
+        const preview = await pullWorkspaceFromGist(
+          cfg,
+          latestWorkspaceRef.current,
+        );
 
         // Guard against edits made while the pull request was in flight
         if (autoPushDirtyRef.current) {
@@ -2339,6 +2355,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             noteImages: preview.noteImages,
             aiBodies: preview.aiBodies,
             syncedKinds: preview.syncedKinds,
+            applyMode: preview.applyMode,
+            validBodyIds: preview.validBodyIds,
             isLegacyV1: preview.isLegacyV1,
           },
         });
@@ -9043,17 +9061,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const pb = options.pulledBodies;
         const syncNotes = pb.syncedKinds?.noteBodies ?? true;
         const syncAi = Boolean(pb.syncedKinds?.aiChats);
+        const bodyMode = pb.applyMode === "delta" ? "merge" : "replace";
         void (async () => {
           try {
             if (syncNotes) {
-              await applyPulledNoteBodies(pb.noteBodies ?? [], "replace");
-              await applyPulledListItemBodies(pb.listItemBodies ?? [], "replace");
+              await applyPulledNoteBodies(
+                pb.noteBodies ?? [],
+                bodyMode,
+                bodyMode === "merge" ? pb.validBodyIds?.noteIds : undefined,
+              );
+              await applyPulledListItemBodies(
+                pb.listItemBodies ?? [],
+                bodyMode,
+                bodyMode === "merge" ? pb.validBodyIds?.listItemIds : undefined,
+              );
               if (!pb.isLegacyV1 || (pb.noteImages && pb.noteImages.length > 0)) {
-                await applyPulledNoteImages(pb.noteImages ?? [], "replace");
+                await applyPulledNoteImages(
+                  pb.noteImages ?? [],
+                  bodyMode,
+                  bodyMode === "merge" ? pb.validBodyIds?.imageIds : undefined,
+                );
               }
             }
             if (syncAi) {
-              await applyPulledAiBodies(pb.aiBodies ?? [], "replace");
+              await applyPulledAiBodies(
+                pb.aiBodies ?? [],
+                bodyMode,
+                bodyMode === "merge" ? pb.validBodyIds?.aiChatIds : undefined,
+              );
             }
           } catch {
             // Ignore transient IDB errors
@@ -9158,10 +9193,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         lastRemoteUpdatedAt: result.updatedAt,
         lastDirection: "push",
       });
+      const changedFilesCount =
+        result.uploadedSectionCount +
+        result.uploadedShardCount +
+        result.deletedShardCount;
       pushToast(
         result.createdNew
           ? `Created Gist (${result.gistId.slice(0, 8)}…) & pushed`
-          : "Pushed workspace to GitHub Gist",
+          : result.skippedNoChanges
+            ? "Already up to date with GitHub Gist"
+            : `Pushed ${changedFilesCount} updated file${changedFilesCount === 1 ? "" : "s"} to GitHub Gist`,
         "success",
       );
       return true;
@@ -9226,17 +9267,30 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     latestGistSyncBusyRef.current = "pull";
     setGistSyncBusy("pull");
     try {
-      const preview = await pullWorkspaceFromGist(latestGistConfigRef.current);
+      const preview = await pullWorkspaceFromGist(
+        latestGistConfigRef.current,
+        latestWorkspaceRef.current,
+      );
       autoPushDirtyRef.current = false;
       persistGistDirtyFlag(false);
       autoPushConflictRef.current = false;
       autoPushConflictToastShownRef.current = false;
       lastAutoPullConflictRemoteRef.current = null;
+      const fetchedParts =
+        preview.deltaSummary.downloadedSections +
+        preview.deltaSummary.downloadedShards;
+      const totalParts =
+        preview.deltaSummary.totalSections +
+        preview.deltaSummary.totalShards;
       replaceWorkspace(
         preview.workspace,
         preview.warnings.length > 0
           ? `Pulled Gist (${preview.warnings.length} shard warning)`
-          : "Pulled workspace from GitHub Gist",
+          : preview.deltaSummary.isDelta
+            ? fetchedParts === 0
+              ? "Already up to date with GitHub Gist"
+              : `Pulled ${fetchedParts}/${totalParts} updated part${fetchedParts === 1 ? "" : "s"} from GitHub Gist`
+            : "Pulled workspace from GitHub Gist",
         {
           preserveLocalLibrary: true,
           pulledBodies: {
@@ -9245,6 +9299,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             noteImages: preview.noteImages,
             aiBodies: preview.aiBodies,
             syncedKinds: preview.syncedKinds,
+            applyMode: preview.applyMode,
+            validBodyIds: preview.validBodyIds,
             isLegacyV1: preview.isLegacyV1,
           },
         },

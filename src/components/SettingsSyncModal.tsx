@@ -618,12 +618,19 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
       updateGistConfig({
         gistId: result.gistId,
         lastSyncedAt: result.updatedAt,
+        lastRemoteUpdatedAt: result.updatedAt,
         lastDirection: "push",
       });
+      const changedFilesCount =
+        result.uploadedSectionCount +
+        result.uploadedShardCount +
+        result.deletedShardCount;
       pushToast(
         result.createdNew
           ? `Created private Gist (${result.gistId.slice(0, 8)}…) and pushed`
-          : "Pushed workspace to GitHub Gist",
+          : result.skippedNoChanges
+            ? "Already up to date with GitHub Gist"
+            : `Pushed ${changedFilesCount} updated file${changedFilesCount === 1 ? "" : "s"} to GitHub Gist`,
         "success",
       );
     } catch (err) {
@@ -638,7 +645,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     setPullPreview(null);
     setSyncBusyLocal("pull");
     try {
-      const preview = await pullWorkspaceFromGist(gistConfig);
+      const preview = await pullWorkspaceFromGist(gistConfig, workspace);
       setPullPreview(preview);
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : "Pull failed.");
@@ -660,6 +667,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
           noteImages: pullPreview.noteImages,
           aiBodies: pullPreview.aiBodies,
           syncedKinds: pullPreview.syncedKinds,
+          applyMode: pullPreview.applyMode,
+          validBodyIds: pullPreview.validBodyIds,
           isLegacyV1: pullPreview.isLegacyV1,
         },
       },
@@ -1872,7 +1881,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 >
                   <div className="text-xs font-semibold">
                     Remote Gist Snapshot Ready{" "}
-                    {pullPreview.isLegacyV1 ? "(Legacy v1)" : "(Compressed v2)"}
+                    {pullPreview.formatVersion === 3
+                      ? "(Delta v3)"
+                      : pullPreview.isLegacyV1
+                        ? "(Legacy v1)"
+                        : "(Compressed v2)"}
                   </div>
                   <div
                     className="text-xs space-y-1"
@@ -1883,6 +1896,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       {new Date(pullPreview.remoteUpdatedAt).toLocaleString()}
                       {pullPreview.summary.shardCount > 0
                         ? ` · ${pullPreview.summary.shardCount} shards (${formatFileSize(pullPreview.summary.compressedBytes)})`
+                        : ""}
+                      {pullPreview.deltaSummary.isDelta
+                        ? ` · Fetched ${pullPreview.deltaSummary.downloadedSections}/${pullPreview.deltaSummary.totalSections} sections, ${pullPreview.deltaSummary.downloadedShards}/${pullPreview.deltaSummary.totalShards} shards (${formatFileSize(pullPreview.deltaSummary.downloadedBytes)})`
                         : ""}
                     </div>
                     <div className="font-mono tabular-nums">
