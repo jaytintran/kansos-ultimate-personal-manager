@@ -685,7 +685,7 @@ async function deleteObjectFromR2(
   }
 }
 
-const BOOK_UPLOAD_CONCURRENCY = 4;
+const BOOK_UPLOAD_CONCURRENCY = 2;
 const COVER_UPLOAD_CONCURRENCY = 8;
 const MANIFEST_CHECKPOINT_INTERVAL = 5;
 
@@ -837,14 +837,23 @@ export async function pushLibraryToR2(
   const queuedCoverSet = new Set<string>();
 
   if (config.syncMetadata) {
-    for (const book of nonSampleBooks) {
-      assertNotAborted(signal);
-      if (!book.coverDataUrl) continue;
-      const coverKey = await computeStringHash(book.coverDataUrl);
-      coverKeyByBookId.set(book.id, coverKey);
-      if (!manifest.covers[coverKey] && !queuedCoverSet.has(coverKey)) {
-        queuedCoverSet.add(coverKey);
-        queuedCovers.push({ coverKey, coverDataUrl: book.coverDataUrl });
+    const coverEntries = await Promise.all(
+      nonSampleBooks.map(async (book) => {
+        if (!book.coverDataUrl) return null;
+        const coverKey = await computeStringHash(book.coverDataUrl);
+        return { bookId: book.id, coverKey, coverDataUrl: book.coverDataUrl };
+      }),
+    );
+    assertNotAborted(signal);
+    for (const entry of coverEntries) {
+      if (!entry) continue;
+      coverKeyByBookId.set(entry.bookId, entry.coverKey);
+      if (!manifest.covers[entry.coverKey] && !queuedCoverSet.has(entry.coverKey)) {
+        queuedCoverSet.add(entry.coverKey);
+        queuedCovers.push({
+          coverKey: entry.coverKey,
+          coverDataUrl: entry.coverDataUrl,
+        });
       }
     }
   }

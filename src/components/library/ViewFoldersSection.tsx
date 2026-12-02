@@ -107,7 +107,10 @@ const FolderMiniCover: React.FC<{ book: BookRecord; cols: 1 | 2 | 3 | 4 }> = ({
 
   if (showImage && book.coverDataUrl) {
     return (
-      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-[3px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] shadow-2xs">
+      <div
+        className="relative aspect-[3/4] w-full overflow-hidden rounded-[3px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] shadow-2xs"
+        title={book.title}
+      >
         <img
           src={book.coverDataUrl}
           alt={book.title}
