@@ -802,6 +802,11 @@ export type {
   LanguageSrsState,
 };
 
+export interface LibraryFolderOrderEntry {
+  sortOrder: number;
+  parentId?: string | null;
+}
+
 export interface KansoWorkspace {
   version: number;
   updatedAt: string;
@@ -818,6 +823,9 @@ export interface KansoWorkspace {
   books: BookRecord[];
   libraryFolders?: LibraryFolder[];
   libraryCategories?: LibraryCategory[];
+  libraryFolderOrder?: Record<string, LibraryFolderOrderEntry>;
+  libraryCategoryOrder?: Record<string, number>;
+  libraryTagOrder?: string[];
   libraryViewFolders?: LibraryViewFolder[];
   bookBookmarks?: BookBookmark[];
   bookHighlights?: BookHighlight[];

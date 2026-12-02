@@ -1,6 +1,7 @@
 import type {
   BookFormat,
   BookRecord,
+  CategoryRecord,
   CoverStyle,
   FolderColor,
   FolderRecord,
@@ -184,6 +185,19 @@ export interface FlattenedFolderNode {
   pathLabel: string;
 }
 
+export function compareLibraryFolders(a: FolderRecord, b: FolderRecord): number {
+  const ao =
+    typeof a.sortOrder === "number" && Number.isFinite(a.sortOrder)
+      ? a.sortOrder
+      : Number.POSITIVE_INFINITY;
+  const bo =
+    typeof b.sortOrder === "number" && Number.isFinite(b.sortOrder)
+      ? b.sortOrder
+      : Number.POSITIVE_INFINITY;
+  if (ao !== bo) return ao - bo;
+  return a.name.localeCompare(b.name);
+}
+
 export function flattenFoldersHierarchy(
   folders: FolderRecord[],
 ): FlattenedFolderNode[] {
@@ -199,7 +213,7 @@ export function flattenFoldersHierarchy(
   }
 
   for (const list of byParent.values()) {
-    list.sort((a, b) => a.name.localeCompare(b.name));
+    list.sort(compareLibraryFolders);
   }
 
   const out: FlattenedFolderNode[] = [];
@@ -242,6 +256,214 @@ export function getFolderDescendantIds(
     }
   }
   return result;
+}
+
+export function wouldCreateLibraryFolderCycle(
+  draggedId: string,
+  proposedParentId: string | null,
+  folders: FolderRecord[],
+): boolean {
+  if (!proposedParentId) return false;
+  if (proposedParentId === draggedId) return true;
+  return getFolderDescendantIds(folders, draggedId).has(proposedParentId);
+}
+
+export function getNextTopSortOrder(items: Array<{ sortOrder?: number }>): number {
+  let minOrder = 0;
+  let found = false;
+  for (const item of items) {
+    if (typeof item.sortOrder === "number" && Number.isFinite(item.sortOrder)) {
+      if (!found || item.sortOrder < minOrder) {
+        minOrder = item.sortOrder;
+        found = true;
+      }
+    }
+  }
+  return found ? minOrder - 1 : 0;
+}
+
+export function reorderLibraryFoldersTree(
+  folders: FolderRecord[],
+  draggedId: string,
+  targetId: string | null,
+  position: "before" | "after" | "inside" | "root-start" | "root-end",
+): FolderRecord[] {
+  const dragged = folders.find((f) => f.id === draggedId);
+  if (!dragged) return folders;
+  if (targetId && targetId === draggedId) return folders;
+
+  const validIds = new Set(folders.map((f) => f.id));
+  const target = targetId ? folders.find((f) => f.id === targetId) : undefined;
+  if (targetId && !target) return folders;
+
+  let nextParentId: string | null = null;
+  if (position === "inside" && target) {
+    nextParentId = target.id;
+  } else if ((position === "before" || position === "after") && target) {
+    nextParentId =
+      target.parentId && validIds.has(target.parentId) ? target.parentId : null;
+  } else {
+    nextParentId = null;
+  }
+
+  if (wouldCreateLibraryFolderCycle(draggedId, nextParentId, folders)) {
+    return folders;
+  }
+
+  const byParent = new Map<string | null, FolderRecord[]>();
+  for (const folder of folders) {
+    const normalizedParent =
+      folder.parentId && validIds.has(folder.parentId) ? folder.parentId : null;
+    const list = byParent.get(normalizedParent) ?? [];
+    list.push(folder);
+    byParent.set(normalizedParent, list);
+  }
+  for (const list of byParent.values()) {
+    list.sort(compareLibraryFolders);
+  }
+
+  const oldParentId =
+    dragged.parentId && validIds.has(dragged.parentId) ? dragged.parentId : null;
+  const oldSiblings = (byParent.get(oldParentId) ?? []).filter(
+    (f) => f.id !== draggedId,
+  );
+  byParent.set(oldParentId, oldSiblings);
+
+  const updatedDragged: FolderRecord = {
+    ...dragged,
+    parentId: nextParentId,
+  };
+
+  const destSiblings = (byParent.get(nextParentId) ?? []).filter(
+    (f) => f.id !== draggedId,
+  );
+
+  if (position === "inside" || position === "root-end") {
+    destSiblings.push(updatedDragged);
+  } else if (position === "root-start") {
+    destSiblings.unshift(updatedDragged);
+  } else if (target) {
+    const targetIdx = destSiblings.findIndex((f) => f.id === target.id);
+    if (targetIdx === -1) {
+      destSiblings.push(updatedDragged);
+    } else {
+      const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+      destSiblings.splice(insertIdx, 0, updatedDragged);
+    }
+  } else {
+    destSiblings.push(updatedDragged);
+  }
+
+  byParent.set(nextParentId, destSiblings);
+
+  const nextFolderMap = new Map<string, FolderRecord>();
+  for (const [, list] of byParent.entries()) {
+    list.forEach((folder, idx) => {
+      nextFolderMap.set(folder.id, {
+        ...folder,
+        sortOrder: idx,
+      });
+    });
+  }
+
+  return folders.map((f) => nextFolderMap.get(f.id) ?? f);
+}
+
+export function sortLibraryCategories(
+  categories: CategoryRecord[],
+): CategoryRecord[] {
+  return categories
+    .map((category, idx) => ({ category, idx }))
+    .sort((a, b) => {
+      const ao =
+        typeof a.category.sortOrder === "number" &&
+        Number.isFinite(a.category.sortOrder)
+          ? a.category.sortOrder
+          : Number.POSITIVE_INFINITY;
+      const bo =
+        typeof b.category.sortOrder === "number" &&
+        Number.isFinite(b.category.sortOrder)
+          ? b.category.sortOrder
+          : Number.POSITIVE_INFINITY;
+      if (ao !== bo) return ao - bo;
+      return a.idx - b.idx;
+    })
+    .map((item) => item.category);
+}
+
+export function reorderLibraryCategoriesList(
+  categories: CategoryRecord[],
+  draggedId: string,
+  targetId: string,
+  position: "before" | "after",
+): CategoryRecord[] {
+  if (!draggedId || !targetId || draggedId === targetId) return categories;
+  const sorted = sortLibraryCategories(categories);
+  const dragged = sorted.find((c) => c.id === draggedId);
+  if (!dragged || !sorted.some((c) => c.id === targetId)) return categories;
+
+  const remaining = sorted.filter((c) => c.id !== draggedId);
+  const targetIdx = remaining.findIndex((c) => c.id === targetId);
+  if (targetIdx === -1) return categories;
+
+  const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+  const next = [
+    ...remaining.slice(0, insertIdx),
+    dragged,
+    ...remaining.slice(insertIdx),
+  ];
+
+  return next.map((cat, idx) => ({
+    ...cat,
+    sortOrder: idx,
+  }));
+}
+
+export function sortLibraryTags(
+  tagEntries: Array<{ name: string; count: number }>,
+  tagOrder?: string[],
+): Array<{ name: string; count: number }> {
+  const orderIndex = new Map<string, number>();
+  if (Array.isArray(tagOrder)) {
+    tagOrder.forEach((name, idx) => {
+      if (typeof name === "string" && name.trim() && !orderIndex.has(name)) {
+        orderIndex.set(name, idx);
+      }
+    });
+  }
+  return [...tagEntries].sort((a, b) => {
+    const ai = orderIndex.get(a.name);
+    const bi = orderIndex.get(b.name);
+    if (ai !== undefined && bi !== undefined) return ai - bi;
+    // Newly introduced / unseen tags appear at the top
+    if (ai === undefined && bi !== undefined) return -1;
+    if (ai !== undefined && bi === undefined) return 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export function reorderLibraryTagsOrder(
+  orderedVisibleTags: string[],
+  draggedTag: string,
+  targetTag: string,
+  position: "before" | "after",
+): string[] {
+  if (!draggedTag || !targetTag || draggedTag === targetTag) {
+    return orderedVisibleTags;
+  }
+  const unique = Array.from(new Set(orderedVisibleTags));
+  if (!unique.includes(draggedTag) || !unique.includes(targetTag)) {
+    return unique;
+  }
+  const remaining = unique.filter((t) => t !== draggedTag);
+  const targetIdx = remaining.indexOf(targetTag);
+  if (targetIdx === -1) return unique;
+  const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+  return [
+    ...remaining.slice(0, insertIdx),
+    draggedTag,
+    ...remaining.slice(insertIdx),
+  ];
 }
 
 export function splitFileName(

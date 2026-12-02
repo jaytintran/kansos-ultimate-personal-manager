@@ -10,6 +10,7 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   GripVertical,
   LayoutGrid,
   List,
@@ -64,9 +65,9 @@ import { HighlightsHubView } from "../components/library/HighlightsHubView";
 import { ImportBackupModal } from "../components/library/ImportBackupModal";
 import { LibraryFolderModal } from "../components/library/LibraryFolderModal";
 import { LibraryOptionsPopover } from "../components/library/LibraryOptionsPopover";
-import { LibraryShelfStrip } from "../components/library/LibraryShelfStrip";
 import {
   LibrarySidebar,
+  LibraryWorkspaceTab,
   type ActiveLibraryFilter,
 } from "../components/library/LibrarySidebar";
 import { MetadataDrawer } from "../components/library/MetadataDrawer";
@@ -96,6 +97,12 @@ import { computeSha256Hex, libraryDb } from "../lib/db";
 import {
   getBookFolderIds,
   getFolderDescendantIds,
+  getNextTopSortOrder,
+  reorderLibraryCategoriesList,
+  reorderLibraryFoldersTree,
+  reorderLibraryTagsOrder,
+  sortLibraryCategories,
+  sortLibraryTags,
   withBookFolderIds,
 } from "../lib/formatters";
 import {
@@ -220,6 +227,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     workspace,
     pushToast,
     updateLibraryState,
+    reorderLibraryTags,
     syncLibraryAnnotationsFromDb,
     sendBookExcerptToNotes,
     addNotePage,
@@ -248,7 +256,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const books = workspace.books;
   const folders = workspace.libraryFolders ?? [];
-  const categories = workspace.libraryCategories ?? [];
+  const categories = useMemo(
+    () => sortLibraryCategories(workspace.libraryCategories ?? []),
+    [workspace.libraryCategories],
+  );
   const viewFolders = workspace.libraryViewFolders ?? [];
   const bookmarks = workspace.bookBookmarks ?? [];
   const highlights = workspace.bookHighlights ?? [];
@@ -319,6 +330,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   );
 
   // Drag & Drop (Books → Folders, External Files → Import)
+  const [mobileWorkspaceOpen, setMobileWorkspaceOpen] = useState(false);
   const [isFileDragActive, setIsFileDragActive] = useState(false);
   const [pendingFolderDrop, setPendingFolderDrop] =
     useState<PendingFolderDrop | null>(null);
@@ -326,7 +338,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const mainScrollRef = useRef<HTMLDivElement>(null);
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
   const dockScrollRef = useRef<HTMLDivElement>(null);
-  const shelfStripRef = useRef<HTMLElement>(null);
 
   // Import, Deduplication & Backup ZIP states
   const [isImporting, setIsImporting] = useState(false);
@@ -505,10 +516,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         counts.set(t, (counts.get(t) ?? 0) + 1);
       }
     }
-    return Array.from(counts.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [books]);
+    const entries = Array.from(counts.entries()).map(([name, count]) => ({
+      name,
+      count,
+    }));
+    return sortLibraryTags(entries, workspace.libraryTagOrder);
+  }, [books, workspace.libraryTagOrder]);
 
   const existingTagNames = useMemo(() => allTags.map((t) => t.name), [allTags]);
 
@@ -1785,18 +1798,50 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       color: FolderColor = "neutral",
       icon?: string,
     ): Promise<FolderRecord> => {
+      const siblingSortOrder = getNextTopSortOrder(
+        folders.filter((f) => (f.parentId ?? null) === (parentId ?? null)),
+      );
       const created: FolderRecord = {
         id: makeId("fld"),
         name: name.trim() || "Untitled Folder",
         parentId,
         color,
         icon: icon || "Folder",
+        sortOrder: siblingSortOrder,
         createdAt: Date.now(),
       };
-      updateLibraryState((prev) => ({
-        libraryFolders: [...prev.libraryFolders, created],
-      }));
+      updateLibraryState((prev) => {
+        const nextOrder = getNextTopSortOrder(
+          prev.libraryFolders.filter(
+            (f) => (f.parentId ?? null) === (parentId ?? null),
+          ),
+        );
+        return {
+          libraryFolders: [
+            { ...created, sortOrder: nextOrder },
+            ...prev.libraryFolders,
+          ],
+        };
+      });
       return created;
+    },
+    [folders, updateLibraryState],
+  );
+
+  const handleReorderFolders = useCallback(
+    (
+      draggedId: string,
+      targetId: string | null,
+      position: "before" | "after" | "inside" | "root-start" | "root-end",
+    ) => {
+      updateLibraryState((prev) => ({
+        libraryFolders: reorderLibraryFoldersTree(
+          prev.libraryFolders,
+          draggedId,
+          targetId,
+          position,
+        ),
+      }));
     },
     [updateLibraryState],
   );
@@ -1839,14 +1884,48 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         id: makeId("cat"),
         name: name.trim() || "Untitled Category",
         icon: icon || undefined,
+        sortOrder: getNextTopSortOrder(categories),
         createdAt: Date.now(),
       };
       updateLibraryState((prev) => ({
-        libraryCategories: [...prev.libraryCategories, created],
+        libraryCategories: [
+          {
+            ...created,
+            sortOrder: getNextTopSortOrder(prev.libraryCategories),
+          },
+          ...prev.libraryCategories,
+        ],
       }));
       return created;
     },
+    [categories, updateLibraryState],
+  );
+
+  const handleReorderCategories = useCallback(
+    (draggedId: string, targetId: string, position: "before" | "after") => {
+      updateLibraryState((prev) => ({
+        libraryCategories: reorderLibraryCategoriesList(
+          prev.libraryCategories,
+          draggedId,
+          targetId,
+          position,
+        ),
+      }));
+    },
     [updateLibraryState],
+  );
+
+  const handleReorderTags = useCallback(
+    (draggedTag: string, targetTag: string, position: "before" | "after") => {
+      const nextOrder = reorderLibraryTagsOrder(
+        allTags.map((t) => t.name),
+        draggedTag,
+        targetTag,
+        position,
+      );
+      reorderLibraryTags(nextOrder);
+    },
+    [allTags, reorderLibraryTags],
   );
 
   const handleUpdateCategory = useCallback(
@@ -2559,7 +2638,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     mainScrollRef,
     sidebarScrollRef,
     dockScrollRef,
-    shelfStripRef,
     onDropToViewFolder: handleDropBooksToViewFolder,
     onDropToSidebarFolder: handleDropBooksToSidebarFolder,
     onDropToCategory: handleDropBooksToCategory,
@@ -2749,14 +2827,74 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <ReaderTabStrip
         openBooks={openBooks}
         activeBookId={null}
-        onSelectLibrary={() => setActiveBookId(null)}
-        onSelectBook={(id) => setActiveBookId(id)}
+        onSelectLibrary={() => {
+          setActiveBookId(null);
+        }}
+        onSelectBook={(id) => {
+          setMobileWorkspaceOpen(false);
+          setActiveBookId(id);
+        }}
         onCloseBookTab={handleCloseBookTab}
       />
 
+      {/* Mobile Full-Screen Library Workspace (replaces horizontal shelves strip) */}
+      {mobileWorkspaceOpen && (
+        <LibraryWorkspaceTab
+          books={books}
+          folders={folders}
+          categories={categories}
+          allTags={allTags}
+          totalHighlightsCount={highlights.length}
+          activeFilter={activeFilter}
+          selectedTags={selectedTags}
+          collapsedSections={prefs.collapsedSections}
+          isExportingBackup={isExportingBackup}
+          isParsingBackup={isParsingBackup}
+          onToggleSection={toggleSidebarSection}
+          onSelectFilter={(filter) => {
+            setDrilledViewFolderId(null);
+            setActiveFilter(filter);
+          }}
+          onToggleTag={(tag) =>
+            setSelectedTags((prev) =>
+              prev.includes(tag)
+                ? prev.filter((t) => t !== tag)
+                : [...prev, tag],
+            )
+          }
+          onClearTags={() => setSelectedTags([])}
+          onCreateFolder={(name, parentId, color, icon) => {
+            void handleCreateFolder(name, parentId, color, icon);
+          }}
+          onUpdateFolder={handleUpdateFolder}
+          onDeleteFolder={handleDeleteFolder}
+          onReorderFolder={handleReorderFolders}
+          onCreateCategory={(name, icon) => {
+            void handleCreateCategory(name, icon);
+          }}
+          onUpdateCategory={handleUpdateCategory}
+          onDeleteCategory={handleDeleteCategory}
+          onReorderCategory={handleReorderCategories}
+          onReorderTag={handleReorderTags}
+          onDropBooksToFolder={handleDropBooksToSidebarFolder}
+          onDropBooksToCategory={handleDropBooksToCategory}
+          onDropBooksToTag={handleDropBooksToTag}
+          onDropBooksToFavorites={handleDropBooksToFavorites}
+          onExportBackup={() => void handleExportBackup()}
+          onSelectImportBackupFile={(file) => void handleSelectBackupFile(file)}
+          onOpenStorageManager={() => setStorageManagerOpen(true)}
+          activePointerDropTarget={activeDropTarget}
+          onCloseWorkspace={() => setMobileWorkspaceOpen(false)}
+        />
+      )}
+
       {/* Main Library Studio Shell: Desktop Sidebar + Main Shelf + Optional Split Inspector */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Desktop Collapsible & Resizable Shelves Sidebar (hidden below lg; mobile keeps LibraryShelfStrip) */}
+      <div
+        className={`flex-1 min-h-0 overflow-hidden ${
+          mobileWorkspaceOpen ? "hidden lg:flex" : "flex"
+        }`}
+      >
+        {/* Desktop Collapsible & Resizable Shelves Sidebar */}
         <LibrarySidebar
           books={books}
           folders={folders}
@@ -2790,11 +2928,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           }}
           onUpdateFolder={handleUpdateFolder}
           onDeleteFolder={handleDeleteFolder}
+          onReorderFolder={handleReorderFolders}
           onCreateCategory={(name, icon) => {
             void handleCreateCategory(name, icon);
           }}
           onUpdateCategory={handleUpdateCategory}
           onDeleteCategory={handleDeleteCategory}
+          onReorderCategory={handleReorderCategories}
+          onReorderTag={handleReorderTags}
           onDropBooksToFolder={handleDropBooksToSidebarFolder}
           onDropBooksToCategory={handleDropBooksToCategory}
           onDropBooksToTag={handleDropBooksToTag}
@@ -2806,8 +2947,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onCollapseDesktop={() =>
             updateUiPrefs({ sidebarCollapsedDesktop: true })
           }
-          isOpenMobile={false}
-          onCloseMobile={() => {}}
           scrollContainerRef={sidebarScrollRef}
           activePointerDropTarget={activeDropTarget}
         />
@@ -2816,8 +2955,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
           {/* Bar 1: Compact Unified Header (52px) */}
           <header className="h-[52px] px-4 sm:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-            {/* Left: Desktop Sidebar Reopen + Active View Title + Inline Count */}
+            {/* Left: Mobile Workspace Trigger / Desktop Sidebar Reopen + Active View Title + Inline Count */}
             <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileWorkspaceOpen(true)}
+                title="Open Library Workspace"
+                aria-label="Open Library Workspace"
+                className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] active:scale-[0.97] transition-colors cursor-pointer shrink-0"
+              >
+                <FolderTree className="w-4 h-4" />
+              </button>
               {prefs.sidebarCollapsedDesktop && (
                 <button
                   type="button"
@@ -3067,27 +3215,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </header>
 
           <BookSyncProgressBanner compact />
-
-          {/* Mobile Horizontal Scrolling Shelf Strip (hidden on lg+ where LibrarySidebar is used) */}
-          <div className="lg:hidden shrink-0">
-            <LibraryShelfStrip
-              books={books}
-              folders={folders}
-              categories={categories}
-              totalHighlightsCount={highlights.length}
-              activeFilter={activeFilter}
-              stripRef={shelfStripRef}
-              activePointerDropTarget={activeDropTarget}
-              onSelectFilter={(filter) => {
-                setDrilledViewFolderId(null);
-                setActiveFilter(filter);
-              }}
-              onRequestCreateFolder={() => setFolderModal({ mode: "create" })}
-              onDropBooksToFolder={handleDropBooksToSidebarFolder}
-              onDropBooksToCategory={handleDropBooksToCategory}
-              onDropBooksToFavorites={handleDropBooksToFavorites}
-            />
-          </div>
 
           {/* Bar 2: Unified 32px Control Toolbar (Search · Sort · View · Options ▾ · Select) */}
           {!(

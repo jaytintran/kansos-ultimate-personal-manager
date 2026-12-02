@@ -112,6 +112,9 @@ export function normalizeLibraryWorkspaceData(raw: {
         ...f,
         parentId: f.parentId ?? null,
         color: f.color ?? "neutral",
+        ...(typeof f.sortOrder === "number" && Number.isFinite(f.sortOrder)
+          ? { sortOrder: f.sortOrder }
+          : {}),
         createdAt: toEpochMs(f.createdAt, Date.now()),
       }))
     : [];
@@ -124,6 +127,9 @@ export function normalizeLibraryWorkspaceData(raw: {
   const categories: CategoryRecord[] = Array.isArray(raw.libraryCategories)
     ? raw.libraryCategories.map((c) => ({
         ...c,
+        ...(typeof c.sortOrder === "number" && Number.isFinite(c.sortOrder)
+          ? { sortOrder: c.sortOrder }
+          : {}),
         createdAt: toEpochMs(c.createdAt, Date.now()),
       }))
     : [];

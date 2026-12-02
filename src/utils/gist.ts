@@ -27,6 +27,7 @@ import type {
   GistSyncManifestV3,
   GistWorkspaceSectionKey,
   KansoWorkspace,
+  LibraryFolderOrderEntry,
   ListItem,
   ListItemBodyRecord,
   NoteBodyRecord,
@@ -508,6 +509,9 @@ export interface WorkspaceSectionsDataMap {
     viewPreferences: Record<string, string>;
     customTabs: NonNullable<KansoWorkspace["customTabs"]>;
     scratchpads: NonNullable<KansoWorkspace["scratchpads"]>;
+    libraryFolderOrder?: Record<string, LibraryFolderOrderEntry>;
+    libraryCategoryOrder?: Record<string, number>;
+    libraryTagOrder?: string[];
   };
   entries: {
     entries: Entry[];
@@ -576,6 +580,30 @@ export function buildWorkspaceSectionsData(params: {
       }
     : workspace.streamerState;
 
+  const syncedFolderOrder: Record<string, LibraryFolderOrderEntry> = {
+    ...(workspace.libraryFolderOrder ?? {}),
+  };
+  for (const folder of workspace.libraryFolders ?? []) {
+    if (
+      typeof folder.sortOrder === "number" &&
+      Number.isFinite(folder.sortOrder)
+    ) {
+      syncedFolderOrder[folder.id] = {
+        sortOrder: folder.sortOrder,
+        parentId: folder.parentId ?? null,
+      };
+    }
+  }
+
+  const syncedCategoryOrder: Record<string, number> = {
+    ...(workspace.libraryCategoryOrder ?? {}),
+  };
+  for (const cat of workspace.libraryCategories ?? []) {
+    if (typeof cat.sortOrder === "number" && Number.isFinite(cat.sortOrder)) {
+      syncedCategoryOrder[cat.id] = cat.sortOrder;
+    }
+  }
+
   return {
     core: {
       version: workspace.version ?? 3,
@@ -583,6 +611,11 @@ export function buildWorkspaceSectionsData(params: {
       viewPreferences,
       customTabs: workspace.customTabs ?? [],
       scratchpads: workspace.scratchpads ?? [],
+      libraryFolderOrder: syncedFolderOrder,
+      libraryCategoryOrder: syncedCategoryOrder,
+      libraryTagOrder: Array.isArray(workspace.libraryTagOrder)
+        ? workspace.libraryTagOrder
+        : [],
     },
     entries: {
       entries: slimEntries,
@@ -718,6 +751,9 @@ export function assembleWorkspaceFromSections(
     books: [],
     libraryFolders: [],
     libraryCategories: [],
+    libraryFolderOrder: sections.core.libraryFolderOrder ?? {},
+    libraryCategoryOrder: sections.core.libraryCategoryOrder ?? {},
+    libraryTagOrder: sections.core.libraryTagOrder ?? [],
     libraryViewFolders: [],
     bookBookmarks: [],
     bookHighlights: [],

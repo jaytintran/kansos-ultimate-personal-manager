@@ -55,6 +55,7 @@ import {
   LanguageSrsRating,
   LibraryCategory,
   LibraryFolder,
+  LibraryFolderOrderEntry,
   LibraryViewFolder,
   ListCollection,
   ListCollectionType,
@@ -118,7 +119,10 @@ import {
   type BookSyncSnapshotInput,
 } from "../lib/bookSync";
 import { advanceSubscriptionDueDate } from "../lib/financeUtils";
-import { compressCoverDataUrl } from "../lib/formatters";
+import {
+  compressCoverDataUrl,
+  wouldCreateLibraryFolderCycle,
+} from "../lib/formatters";
 import { applySm2Review, createInitialSrsState } from "../lib/languageUtils";
 import { applyWorkspaceFonts, normalizeFontSettings } from "../lib/fonts";
 import { normalizeLibraryWorkspaceData } from "../lib/migrateLibrary";
@@ -339,12 +343,136 @@ function hasSyncableWorkspaceChanged(
     prev.languageItems !== next.languageItems ||
     prev.languageDailyStats !== next.languageDailyStats ||
     prev.languageActiveId !== next.languageActiveId ||
+    prev.libraryFolderOrder !== next.libraryFolderOrder ||
+    prev.libraryCategoryOrder !== next.libraryCategoryOrder ||
+    prev.libraryTagOrder !== next.libraryTagOrder ||
     prev.settings !== next.settings ||
     prev.viewPreferences !== next.viewPreferences
   ) {
     return true;
   }
   return hasSyncableEntriesChanged(prev.entries, next.entries);
+}
+
+function sanitizeLibraryTagOrder(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function sanitizeLibraryFolderOrderMap(
+  raw: unknown,
+): Record<string, LibraryFolderOrderEntry> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, LibraryFolderOrderEntry> = {};
+  for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!id || !entry || typeof entry !== "object") continue;
+    const rec = entry as Partial<LibraryFolderOrderEntry>;
+    if (typeof rec.sortOrder !== "number" || !Number.isFinite(rec.sortOrder)) {
+      continue;
+    }
+    out[id] = {
+      sortOrder: rec.sortOrder,
+      ...(rec.parentId === null || typeof rec.parentId === "string"
+        ? { parentId: rec.parentId }
+        : {}),
+    };
+  }
+  return out;
+}
+
+function sanitizeLibraryCategoryOrderMap(
+  raw: unknown,
+): Record<string, number> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, number> = {};
+  for (const [id, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (id && typeof val === "number" && Number.isFinite(val)) {
+      out[id] = val;
+    }
+  }
+  return out;
+}
+
+function extractLibraryFolderOrderMap(
+  folders: LibraryFolder[],
+): Record<string, LibraryFolderOrderEntry> {
+  const out: Record<string, LibraryFolderOrderEntry> = {};
+  for (const folder of folders) {
+    if (
+      typeof folder.sortOrder === "number" &&
+      Number.isFinite(folder.sortOrder)
+    ) {
+      out[folder.id] = {
+        sortOrder: folder.sortOrder,
+        parentId: folder.parentId ?? null,
+      };
+    }
+  }
+  return out;
+}
+
+function extractLibraryCategoryOrderMap(
+  categories: LibraryCategory[],
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const cat of categories) {
+    if (typeof cat.sortOrder === "number" && Number.isFinite(cat.sortOrder)) {
+      out[cat.id] = cat.sortOrder;
+    }
+  }
+  return out;
+}
+
+function applySyncedLibraryFolderOrder(
+  folders: LibraryFolder[],
+  orderMap?: Record<string, LibraryFolderOrderEntry>,
+): LibraryFolder[] {
+  if (!orderMap || Object.keys(orderMap).length === 0) return folders;
+  const idSet = new Set(folders.map((f) => f.id));
+  let next = folders.map((f) => {
+    const entry = orderMap[f.id];
+    if (!entry) return f;
+    return {
+      ...f,
+      sortOrder: entry.sortOrder,
+    };
+  });
+  for (const [id, entry] of Object.entries(orderMap)) {
+    if (entry.parentId === undefined) continue;
+    const candidateParent =
+      entry.parentId && idSet.has(entry.parentId) ? entry.parentId : null;
+    const current = next.find((f) => f.id === id);
+    if (!current || (current.parentId ?? null) === candidateParent) continue;
+    if (!wouldCreateLibraryFolderCycle(id, candidateParent, next)) {
+      next = next.map((f) =>
+        f.id === id ? { ...f, parentId: candidateParent } : f,
+      );
+    }
+  }
+  return next;
+}
+
+function applySyncedLibraryCategoryOrder(
+  categories: LibraryCategory[],
+  orderMap?: Record<string, number>,
+): LibraryCategory[] {
+  if (!orderMap || Object.keys(orderMap).length === 0) return categories;
+  return categories.map((c) => {
+    const order = orderMap[c.id];
+    if (typeof order === "number" && Number.isFinite(order)) {
+      return { ...c, sortOrder: order };
+    }
+    return c;
+  });
 }
 
 function uid(prefix: string): string {
@@ -787,6 +915,22 @@ function normalizeParsedWorkspace(
     Array.isArray(parsed.financeTransactions) ||
     Array.isArray(parsed.financeSubscriptions);
   const hasLanguagesField = Array.isArray(parsed.languages);
+  const parsedFolderOrder = sanitizeLibraryFolderOrderMap(
+    parsed.libraryFolderOrder,
+  );
+  const parsedCategoryOrder = sanitizeLibraryCategoryOrderMap(
+    parsed.libraryCategoryOrder,
+  );
+  const parsedTagOrder = sanitizeLibraryTagOrder(parsed.libraryTagOrder);
+  const resolvedFolders = applySyncedLibraryFolderOrder(
+    normalizedLib.libraryFolders,
+    parsedFolderOrder,
+  );
+  const resolvedCategories = applySyncedLibraryCategoryOrder(
+    normalizedLib.libraryCategories,
+    parsedCategoryOrder,
+  );
+
   return purgeWorkspace({
     ...empty,
     ...parsed,
@@ -820,8 +964,11 @@ function normalizeParsedWorkspace(
       ? parsed.aiChatFolders
       : [],
     books: normalizedLib.books,
-    libraryFolders: normalizedLib.libraryFolders,
-    libraryCategories: normalizedLib.libraryCategories,
+    libraryFolders: resolvedFolders,
+    libraryCategories: resolvedCategories,
+    libraryFolderOrder: parsedFolderOrder,
+    libraryCategoryOrder: parsedCategoryOrder,
+    libraryTagOrder: parsedTagOrder,
     libraryViewFolders: normalizedLib.libraryViewFolders,
     bookBookmarks: normalizedLib.bookBookmarks,
     bookHighlights: normalizedLib.bookHighlights,
@@ -1332,6 +1479,7 @@ interface WorkspaceContextValue {
       bookHighlights: BookHighlight[];
     }>,
   ) => void;
+  reorderLibraryTags: (orderedTags: string[]) => void;
   syncLibraryAnnotationsFromDb: () => Promise<void>;
   sendBookExcerptToNotes: (
     bookTitle: string,
@@ -5563,15 +5711,27 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const applyBookSyncPulledLibrary = useCallback(
     (snapshot: BookSyncSnapshotInput) => {
-      mutateWorkspace((prev) => ({
-        ...prev,
-        books: snapshot.books,
-        libraryFolders: snapshot.libraryFolders,
-        libraryCategories: snapshot.libraryCategories,
-        libraryViewFolders: snapshot.libraryViewFolders,
-        bookBookmarks: snapshot.bookBookmarks,
-        bookHighlights: snapshot.bookHighlights,
-      }));
+      mutateWorkspace((prev) => {
+        const nextFolders = applySyncedLibraryFolderOrder(
+          snapshot.libraryFolders,
+          prev.libraryFolderOrder,
+        );
+        const nextCategories = applySyncedLibraryCategoryOrder(
+          snapshot.libraryCategories,
+          prev.libraryCategoryOrder,
+        );
+        return {
+          ...prev,
+          books: snapshot.books,
+          libraryFolders: nextFolders,
+          libraryCategories: nextCategories,
+          libraryFolderOrder: extractLibraryFolderOrderMap(nextFolders),
+          libraryCategoryOrder: extractLibraryCategoryOrderMap(nextCategories),
+          libraryViewFolders: snapshot.libraryViewFolders,
+          bookBookmarks: snapshot.bookBookmarks,
+          bookHighlights: snapshot.bookHighlights,
+        };
+      });
     },
     [mutateWorkspace],
   );
@@ -5610,11 +5770,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           bookBookmarks: prev.bookBookmarks ?? [],
           bookHighlights: prev.bookHighlights ?? [],
         });
+        const nextFolders = patch.libraryFolders ?? prev.libraryFolders ?? [];
+        const nextCategories =
+          patch.libraryCategories ?? prev.libraryCategories ?? [];
         return {
           ...prev,
           ...patch,
+          ...(patch.libraryFolders
+            ? { libraryFolderOrder: extractLibraryFolderOrderMap(nextFolders) }
+            : {}),
+          ...(patch.libraryCategories
+            ? {
+                libraryCategoryOrder:
+                  extractLibraryCategoryOrderMap(nextCategories),
+              }
+            : {}),
         };
       });
+    },
+    [mutateWorkspace],
+  );
+
+  const reorderLibraryTags = useCallback(
+    (orderedTags: string[]) => {
+      const cleaned = sanitizeLibraryTagOrder(orderedTags) ?? [];
+      mutateWorkspace((prev) => ({
+        ...prev,
+        libraryTagOrder: cleaned,
+      }));
     },
     [mutateWorkspace],
   );
@@ -9139,6 +9322,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           Array.isArray(cleanNext.entries) ? cleanNext.entries : [],
         );
 
+        const incomingFolderOrder = sanitizeLibraryFolderOrderMap(
+          cleanNext.libraryFolderOrder,
+        );
+        const incomingCategoryOrder = sanitizeLibraryCategoryOrderMap(
+          cleanNext.libraryCategoryOrder,
+        );
+        const incomingTagOrder = sanitizeLibraryTagOrder(
+          cleanNext.libraryTagOrder,
+        );
+
         let finalEntries: Entry[];
         let finalBooks: BookRecord[];
         let finalLibraryFolders: LibraryFolder[];
@@ -9148,11 +9341,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         let finalBookHighlights: BookHighlight[];
 
         if (preserveLocalLibrary) {
-          // Book-linked notes sync across devices; Library books, folders & annotations stay local.
+          // Book-linked notes & shelf/tag orders sync across devices; Library books, folders & annotations stay local.
           finalEntries = nextEntriesRaw;
           finalBooks = prev.books;
-          finalLibraryFolders = prev.libraryFolders ?? [];
-          finalLibraryCategories = prev.libraryCategories ?? [];
+          finalLibraryFolders = applySyncedLibraryFolderOrder(
+            prev.libraryFolders ?? [],
+            incomingFolderOrder,
+          );
+          finalLibraryCategories = applySyncedLibraryCategoryOrder(
+            prev.libraryCategories ?? [],
+            incomingCategoryOrder,
+          );
           finalLibraryViewFolders = prev.libraryViewFolders ?? [];
           finalBookBookmarks = prev.bookBookmarks ?? [];
           finalBookHighlights = prev.bookHighlights ?? [];
@@ -9193,8 +9392,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 : undefined);
             return localBinding ? { ...cleanRemote, ...localBinding } : cleanRemote;
           });
-          finalLibraryFolders = lib.libraryFolders;
-          finalLibraryCategories = lib.libraryCategories;
+          finalLibraryFolders = applySyncedLibraryFolderOrder(
+            lib.libraryFolders,
+            incomingFolderOrder,
+          );
+          finalLibraryCategories = applySyncedLibraryCategoryOrder(
+            lib.libraryCategories,
+            incomingCategoryOrder,
+          );
           finalLibraryViewFolders = lib.libraryViewFolders;
           finalBookBookmarks = lib.bookBookmarks;
           finalBookHighlights = lib.bookHighlights;
@@ -9226,6 +9431,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           books: finalBooks,
           libraryFolders: finalLibraryFolders,
           libraryCategories: finalLibraryCategories,
+          libraryFolderOrder:
+            incomingFolderOrder ?? extractLibraryFolderOrderMap(finalLibraryFolders),
+          libraryCategoryOrder:
+            incomingCategoryOrder ??
+            extractLibraryCategoryOrderMap(finalLibraryCategories),
+          libraryTagOrder: incomingTagOrder,
           libraryViewFolders: finalLibraryViewFolders,
           bookBookmarks: finalBookBookmarks,
           bookHighlights: finalBookHighlights,
@@ -9923,6 +10134,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       offloadBooksLocalFiles,
       applyBookSyncPulledLibrary,
       updateLibraryState,
+      reorderLibraryTags,
       syncLibraryAnnotationsFromDb,
       sendBookExcerptToNotes,
       addStream,
@@ -10128,6 +10340,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       offloadBooksLocalFiles,
       applyBookSyncPulledLibrary,
       updateLibraryState,
+      reorderLibraryTags,
       syncLibraryAnnotationsFromDb,
       sendBookExcerptToNotes,
       addStream,

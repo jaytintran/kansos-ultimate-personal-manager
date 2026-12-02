@@ -112,6 +112,7 @@ export interface FolderRecord {
   parentId: string | null;
   color: FolderColor;
   icon?: string;
+  sortOrder?: number;
   createdAt: number;
 }
 
@@ -119,6 +120,7 @@ export interface CategoryRecord {
   id: string;
   name: string;
   icon?: string;
+  sortOrder?: number;
   createdAt: number;
 }
 
