@@ -242,8 +242,21 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       () => new Set(),
     );
 
-    // Android Capacitor SAF Storage State
+    // Android Capacitor SAF Storage State & Viewport Detection
     const isAndroidApp = useMemo(() => isAndroidCapacitor(), []);
+    const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+      typeof window !== "undefined"
+        ? window.matchMedia("(max-width: 1023px)").matches
+        : false,
+    );
+    useEffect(() => {
+      if (typeof window === "undefined") return;
+      const mq = window.matchMedia("(max-width: 1023px)");
+      const onChange = () => setIsMobileViewport(mq.matches);
+      onChange();
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    }, []);
     const [androidLinkedFolders, setAndroidLinkedFolders] = useState<
       AndroidLinkedFolder[]
     >(() => getAudioAndroidLinkedFolders());
@@ -299,6 +312,11 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       onRecordPlay: recordAudioPlay,
       onMissingTrackFile: handleEngineMissingFile,
       onPlaybackStateChange,
+      requiresSpectrumVisualizer:
+        isActiveView &&
+        !isAndroidApp &&
+        !isMobileViewport &&
+        prefs.visualizerMode === "spectrum",
     });
 
     useImperativeHandle(

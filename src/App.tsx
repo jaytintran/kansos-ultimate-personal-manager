@@ -1,4 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Component,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertTriangle,
   Check,
@@ -57,8 +66,7 @@ import {
   NoteJumpRequest,
   ViewId,
 } from "./types";
-import { AiVaultContextHandlers } from "./types/aiVault";
-import { AiVaultView } from "./views/AiVaultView";
+import type { AiVaultContextHandlers } from "./types/aiVault";
 import { formatAudioDuration } from "./lib/audioFormatters";
 import {
   loadShowMobileHeader,
@@ -78,27 +86,154 @@ import {
   type AndroidOvernightPauseNotice,
 } from "./utils/androidSaf";
 import { getEntryDayKey, getTodayKey, isVisibleOnTimeline } from "./utils/date";
-import { AchievementsView } from "./views/AchievementsView";
-import {
+import type {
   AudioControllerHandle,
   AudioPlaybackSummary,
-  AudioView,
 } from "./views/AudioView";
-import { ContactsView } from "./views/ContactsView";
-import { EventsView } from "./views/EventsView";
-import { FinanceView } from "./views/FinanceView";
-import { FocusView } from "./views/FocusView";
-import { HabitsView } from "./views/HabitsView";
-import { LanguagesView } from "./views/LanguagesView";
-import { LibraryView } from "./views/LibraryView";
-import { ListsView } from "./views/ListsView";
-import { NotesView } from "./views/NotesView";
-import {
+import type {
   StreamerControllerHandle,
   StreamerPlaybackSummary,
-  StreamerView,
 } from "./views/StreamerView";
-import { TimelineView } from "./views/TimelineView";
+
+const viewImporters: Record<ViewId, () => Promise<unknown>> = {
+  focus: () => import("./views/FocusView"),
+  timeline: () => import("./views/TimelineView"),
+  habits: () => import("./views/HabitsView"),
+  achievements: () => import("./views/AchievementsView"),
+  notes: () => import("./views/NotesView"),
+  "ai-vault": () => import("./views/AiVaultView"),
+  events: () => import("./views/EventsView"),
+  lists: () => import("./views/ListsView"),
+  contacts: () => import("./views/ContactsView"),
+  finance: () => import("./views/FinanceView"),
+  languages: () => import("./views/LanguagesView"),
+  library: () => import("./views/LibraryView"),
+  streamer: () => import("./views/StreamerView"),
+  audio: () => import("./views/AudioView"),
+};
+
+const prefetchedViews = new Set<ViewId>();
+function preloadView(viewId: ViewId) {
+  if (prefetchedViews.has(viewId)) return;
+  prefetchedViews.add(viewId);
+  void viewImporters[viewId]().catch(() => {
+    prefetchedViews.delete(viewId);
+  });
+}
+
+const LIGHTWEIGHT_PREFETCH_VIEWS: ReadonlySet<ViewId> = new Set([
+  "focus",
+  "timeline",
+  "habits",
+  "events",
+  "lists",
+  "contacts",
+  "achievements",
+]);
+
+const FocusView = lazy(() =>
+  import("./views/FocusView").then((m) => ({ default: m.FocusView })),
+);
+const TimelineView = lazy(() =>
+  import("./views/TimelineView").then((m) => ({ default: m.TimelineView })),
+);
+const HabitsView = lazy(() =>
+  import("./views/HabitsView").then((m) => ({ default: m.HabitsView })),
+);
+const AchievementsView = lazy(() =>
+  import("./views/AchievementsView").then((m) => ({
+    default: m.AchievementsView,
+  })),
+);
+const NotesView = lazy(() =>
+  import("./views/NotesView").then((m) => ({ default: m.NotesView })),
+);
+const AiVaultView = lazy(() =>
+  import("./views/AiVaultView").then((m) => ({ default: m.AiVaultView })),
+);
+const EventsView = lazy(() =>
+  import("./views/EventsView").then((m) => ({ default: m.EventsView })),
+);
+const ListsView = lazy(() =>
+  import("./views/ListsView").then((m) => ({ default: m.ListsView })),
+);
+const ContactsView = lazy(() =>
+  import("./views/ContactsView").then((m) => ({ default: m.ContactsView })),
+);
+const FinanceView = lazy(() =>
+  import("./views/FinanceView").then((m) => ({ default: m.FinanceView })),
+);
+const LanguagesView = lazy(() =>
+  import("./views/LanguagesView").then((m) => ({ default: m.LanguagesView })),
+);
+const LibraryView = lazy(() =>
+  import("./views/LibraryView").then((m) => ({ default: m.LibraryView })),
+);
+const StreamerView = lazy(() =>
+  import("./views/StreamerView").then((m) => ({ default: m.StreamerView })),
+);
+const AudioView = lazy(() =>
+  import("./views/AudioView").then((m) => ({ default: m.AudioView })),
+);
+
+const ViewLoadingFallback: React.FC = () => (
+  <div
+    className="flex-1 min-h-0 h-full w-full flex items-center justify-center"
+    style={{
+      backgroundColor: "var(--bg-canvas)",
+      color: "var(--text-muted)",
+    }}
+    aria-busy="true"
+  >
+    <Loader2 className="w-5 h-5 animate-spin opacity-60" />
+  </div>
+);
+
+class ViewErrorBoundary extends Component<
+  { viewKey: string; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: { viewKey: string }) {
+    if (prevProps.viewKey !== this.props.viewKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          className="flex-1 min-h-0 h-full w-full flex flex-col items-center justify-center gap-3 p-6 text-center"
+          style={{
+            backgroundColor: "var(--bg-canvas)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <p className="text-sm font-medium">Could not load this view.</p>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false })}
+            className="px-3.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const NON_KEYBOARD_INPUT_TYPES = new Set([
   "button",
@@ -560,6 +695,7 @@ const KansoShell: React.FC = () => {
   );
 
   const navigateToView = useCallback((view: ViewId) => {
+    preloadView(view);
     if (view === "streamer") {
       setHasVisitedStreamer(true);
     }
@@ -574,6 +710,56 @@ const KansoShell: React.FC = () => {
     }
     setActiveView(view);
   }, []);
+
+  // Gently prefetch lightweight primary nav chunks during idle foreground time
+  useEffect(() => {
+    if (isAndroidApp && isAndroidBackgrounded) return;
+    if (typeof window === "undefined") return;
+
+    const candidates = navConfig.desktopGroupsVisible
+      .flat()
+      .concat(navConfig.mobilePrimaryVisible)
+      .filter(
+        (id) => id !== activeView && LIGHTWEIGHT_PREFETCH_VIEWS.has(id),
+      );
+    if (candidates.length === 0) return;
+
+    let cancelled = false;
+    const runPrefetch = () => {
+      if (cancelled) return;
+      for (const id of candidates) {
+        preloadView(id);
+      }
+    };
+
+    const win = window as Window & {
+      requestIdleCallback?: (
+        cb: () => void,
+        opts?: { timeout?: number },
+      ) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+
+    if (typeof win.requestIdleCallback === "function") {
+      const idleId = win.requestIdleCallback(runPrefetch, { timeout: 2500 });
+      return () => {
+        cancelled = true;
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+
+    const timer = window.setTimeout(runPrefetch, 2000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeView,
+    isAndroidApp,
+    isAndroidBackgrounded,
+    navConfig.desktopGroupsVisible,
+    navConfig.mobilePrimaryVisible,
+  ]);
 
   // Safely redirect if the active view is turned off (e.g. from Settings or a Gist pull)
   // and immediately unmount persistent heavy views (Library, Streamer, Audio) while keeping their data.
@@ -1169,12 +1355,14 @@ const KansoShell: React.FC = () => {
                         key={item.id}
                         type="button"
                         onClick={() => navigateToView(item.id)}
-                        onMouseEnter={(e) =>
-                          showRailTooltip(e, item.label, tooltipSublabel)
-                        }
-                        onFocus={(e) =>
-                          showRailTooltip(e, item.label, tooltipSublabel)
-                        }
+                        onMouseEnter={(e) => {
+                          preloadView(item.id);
+                          showRailTooltip(e, item.label, tooltipSublabel);
+                        }}
+                        onFocus={(e) => {
+                          preloadView(item.id);
+                          showRailTooltip(e, item.label, tooltipSublabel);
+                        }}
                         onMouseLeave={hideRailTooltip}
                         onBlur={hideRailTooltip}
                         aria-label={
@@ -1259,6 +1447,8 @@ const KansoShell: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => navigateToView(item.id)}
+                          onMouseEnter={() => preloadView(item.id)}
+                          onFocus={() => preloadView(item.id)}
                           className="flex items-center gap-2.5 min-w-0 flex-1 py-0.5 text-left whitespace-nowrap cursor-pointer"
                         >
                           <Icon className="w-4 h-4 shrink-0" />
@@ -1378,6 +1568,8 @@ const KansoShell: React.FC = () => {
                       key={item.id}
                       type="button"
                       onClick={() => navigateToView(item.id)}
+                      onMouseEnter={() => preloadView(item.id)}
+                      onFocus={() => preloadView(item.id)}
                       className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer"
                       style={{
                         backgroundColor: active
@@ -2167,80 +2359,84 @@ const KansoShell: React.FC = () => {
             </div>
           </div>
         )}
-        {activeView === "focus" && (
-          <FocusView
-            onOpenDetail={handleOpenDetail}
-            onOpenContextMenu={handleOpenContextMenu}
-            audioPlayback={audioPlayback}
-            streamerPlayback={streamerPlayback}
-            onToggleAudioPlayback={() =>
-              audioControllerRef.current?.togglePauseAll()
-            }
-            onToggleStreamerPlayback={() =>
-              streamerControllerRef.current?.togglePauseAll()
-            }
-            onNavigateView={(viewId) => navigateToView(viewId)}
-          />
-        )}
-        {activeView === "timeline" && (
-          <TimelineView
-            onOpenDetail={handleOpenDetail}
-            onOpenContextMenu={handleOpenContextMenu}
-            onOpenTimestamps={handleOpenTimestamps}
-          />
-        )}
-        {activeView === "habits" && (
-          <HabitsView onOpenDetail={handleOpenDetail} />
-        )}
-        {activeView === "achievements" && (
-          <AchievementsView
-            onOpenDetail={handleOpenDetail}
-            onOpenContextMenu={handleOpenContextMenu}
-          />
-        )}
-        {activeView === "notes" && (
-          <NotesView
-            onOpenContextMenu={handleOpenContextMenu}
-            onJumpToBookLocation={handleJumpToBookLocation}
-            onJumpToListItem={handleJumpToListItem}
-            onJumpToAiChat={handleJumpToAiChat}
-            noteJumpRequest={noteJumpRequest}
-            onOpenTimestamps={handleOpenTimestamps}
-            openTabHandlerRef={notesOpenTabHandlerRef}
-            selectNoteHandlerRef={notesSelectNoteHandlerRef}
-            isSelectedNoteRef={notesIsSelectedRef}
-          />
-        )}
-        {activeView === "ai-vault" && (
-          <AiVaultView
-            onOpenContextMenu={handleOpenContextMenu}
-            contextHandlersRef={aiVaultContextHandlersRef}
-            onJumpToNote={handleJumpToNote}
-            onJumpToBookLocation={handleJumpToBookLocation}
-            aiVaultJumpRequest={aiVaultJumpRequest}
-          />
-        )}
-        {activeView === "events" && (
-          <EventsView
-            onOpenDetail={handleOpenDetail}
-            onOpenContextMenu={handleOpenContextMenu}
-          />
-        )}
-        {activeView === "lists" && (
-          <ListsView
-            onOpenDetail={handleOpenDetail}
-            onOpenContextMenu={handleOpenContextMenu}
-            onJumpToBookLocation={handleJumpToBookLocation}
-            onJumpToNote={handleJumpToNote}
-            listItemJumpRequest={listItemJumpRequest}
-            selectItemHandlerRef={listsSelectItemHandlerRef}
-            isSelectedItemRef={listsIsSelectedRef}
-            openTabHandlerRef={listsOpenTabHandlerRef}
-          />
-        )}
-        {activeView === "contacts" && <ContactsView />}
-        {activeView === "finance" && <FinanceView />}
-        {activeView === "languages" && <LanguagesView />}
+        <ViewErrorBoundary viewKey={activeView}>
+          <Suspense fallback={<ViewLoadingFallback />}>
+            {activeView === "focus" && (
+              <FocusView
+                onOpenDetail={handleOpenDetail}
+                onOpenContextMenu={handleOpenContextMenu}
+                audioPlayback={audioPlayback}
+                streamerPlayback={streamerPlayback}
+                onToggleAudioPlayback={() =>
+                  audioControllerRef.current?.togglePauseAll()
+                }
+                onToggleStreamerPlayback={() =>
+                  streamerControllerRef.current?.togglePauseAll()
+                }
+                onNavigateView={(viewId) => navigateToView(viewId)}
+              />
+            )}
+            {activeView === "timeline" && (
+              <TimelineView
+                onOpenDetail={handleOpenDetail}
+                onOpenContextMenu={handleOpenContextMenu}
+                onOpenTimestamps={handleOpenTimestamps}
+              />
+            )}
+            {activeView === "habits" && (
+              <HabitsView onOpenDetail={handleOpenDetail} />
+            )}
+            {activeView === "achievements" && (
+              <AchievementsView
+                onOpenDetail={handleOpenDetail}
+                onOpenContextMenu={handleOpenContextMenu}
+              />
+            )}
+            {activeView === "notes" && (
+              <NotesView
+                onOpenContextMenu={handleOpenContextMenu}
+                onJumpToBookLocation={handleJumpToBookLocation}
+                onJumpToListItem={handleJumpToListItem}
+                onJumpToAiChat={handleJumpToAiChat}
+                noteJumpRequest={noteJumpRequest}
+                onOpenTimestamps={handleOpenTimestamps}
+                openTabHandlerRef={notesOpenTabHandlerRef}
+                selectNoteHandlerRef={notesSelectNoteHandlerRef}
+                isSelectedNoteRef={notesIsSelectedRef}
+              />
+            )}
+            {activeView === "ai-vault" && (
+              <AiVaultView
+                onOpenContextMenu={handleOpenContextMenu}
+                contextHandlersRef={aiVaultContextHandlersRef}
+                onJumpToNote={handleJumpToNote}
+                onJumpToBookLocation={handleJumpToBookLocation}
+                aiVaultJumpRequest={aiVaultJumpRequest}
+              />
+            )}
+            {activeView === "events" && (
+              <EventsView
+                onOpenDetail={handleOpenDetail}
+                onOpenContextMenu={handleOpenContextMenu}
+              />
+            )}
+            {activeView === "lists" && (
+              <ListsView
+                onOpenDetail={handleOpenDetail}
+                onOpenContextMenu={handleOpenContextMenu}
+                onJumpToBookLocation={handleJumpToBookLocation}
+                onJumpToNote={handleJumpToNote}
+                listItemJumpRequest={listItemJumpRequest}
+                selectItemHandlerRef={listsSelectItemHandlerRef}
+                isSelectedItemRef={listsIsSelectedRef}
+                openTabHandlerRef={listsOpenTabHandlerRef}
+              />
+            )}
+            {activeView === "contacts" && <ContactsView />}
+            {activeView === "finance" && <FinanceView />}
+            {activeView === "languages" && <LanguagesView />}
+          </Suspense>
+        </ViewErrorBoundary>
         {hasVisitedLibrary && !navConfig.hiddenSet.has("library") && (
           <div
             className={
@@ -2250,15 +2446,23 @@ const KansoShell: React.FC = () => {
             }
             aria-hidden={activeView !== "library"}
           >
-            <LibraryView
-              zenMode={libraryZenMode}
-              onToggleZenMode={() => setLibraryZenMode((z) => !z)}
-              onExitZenMode={() => setLibraryZenMode(false)}
-              onMuteBackgroundStreamer={handleMuteBackgroundStreamer}
-              isActiveView={activeView === "library"}
-              jumpRequest={bookJumpRequest}
-              onOpenDetail={handleOpenDetail}
-            />
+            <ViewErrorBoundary viewKey="library">
+              <Suspense
+                fallback={
+                  activeView === "library" ? <ViewLoadingFallback /> : null
+                }
+              >
+                <LibraryView
+                  zenMode={libraryZenMode}
+                  onToggleZenMode={() => setLibraryZenMode((z) => !z)}
+                  onExitZenMode={() => setLibraryZenMode(false)}
+                  onMuteBackgroundStreamer={handleMuteBackgroundStreamer}
+                  isActiveView={activeView === "library"}
+                  jumpRequest={bookJumpRequest}
+                  onOpenDetail={handleOpenDetail}
+                />
+              </Suspense>
+            </ViewErrorBoundary>
           </div>
         )}
         {hasVisitedStreamer && !navConfig.hiddenSet.has("streamer") && (
@@ -2270,11 +2474,19 @@ const KansoShell: React.FC = () => {
             }
             aria-hidden={activeView !== "streamer"}
           >
-            <StreamerView
-              ref={streamerControllerRef}
-              isActiveView={activeView === "streamer"}
-              onPlaybackStateChange={handleStreamerPlaybackChange}
-            />
+            <ViewErrorBoundary viewKey="streamer">
+              <Suspense
+                fallback={
+                  activeView === "streamer" ? <ViewLoadingFallback /> : null
+                }
+              >
+                <StreamerView
+                  ref={streamerControllerRef}
+                  isActiveView={activeView === "streamer"}
+                  onPlaybackStateChange={handleStreamerPlaybackChange}
+                />
+              </Suspense>
+            </ViewErrorBoundary>
           </div>
         )}
         {hasVisitedAudio && !navConfig.hiddenSet.has("audio") && (
@@ -2286,11 +2498,19 @@ const KansoShell: React.FC = () => {
             }
             aria-hidden={activeView !== "audio"}
           >
-            <AudioView
-              ref={audioControllerRef}
-              isActiveView={activeView === "audio"}
-              onPlaybackStateChange={handleAudioPlaybackChange}
-            />
+            <ViewErrorBoundary viewKey="audio">
+              <Suspense
+                fallback={
+                  activeView === "audio" ? <ViewLoadingFallback /> : null
+                }
+              >
+                <AudioView
+                  ref={audioControllerRef}
+                  isActiveView={activeView === "audio"}
+                  onPlaybackStateChange={handleAudioPlaybackChange}
+                />
+              </Suspense>
+            </ViewErrorBoundary>
           </div>
         )}
       </main>
@@ -2337,6 +2557,7 @@ const KansoShell: React.FC = () => {
                   <button
                     key={item.id}
                     type="button"
+                    onTouchStart={() => preloadView(item.id)}
                     onClick={() => {
                       setMoreSheetOpen(false);
                       navigateToView(item.id);
@@ -2640,6 +2861,7 @@ const KansoShell: React.FC = () => {
                   <button
                     key={item.id}
                     type="button"
+                    onTouchStart={() => preloadView(item.id)}
                     onClick={() => {
                       navigateToView(item.id);
                       setMoreSheetOpen(false);

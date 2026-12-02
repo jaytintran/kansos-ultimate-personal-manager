@@ -140,7 +140,10 @@ import {
   parseLocalDateKey,
   toLocalDateKey,
 } from "../utils/date";
-import { releaseAndroidUri } from "../utils/androidSaf";
+import {
+  releaseAndroidUri,
+  useAndroidBackgroundState,
+} from "../utils/androidSaf";
 import {
   fetchRemoteGistUpdatedAt,
   type GistPullValidBodyIds,
@@ -1857,6 +1860,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   latestR2WorkerConfiguredRef.current = r2WorkerConfigured;
   const latestGistSyncBusyRef = useRef<"push" | "pull" | null>(gistSyncBusy);
   latestGistSyncBusyRef.current = gistSyncBusy;
+  const isAndroidBackgrounded = useAndroidBackgroundState();
+  const isAndroidBackgroundedRef = useRef(isAndroidBackgrounded);
+  isAndroidBackgroundedRef.current = isAndroidBackgrounded;
+  const wasAndroidBackgroundedRef = useRef(false);
   const hasUserMutatedRef = useRef(false);
   const skipInitialPersistRef = useRef(true);
   const quotaToastShownRef = useRef(false);
@@ -2047,6 +2054,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         : Boolean(cfg.token.trim() && cfg.gistId.trim());
 
     if (!cfg.autoPushEnabled || !isProviderReady) {
+      clearAutoPushTimers();
+      return;
+    }
+    if (isAndroidBackgroundedRef.current) {
       clearAutoPushTimers();
       return;
     }
@@ -2254,6 +2265,26 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
+      if (isAndroidBackgroundedRef.current) {
+        clearAutoPushTimers();
+        setAutoPushStatus((prev) =>
+          prev.phase === "pending" &&
+          prev.secondsRemaining === null &&
+          prev.hasPendingChanges &&
+          prev.message === "Paused while in background"
+            ? prev
+            : {
+                ...prev,
+                phase: "pending",
+                secondsRemaining: null,
+                hasPendingChanges: true,
+                conflictRemoteUpdatedAt: null,
+                message: "Paused while in background",
+              },
+        );
+        return;
+      }
+
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         clearAutoPushTimers();
         setAutoPushStatus((prev) => ({
@@ -2438,6 +2469,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     const handleOnline = () => {
+      if (isAndroidBackgroundedRef.current) return;
       const cfg = latestGistConfigRef.current;
       const provider = latestSyncProviderRef.current;
       const isProviderReady =
@@ -2524,6 +2556,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           : Boolean(cfg.gistId.trim());
 
       if (!cfg.autoPullEnabled || !isPullReady) {
+        clearAutoPullTimers();
+        return;
+      }
+      if (trigger !== "manual" && isAndroidBackgroundedRef.current) {
         clearAutoPullTimers();
         return;
       }
@@ -2798,20 +2834,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
 
-    if (!initialAutoPullCheckedRef.current) {
+    if (!initialAutoPullCheckedRef.current && !isAndroidBackgroundedRef.current) {
       initialAutoPullCheckedRef.current = true;
       void runSafeAutoPullCheck("boot");
     }
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
+      if (
+        document.visibilityState === "visible" &&
+        !isAndroidBackgroundedRef.current
+      ) {
         void runSafeAutoPullCheck("resume");
       }
     };
     const handleFocus = () => {
+      if (isAndroidBackgroundedRef.current) return;
       void runSafeAutoPullCheck("resume");
     };
     const handleOnline = () => {
+      if (isAndroidBackgroundedRef.current) return;
       void runSafeAutoPullCheck("reconnect");
     };
 
@@ -2832,6 +2873,55 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     gistConfig.autoPullCheckMode,
     gistConfig.autoPullCooldownSeconds,
     clearAutoPullTimers,
+    runSafeAutoPullCheck,
+  ]);
+
+  // Pause sync polling/countdowns while Android is backgrounded and resume on foreground return
+  useEffect(() => {
+    const wasBackgrounded = wasAndroidBackgroundedRef.current;
+    wasAndroidBackgroundedRef.current = isAndroidBackgrounded;
+
+    if (isAndroidBackgrounded) {
+      clearAutoPushTimers();
+      clearAutoPullTimers();
+      return;
+    }
+
+    if (wasBackgrounded && !isAndroidBackgrounded) {
+      const cfg = latestGistConfigRef.current;
+      const provider = latestSyncProviderRef.current;
+      const isPushReady =
+        provider === "r2"
+          ? latestR2WorkerConfiguredRef.current
+          : Boolean(cfg.token.trim() && cfg.gistId.trim());
+      if (
+        cfg.autoPushEnabled &&
+        isPushReady &&
+        autoPushDirtyRef.current &&
+        !autoPushConflictRef.current &&
+        latestGistSyncBusyRef.current === null
+      ) {
+        scheduleAutoPushCountdown(
+          Math.min(5, clampAutoPushDelaySeconds(cfg.autoPushDelaySeconds)),
+        );
+      }
+
+      const isPullReady =
+        provider === "r2"
+          ? latestR2WorkerConfiguredRef.current
+          : Boolean(cfg.gistId.trim());
+      if (cfg.autoPullEnabled && isPullReady) {
+        void runSafeAutoPullCheck(
+          initialAutoPullCheckedRef.current ? "resume" : "boot",
+        );
+        initialAutoPullCheckedRef.current = true;
+      }
+    }
+  }, [
+    isAndroidBackgrounded,
+    clearAutoPushTimers,
+    clearAutoPullTimers,
+    scheduleAutoPushCountdown,
     runSafeAutoPullCheck,
   ]);
 

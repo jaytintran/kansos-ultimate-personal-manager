@@ -73,6 +73,7 @@ interface UseAudioMixerEngineArgs {
   onRecordPlay: (trackId: string) => void;
   onMissingTrackFile?: (track: AudioTrackRecord) => void;
   onPlaybackStateChange?: (summary: AudioPlaybackSummary) => void;
+  requiresSpectrumVisualizer?: boolean;
 }
 
 export function useAudioMixerEngine({
@@ -83,6 +84,7 @@ export function useAudioMixerEngine({
   onRecordPlay,
   onMissingTrackFile,
   onPlaybackStateChange,
+  requiresSpectrumVisualizer = false,
 }: UseAudioMixerEngineArgs) {
   const [viewMuted, setViewMuted] = useState(false);
   const [isAllPaused, setIsAllPaused] = useState(true);
@@ -110,6 +112,12 @@ export function useAudioMixerEngine({
   );
   const shouldThrottleBackgroundUiRef = useRef(shouldThrottleBackgroundUi);
   shouldThrottleBackgroundUiRef.current = shouldThrottleBackgroundUi;
+  const isFlatEq = (audioState.eqPreset ?? "flat") === "flat";
+  const needsWebAudioGraph =
+    !isFlatEq ||
+    (Boolean(requiresSpectrumVisualizer) && !shouldThrottleBackgroundUi);
+  const needsWebAudioGraphRef = useRef(needsWebAudioGraph);
+  needsWebAudioGraphRef.current = needsWebAudioGraph;
   const lastRuntimeSyncAtRef = useRef<Record<string, number>>({});
   const sleepDeadlineMsRef = useRef<number | null>(null);
 
@@ -203,6 +211,40 @@ export function useAudioMixerEngine({
       return { ctx, low, master };
     } catch {
       return null;
+    }
+  }, []);
+
+  const attachWebAudioToNode = useCallback(
+    (node: InternalSlotNode) => {
+      if (node.sourceNode) return;
+      const graph = ensureWebAudioGraph();
+      if (!graph) return;
+      try {
+        const source = graph.ctx.createMediaElementSource(node.audio);
+        const gain = graph.ctx.createGain();
+        source.connect(gain);
+        gain.connect(graph.low);
+        node.sourceNode = source;
+        node.gainNode = gain;
+      } catch {
+        // Fallback to native HTMLAudioElement volume
+      }
+    },
+    [ensureWebAudioGraph],
+  );
+
+  const suspendWebAudioIfIdle = useCallback(() => {
+    const ctx = audioCtxRef.current;
+    if (!ctx || ctx.state !== "running") return;
+    let hasPlayingAttachedNode = false;
+    for (const node of slotsRef.current.values()) {
+      if (node.sourceNode && !node.audio.paused && !node.audio.ended) {
+        hasPlayingAttachedNode = true;
+        break;
+      }
+    }
+    if (!hasPlayingAttachedNode) {
+      void ctx.suspend().catch(() => undefined);
     }
   }, []);
 
@@ -489,7 +531,10 @@ export function useAudioMixerEngine({
           node.audio.load();
           syncAudioGains();
           if (!isAllPausedRef.current) {
-            if (audioCtxRef.current?.state === "suspended") {
+            if (
+              (node.sourceNode !== null || needsWebAudioGraphRef.current) &&
+              audioCtxRef.current?.state === "suspended"
+            ) {
               void audioCtxRef.current.resume().catch(() => undefined);
             }
             void node.audio.play().catch(() => undefined);
@@ -509,8 +554,13 @@ export function useAudioMixerEngine({
 
   const playNodeAudio = useCallback(
     (node: InternalSlotNode, rewindIfEnded = true) => {
-      ensureWebAudioGraph();
-      if (audioCtxRef.current?.state === "suspended") {
+      if (needsWebAudioGraphRef.current && !node.sourceNode) {
+        attachWebAudioToNode(node);
+      }
+      if (
+        (node.sourceNode !== null || needsWebAudioGraphRef.current) &&
+        audioCtxRef.current?.state === "suspended"
+      ) {
         void audioCtxRef.current.resume().catch(() => undefined);
       }
 
@@ -559,7 +609,7 @@ export function useAudioMixerEngine({
         });
       }
     },
-    [ensureWebAudioGraph, loadSlotSource, syncNodeRuntime],
+    [attachWebAudioToNode, loadSlotSource, syncNodeRuntime],
   );
 
   // Synchronize HTMLAudioElements with audioState.activeSlots
@@ -647,18 +697,8 @@ export function useAudioMixerEngine({
         };
         slotsRef.current.set(slot.slotId, node);
 
-        const graph = ensureWebAudioGraph();
-        if (graph) {
-          try {
-            const source = graph.ctx.createMediaElementSource(audio);
-            const gain = graph.ctx.createGain();
-            source.connect(gain);
-            gain.connect(graph.low);
-            node.sourceNode = source;
-            node.gainNode = gain;
-          } catch {
-            // Fallback to native HTMLAudioElement volume
-          }
+        if (needsWebAudioGraphRef.current) {
+          attachWebAudioToNode(node);
         }
 
         setSlotRuntime((prev) => ({
@@ -733,12 +773,16 @@ export function useAudioMixerEngine({
 
         audio.addEventListener("play", () => {
           if (slotsRef.current.get(slot.slotId) !== node) return;
+          if (node.sourceNode && audioCtxRef.current?.state === "suspended") {
+            void audioCtxRef.current.resume().catch(() => undefined);
+          }
           syncNodeRuntime(node);
         });
         audio.addEventListener("pause", () => {
           if (slotsRef.current.get(slot.slotId) !== node) return;
           persistSlotPosition(node);
           syncNodeRuntime(node);
+          suspendWebAudioIfIdle();
         });
 
         audio.addEventListener("ended", () => {
@@ -778,21 +822,52 @@ export function useAudioMixerEngine({
           syncNodeRuntime(node);
         });
 
-        loadSlotSource(node, track);
+      loadSlotSource(node, track);
       }
     }
 
     syncAudioGains();
+    suspendWebAudioIfIdle();
   }, [
     audioState.activeSlots,
-    ensureWebAudioGraph,
+    attachWebAudioToNode,
     getNextTrackId,
     loadSlotSource,
     persistSlotPosition,
     setAllPausedSync,
+    suspendWebAudioIfIdle,
     switchPrimaryTrack,
     syncAudioGains,
     syncNodeRuntime,
+  ]);
+
+  // Lazily attach Web Audio graph if EQ becomes non-flat or foreground spectrum turns on
+  useEffect(() => {
+    if (!needsWebAudioGraph) {
+      suspendWebAudioIfIdle();
+      return;
+    }
+    let attachedAny = false;
+    for (const node of slotsRef.current.values()) {
+      if (!node.sourceNode) {
+        attachWebAudioToNode(node);
+        attachedAny = true;
+      }
+    }
+    if (attachedAny) {
+      syncAudioGains();
+    }
+    const anyAttachedPlaying = Array.from(slotsRef.current.values()).some(
+      (n) => Boolean(n.sourceNode) && !n.audio.paused && !n.audio.ended,
+    );
+    if (anyAttachedPlaying && audioCtxRef.current?.state === "suspended") {
+      void audioCtxRef.current.resume().catch(() => undefined);
+    }
+  }, [
+    needsWebAudioGraph,
+    attachWebAudioToNode,
+    suspendWebAudioIfIdle,
+    syncAudioGains,
   ]);
 
   // Keep gain & EQ settings synced whenever mix sliders or EQ change
@@ -851,7 +926,6 @@ export function useAudioMixerEngine({
   const togglePlayPauseAll = useCallback(() => {
     const slots = audioStateRef.current.activeSlots;
     if (slots.length === 0) return;
-    ensureWebAudioGraph();
 
     const anyPlaying = Array.from(slotsRef.current.values()).some(
       (n) => !n.audio.paused && !n.audio.ended,
@@ -863,17 +937,17 @@ export function useAudioMixerEngine({
         node.audio.pause();
         persistSlotPosition(node);
       }
+      suspendWebAudioIfIdle();
     } else {
       setAllPausedSync(false);
       for (const node of slotsRef.current.values()) {
         playNodeAudio(node, true);
       }
     }
-  }, [ensureWebAudioGraph, persistSlotPosition, playNodeAudio, setAllPausedSync]);
+  }, [persistSlotPosition, playNodeAudio, setAllPausedSync, suspendWebAudioIfIdle]);
 
   const ensurePlaying = useCallback(
     (options?: { rewindIfEndedTrackId?: string }) => {
-      ensureWebAudioGraph();
       setAllPausedSync(false);
       for (const node of slotsRef.current.values()) {
         const shouldRewindTrack =
@@ -890,23 +964,23 @@ export function useAudioMixerEngine({
         }
       }
     },
-    [ensureWebAudioGraph, playNodeAudio, setAllPausedSync],
+    [playNodeAudio, setAllPausedSync],
   );
 
   const togglePlaySlot = useCallback(
     (slotId: string) => {
       const node = slotsRef.current.get(slotId);
       if (!node) return;
-      ensureWebAudioGraph();
       if (node.audio.paused || node.audio.ended || node.error || !node.blobUrl) {
         setAllPausedSync(false);
         playNodeAudio(node, true);
       } else {
         node.audio.pause();
         persistSlotPosition(node);
+        suspendWebAudioIfIdle();
       }
     },
-    [ensureWebAudioGraph, persistSlotPosition, playNodeAudio, setAllPausedSync],
+    [persistSlotPosition, playNodeAudio, setAllPausedSync, suspendWebAudioIfIdle],
   );
 
   const seekSlot = useCallback(
@@ -983,6 +1057,7 @@ export function useAudioMixerEngine({
       activeSlots: [],
       primaryTrackId: null,
     });
+    suspendWebAudioIfIdle();
     if (isAndroidCapacitor()) {
       void cancelNativeSleepTimer();
       void syncAndroidBackgroundAudio({
@@ -992,7 +1067,7 @@ export function useAudioMixerEngine({
         showTrackControls: true,
       });
     }
-  }, [setAllPausedSync]);
+  }, [setAllPausedSync, suspendWebAudioIfIdle]);
 
   // Sync Sleep Timer with native Android foreground service so overnight timer fires while locked
   useEffect(() => {
@@ -1330,7 +1405,7 @@ export function useAudioMixerEngine({
     isPlaying,
     slotRuntime,
     sleepRemainingSeconds,
-    analyserNode,
+    analyserNode: needsWebAudioGraph ? analyserNode : null,
     summary,
     primarySlot,
     primaryTrack,
