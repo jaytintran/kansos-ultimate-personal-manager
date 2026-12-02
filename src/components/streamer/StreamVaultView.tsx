@@ -112,7 +112,7 @@ function loadChannelsPrefs(): { viewMode: ChannelsViewMode; sortBy: ChannelsSort
         viewMode:
           parsed.viewMode && VALID_CHANNELS_VIEWS.includes(parsed.viewMode)
             ? parsed.viewMode
-            : 'carousels',
+            : 'split',
         sortBy:
           parsed.sortBy && VALID_CHANNELS_SORTS.includes(parsed.sortBy)
             ? parsed.sortBy
@@ -122,7 +122,7 @@ function loadChannelsPrefs(): { viewMode: ChannelsViewMode; sortBy: ChannelsSort
   } catch {
     // Ignore storage errors
   }
-  return { viewMode: 'carousels', sortBy: 'count-desc' };
+  return { viewMode: 'split', sortBy: 'count-desc' };
 }
 
 interface StreamVaultViewProps {
@@ -213,7 +213,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   onDeleteChannels,
   onNotify,
 }) => {
-  const [scope, setScope] = useState<VaultScope>({ kind: 'all' });
+  const [scope, setScope] = useState<VaultScope>({ kind: 'channels' });
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<VaultViewMode>('grid');

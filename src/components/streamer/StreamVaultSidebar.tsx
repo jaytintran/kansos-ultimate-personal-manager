@@ -683,11 +683,11 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
         {/* Smart Views */}
         <div className="space-y-0.5">
           {[
+            { id: 'channels' as const, label: 'Channels', icon: Tv, count: totalChannels },
             { id: 'all' as const, label: 'All Saved', icon: Layers, count: counts.all },
             { id: 'in-grid' as const, label: 'In Live Grid', icon: Radio, count: counts.inGrid },
             { id: 'favorites' as const, label: 'Favorites', icon: Star, count: counts.favorites },
             { id: 'top-rated' as const, label: 'Top Rated (4+)', icon: Star, count: counts.topRated },
-            { id: 'channels' as const, label: 'Channels', icon: Tv, count: totalChannels },
           ].map((item) => {
             const Icon = item.icon;
             const active = scope.kind === item.id;
