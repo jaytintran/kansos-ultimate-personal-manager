@@ -2989,6 +2989,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onSelectImportBackupFile={(file) => void handleSelectBackupFile(file)}
           onOpenStorageManager={() => setStorageManagerOpen(true)}
           activePointerDropTarget={activeDropTarget}
+          isBookSyncConfigured={isBookSyncConfigured}
+          bookSyncBusy={bookSyncBusy}
+          onPushBooks={() => void pushBooks()}
+          onPullBooks={() => void pullBooks()}
           onCloseWorkspace={() => setMobileWorkspaceOpen(false)}
         />
       )}
@@ -3166,8 +3170,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </button>
               )}
 
-              {/* Book Sync Manual Push / Pull (Cloudflare R2 — separate from Gist) */}
-              <div className="flex items-center gap-1 shrink-0">
+              {/* Book Sync Manual Push / Pull (Cloudflare R2 — desktop header; tucked into Mobile Workspace footer on <lg) */}
+              <div className="hidden lg:flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   disabled={Boolean(bookSyncBusy)}
@@ -3309,245 +3313,271 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <BookSyncProgressBanner compact />
 
-          {/* Bar 2: Unified 32px Control Toolbar (Search · Sort · View · Options ▾ · Select) */}
+          {/* Bar 2: Unified 32px Control Toolbar (Search · Tags · Sort · Options ▾ · Select) */}
           {!(
             activeFilter.kind === "smart" && activeFilter.id === "highlights"
           ) && (
-            <div className="px-4 sm:px-6 pt-3.5 pb-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-              {/* Left: Drill-down Breadcrumb + Unified Search + Active Tag Chips */}
-              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
-                {drilledViewFolder && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setDrilledViewFolderId(null)}
-                      className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+            <div className="px-3 sm:px-6 pt-3.5 pb-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+              {drilledViewFolder && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDrilledViewFolderId(null)}
+                    className="order-1 lg:order-1 inline-flex items-center gap-1 h-8 px-2 sm:px-2.5 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer shrink-0"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back</span>
+                  </button>
+                  <div className="flex-1 lg:hidden order-2" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAddingBooksToViewFolder(drilledViewFolder)
+                    }
+                    className="order-5 lg:order-2 inline-flex items-center gap-1 h-8 px-2 sm:px-2.5 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer shrink-0"
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                    <span>Add Books</span>
+                  </button>
+                </>
+              )}
+
+              {/* Search Input (Row 2 full-width on mobile when inside folder; Row 1 inline at top-level and desktop) */}
+              <div
+                className={`relative ${
+                  drilledViewFolder
+                    ? "order-6 basis-full w-full lg:order-3 lg:basis-auto lg:w-auto lg:flex-1 lg:min-w-[180px] lg:max-w-xs"
+                    : "order-1 flex-1 min-w-0 lg:order-3 lg:min-w-[180px] lg:max-w-xs"
+                }`}
+              >
+                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setHashtagDismissed(false);
+                    setSearchHashtagIndex(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (hashtagSuggestions.length > 0) {
+                      const safeIdx =
+                        searchHashtagIndex % hashtagSuggestions.length;
+                      if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setSearchHashtagIndex(
+                          (i) => (i + 1) % hashtagSuggestions.length,
+                        );
+                        return;
+                      }
+                      if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setSearchHashtagIndex(
+                          (i) =>
+                            (i - 1 + hashtagSuggestions.length) %
+                            hashtagSuggestions.length,
+                        );
+                        return;
+                      }
+                      if (e.key === "Enter" || e.key === "Tab") {
+                        e.preventDefault();
+                        handlePickHashtagSuggestion(
+                          hashtagSuggestions[safeIdx].name,
+                        );
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setHashtagDismissed(true);
+                        return;
+                      }
+                    }
+                  }}
+                  placeholder="Filter titles, authors, #tags…"
+                  className="w-full h-8 pl-8 pr-8 sm:pr-12 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setHashtagDismissed(false);
+                    }}
+                    aria-label="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setCommandPaletteOpen(true)}
+                    title="Command Palette (Cmd/Ctrl+K)"
+                    className="hidden sm:inline-flex items-center gap-0.5 absolute right-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Command className="w-2.5 h-2.5" />
+                    <span>K</span>
+                  </button>
+                )}
+
+                {/* Inline #tag Autocomplete Dropdown */}
+                {!hashtagDismissed &&
+                  activeHashtagQuery !== null &&
+                  allTags.length > 0 && (
+                    <div
+                      role="listbox"
+                      aria-label="Matching tags"
+                      className="absolute left-0 right-0 top-9 z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-xl p-1 max-h-56 overflow-y-auto"
+                      style={{ boxShadow: "var(--shadow-popover)" }}
                     >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Back</span>
-                    </button>
+                      {hashtagSuggestions.length === 0 ? (
+                        <div className="px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
+                          No matching tags
+                        </div>
+                      ) : (
+                        hashtagSuggestions.map((tag, idx) => {
+                          const highlighted =
+                            idx ===
+                            searchHashtagIndex % hashtagSuggestions.length;
+                          return (
+                            <button
+                              key={tag.name}
+                              type="button"
+                              role="option"
+                              aria-selected={highlighted}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                handlePickHashtagSuggestion(tag.name);
+                              }}
+                              onMouseEnter={() => setSearchHashtagIndex(idx)}
+                              className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-xs text-left cursor-pointer ${
+                                highlighted
+                                  ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                                  : "text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                              }`}
+                            >
+                              <span className="truncate">#{tag.name}</span>
+                              <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
+                                {tag.count}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+              </div>
+
+              {/* Toolbar Tags ▾ Popover Button (Next to Options on Row 1 on mobile) */}
+              <div className="relative order-3 lg:order-4 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setTagsPopoverOpen((v) => !v)}
+                  title="Filter & manage tags"
+                  aria-expanded={tagsPopoverOpen}
+                  className={`inline-flex items-center gap-1 sm:gap-1.5 h-8 px-2 sm:px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                    tagsPopoverOpen || selectedTags.length > 0
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>Tags</span>
+                  {selectedTags.length > 0 && (
+                    <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-[var(--accent)] text-[var(--accent-contrast)]">
+                      {selectedTags.length}
+                    </span>
+                  )}
+                  <ChevronDown className="w-3 h-3 opacity-70" />
+                </button>
+
+                <LibraryTagsPopover
+                  isOpen={tagsPopoverOpen}
+                  allTags={allTags}
+                  selectedTags={selectedTags}
+                  tagMatchMode={prefs.tagMatchMode}
+                  tagSortMode={prefs.tagSortMode}
+                  onToggleTag={(tag) =>
+                    setSelectedTags((prev) =>
+                      prev.includes(tag)
+                        ? prev.filter((t) => t !== tag)
+                        : [...prev, tag],
+                    )
+                  }
+                  onClearTags={() => setSelectedTags([])}
+                  onTagMatchModeChange={(tagMatchMode) =>
+                    updateUiPrefs({ tagMatchMode })
+                  }
+                  onTagSortModeChange={(tagSortMode) =>
+                    updateUiPrefs({ tagSortMode })
+                  }
+                  onRenameTag={handleRenameLibraryTag}
+                  onMergeTag={handleMergeLibraryTag}
+                  onDeleteTag={handleDeleteLibraryTag}
+                  onClose={() => setTagsPopoverOpen(false)}
+                />
+              </div>
+
+              {/* Mobile Filter/Sort/Options Trigger (<lg, right next to Tags in Row 1) */}
+              <button
+                type="button"
+                onClick={() => setMobileFilterSheetOpen(true)}
+                aria-label="Filter, sort, and display options"
+                className={`lg:hidden order-4 h-8 px-2 sm:px-2.5 inline-flex items-center gap-1 sm:gap-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                  hasActiveFilters
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>Options</span>
+              </button>
+
+              {/* Inline Removable Active Tag Chips */}
+              {selectedTags.length > 0 && (
+                <div className="order-7 basis-full flex flex-wrap items-center gap-1.5 lg:order-5 lg:basis-auto">
+                  {selectedTags.length >= 2 && (
                     <button
                       type="button"
                       onClick={() =>
-                        setAddingBooksToViewFolder(drilledViewFolder)
+                        updateUiPrefs({
+                          tagMatchMode:
+                            prefs.tagMatchMode === "all" ? "any" : "all",
+                        })
                       }
-                      className="inline-flex items-center gap-1 h-8 px-2.5 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
-                    >
-                      <FolderPlus className="w-3.5 h-3.5" />
-                      <span>Add Books</span>
-                    </button>
-                  </div>
-                )}
-
-                <div className="relative flex-1 min-w-[160px] max-w-xs">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setHashtagDismissed(false);
-                      setSearchHashtagIndex(0);
-                    }}
-                    onKeyDown={(e) => {
-                      if (hashtagSuggestions.length > 0) {
-                        const safeIdx =
-                          searchHashtagIndex % hashtagSuggestions.length;
-                        if (e.key === "ArrowDown") {
-                          e.preventDefault();
-                          setSearchHashtagIndex(
-                            (i) => (i + 1) % hashtagSuggestions.length,
-                          );
-                          return;
-                        }
-                        if (e.key === "ArrowUp") {
-                          e.preventDefault();
-                          setSearchHashtagIndex(
-                            (i) =>
-                              (i - 1 + hashtagSuggestions.length) %
-                              hashtagSuggestions.length,
-                          );
-                          return;
-                        }
-                        if (e.key === "Enter" || e.key === "Tab") {
-                          e.preventDefault();
-                          handlePickHashtagSuggestion(
-                            hashtagSuggestions[safeIdx].name,
-                          );
-                          return;
-                        }
-                        if (e.key === "Escape") {
-                          e.preventDefault();
-                          setHashtagDismissed(true);
-                          return;
-                        }
+                      title={
+                        prefs.tagMatchMode === "all"
+                          ? "Matching ALL selected tags (click for Any)"
+                          : "Matching ANY selected tag (click for All)"
                       }
-                    }}
-                    placeholder="Filter titles, authors, #tags…"
-                    className="w-full h-8 pl-8 pr-12 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery("");
-                        setHashtagDismissed(false);
-                      }}
-                      aria-label="Clear search"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      className="inline-flex items-center h-7 px-2 text-[10px] font-mono uppercase font-semibold rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setCommandPaletteOpen(true)}
-                      title="Command Palette (Cmd/Ctrl+K)"
-                      className="hidden sm:inline-flex items-center gap-0.5 absolute right-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <Command className="w-2.5 h-2.5" />
-                      <span>K</span>
+                      {prefs.tagMatchMode === "all" ? "ALL" : "ANY"}
                     </button>
                   )}
-
-                  {/* Inline #tag Autocomplete Dropdown */}
-                  {!hashtagDismissed &&
-                    activeHashtagQuery !== null &&
-                    allTags.length > 0 && (
-                      <div
-                        role="listbox"
-                        aria-label="Matching tags"
-                        className="absolute left-0 right-0 top-9 z-40 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-xl p-1 max-h-56 overflow-y-auto"
-                        style={{ boxShadow: "var(--shadow-popover)" }}
-                      >
-                        {hashtagSuggestions.length === 0 ? (
-                          <div className="px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
-                            No matching tags
-                          </div>
-                        ) : (
-                          hashtagSuggestions.map((tag, idx) => {
-                            const highlighted =
-                              idx ===
-                              searchHashtagIndex % hashtagSuggestions.length;
-                            return (
-                              <button
-                                key={tag.name}
-                                type="button"
-                                role="option"
-                                aria-selected={highlighted}
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  handlePickHashtagSuggestion(tag.name);
-                                }}
-                                onMouseEnter={() => setSearchHashtagIndex(idx)}
-                                className={`w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-xs text-left cursor-pointer ${
-                                  highlighted
-                                    ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
-                                    : "text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
-                                }`}
-                              >
-                                <span className="truncate">#{tag.name}</span>
-                                <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
-                                  {tag.count}
-                                </span>
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    )}
+                  {selectedTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() =>
+                        setSelectedTags((prev) => prev.filter((t) => t !== tag))
+                      }
+                      className="inline-flex items-center gap-1 h-7 px-2 text-[11px] rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
+                    >
+                      <span>#{tag}</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  ))}
                 </div>
+              )}
 
-                {/* Toolbar Tags ▾ Popover Button */}
-                <div className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setTagsPopoverOpen((v) => !v)}
-                    title="Filter & manage tags"
-                    aria-expanded={tagsPopoverOpen}
-                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                      tagsPopoverOpen || selectedTags.length > 0
-                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <Tag className="w-3.5 h-3.5" />
-                    <span>Tags</span>
-                    {selectedTags.length > 0 && (
-                      <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-[var(--accent)] text-[var(--accent-contrast)]">
-                        {selectedTags.length}
-                      </span>
-                    )}
-                    <ChevronDown className="w-3 h-3 opacity-70" />
-                  </button>
+              {/* Desktop Spacer */}
+              <div className="hidden lg:block lg:flex-1 lg:order-6" aria-hidden="true" />
 
-                  <LibraryTagsPopover
-                    isOpen={tagsPopoverOpen}
-                    allTags={allTags}
-                    selectedTags={selectedTags}
-                    tagMatchMode={prefs.tagMatchMode}
-                    tagSortMode={prefs.tagSortMode}
-                    onToggleTag={(tag) =>
-                      setSelectedTags((prev) =>
-                        prev.includes(tag)
-                          ? prev.filter((t) => t !== tag)
-                          : [...prev, tag],
-                      )
-                    }
-                    onClearTags={() => setSelectedTags([])}
-                    onTagMatchModeChange={(tagMatchMode) =>
-                      updateUiPrefs({ tagMatchMode })
-                    }
-                    onTagSortModeChange={(tagSortMode) =>
-                      updateUiPrefs({ tagSortMode })
-                    }
-                    onRenameTag={handleRenameLibraryTag}
-                    onMergeTag={handleMergeLibraryTag}
-                    onDeleteTag={handleDeleteLibraryTag}
-                    onClose={() => setTagsPopoverOpen(false)}
-                  />
-                </div>
-
-                {/* Inline Removable Active Tag Chips */}
-                {selectedTags.length >= 2 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateUiPrefs({
-                        tagMatchMode:
-                          prefs.tagMatchMode === "all" ? "any" : "all",
-                      })
-                    }
-                    title={
-                      prefs.tagMatchMode === "all"
-                        ? "Matching ALL selected tags (click for Any)"
-                        : "Matching ANY selected tag (click for All)"
-                    }
-                    className="inline-flex items-center h-7 px-2 text-[10px] font-mono uppercase font-semibold rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
-                  >
-                    {prefs.tagMatchMode === "all" ? "ALL" : "ANY"}
-                  </button>
-                )}
-                {selectedTags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() =>
-                      setSelectedTags((prev) => prev.filter((t) => t !== tag))
-                    }
-                    className="inline-flex items-center gap-1 h-7 px-2 text-[11px] rounded-md border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
-                  >
-                    <span>#{tag}</span>
-                    <X className="w-3 h-3" />
-                  </button>
-                ))}
-              </div>
-
-              {/* Right: Sort · Options ▾ · Select (Unified 32px Controls) */}
-              <div className="flex items-center gap-1.5 shrink-0">
-                {/* Desktop Sort + Direction */}
-                <div className="hidden lg:flex items-center gap-1">
+              {/* Desktop Right: Sort · Options ▾ · Select */}
+              <div className="hidden lg:flex items-center gap-1.5 shrink-0 lg:order-7">
+                <div className="flex items-center gap-1">
                   <select
                     value={prefs.sortField}
                     onChange={(e) => {
@@ -3619,7 +3649,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   );
 
                   return (
-                    <div className="hidden lg:block relative">
+                    <div className="relative">
                       <button
                         type="button"
                         onClick={() => setDisplayPopoverOpen((v) => !v)}
@@ -3708,7 +3738,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         ? "Exit selection"
                         : "Select multiple books"
                     }
-                    className={`hidden lg:inline-flex items-center gap-1 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                       selectedIds.size > 0
                         ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                         : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -3722,21 +3752,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </span>
                   </button>
                 )}
-
-                {/* Mobile Filter/Sort Trigger (<lg) */}
-                <button
-                  type="button"
-                  onClick={() => setMobileFilterSheetOpen(true)}
-                  aria-label="Filter, sort, and display options"
-                  className={`lg:hidden h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-                    hasActiveFilters
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Options</span>
-                </button>
               </div>
             </div>
           )}

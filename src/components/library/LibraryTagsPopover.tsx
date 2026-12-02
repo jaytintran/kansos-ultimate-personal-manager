@@ -477,10 +477,10 @@ export const LibraryTagsPopover: React.FC<LibraryTagsPopoverProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 z-30 bg-black/30 sm:bg-transparent"
+        className="fixed inset-0 z-30 bg-black/30 lg:bg-transparent"
         onClick={onClose}
       />
-      <div className="fixed inset-x-3 top-28 z-40 sm:inset-auto sm:left-0 sm:top-10">
+      <div className="fixed inset-x-3 top-28 z-40 sm:max-w-sm sm:mx-auto lg:max-w-none lg:mx-0 lg:absolute lg:inset-auto lg:left-0 lg:top-10">
         {content}
       </div>
     </>

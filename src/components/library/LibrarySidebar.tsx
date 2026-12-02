@@ -6,6 +6,8 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  CloudDownload,
+  CloudUpload,
   CornerLeftUp,
   Download,
   FolderPlus,
@@ -13,6 +15,7 @@ import {
   HardDrive,
   Highlighter,
   Library,
+  Loader2,
   PanelLeftClose,
   Pencil,
   Plus,
@@ -23,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { BookSyncProgressBanner } from "./BookSyncProgressBanner";
 import { DynamicIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
 import type { LibraryPointerDropTarget } from "../../hooks/useLibraryBookDrag";
@@ -102,6 +106,10 @@ export interface LibraryWorkspaceTreeProps {
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   activePointerDropTarget?: LibraryPointerDropTarget | null;
   onRequestCloseWorkspace?: () => void;
+  isBookSyncConfigured?: boolean;
+  bookSyncBusy?: "push" | "pull" | "download" | null;
+  onPushBooks?: () => void;
+  onPullBooks?: () => void;
 }
 
 interface LibrarySidebarProps extends LibraryWorkspaceTreeProps {
@@ -173,6 +181,10 @@ const LibraryWorkspaceTreeBody: React.FC<
   scrollContainerRef,
   activePointerDropTarget,
   onRequestCloseWorkspace,
+  isBookSyncConfigured = false,
+  bookSyncBusy = null,
+  onPushBooks,
+  onPullBooks,
 }) => {
   const isTab = variant === "tab";
   const isDesktop = !isTab;
@@ -1765,6 +1777,57 @@ const LibraryWorkspaceTreeBody: React.FC<
             </span>
           </button>
         </div>
+
+        {/* Mobile Workspace Book Sync R2 Actions */}
+        {isTab && onPushBooks && onPullBooks && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={Boolean(bookSyncBusy)}
+              onClick={onPushBooks}
+              title={
+                isBookSyncConfigured
+                  ? "Push Library books to Cloudflare R2"
+                  : "Configure Cloudflare R2 Book Sync in Settings → Sync"
+              }
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap truncate px-3 py-2 text-xs font-medium ${
+                isBookSyncConfigured
+                  ? "border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {bookSyncBusy === "push" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[var(--accent)]" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+              )}
+              <span className="truncate">Push Books</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={Boolean(bookSyncBusy)}
+              onClick={onPullBooks}
+              title={
+                isBookSyncConfigured
+                  ? "Pull missing books from Cloudflare R2"
+                  : "Configure Cloudflare R2 Book Sync in Settings → Sync"
+              }
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap truncate px-3 py-2 text-xs font-medium ${
+                isBookSyncConfigured
+                  ? "border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  : "border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {bookSyncBusy === "pull" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[var(--accent)]" />
+              ) : (
+                <CloudDownload className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
+              )}
+              <span className="truncate">Pull Books</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Right-Click Context Menu for Folders & Categories */}
@@ -1949,6 +2012,8 @@ export const LibraryWorkspaceTab: React.FC<LibraryWorkspaceTabProps> = ({
           Done
         </button>
       </header>
+
+      <BookSyncProgressBanner compact />
 
       <LibraryWorkspaceTreeBody
         {...treeProps}
