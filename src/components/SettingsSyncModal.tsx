@@ -72,6 +72,7 @@ import {
   isAndroidCapacitor,
   setAndroidImportMode,
   setAudioAndroidImportMode,
+  useAndroidPowerPrefs,
   type AndroidImportStorageMode,
 } from "../utils/androidSaf";
 import {
@@ -358,6 +359,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     useState<number>(() =>
       isAndroidCapacitor() ? getAudioAndroidLinkedFolders().length : 0,
     );
+  const [androidPowerPrefs, updateAndroidPowerPrefs] = useAndroidPowerPrefs();
   const [eventComposerPrefs, setEventComposerPrefs] =
     useState<EventComposerPreferences>(loadEventComposerPrefs);
   const [showMobileHeader, setShowMobileHeader] = useState<boolean>(
@@ -4660,6 +4662,102 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                             }}
                           >
                             {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex flex-col gap-3 pt-4 border-t"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <div>
+                      <div className="text-sm font-semibold">
+                        Android Background & Overnight Playback
+                      </div>
+                      <div
+                        className="text-xs mt-0.5"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Device-local optimizations to reduce overnight heat and
+                        battery drain while keeping audio playback running.
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {(
+                        [
+                          {
+                            key: "manualLowPower" as const,
+                            label: "Manual Low-Power Mode (Streamer)",
+                            desc: "Hide YouTube video frames on Streamer cards and show static thumbnails even while unlocked.",
+                          },
+                          {
+                            key: "autoLowPowerOnLock" as const,
+                            label: "Auto Low-Power on Screen Lock",
+                            desc: "Automatically hide Streamer video frames and lower stream quality when the phone locks.",
+                          },
+                          {
+                            key: "throttleBackgroundUi" as const,
+                            label: "Throttle Background UI Updates",
+                            desc: "Pause animations and throttle progress ticks to every 30s while the screen is off, syncing on unlock.",
+                          },
+                          {
+                            key: "showOvernightNotice" as const,
+                            label: "Show Overnight Pause Notice",
+                            desc: "Display a banner with the exact pause time and reason if a Sleep Timer or safeguard stops playback.",
+                          },
+                        ] as const
+                      ).map((item) => {
+                        const checked = androidPowerPrefs[item.key];
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            role="switch"
+                            aria-checked={checked}
+                            onClick={() =>
+                              updateAndroidPowerPrefs({
+                                [item.key]: !checked,
+                              })
+                            }
+                            className="w-full min-h-[44px] p-3 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: checked
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold">
+                                {item.label}
+                              </div>
+                              <div
+                                className="text-[11px] mt-0.5 leading-snug"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {item.desc}
+                              </div>
+                            </div>
+                            <span
+                              aria-hidden="true"
+                              className="w-9 h-5 rounded-full p-0.5 transition-colors shrink-0 flex items-center"
+                              style={{
+                                backgroundColor: checked
+                                  ? "var(--accent)"
+                                  : "var(--border-strong)",
+                                justifyContent: checked
+                                  ? "flex-end"
+                                  : "flex-start",
+                              }}
+                            >
+                              <span
+                                className="w-4 h-4 rounded-full shadow-xs"
+                                style={{ backgroundColor: "#ffffff" }}
+                              />
+                            </span>
                           </button>
                         );
                       })}

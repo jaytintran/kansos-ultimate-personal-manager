@@ -38,9 +38,14 @@ import {
   StreamViewMode,
 } from "../types";
 import {
+  cancelNativeSleepTimer,
   isAndroidCapacitor,
+  setNativeSleepTimer,
   subscribeAndroidMediaControls,
+  subscribeNativeSleepTimer,
   syncAndroidBackgroundAudio,
+  useAndroidBackgroundState,
+  useAndroidPowerPrefs,
 } from "../utils/androidSaf";
 import {
   loadStreamerLocalTabLayouts,
@@ -151,6 +156,18 @@ export const StreamerView = forwardRef<
   const openPresetIds = streamerState.openPresetIds ?? [];
   const scratchTabOpen = Boolean(streamerState.scratchTabOpen);
   const activeTabKey = streamerState.activeTabKey ?? null;
+
+  const isAndroidApp = isAndroidCapacitor();
+  const [powerPrefs, updatePowerPrefs] = useAndroidPowerPrefs();
+  const isAndroidBackgrounded = useAndroidBackgroundState();
+  const effectiveLowPower =
+    powerPrefs.manualLowPower ||
+    (isAndroidApp && powerPrefs.autoLowPowerOnLock && isAndroidBackgrounded);
+  const autoLowPowerActive =
+    !powerPrefs.manualLowPower &&
+    isAndroidApp &&
+    powerPrefs.autoLowPowerOnLock &&
+    isAndroidBackgrounded;
 
   const [subView, setSubView] = useState<StreamerSubView>("grid");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -431,6 +448,10 @@ export const StreamerView = forwardRef<
   );
 
   useEffect(() => {
+    if (isAndroidApp) {
+      setLruTabKeys((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
     setLruTabKeys((prev) => {
       const next: string[] = [];
       const seen = new Set<string>();
@@ -466,7 +487,7 @@ export const StreamerView = forwardRef<
       }
       return next;
     });
-  }, [activeTabKey, openTabKeySet, tabRuntimeMap]);
+  }, [isAndroidApp, activeTabKey, openTabKeySet, tabRuntimeMap]);
 
   const mountedTabDescriptors = useMemo(() => {
     const keys: string[] = [];
@@ -483,9 +504,11 @@ export const StreamerView = forwardRef<
         addKey(k);
       }
     }
-    for (const k of lruTabKeys) {
-      if (keys.length >= MAX_MOUNTED_STREAMER_TABS) break;
-      addKey(k);
+    if (!isAndroidApp) {
+      for (const k of lruTabKeys) {
+        if (keys.length >= MAX_MOUNTED_STREAMER_TABS) break;
+        addKey(k);
+      }
     }
 
     // Sort deterministically by tabKey so switching between already-mounted tabs
@@ -495,7 +518,14 @@ export const StreamerView = forwardRef<
     return keys
       .map((k) => buildTabDescriptor(k))
       .filter((d): d is TabCanvasDescriptor => Boolean(d));
-  }, [activeTabKey, openTabKeySet, tabRuntimeMap, lruTabKeys, buildTabDescriptor]);
+  }, [
+    isAndroidApp,
+    activeTabKey,
+    openTabKeySet,
+    tabRuntimeMap,
+    lruTabKeys,
+    buildTabDescriptor,
+  ]);
 
   const mountedKeySet = useMemo(
     () => new Set(mountedTabDescriptors.map((d) => d.tabKey)),
@@ -575,16 +605,59 @@ export const StreamerView = forwardRef<
   const prevSummaryRef = useRef<StreamerPlaybackSummary | null>(null);
   const hasSyncedAndroidRef = useRef(false);
   const bannerDismissedRef = useRef(false);
+  const sleepDeadlineMsRef = useRef<number | null>(null);
 
-  // Sleep Timer countdown & pause all mounted tabs when done
+  // Sync Sleep Timer with native Android foreground service so countdown persists reliably while screen-off
+  useEffect(() => {
+    if (!isAndroidApp) return;
+    return subscribeNativeSleepTimer((ev) => {
+      if (ev.source !== "streamer") return;
+      if (ev.ended) {
+        sleepDeadlineMsRef.current = null;
+        for (const ctrl of Object.values(tabControllersRef.current)) {
+          ctrl.pauseAll(true);
+        }
+        setSleepRemainingSeconds(null);
+        pushToast("Sleep timer ended — streams paused");
+      } else if (ev.active) {
+        sleepDeadlineMsRef.current = Date.now() + ev.remainingSeconds * 1000;
+        setSleepRemainingSeconds(ev.remainingSeconds);
+      } else {
+        sleepDeadlineMsRef.current = null;
+        setSleepRemainingSeconds(null);
+      }
+    });
+  }, [isAndroidApp, pushToast]);
+
+  // Immediately reconcile remaining Sleep Timer seconds when unlocking Android screen
+  useEffect(() => {
+    if (!isAndroidApp || isAndroidBackgrounded) return;
+    if (sleepDeadlineMsRef.current !== null) {
+      const rem = Math.max(
+        0,
+        Math.ceil((sleepDeadlineMsRef.current - Date.now()) / 1000),
+      );
+      setSleepRemainingSeconds(rem);
+    }
+  }, [isAndroidApp, isAndroidBackgrounded]);
+
+  // Sleep Timer countdown & pause all mounted tabs when done (paused in JS while Android screen-off)
   useEffect(() => {
     if (sleepRemainingSeconds === null) return;
     if (sleepRemainingSeconds <= 0) {
+      sleepDeadlineMsRef.current = null;
       for (const ctrl of Object.values(tabControllersRef.current)) {
         ctrl.pauseAll(true);
       }
       setSleepRemainingSeconds(null);
+      if (isAndroidApp) {
+        void cancelNativeSleepTimer();
+      }
       pushToast("Sleep timer ended — streams paused");
+      return;
+    }
+
+    if (isAndroidApp && isAndroidBackgrounded) {
       return;
     }
 
@@ -594,7 +667,7 @@ export const StreamerView = forwardRef<
       );
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [sleepRemainingSeconds, pushToast]);
+  }, [sleepRemainingSeconds, isAndroidApp, isAndroidBackgrounded, pushToast]);
 
   // Global / Shell actions covering active & background-playing tabs
   const globalPauseAll = useCallback(
@@ -606,7 +679,11 @@ export const StreamerView = forwardRef<
       for (const ctrl of Object.values(tabControllersRef.current)) {
         ctrl.pauseAll(true);
       }
-      if (stopSleep) setSleepRemainingSeconds(null);
+      if (stopSleep) {
+        sleepDeadlineMsRef.current = null;
+        setSleepRemainingSeconds(null);
+        if (isAndroidApp) void cancelNativeSleepTimer();
+      }
       if (suppressBanner && isAndroidCapacitor()) {
         void syncAndroidBackgroundAudio({
           source: "streamer",
@@ -617,7 +694,7 @@ export const StreamerView = forwardRef<
       }
       if (!silentToast) pushToast("Paused streams");
     },
-    [pushToast],
+    [isAndroidApp, pushToast],
   );
 
   const globalTogglePauseAll = useCallback(
@@ -662,11 +739,13 @@ export const StreamerView = forwardRef<
     (silentToast = false) => {
       bannerDismissedRef.current = true;
       hasSyncedAndroidRef.current = false;
+      sleepDeadlineMsRef.current = null;
       setSleepRemainingSeconds(null);
       for (const ctrl of Object.values(tabControllersRef.current)) {
         ctrl.stopAll(true);
       }
       if (isAndroidCapacitor()) {
+        void cancelNativeSleepTimer();
         void syncAndroidBackgroundAudio({
           source: "streamer",
           playing: false,
@@ -949,16 +1028,29 @@ export const StreamerView = forwardRef<
   const handleStartSleepTimer = useCallback(
     (minutes: number) => {
       const safeMins = Math.max(1, Math.min(480, Math.round(minutes)));
-      setSleepRemainingSeconds(safeMins * 60);
+      const totalSeconds = safeMins * 60;
+      sleepDeadlineMsRef.current = Date.now() + totalSeconds * 1000;
+      setSleepRemainingSeconds(totalSeconds);
+      if (isAndroidApp) {
+        void setNativeSleepTimer({
+          durationSeconds: totalSeconds,
+          source: "streamer",
+          title: aggregatedPlayback.primaryTitle || "Kanso Streamer",
+        });
+      }
       pushToast(`Sleep timer set for ${safeMins}m (with fade-out)`, "success");
     },
-    [pushToast],
+    [isAndroidApp, aggregatedPlayback.primaryTitle, pushToast],
   );
 
   const handleCancelSleepTimer = useCallback(() => {
+    sleepDeadlineMsRef.current = null;
     setSleepRemainingSeconds(null);
+    if (isAndroidApp) {
+      void cancelNativeSleepTimer();
+    }
     pushToast("Sleep timer cancelled");
-  }, [pushToast]);
+  }, [isAndroidApp, pushToast]);
 
   // Active tab transport bar props
   const activeTabIsPlaying = (activeRuntime?.playingCount ?? 0) > 0;
@@ -1046,6 +1138,11 @@ export const StreamerView = forwardRef<
           defaultFolderId={activePreset?.folderId ?? null}
           onSaveStack={(name, folderId) => saveStreamPreset(name, folderId)}
           onClearStack={() => clearStreamSlots(activeTabKey)}
+          lowPowerActive={effectiveLowPower}
+          autoLowPowerActive={autoLowPowerActive}
+          onToggleLowPower={() =>
+            updatePowerPrefs({ manualLowPower: !powerPrefs.manualLowPower })
+          }
         />
       )}
 
@@ -1143,6 +1240,10 @@ export const StreamerView = forwardRef<
                 customCols={tab.customCols}
                 sizingMode={tab.sizingMode}
                 playerMode={tab.playerMode}
+                lowPowerMode={effectiveLowPower}
+                isAndroidBackgrounded={isAndroidBackgrounded}
+                throttleBackgroundUi={powerPrefs.throttleBackgroundUi}
+                sleepTimerActive={sleepRemainingSeconds !== null}
                 masterVolume={masterVolume}
                 sleepFadeMultiplier={sleepFadeMultiplier}
                 isVisible={

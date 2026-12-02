@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useState } from "react";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
 export type AndroidImportStorageMode = "ask" | "always-link" | "always-copy";
@@ -89,6 +90,22 @@ interface KansoSafPluginInterface {
     keepServiceAlive?: boolean;
     showTrackControls?: boolean;
   }): Promise<void>;
+  setSleepTimer(options: {
+    durationSeconds: number;
+    source: AndroidMediaSource;
+    title?: string;
+  }): Promise<void>;
+  cancelSleepTimer(): Promise<void>;
+  reportBackgroundPauseNotice(options: {
+    reason: string;
+    source: AndroidMediaSource;
+    title?: string;
+  }): Promise<void>;
+  getPendingOvernightNotice(): Promise<{
+    notice: AndroidOvernightPauseNotice | null;
+  }>;
+  clearPendingOvernightNotice(): Promise<void>;
+  getBackgroundState(): Promise<{ backgrounded: boolean }>;
   addListener(
     eventName: "mediaControlAction",
     listenerFunc: (event: {
@@ -96,6 +113,35 @@ interface KansoSafPluginInterface {
       source?: AndroidMediaSource;
     }) => void,
   ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    eventName: "sleepTimerState",
+    listenerFunc: (event: AndroidSleepTimerEvent) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+  addListener(
+    eventName: "overnightPauseNotice",
+    listenerFunc: (event: AndroidOvernightPauseNotice) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+}
+
+export interface AndroidSleepTimerEvent {
+  source: AndroidMediaSource;
+  remainingSeconds: number;
+  active: boolean;
+  ended: boolean;
+}
+
+export interface AndroidOvernightPauseNotice {
+  reason: string;
+  source: AndroidMediaSource;
+  title: string;
+  timestamp: number;
+}
+
+export interface AndroidPowerPrefs {
+  manualLowPower: boolean;
+  autoLowPowerOnLock: boolean;
+  throttleBackgroundUi: boolean;
+  showOvernightNotice: boolean;
 }
 
 const KansoSaf = registerPlugin<KansoSafPluginInterface>("KansoSaf");
@@ -599,4 +645,279 @@ export async function writeBufferToAndroidTree(
     throw err;
   }
 }
+
+const ANDROID_POWER_PREFS_KEY = "kanso_android_power_prefs_v1";
+const ANDROID_POWER_PREFS_EVENT = "kanso:android-power-prefs-changed";
+
+const DEFAULT_ANDROID_POWER_PREFS: AndroidPowerPrefs = {
+  manualLowPower: false,
+  autoLowPowerOnLock: true,
+  throttleBackgroundUi: true,
+  showOvernightNotice: true,
+};
+
+export function getAndroidPowerPrefs(): AndroidPowerPrefs {
+  if (typeof localStorage === "undefined") {
+    return { ...DEFAULT_ANDROID_POWER_PREFS };
+  }
+  try {
+    const raw = localStorage.getItem(ANDROID_POWER_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_ANDROID_POWER_PREFS };
+    const parsed = JSON.parse(raw) as Partial<AndroidPowerPrefs> | null;
+    if (!parsed || typeof parsed !== "object") {
+      return { ...DEFAULT_ANDROID_POWER_PREFS };
+    }
+    return {
+      manualLowPower: Boolean(parsed.manualLowPower),
+      autoLowPowerOnLock:
+        typeof parsed.autoLowPowerOnLock === "boolean"
+          ? parsed.autoLowPowerOnLock
+          : DEFAULT_ANDROID_POWER_PREFS.autoLowPowerOnLock,
+      throttleBackgroundUi:
+        typeof parsed.throttleBackgroundUi === "boolean"
+          ? parsed.throttleBackgroundUi
+          : DEFAULT_ANDROID_POWER_PREFS.throttleBackgroundUi,
+      showOvernightNotice:
+        typeof parsed.showOvernightNotice === "boolean"
+          ? parsed.showOvernightNotice
+          : DEFAULT_ANDROID_POWER_PREFS.showOvernightNotice,
+    };
+  } catch {
+    return { ...DEFAULT_ANDROID_POWER_PREFS };
+  }
+}
+
+export function saveAndroidPowerPrefs(
+  patch: Partial<AndroidPowerPrefs>,
+): AndroidPowerPrefs {
+  const next: AndroidPowerPrefs = {
+    ...getAndroidPowerPrefs(),
+    ...patch,
+  };
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(ANDROID_POWER_PREFS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage write errors
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<AndroidPowerPrefs>(ANDROID_POWER_PREFS_EVENT, {
+        detail: next,
+      }),
+    );
+  }
+  return next;
+}
+
+export function useAndroidPowerPrefs(): [
+  AndroidPowerPrefs,
+  (patch: Partial<AndroidPowerPrefs>) => AndroidPowerPrefs,
+] {
+  const [prefs, setPrefs] = useState<AndroidPowerPrefs>(() =>
+    getAndroidPowerPrefs(),
+  );
+
+  useEffect(() => {
+    const handleEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<AndroidPowerPrefs>).detail;
+      if (detail && typeof detail === "object") {
+        setPrefs(detail);
+      } else {
+        setPrefs(getAndroidPowerPrefs());
+      }
+    };
+    const handleStorage = (ev: StorageEvent) => {
+      if (ev.key === ANDROID_POWER_PREFS_KEY) {
+        setPrefs(getAndroidPowerPrefs());
+      }
+    };
+    window.addEventListener(ANDROID_POWER_PREFS_EVENT, handleEvent);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(ANDROID_POWER_PREFS_EVENT, handleEvent);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  const updatePrefs = useCallback((patch: Partial<AndroidPowerPrefs>) => {
+    const next = saveAndroidPowerPrefs(patch);
+    setPrefs(next);
+    return next;
+  }, []);
+
+  return [prefs, updatePrefs];
+}
+
+export function useAndroidBackgroundState(): boolean {
+  const isAndroid = isAndroidCapacitor();
+  const [isBackgrounded, setIsBackgrounded] = useState(false);
+
+  useEffect(() => {
+    if (!isAndroid) return;
+    let active = true;
+
+    void KansoSaf.getBackgroundState()
+      .then((res) => {
+        if (active && typeof res?.backgrounded === "boolean") {
+          setIsBackgrounded(res.backgrounded);
+        }
+      })
+      .catch(() => {
+        // Ignore on unsupported native builds
+      });
+
+    const handleBackground = () => setIsBackgrounded(true);
+    const handleForeground = () => setIsBackgrounded(false);
+
+    window.addEventListener("kanso:android-background", handleBackground);
+    window.addEventListener("kanso:android-foreground", handleForeground);
+
+    return () => {
+      active = false;
+      window.removeEventListener("kanso:android-background", handleBackground);
+      window.removeEventListener("kanso:android-foreground", handleForeground);
+    };
+  }, [isAndroid]);
+
+  return isBackgrounded;
+}
+
+export async function setNativeSleepTimer(options: {
+  durationSeconds: number;
+  source: AndroidMediaSource;
+  title?: string;
+}): Promise<void> {
+  if (!isAndroidCapacitor()) return;
+  try {
+    await KansoSaf.setSleepTimer(options);
+  } catch {
+    // Ignore on unsupported native builds
+  }
+}
+
+export async function cancelNativeSleepTimer(): Promise<void> {
+  if (!isAndroidCapacitor()) return;
+  try {
+    await KansoSaf.cancelSleepTimer();
+  } catch {
+    // Ignore on unsupported native builds
+  }
+}
+
+export function subscribeNativeSleepTimer(
+  handler: (event: AndroidSleepTimerEvent) => void,
+): () => void {
+  if (!isAndroidCapacitor()) {
+    return () => {};
+  }
+  let cancelled = false;
+  let removeHandle: (() => Promise<void>) | null = null;
+
+  void KansoSaf.addListener("sleepTimerState", (event) => {
+    if (!event) return;
+    handler({
+      source: event.source === "audio" ? "audio" : "streamer",
+      remainingSeconds: Math.max(0, Number(event.remainingSeconds) || 0),
+      active: Boolean(event.active),
+      ended: Boolean(event.ended),
+    });
+  })
+    .then((handle) => {
+      if (cancelled) {
+        void handle.remove();
+      } else {
+        removeHandle = handle.remove;
+      }
+    })
+    .catch(() => {
+      // Ignore on unsupported native builds
+    });
+
+  return () => {
+    cancelled = true;
+    if (removeHandle) {
+      void removeHandle();
+      removeHandle = null;
+    }
+  };
+}
+
+export async function reportAndroidBackgroundPauseNotice(options: {
+  reason: string;
+  source: AndroidMediaSource;
+  title?: string;
+}): Promise<void> {
+  if (!isAndroidCapacitor()) return;
+  try {
+    await KansoSaf.reportBackgroundPauseNotice(options);
+  } catch {
+    // Ignore on unsupported native builds
+  }
+}
+
+export async function getPendingAndroidOvernightNotice(): Promise<AndroidOvernightPauseNotice | null> {
+  if (!isAndroidCapacitor()) return null;
+  try {
+    const res = await KansoSaf.getPendingOvernightNotice();
+    if (!res?.notice) return null;
+    return {
+      reason: String(res.notice.reason || "recovery_halted"),
+      source: res.notice.source === "audio" ? "audio" : "streamer",
+      title: String(res.notice.title || "Kanso Media"),
+      timestamp: Number(res.notice.timestamp) || Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function clearPendingAndroidOvernightNotice(): Promise<void> {
+  if (!isAndroidCapacitor()) return;
+  try {
+    await KansoSaf.clearPendingOvernightNotice();
+  } catch {
+    // Ignore on unsupported native builds
+  }
+}
+
+export function subscribeAndroidOvernightNotice(
+  handler: (notice: AndroidOvernightPauseNotice) => void,
+): () => void {
+  if (!isAndroidCapacitor()) {
+    return () => {};
+  }
+  let cancelled = false;
+  let removeHandle: (() => Promise<void>) | null = null;
+
+  void KansoSaf.addListener("overnightPauseNotice", (event) => {
+    if (!event) return;
+    handler({
+      reason: String(event.reason || "recovery_halted"),
+      source: event.source === "audio" ? "audio" : "streamer",
+      title: String(event.title || "Kanso Media"),
+      timestamp: Number(event.timestamp) || Date.now(),
+    });
+  })
+    .then((handle) => {
+      if (cancelled) {
+        void handle.remove();
+      } else {
+        removeHandle = handle.remove;
+      }
+    })
+    .catch(() => {
+      // Ignore on unsupported native builds
+    });
+
+  return () => {
+    cancelled = true;
+    if (removeHandle) {
+      void removeHandle();
+      removeHandle = null;
+    }
+  };
+}
+
 

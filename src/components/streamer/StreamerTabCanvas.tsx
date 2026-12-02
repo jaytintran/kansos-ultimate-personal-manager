@@ -14,7 +14,10 @@ import {
   StreamSizingMode,
   StreamViewMode,
 } from "../../types";
-import { isAndroidCapacitor } from "../../utils/androidSaf";
+import {
+  isAndroidCapacitor,
+  reportAndroidBackgroundPauseNotice,
+} from "../../utils/androidSaf";
 import {
   parseYouTubeMessage,
   registerYouTubeListener,
@@ -54,6 +57,10 @@ interface StreamerTabCanvasProps {
   customCols: number;
   sizingMode: StreamSizingMode;
   playerMode: "clean" | "native";
+  lowPowerMode?: boolean;
+  isAndroidBackgrounded?: boolean;
+  throttleBackgroundUi?: boolean;
+  sleepTimerActive?: boolean;
   masterVolume: number;
   sleepFadeMultiplier: number;
   isVisible: boolean;
@@ -123,6 +130,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   customCols,
   sizingMode,
   playerMode,
+  lowPowerMode = false,
+  isAndroidBackgrounded = false,
+  throttleBackgroundUi = true,
+  sleepTimerActive = false,
   masterVolume,
   sleepFadeMultiplier,
   isVisible,
@@ -194,6 +205,32 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const playingIntentsRef = useRef<Set<string>>(new Set());
   const backgroundRecoveryCountsRef = useRef<Record<string, number>>({});
   const backgroundRecoveryTimersRef = useRef<Record<string, number>>({});
+  const recoveryHaltedNotifiedRef = useRef<Set<string>>(new Set());
+
+  const shouldThrottleProgress = Boolean(
+    isAndroidCapacitor() && isAndroidBackgrounded && throttleBackgroundUi,
+  );
+  const lowPowerModeRef = useRef(lowPowerMode);
+  lowPowerModeRef.current = lowPowerMode;
+  const shouldThrottleProgressRef = useRef(shouldThrottleProgress);
+  shouldThrottleProgressRef.current = shouldThrottleProgress;
+  const sleepTimerActiveRef = useRef(Boolean(sleepTimerActive));
+  sleepTimerActiveRef.current = Boolean(sleepTimerActive);
+  const streamByIdRef = useRef(streamById);
+  streamByIdRef.current = streamById;
+  const pendingProgressRef = useRef<
+    Record<string, { currentTime: number; duration: number }>
+  >({});
+  const lastProgressCommitAtRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    if (sleepTimerActive) return;
+    // Cancel pending background recovery timers when sleep timer ends
+    for (const timer of Object.values(backgroundRecoveryTimersRef.current)) {
+      window.clearTimeout(timer);
+    }
+    backgroundRecoveryTimersRef.current = {};
+  }, [sleepTimerActive]);
 
   const prevPlayerModeRef = useRef(playerMode);
   useEffect(() => {
@@ -303,6 +340,17 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     applySlotAudio,
   ]);
 
+  // Apply YouTube quality hint ('tiny' in Low-Power mode, 'default' otherwise)
+  useEffect(() => {
+    const quality = lowPowerMode ? "tiny" : "default";
+    for (const slot of activeSlots) {
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      if (iframe) {
+        sendYouTubeCommand(iframe, "setPlaybackQuality", [quality], slot.slotId);
+      }
+    }
+  }, [lowPowerMode, activeSlots]);
+
   // Clean up runtime playback state & handshake timers when slots leave the stack
   useEffect(() => {
     setPlayerStates((prev) => {
@@ -400,6 +448,45 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     };
   }, []);
 
+  // Flush buffered progress & request fresh YouTube snapshots whenever returning to foreground
+  const flushBufferedProgressAndResync = useCallback(() => {
+    const buffered = pendingProgressRef.current;
+    const bufferedKeys = Object.keys(buffered);
+    if (bufferedKeys.length > 0) {
+      pendingProgressRef.current = {};
+      setPlaybackProgress((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const key of bufferedKeys) {
+          const entry = buffered[key];
+          const cur = next[key];
+          if (
+            !cur ||
+            cur.currentTime !== entry.currentTime ||
+            cur.duration !== entry.duration
+          ) {
+            next[key] = entry;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+
+    for (const sl of activeSlotsRef.current) {
+      const iframe = iframeRefs.current[sl.slotId] || null;
+      if (iframe) {
+        registerYouTubeListener(iframe, sl.slotId);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!shouldThrottleProgress) {
+      flushBufferedProgressAndResync();
+    }
+  }, [shouldThrottleProgress, flushBufferedProgressAndResync]);
+
   // Snapshot active playing streams before Android backgrounds/locks
   useEffect(() => {
     if (!isAndroidCapacitor()) return;
@@ -422,27 +509,44 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         lastBackgroundAtRef.current = Date.now();
         preBackgroundPlayingRef.current = playingSet;
         backgroundRecoveryCountsRef.current = {};
+        recoveryHaltedNotifiedRef.current.clear();
       }
+    };
+
+    const resetOnForeground = () => {
+      preBackgroundPlayingRef.current.clear();
+      backgroundRecoveryCountsRef.current = {};
+      recoveryHaltedNotifiedRef.current.clear();
+      flushBufferedProgressAndResync();
     };
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
         recordBackgroundTransition();
       } else {
-        preBackgroundPlayingRef.current.clear();
-        backgroundRecoveryCountsRef.current = {};
+        resetOnForeground();
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("blur", recordBackgroundTransition);
     window.addEventListener("pagehide", recordBackgroundTransition);
+    window.addEventListener(
+      "kanso:android-background",
+      recordBackgroundTransition,
+    );
+    window.addEventListener("kanso:android-foreground", resetOnForeground);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("blur", recordBackgroundTransition);
       window.removeEventListener("pagehide", recordBackgroundTransition);
+      window.removeEventListener(
+        "kanso:android-background",
+        recordBackgroundTransition,
+      );
+      window.removeEventListener("kanso:android-foreground", resetOnForeground);
     };
-  }, []);
+  }, [flushBufferedProgressAndResync]);
 
   // Listen for real-time YouTube IFrame postMessage state changes
   useEffect(() => {
@@ -480,20 +584,23 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         const isBackgroundedOrTransitioning =
           document.hidden ||
           !document.hasFocus() ||
-          Date.now() - lastBackgroundAtRef.current < 4000;
+          Date.now() - lastBackgroundAtRef.current < 8000;
 
         if (
           nextState === 2 &&
           isAndroidCapacitor() &&
           !allPausedRef.current &&
+          !sleepTimerActiveRef.current &&
           Date.now() > intentionalPauseUntilRef.current &&
           isBackgroundedOrTransitioning &&
           (preBackgroundPlayingRef.current.has(matchedSlotId) ||
             playingIntentsRef.current.has(matchedSlotId))
         ) {
+          const withinLockWindow =
+            Date.now() - lastBackgroundAtRef.current <= 8000;
           const retries =
             backgroundRecoveryCountsRef.current[matchedSlotId] || 0;
-          if (retries < 6 && slot && iframe) {
+          if (withinLockWindow && retries < 4 && slot && iframe) {
             backgroundRecoveryCountsRef.current[matchedSlotId] = retries + 1;
             sendYouTubeCommand(iframe, "playVideo", [], matchedSlotId);
             applySlotAudio(slot, iframe, sleepFadeRef.current);
@@ -507,6 +614,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 delete backgroundRecoveryTimersRef.current[matchedSlotId!];
                 if (
                   !allPausedRef.current &&
+                  !sleepTimerActiveRef.current &&
                   Date.now() > intentionalPauseUntilRef.current &&
                   playingIntentsRef.current.has(matchedSlotId!)
                 ) {
@@ -531,6 +639,23 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 }
               }, 220);
             return;
+          }
+
+          // Retries exhausted or background stream paused outside the brief lock window
+          playingIntentsRef.current.delete(matchedSlotId);
+          preBackgroundPlayingRef.current.delete(matchedSlotId);
+          if (!recoveryHaltedNotifiedRef.current.has(matchedSlotId)) {
+            recoveryHaltedNotifiedRef.current.add(matchedSlotId);
+            const streamItem = slot
+              ? streamByIdRef.current.get(slot.streamId)
+              : undefined;
+            const title =
+              streamItem?.customLabel || streamItem?.title || "Kanso Streamer";
+            void reportAndroidBackgroundPauseNotice({
+              reason: "recovery_halted",
+              source: "streamer",
+              title,
+            });
           }
         }
 
@@ -575,6 +700,37 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
 
       if (parsed.currentTime !== undefined || parsed.duration !== undefined) {
+        const prevBuffered = pendingProgressRef.current[matchedSlotId] ?? {
+          currentTime: 0,
+          duration: 0,
+        };
+        const nextBufferedTime =
+          parsed.currentTime !== undefined
+            ? parsed.currentTime
+            : prevBuffered.currentTime;
+        const nextBufferedDur =
+          parsed.duration !== undefined && parsed.duration > 0
+            ? parsed.duration
+            : prevBuffered.duration;
+        pendingProgressRef.current[matchedSlotId] = {
+          currentTime: nextBufferedTime,
+          duration: nextBufferedDur,
+        };
+
+        const now = Date.now();
+        const lastCommit = lastProgressCommitAtRef.current[matchedSlotId] || 0;
+        const skipRenderForThrottle =
+          shouldThrottleProgressRef.current &&
+          parsed.event !== "initialDelivery" &&
+          now - lastCommit < 30_000;
+
+        if (skipRenderForThrottle) {
+          return;
+        }
+
+        lastProgressCommitAtRef.current[matchedSlotId] = now;
+        delete pendingProgressRef.current[matchedSlotId];
+
         setPlaybackProgress((prev) => {
           const cur = prev[matchedSlotId!] ?? { currentTime: 0, duration: 0 };
           const nextTime =
@@ -613,6 +769,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
       registerYouTubeListener(iframe, slotId);
       applySlotAudio(slot, iframe, sleepFadeRef.current);
+      if (lowPowerModeRef.current) {
+        sendYouTubeCommand(iframe, "setPlaybackQuality", ["tiny"], slotId);
+      }
 
       const delays = [450, 1100, 2000, 3200, 4800, 6800, 9000, 12000];
       handshakeTimersRef.current[slotId] = delays.map((delayMs) =>
@@ -622,6 +781,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           const latestSlot =
             activeSlotsRef.current.find((sl) => sl.slotId === slotId) || slot;
           applySlotAudio(latestSlot, el, sleepFadeRef.current);
+          if (lowPowerModeRef.current) {
+            sendYouTubeCommand(el, "setPlaybackQuality", ["tiny"], slotId);
+          }
         }, delayMs),
       );
     },
@@ -1449,6 +1611,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 index={visualIndex}
                 viewMode={viewMode}
                 cleanPlayer={playerMode === "clean"}
+                lowPowerMode={lowPowerMode}
                 isDesktopGridViewport={isDesktopGridViewport}
                 isFirstRow={visualIndex === 0}
                 isLastRow={visualIndex === activeSlots.length - 1}

@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ExternalLink,
+  Headphones,
   Infinity as InfinityIcon,
   Maximize2,
   Minimize2,
@@ -24,6 +25,7 @@ interface StreamSlotCardProps {
   index: number;
   viewMode: StreamViewMode;
   cleanPlayer: boolean;
+  lowPowerMode?: boolean;
   isDesktopGridViewport?: boolean;
   isFirstRow?: boolean;
   isLastRow?: boolean;
@@ -78,6 +80,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   index,
   viewMode,
   cleanPlayer,
+  lowPowerMode = false,
   isDesktopGridViewport = true,
   isFirstRow = false,
   isLastRow = false,
@@ -144,6 +147,13 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   }, [isTable, isDesktopGridViewport]);
 
   const watchUrl = `https://www.youtube.com/watch?v=${stream.videoId}`;
+  const fallbackThumbUrl =
+    stream.thumbnailUrl || `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg`;
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  useEffect(() => {
+    setThumbFailed(false);
+  }, [stream.videoId, stream.thumbnailUrl]);
 
   // Manual numeric loop count draft & compact loop dropdown state
   const [loopDraft, setLoopDraft] = useState(String(slot.loopCount));
@@ -1064,14 +1074,53 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 onLoad={(e) => onIframeLoad(e.currentTarget)}
                 src={buildYouTubeEmbedUrl(stream.videoId, cleanPlayer)}
                 title={displayTitle}
-                className={`absolute inset-0 w-full h-full border-0 ${
-                  cleanPlayer || isAnyDragging || (isTable && !isTableExpanded)
-                    ? 'pointer-events-none'
-                    : ''
-                }`}
+                className={
+                  lowPowerMode
+                    ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
+                    : `absolute inset-0 w-full h-full border-0 ${
+                        cleanPlayer || isAnyDragging || (isTable && !isTableExpanded)
+                          ? 'pointer-events-none'
+                          : ''
+                      }`
+                }
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
               />
+              {lowPowerMode && (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 z-[5] bg-neutral-950 select-none overflow-hidden"
+                >
+                  {!thumbFailed ? (
+                    <img
+                      src={fallbackThumbUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      onError={() => setThumbFailed(true)}
+                      className="w-full h-full object-cover opacity-80"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-neutral-900 text-white/45">
+                      <Headphones className={isTable && !isTableExpanded ? 'w-4 h-4' : 'w-7 h-7'} />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-black/35" />
+                  {isTable && !isTableExpanded ? (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <Headphones className="w-3.5 h-3.5 text-white/90 drop-shadow" />
+                    </div>
+                  ) : (
+                    <div
+                      className={`pointer-events-none absolute left-2.5 flex items-center gap-1.5 text-white/90 font-medium drop-shadow ${
+                        isTiles ? 'bottom-3 text-[10px]' : 'bottom-3.5 text-[11px]'
+                      }`}
+                    >
+                      <Headphones className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isTiles ? 'Audio' : 'Audio only · Low-Power'}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               {isTable && !isTableExpanded ? (
                 /* Desktop-only inline expand overlay; on mobile, tapping preview cleanly toggles play/pause */
                 isDesktopGridViewport ? (
@@ -1115,20 +1164,20 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   />
                 )
               ) : (
-                /* Clean-player & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
-                (cleanPlayer || isAnyDragging) && (
+                /* Clean-player, Low-Power & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
+                (cleanPlayer || lowPowerMode || isAnyDragging) && (
                   <div
-                    role={cleanPlayer ? 'button' : undefined}
-                    tabIndex={cleanPlayer ? 0 : undefined}
-                    aria-hidden={cleanPlayer ? undefined : true}
+                    role={cleanPlayer || lowPowerMode ? 'button' : undefined}
+                    tabIndex={cleanPlayer || lowPowerMode ? 0 : undefined}
+                    aria-hidden={cleanPlayer || lowPowerMode ? undefined : true}
                     aria-label={
-                      cleanPlayer
+                      cleanPlayer || lowPowerMode
                         ? isPlaying
                           ? `Pause ${displayTitle}`
                           : `Play ${displayTitle}`
                         : undefined
                     }
-                    aria-pressed={cleanPlayer ? isPlaying : undefined}
+                    aria-pressed={cleanPlayer || lowPowerMode ? isPlaying : undefined}
                     onPointerDown={(e) => {
                       lastVideoPointerTypeRef.current = e.pointerType;
                       didDragRef.current = false;
@@ -1137,13 +1186,13 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       didDragRef.current = false;
                     }}
                     onClick={(e) => {
-                      if (!cleanPlayer || isAnyDragging || didDragRef.current) return;
+                      if ((!cleanPlayer && !lowPowerMode) || isAnyDragging || didDragRef.current) return;
                       if (lastVideoPointerTypeRef.current !== 'mouse') return;
                       e.stopPropagation();
                       onTogglePlayPause();
                     }}
                     onKeyDown={(e) => {
-                      if (!cleanPlayer) return;
+                      if (!cleanPlayer && !lowPowerMode) return;
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1151,7 +1200,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       }
                     }}
                     className={`absolute inset-0 z-10 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] ${
-                      cleanPlayer
+                      cleanPlayer || lowPowerMode
                         ? isAnyDragging
                           ? 'cursor-grabbing'
                           : 'lg:cursor-pointer'
@@ -1162,8 +1211,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               )}
             </div>
 
-            {/* Option C: Top-left Play/Pause pill on the video frame in Clean mode (hidden on collapsed Table mini preview) */}
-            {cleanPlayer && !isAnyDragging && (!isTable || isTableExpanded) && (
+            {/* Top-left Play/Pause pill on the video frame in Clean or Low-Power mode (hidden on collapsed Table mini preview) */}
+            {(cleanPlayer || lowPowerMode) && !isAnyDragging && (!isTable || isTableExpanded) && (
               <button
                 type="button"
                 onPointerDown={handlePlayButtonPointerDown}
@@ -1208,7 +1257,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             )}
 
             {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge (hidden in Table view) */}
-            {cleanPlayer && !isAnyDragging && !isTable && renderFlushSeekBar()}
+            {(cleanPlayer || lowPowerMode) && !isAnyDragging && !isTable && renderFlushSeekBar()}
           </div>
         </div>
 

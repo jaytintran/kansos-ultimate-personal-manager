@@ -68,6 +68,15 @@ import {
   resolveNavigationConfig,
   VIEW_META_MAP,
 } from "./lib/viewNavigation";
+import {
+  clearPendingAndroidOvernightNotice,
+  getPendingAndroidOvernightNotice,
+  isAndroidCapacitor,
+  subscribeAndroidOvernightNotice,
+  useAndroidBackgroundState,
+  useAndroidPowerPrefs,
+  type AndroidOvernightPauseNotice,
+} from "./utils/androidSaf";
 import { getEntryDayKey, getTodayKey, isVisibleOnTimeline } from "./utils/date";
 import { AchievementsView } from "./views/AchievementsView";
 import {
@@ -225,6 +234,73 @@ const KansoShell: React.FC = () => {
   useEffect(() => {
     return subscribeShowMobileHeader(setShowMobileHeader);
   }, []);
+
+  const isAndroidApp = isAndroidCapacitor();
+  const isAndroidBackgrounded = useAndroidBackgroundState();
+  const [androidPowerPrefs] = useAndroidPowerPrefs();
+  const [overnightNotice, setOvernightNotice] =
+    useState<AndroidOvernightPauseNotice | null>(null);
+
+  // Pause non-essential CSS animations & transitions while Android screen is locked/backgrounded
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const shouldApply =
+      isAndroidApp &&
+      isAndroidBackgrounded &&
+      androidPowerPrefs.throttleBackgroundUi;
+    document.documentElement.classList.toggle(
+      "kanso-android-backgrounded",
+      shouldApply,
+    );
+    return () => {
+      document.documentElement.classList.remove("kanso-android-backgrounded");
+    };
+  }, [
+    isAndroidApp,
+    isAndroidBackgrounded,
+    androidPowerPrefs.throttleBackgroundUi,
+  ]);
+
+  // Fetch & listen for overnight background pause notices (Sleep Timer / halted recovery)
+  useEffect(() => {
+    if (!isAndroidApp || !androidPowerPrefs.showOvernightNotice) {
+      setOvernightNotice(null);
+      return;
+    }
+
+    const checkPending = () => {
+      void getPendingAndroidOvernightNotice().then((notice) => {
+        if (notice) setOvernightNotice(notice);
+      });
+    };
+
+    checkPending();
+    window.addEventListener("kanso:android-foreground", checkPending);
+    const unsub = subscribeAndroidOvernightNotice((notice) => {
+      setOvernightNotice(notice);
+    });
+
+    return () => {
+      window.removeEventListener("kanso:android-foreground", checkPending);
+      unsub();
+    };
+  }, [isAndroidApp, androidPowerPrefs.showOvernightNotice]);
+
+  // Clear stale notice automatically if the user resumes playback directly
+  useEffect(() => {
+    if (!overnightNotice) return;
+    if (
+      (overnightNotice.source === "streamer" && streamerPlayback.isPlaying) ||
+      (overnightNotice.source === "audio" && audioPlayback.isPlaying)
+    ) {
+      setOvernightNotice(null);
+      void clearPendingAndroidOvernightNotice();
+    }
+  }, [
+    overnightNotice,
+    streamerPlayback.isPlaying,
+    audioPlayback.isPlaying,
+  ]);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState<boolean>(
     () => {
       try {
@@ -1991,6 +2067,106 @@ const KansoShell: React.FC = () => {
             : "overflow-y-auto lg:overflow-visible lg:pb-8"
         }`}
       >
+        {overnightNotice && androidPowerPrefs.showOvernightNotice && (
+          <div
+            role="status"
+            className="mx-3 mt-2.5 mb-1 lg:mx-6 lg:mt-4 rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              boxShadow: "var(--shadow-card)",
+            }}
+          >
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <div
+                className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+                style={{
+                  backgroundColor: "var(--accent-soft)",
+                  color: "var(--accent)",
+                }}
+              >
+                {overnightNotice.reason === "sleep_timer" ? (
+                  <Moon className="w-3.5 h-3.5" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <div
+                  className="text-xs font-semibold leading-snug"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {overnightNotice.reason === "sleep_timer"
+                    ? "Paused · Sleep timer ended"
+                    : "Paused · Background stream stopped"}{" "}
+                  <span className="font-mono tabular-nums font-normal">
+                    at{" "}
+                    {new Date(overnightNotice.timestamp).toLocaleTimeString([], {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </div>
+                <div
+                  className="text-[11px] truncate"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {overnightNotice.title} ·{" "}
+                  {overnightNotice.source === "audio" ? "Audio" : "Streamer"}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const source = overnightNotice.source;
+                  setOvernightNotice(null);
+                  void clearPendingAndroidOvernightNotice();
+                  if (source === "audio") {
+                    if (audioControllerRef.current && !audioPlayback.isPlaying) {
+                      audioControllerRef.current.togglePauseAll();
+                    } else {
+                      navigateToView("audio");
+                    }
+                  } else {
+                    if (
+                      streamerControllerRef.current &&
+                      !streamerPlayback.isPlaying
+                    ) {
+                      streamerControllerRef.current.togglePauseAll();
+                    } else {
+                      navigateToView("streamer");
+                    }
+                  }
+                }}
+                className="min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                <Play className="w-3 h-3 fill-current" />
+                <span>Resume</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOvernightNotice(null);
+                  void clearPendingAndroidOvernightNotice();
+                }}
+                className="min-h-[34px] px-2.5 rounded-lg border text-xs font-medium cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         {activeView === "focus" && (
           <FocusView
             onOpenDetail={handleOpenDetail}

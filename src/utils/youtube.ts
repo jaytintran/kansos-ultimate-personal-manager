@@ -338,6 +338,7 @@ export type YouTubeCommandName =
   | 'setVolume'
   | 'seekTo'
   | 'setPlaybackRate'
+  | 'setPlaybackQuality'
   | 'addEventListener';
 
 export function sendYouTubeCommand(

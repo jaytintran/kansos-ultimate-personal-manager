@@ -24,6 +24,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from "lucide-react";
 import {
   StreamLayoutMode,
@@ -31,6 +32,7 @@ import {
   StreamSizingMode,
   StreamViewMode,
 } from "../../types";
+import { isAndroidCapacitor } from "../../utils/androidSaf";
 import { BottomSheet } from "../ui/BottomSheet";
 
 interface StreamerTransportBarProps {
@@ -64,6 +66,9 @@ interface StreamerTransportBarProps {
   defaultFolderId?: string | null;
   onSaveStack: (name: string, folderId: string | null) => void;
   onClearStack: () => void;
+  lowPowerActive?: boolean;
+  autoLowPowerActive?: boolean;
+  onToggleLowPower?: () => void;
 }
 
 const LAYOUT_PRESETS: { id: StreamLayoutMode; label: string }[] = [
@@ -148,6 +153,9 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   defaultFolderId = null,
   onSaveStack,
   onClearStack,
+  lowPowerActive = false,
+  autoLowPowerActive = false,
+  onToggleLowPower,
 }) => {
   const [openPopover, setOpenPopover] = useState<
     "layout" | "mix" | "sleep" | "save" | "volume" | null
@@ -342,8 +350,42 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
           </button>
         </div>
 
-        {/* Right Group: Sleep Timer + Manager + Controls Bottom Sheet */}
+        {/* Right Group: Low-Power + Sleep Timer + Manager + Controls Bottom Sheet */}
         <div className="flex items-center gap-1 shrink-0">
+          {onToggleLowPower && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenPopover(null);
+                onToggleLowPower();
+              }}
+              aria-pressed={lowPowerActive}
+              className="w-8 h-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              style={{
+                backgroundColor: lowPowerActive
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: lowPowerActive
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: lowPowerActive
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+              }}
+              title={
+                lowPowerActive
+                  ? "Low-Power Audio Mode ON (hides video)"
+                  : "Low-Power Audio Mode (hides video to save battery)"
+              }
+              aria-label={
+                lowPowerActive
+                  ? "Turn off Low-Power Audio Mode"
+                  : "Turn on Low-Power Audio Mode"
+              }
+            >
+              <Zap className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>
@@ -761,6 +803,64 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 })}
               </div>
             </div>
+
+            {onToggleLowPower && (
+              <button
+                type="button"
+                onClick={onToggleLowPower}
+                aria-pressed={lowPowerActive}
+                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: lowPowerActive
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface-subtle)",
+                  borderColor: lowPowerActive
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Zap
+                    className="w-4 h-4 mt-0.5 shrink-0"
+                    style={{
+                      color: lowPowerActive
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  />
+                  <div className="min-w-0">
+                    <div
+                      className="text-xs font-semibold"
+                      style={{
+                        color: lowPowerActive
+                          ? "var(--accent)"
+                          : "var(--text-primary)",
+                      }}
+                    >
+                      Low-Power Audio Mode
+                    </div>
+                    <div
+                      className="text-[11px] leading-snug"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {autoLowPowerActive
+                        ? "Auto-enabled on screen lock · video frames hidden"
+                        : "Hide YouTube video frames and show static thumbnails"}
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className="text-[11px] font-semibold uppercase tracking-wider shrink-0"
+                  style={{
+                    color: lowPowerActive
+                      ? "var(--accent)"
+                      : "var(--text-muted)",
+                  }}
+                >
+                  {lowPowerActive ? "On" : "Off"}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* 2. Layout & Viewport Sizing (hidden in Mixer & Table modes) */}
@@ -1536,6 +1636,30 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               );
             })}
           </div>
+
+          {onToggleLowPower && (isAndroidCapacitor() || lowPowerActive) && (
+            <button
+              type="button"
+              onClick={onToggleLowPower}
+              aria-pressed={lowPowerActive}
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              style={{
+                backgroundColor: lowPowerActive
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: lowPowerActive
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: lowPowerActive
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+              }}
+              title="Low-Power Audio Mode (hide YouTube video frames and show static thumbnails)"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Low-Power</span>
+            </button>
+          )}
 
           {/* Compact Layout & Sizing Popover */}
           {viewMode !== "mixer" && viewMode !== "table" && (

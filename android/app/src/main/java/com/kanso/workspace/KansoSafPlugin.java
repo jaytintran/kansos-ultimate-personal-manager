@@ -52,11 +52,49 @@ public class KansoSafPlugin extends Plugin {
     public void load() {
         super.load();
         final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-        KansoMediaPlaybackService.setControlListener(action ->
+        KansoMediaPlaybackService.setControlListener((action, source) ->
             mainHandler.post(() -> {
                 JSObject payload = new JSObject();
                 payload.put("action", action);
+                if (source != null) {
+                    payload.put("source", source);
+                }
                 notifyListeners("mediaControlAction", payload);
+            })
+        );
+        KansoMediaPlaybackService.setSleepTimerListener(new KansoMediaPlaybackService.SleepTimerListener() {
+            @Override
+            public void onSleepTimerState(String source, int remainingSeconds, boolean active) {
+                mainHandler.post(() -> {
+                    JSObject payload = new JSObject();
+                    payload.put("source", source);
+                    payload.put("remainingSeconds", remainingSeconds);
+                    payload.put("active", active);
+                    payload.put("ended", false);
+                    notifyListeners("sleepTimerState", payload);
+                });
+            }
+
+            @Override
+            public void onSleepTimerEnded(String source) {
+                mainHandler.post(() -> {
+                    JSObject payload = new JSObject();
+                    payload.put("source", source);
+                    payload.put("remainingSeconds", 0);
+                    payload.put("active", false);
+                    payload.put("ended", true);
+                    notifyListeners("sleepTimerState", payload);
+                });
+            }
+        });
+        KansoMediaPlaybackService.setOvernightNoticeListener((reason, source, title, timestamp) ->
+            mainHandler.post(() -> {
+                JSObject payload = new JSObject();
+                payload.put("reason", reason);
+                payload.put("source", source);
+                payload.put("title", title);
+                payload.put("timestamp", timestamp);
+                notifyListeners("overnightPauseNotice", payload);
             })
         );
     }
@@ -64,6 +102,8 @@ public class KansoSafPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         KansoMediaPlaybackService.setControlListener(null);
+        KansoMediaPlaybackService.setSleepTimerListener(null);
+        KansoMediaPlaybackService.setOvernightNoticeListener(null);
         super.handleOnDestroy();
     }
 
@@ -895,25 +935,31 @@ public class KansoSafPlugin extends Plugin {
         boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
         boolean keepServiceAlive = Boolean.TRUE.equals(call.getBoolean("keepServiceAlive", false));
         boolean showTrackControls = Boolean.TRUE.equals(call.getBoolean("showTrackControls", false));
+        String source = call.getString("source", "streamer");
         String title = call.getString("title", "Kanso Media");
         String subtitle = call.getString("subtitle", playing ? "Playing in background" : "Paused");
 
         Context ctx = getContext();
         Activity activity = getActivity();
         MainActivity.backgroundAudioActive = playing;
+        MainActivity.backgroundVideoSpoofActive = playing && !"audio".equals(source);
 
         if (playing || keepServiceAlive) {
             if (playing && activity != null && this.bridge != null && this.bridge.getWebView() != null) {
                 final android.webkit.WebView webView = this.bridge.getWebView();
+                final boolean spoofVideo = MainActivity.backgroundVideoSpoofActive;
                 activity.runOnUiThread(() -> {
                     webView.onResume();
                     webView.resumeTimers();
-                    webView.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
+                    if (spoofVideo) {
+                        webView.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
+                    }
                 });
             }
             try {
                 Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
                 serviceIntent.setAction(KansoMediaPlaybackService.ACTION_START_OR_UPDATE);
+                serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SOURCE, source);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_TITLE, title);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SUBTITLE, subtitle);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_PLAYING, playing);
@@ -945,5 +991,94 @@ public class KansoSafPlugin extends Plugin {
         }
 
         call.resolve();
+    }
+
+    @PluginMethod
+    public void setSleepTimer(PluginCall call) {
+        int durationSeconds = Math.max(0, call.getInt("durationSeconds", 0));
+        String source = call.getString("source", "streamer");
+        String title = call.getString("title", "Kanso Media");
+        Context ctx = getContext();
+        try {
+            Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
+            serviceIntent.setAction(
+                durationSeconds > 0
+                    ? KansoMediaPlaybackService.ACTION_SET_SLEEP_TIMER
+                    : KansoMediaPlaybackService.ACTION_CANCEL_SLEEP_TIMER
+            );
+            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_DURATION_SECONDS, durationSeconds);
+            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SOURCE, source);
+            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_TITLE, title);
+            if (durationSeconds > 0) {
+                ContextCompat.startForegroundService(ctx, serviceIntent);
+            } else {
+                ctx.startService(serviceIntent);
+            }
+        } catch (Exception ignored) {
+            // Safe no-op if service cannot be started
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void cancelSleepTimer(PluginCall call) {
+        Context ctx = getContext();
+        try {
+            Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
+            serviceIntent.setAction(KansoMediaPlaybackService.ACTION_CANCEL_SLEEP_TIMER);
+            ctx.startService(serviceIntent);
+        } catch (Exception ignored) {
+            // Safe no-op if service is not running
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void reportBackgroundPauseNotice(PluginCall call) {
+        String reason = call.getString("reason", "recovery_halted");
+        String source = call.getString("source", "streamer");
+        String title = call.getString("title", "Kanso Media");
+        Context ctx = getContext();
+        try {
+            Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
+            serviceIntent.setAction(KansoMediaPlaybackService.ACTION_REPORT_PAUSE_NOTICE);
+            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_REASON, reason);
+            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SOURCE, source);
+            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_TITLE, title);
+            ctx.startService(serviceIntent);
+        } catch (Exception ignored) {
+            KansoMediaPlaybackService.saveOvernightNotice(ctx, reason, source, title, System.currentTimeMillis());
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getPendingOvernightNotice(PluginCall call) {
+        KansoMediaPlaybackService.OvernightNotice notice = KansoMediaPlaybackService.getOvernightNotice(getContext());
+        JSObject res = new JSObject();
+        if (notice == null) {
+            res.put("notice", JSObject.NULL);
+        } else {
+            JSObject obj = new JSObject();
+            obj.put("reason", notice.reason);
+            obj.put("source", notice.source);
+            obj.put("title", notice.title);
+            obj.put("timestamp", notice.timestamp);
+            res.put("notice", obj);
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void clearPendingOvernightNotice(PluginCall call) {
+        KansoMediaPlaybackService.clearOvernightNotice(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getBackgroundState(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("backgrounded", MainActivity.isAppBackgrounded);
+        call.resolve(res);
     }
 }

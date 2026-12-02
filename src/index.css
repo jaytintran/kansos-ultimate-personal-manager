@@ -2294,4 +2294,13 @@ mark[data-annotation-id].kanso-mark-active {
   margin-bottom: var(--kanso-reader-para-gap, 0.65rem);
 }
 
+/* Pause non-essential CSS animations & transitions while Android app is backgrounded/locked */
+html.kanso-android-backgrounded *,
+html.kanso-android-backgrounded *::before,
+html.kanso-android-backgrounded *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}
+
+
 

@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatAudioDuration } from "../../lib/audioFormatters";
 import type { AudioScrubberStyle } from "../../types/audio";
+import {
+  isAndroidCapacitor,
+  useAndroidBackgroundState,
+  useAndroidPowerPrefs,
+} from "../../utils/androidSaf";
 
 export interface ScrubberStyleOption {
   id: AudioScrubberStyle;
@@ -264,6 +269,12 @@ export const AudioScrubber: React.FC<AudioScrubberProps> = ({
   const draggingRef = useRef(false);
   const paletteRef = useRef<WaveformPalette>(readWaveformPalette());
   const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const isAndroidBackgrounded = useAndroidBackgroundState();
+  const [powerPrefs] = useAndroidPowerPrefs();
+  const pauseLiveAnimation =
+    isAndroidCapacitor() &&
+    isAndroidBackgrounded &&
+    powerPrefs.throttleBackgroundUi;
 
   const [isHovering, setIsHovering] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -648,11 +659,19 @@ export const AudioScrubber: React.FC<AudioScrubberProps> = ({
     isPlaying,
     useStaticWaveformOnly,
     hoverRatio,
+    pauseLiveAnimation,
   ]);
 
-  // 60fps RAF loop when live spectrum is enabled & audio is playing
+  // 60fps RAF loop when live spectrum is enabled & audio is playing (paused while Android screen-off)
   useEffect(() => {
-    if (useStaticWaveformOnly || !isPlaying || !analyserNode) return;
+    if (
+      useStaticWaveformOnly ||
+      !isPlaying ||
+      !analyserNode ||
+      pauseLiveAnimation
+    ) {
+      return;
+    }
     let rafId = 0;
     const tick = () => {
       drawCanvasFrame();
@@ -662,7 +681,13 @@ export const AudioScrubber: React.FC<AudioScrubberProps> = ({
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [drawCanvasFrame, useStaticWaveformOnly, isPlaying, analyserNode]);
+  }, [
+    drawCanvasFrame,
+    useStaticWaveformOnly,
+    isPlaying,
+    analyserNode,
+    pauseLiveAnimation,
+  ]);
 
   const computeRatioFromClientX = useCallback((clientX: number): number => {
     const el = containerRef.current;

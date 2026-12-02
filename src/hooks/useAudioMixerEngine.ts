@@ -7,9 +7,14 @@ import type {
   AudioTrackRecord,
 } from "../types/audio";
 import {
+  cancelNativeSleepTimer,
   isAndroidCapacitor,
+  setNativeSleepTimer,
   subscribeAndroidMediaControls,
+  subscribeNativeSleepTimer,
   syncAndroidBackgroundAudio,
+  useAndroidBackgroundState,
+  useAndroidPowerPrefs,
 } from "../utils/androidSaf";
 
 export interface AudioPlaybackSummary {
@@ -97,6 +102,16 @@ export function useAudioMixerEngine({
   const analyserRef = useRef<AnalyserNode | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
   const sleepFadeRef = useRef(1);
+  const isAndroidApp = isAndroidCapacitor();
+  const isAndroidBackgrounded = useAndroidBackgroundState();
+  const [powerPrefs] = useAndroidPowerPrefs();
+  const shouldThrottleBackgroundUi = Boolean(
+    isAndroidApp && isAndroidBackgrounded && powerPrefs.throttleBackgroundUi,
+  );
+  const shouldThrottleBackgroundUiRef = useRef(shouldThrottleBackgroundUi);
+  shouldThrottleBackgroundUiRef.current = shouldThrottleBackgroundUi;
+  const lastRuntimeSyncAtRef = useRef<Record<string, number>>({});
+  const sleepDeadlineMsRef = useRef<number | null>(null);
 
   const setAllPausedSync = useCallback((paused: boolean) => {
     isAllPausedRef.current = paused;
@@ -699,10 +714,21 @@ export function useAudioMixerEngine({
             audio.currentTime = Math.max(0, liveSlot.abLoopStart);
           }
 
-          if (!audio.paused && Date.now() - node.lastSavedAt >= 4000) {
+          const now = Date.now();
+          const saveIntervalMs = shouldThrottleBackgroundUiRef.current
+            ? 30_000
+            : 4_000;
+          if (!audio.paused && now - node.lastSavedAt >= saveIntervalMs) {
             persistSlotPosition(node);
           }
-          syncNodeRuntime(node);
+          const lastSyncAt = lastRuntimeSyncAtRef.current[node.slotId] || 0;
+          if (
+            !shouldThrottleBackgroundUiRef.current ||
+            now - lastSyncAt >= 30_000
+          ) {
+            lastRuntimeSyncAtRef.current[node.slotId] = now;
+            syncNodeRuntime(node);
+          }
         });
 
         audio.addEventListener("play", () => {
@@ -779,6 +805,16 @@ export function useAudioMixerEngine({
     viewMuted,
     syncAudioGains,
   ]);
+
+  // Immediately reconcile exact playback timestamps & durations when returning to Android foreground
+  useEffect(() => {
+    if (shouldThrottleBackgroundUi) return;
+    const now = Date.now();
+    for (const node of slotsRef.current.values()) {
+      lastRuntimeSyncAtRef.current[node.slotId] = now;
+      syncNodeRuntime(node);
+    }
+  }, [shouldThrottleBackgroundUi, syncNodeRuntime]);
 
   // Flush track positions cleanly before tab close / unmount
   useEffect(() => {
@@ -928,6 +964,7 @@ export function useAudioMixerEngine({
 
   const stopAll = useCallback(() => {
     setAllPausedSync(true);
+    sleepDeadlineMsRef.current = null;
     setSleepRemainingSeconds(null);
     sleepFadeRef.current = 1;
     bannerDismissedRef.current = true;
@@ -947,6 +984,7 @@ export function useAudioMixerEngine({
       primaryTrackId: null,
     });
     if (isAndroidCapacitor()) {
+      void cancelNativeSleepTimer();
       void syncAndroidBackgroundAudio({
         source: "audio",
         playing: false,
@@ -956,7 +994,44 @@ export function useAudioMixerEngine({
     }
   }, [setAllPausedSync]);
 
-  // Sleep Timer with smooth 8-second fade-out
+  // Sync Sleep Timer with native Android foreground service so overnight timer fires while locked
+  useEffect(() => {
+    if (!isAndroidApp) return;
+    return subscribeNativeSleepTimer((ev) => {
+      if (ev.source !== "audio") return;
+      if (ev.ended) {
+        sleepDeadlineMsRef.current = null;
+        sleepFadeRef.current = 1;
+        setSleepRemainingSeconds(null);
+        setAllPausedSync(true);
+        for (const node of slotsRef.current.values()) {
+          node.audio.pause();
+          persistSlotPosition(node);
+        }
+        syncAudioGains();
+      } else if (ev.active) {
+        sleepDeadlineMsRef.current = Date.now() + ev.remainingSeconds * 1000;
+        setSleepRemainingSeconds(ev.remainingSeconds);
+      } else {
+        sleepDeadlineMsRef.current = null;
+        setSleepRemainingSeconds(null);
+      }
+    });
+  }, [isAndroidApp, persistSlotPosition, setAllPausedSync, syncAudioGains]);
+
+  // Reconcile Sleep Timer display immediately when returning to Android foreground
+  useEffect(() => {
+    if (!isAndroidApp || isAndroidBackgrounded) return;
+    if (sleepDeadlineMsRef.current !== null) {
+      const rem = Math.max(
+        0,
+        Math.ceil((sleepDeadlineMsRef.current - Date.now()) / 1000),
+      );
+      setSleepRemainingSeconds(rem);
+    }
+  }, [isAndroidApp, isAndroidBackgrounded]);
+
+  // Sleep Timer with smooth 8-second fade-out (native service drives ticks while Android screen-off)
   useEffect(() => {
     if (sleepRemainingSeconds === null) {
       sleepFadeRef.current = 1;
@@ -965,6 +1040,7 @@ export function useAudioMixerEngine({
     }
 
     if (sleepRemainingSeconds <= 0) {
+      sleepDeadlineMsRef.current = null;
       sleepFadeRef.current = 1;
       setSleepRemainingSeconds(null);
       setAllPausedSync(true);
@@ -973,6 +1049,9 @@ export function useAudioMixerEngine({
         persistSlotPosition(node);
       }
       syncAudioGains();
+      if (isAndroidApp) {
+        void cancelNativeSleepTimer();
+      }
       return;
     }
 
@@ -984,22 +1063,54 @@ export function useAudioMixerEngine({
       syncAudioGains();
     }
 
+    if (isAndroidApp && isAndroidBackgrounded) {
+      return;
+    }
+
     const timer = window.setTimeout(() => {
       setSleepRemainingSeconds((prev) => (prev === null ? null : prev - 1));
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [sleepRemainingSeconds, persistSlotPosition, syncAudioGains]);
+  }, [
+    sleepRemainingSeconds,
+    isAndroidApp,
+    isAndroidBackgrounded,
+    persistSlotPosition,
+    setAllPausedSync,
+    syncAudioGains,
+  ]);
 
-  const startSleepTimer = useCallback((minutes: number) => {
-    sleepFadeRef.current = 1;
-    setSleepRemainingSeconds(Math.max(1, Math.round(minutes * 60)));
-  }, []);
+  const startSleepTimer = useCallback(
+    (minutes: number) => {
+      sleepFadeRef.current = 1;
+      const totalSeconds = Math.max(1, Math.round(minutes * 60));
+      sleepDeadlineMsRef.current = Date.now() + totalSeconds * 1000;
+      setSleepRemainingSeconds(totalSeconds);
+      if (isAndroidApp) {
+        const state = audioStateRef.current;
+        const pSlot =
+          state.activeSlots.find((sl) => sl.trackId === state.primaryTrackId) ??
+          state.activeSlots[0];
+        const pTrack = pSlot ? trackMapRef.current.get(pSlot.trackId) : null;
+        void setNativeSleepTimer({
+          durationSeconds: totalSeconds,
+          source: "audio",
+          title: pTrack?.title || "Kanso Audio",
+        });
+      }
+    },
+    [isAndroidApp],
+  );
 
   const cancelSleepTimer = useCallback(() => {
+    sleepDeadlineMsRef.current = null;
     sleepFadeRef.current = 1;
     setSleepRemainingSeconds(null);
     syncAudioGains();
-  }, [syncAudioGains]);
+    if (isAndroidApp) {
+      void cancelNativeSleepTimer();
+    }
+  }, [isAndroidApp, syncAudioGains]);
 
   // Compute summary for App.tsx sidebar/mini-player, Web MediaSession, & Android Notification
   const primarySlot: AudioMixSlot | null = useMemo(() => {
