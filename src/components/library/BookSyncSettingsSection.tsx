@@ -23,6 +23,7 @@ import {
 } from "../../lib/bookSync";
 import { isAndroidCapacitor, pickAndroidBookFolder } from "../../utils/androidSaf";
 import { BookSyncProgressBanner } from "./BookSyncProgressBanner";
+import { R2SetupGuideModal } from "../R2SetupGuideModal";
 
 export interface BookSyncSettingsSectionProps {
   hideWorkerConfig?: boolean;
@@ -50,6 +51,7 @@ export const BookSyncSettingsSection: React.FC<
     message: string;
   } | null>(null);
   const [showSetupGuide, setShowSetupGuide] = useState(false);
+  const [showGuideModal, setShowGuideModal] = useState(false);
   const [showTemplate, setShowTemplate] = useState(false);
   const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
@@ -129,6 +131,22 @@ export const BookSyncSettingsSection: React.FC<
               : "Manual Push & Pull for EPUB, PDF, and MOBI book files via your own Cloudflare R2 Worker. Completely separate from GitHub Gist Sync."}
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setShowGuideModal(true)}
+          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-strong)",
+            color: "var(--text-primary)",
+          }}
+        >
+          <HelpCircle
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--accent)" }}
+          />
+          <span>R2 Setup Guide</span>
+        </button>
       </div>
 
       {/* Worker URL & Token Inputs */}
@@ -714,6 +732,11 @@ export const BookSyncSettingsSection: React.FC<
       </div>
       </>
       )}
+
+      <R2SetupGuideModal
+        open={showGuideModal}
+        onClose={() => setShowGuideModal(false)}
+      />
     </div>
   );
 };

@@ -94,6 +94,7 @@ import {
 } from "../utils/r2Sync";
 import { KansoLogo } from "./KansoLogo";
 import { BookSyncSettingsSection } from "./library/BookSyncSettingsSection";
+import { R2SetupGuideModal } from "./R2SetupGuideModal";
 import { EventComposerStylePicker } from "./events/EventComposerStylePicker";
 import { TypographySettingsPanel } from "./settings/TypographySettingsPanel";
 import { ViewsSettingsPanel } from "./settings/ViewsSettingsPanel";
@@ -315,6 +316,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   const [r2ForcePushing, setR2ForcePushing] = useState(false);
   const [r2CleaningOrphans, setR2CleaningOrphans] = useState(false);
   const [showR2SetupGuide, setShowR2SetupGuide] = useState(false);
+  const [showR2GuideModal, setShowR2GuideModal] = useState(false);
   const [showR2WorkerTemplate, setShowR2WorkerTemplate] = useState(false);
   const [copiedR2Template, setCopiedR2Template] = useState(false);
   const [legacyGistExpanded, setLegacyGistExpanded] = useState(
@@ -1711,15 +1713,33 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               {/* ================= CLOUDFLARE R2 WORKSPACE SYNC ================= */}
               {syncProvider === "r2" && (
                 <div className="space-y-4">
-                  <p
-                    className="text-xs leading-relaxed"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    Sync your entire workspace directly to your private
-                    Cloudflare R2 bucket in 9 domain sections plus individual
-                    gzipped objects for every note, rich list item, image, and AI
-                    chat transcript. Only changed items are transferred.
-                  </p>
+                  <div className="flex items-start justify-between gap-3">
+                    <p
+                      className="text-xs leading-relaxed"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Sync your entire workspace directly to your private
+                      Cloudflare R2 bucket in 9 domain sections plus individual
+                      gzipped objects for every note, rich list item, image, and AI
+                      chat transcript. Only changed items are transferred.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowR2GuideModal(true)}
+                      className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-strong)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <HelpCircle
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>R2 Setup Guide</span>
+                    </button>
+                  </div>
 
                   <div
                     className="p-3 rounded-xl border flex items-start gap-2.5 text-xs leading-relaxed"
@@ -6052,6 +6072,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
           )}
         </div>
       </div>
+
+      <R2SetupGuideModal
+        open={showR2GuideModal}
+        onClose={() => setShowR2GuideModal(false)}
+      />
     </div>
   );
 };
