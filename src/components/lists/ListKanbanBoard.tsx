@@ -77,7 +77,7 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
   };
 
   return (
-    <div className="flex items-start gap-3 overflow-x-auto pb-6 min-h-[420px]">
+    <div className="h-full min-h-[380px] flex items-stretch gap-3 overflow-x-auto pb-2 snap-x snap-mandatory sm:snap-none">
       {columns.map((col) => {
         const isDroppedCollapsed = Boolean(col.collapsible && droppedCollapsed);
         const isHover = hoverColId === col.id && draggingItemId !== null;
@@ -131,7 +131,7 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                 }
               }}
               title="Expand Dropped column (or drop an item here)"
-              className={`w-12 shrink-0 min-h-[260px] rounded-xl border py-3 px-1.5 flex flex-col items-center justify-between gap-2 cursor-pointer transition-colors ${
+              className={`w-12 shrink-0 h-full min-h-[260px] rounded-2xl border py-3 px-1.5 flex flex-col items-center justify-between gap-2 cursor-pointer transition-colors ${
                 isHover
                   ? "ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]/50"
                   : "hover:bg-[var(--bg-surface-subtle)]"
@@ -211,7 +211,7 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
               e.preventDefault();
               onDropOnColumn(draggedId, col);
             }}
-            className={`w-[292px] sm:w-[310px] shrink-0 rounded-2xl border p-2.5 flex flex-col gap-2.5 transition-colors ${
+            className={`w-[84vw] max-w-[320px] sm:w-[308px] h-full min-h-0 shrink-0 snap-start rounded-2xl border flex flex-col overflow-hidden transition-colors ${
               isHover ? "ring-1 ring-[var(--accent)]" : ""
             }`}
             style={{
@@ -221,8 +221,16 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
               borderColor: isHover ? "var(--accent)" : "var(--border-subtle)",
             }}
           >
-            {/* Column Header */}
-            <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
+            {/* Sticky Column Header */}
+            <div
+              className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-2 px-3 py-2.5 border-b"
+              style={{
+                backgroundColor: isHover
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
               <div className="flex items-center gap-1.5 min-w-0">
                 {StatusIcon ? (
                   <StatusIcon
@@ -242,8 +250,11 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                   {col.label}
                 </h3>
                 <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
+                  className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-md"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    color: "var(--text-muted)",
+                  }}
                 >
                   {col.items.length}
                 </span>
@@ -258,7 +269,7 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                   }}
                   title={`Add to ${col.label}`}
                   aria-label={`Add item to ${col.label}`}
-                  className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{ color: "var(--text-muted)" }}
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -269,7 +280,7 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
                     onClick={onToggleDroppedCollapsed}
                     title="Collapse Dropped column"
                     aria-label="Collapse Dropped column"
-                    className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                     style={{ color: "var(--text-muted)" }}
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -278,11 +289,11 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
               </div>
             </div>
 
-            {/* Cards Stack */}
-            <div className="space-y-2 min-h-[48px]">
+            {/* Independently Scrolling Cards Stack */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 space-y-2">
               {col.items.length === 0 ? (
                 <div
-                  className="rounded-xl border border-dashed py-6 px-3 text-center text-[11px]"
+                  className="rounded-xl border border-dashed py-8 px-3 text-center text-[11px]"
                   style={{
                     borderColor: "var(--border-subtle)",
                     color: "var(--text-muted)",
@@ -297,73 +308,78 @@ export const ListKanbanBoard: React.FC<ListKanbanBoardProps> = ({
               )}
             </div>
 
-            {/* Inline Quick-Add at Bottom of Column */}
-            {addingColId === col.id ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  submitAdd(col);
-                }}
-                className="rounded-xl border p-2 space-y-2"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--accent)",
-                }}
-              >
-                <input
-                  type="text"
-                  value={draftText}
-                  onChange={(e) => setDraftText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      setAddingColId(null);
-                      setDraftText("");
-                    }
+            {/* Pinned Inline Quick-Add Footer */}
+            <div
+              className="shrink-0 p-2 border-t"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              {addingColId === col.id ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitAdd(col);
                   }}
-                  placeholder={`Add to ${col.label} (#tag, URL, date)...`}
-                  autoFocus
-                  className="w-full bg-transparent text-xs outline-none placeholder:opacity-55"
-                  style={{ color: "var(--text-primary)" }}
-                />
-                <div className="flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddingColId(null);
-                      setDraftText("");
+                  className="rounded-xl border p-2 space-y-2"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--accent)",
+                  }}
+                >
+                  <input
+                    type="text"
+                    value={draftText}
+                    onChange={(e) => setDraftText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setAddingColId(null);
+                        setDraftText("");
+                      }
                     }}
-                    className="h-6 px-2 rounded text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!draftText.trim()}
-                    className="h-6 px-2.5 rounded text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    Add
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setAddingColId(col.id);
-                  setDraftText("");
-                }}
-                className="h-8 px-2 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add item</span>
-              </button>
-            )}
+                    placeholder={`Add to ${col.label} (#tag, URL, date)...`}
+                    autoFocus
+                    className="w-full bg-transparent text-xs outline-none placeholder:opacity-55"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingColId(null);
+                        setDraftText("");
+                      }}
+                      className="h-7 px-2.5 rounded text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!draftText.trim()}
+                      className="h-7 px-2.5 rounded text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      Add
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingColId(col.id);
+                    setDraftText("");
+                  }}
+                  className="w-full h-8 px-2.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add item</span>
+                </button>
+              )}
+            </div>
           </section>
         );
       })}

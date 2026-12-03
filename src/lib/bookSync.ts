@@ -746,6 +746,88 @@ function assertNotAborted(signal?: AbortSignal): void {
   }
 }
 
+interface NativeXhrAdapter {
+  xhr: XMLHttpRequest;
+  open: (method: string, url: string, async?: boolean) => void;
+  setRequestHeader: (name: string, value: string) => void;
+  send: (body?: Document | XMLHttpRequestBodyInit | null) => void;
+  abort: () => void;
+  getResponseHeader: (name: string) => string | null;
+}
+
+/**
+ * CapacitorHttp patches `window.fetch` and `window.XMLHttpRequest` on Android/iOS,
+ * which corrupts binary `Blob` / `Uint8Array` / `ArrayBuffer` bodies via TextDecoder/JSON.
+ * Bypass via Capacitor's saved unpatched WebView primitives when present.
+ */
+function nativeFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  if (typeof window !== "undefined") {
+    const capFetch = (
+      window as Window & { CapacitorWebFetch?: typeof fetch }
+    ).CapacitorWebFetch;
+    if (typeof capFetch === "function") {
+      return capFetch.call(window, input, init);
+    }
+  }
+  return fetch(input, init);
+}
+
+function createNativeXhr(): NativeXhrAdapter {
+  if (typeof window !== "undefined") {
+    const capXhr = (
+      window as Window & {
+        CapacitorWebXMLHttpRequest?: {
+          constructor?: new () => XMLHttpRequest;
+          open?: (
+            method: string,
+            url: string | URL,
+            async?: boolean,
+          ) => void;
+          setRequestHeader?: (name: string, value: string) => void;
+          send?: (body?: Document | XMLHttpRequestBodyInit | null) => void;
+          abort?: () => void;
+          getResponseHeader?: (name: string) => string | null;
+        };
+      }
+    ).CapacitorWebXMLHttpRequest;
+
+    if (
+      capXhr &&
+      typeof capXhr.constructor === "function" &&
+      typeof capXhr.open === "function" &&
+      typeof capXhr.setRequestHeader === "function" &&
+      typeof capXhr.send === "function" &&
+      typeof capXhr.abort === "function" &&
+      typeof capXhr.getResponseHeader === "function"
+    ) {
+      const xhr = new capXhr.constructor();
+      return {
+        xhr,
+        open: (method, url, async = true) =>
+          capXhr.open!.call(xhr, method, url, async),
+        setRequestHeader: (name, value) =>
+          capXhr.setRequestHeader!.call(xhr, name, value),
+        send: (body) => capXhr.send!.call(xhr, body),
+        abort: () => capXhr.abort!.call(xhr),
+        getResponseHeader: (name) => capXhr.getResponseHeader!.call(xhr, name),
+      };
+    }
+  }
+
+  const xhr = new XMLHttpRequest();
+  return {
+    xhr,
+    open: (method, url, async = true) => xhr.open(method, url, async),
+    setRequestHeader: (name, value) => xhr.setRequestHeader(name, value),
+    send: (body) => xhr.send(body),
+    abort: () => xhr.abort(),
+    getResponseHeader: (name) => xhr.getResponseHeader(name),
+  };
+}
+
 async function computeStringHash(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
   const copy = new Uint8Array(bytes.byteLength);
@@ -829,21 +911,52 @@ async function compressManifestJson(jsonText: string): Promise<{
 async function decodeManifestResponse(res: Response): Promise<string> {
   const buf = await res.arrayBuffer();
   const bytes = new Uint8Array(buf);
+  if (bytes.byteLength === 0) {
+    return "";
+  }
   const contentType = (res.headers.get("Content-Type") || "").toLowerCase();
   const isGzipMagic =
     bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-  if ((isGzipMagic || contentType.includes("gzip")) && typeof DecompressionStream !== "undefined") {
-    const ds = new DecompressionStream("gzip");
-    const readPromise = readStreamBytes(ds.readable);
-    const writer = ds.writable.getWriter();
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    await writer.write(copy);
-    await writer.close();
-    const out = await readPromise;
-    return new TextDecoder().decode(out);
+
+  if (isGzipMagic) {
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error(
+        "This browser cannot decompress gzip R2 book manifests (DecompressionStream unsupported).",
+      );
+    }
+    try {
+      const ds = new DecompressionStream("gzip");
+      const readPromise = readStreamBytes(ds.readable);
+      const writer = ds.writable.getWriter();
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      await writer.write(copy);
+      await writer.close();
+      const out = await readPromise;
+      return new TextDecoder().decode(out);
+    } catch (err) {
+      throw new Error(
+        `CORRUPT_R2_GZIP_MANIFEST: The R2 book manifest has invalid gzip data (${err instanceof Error ? err.message : "decompression failed"}). Update mobile app and Push Books from your source device to repair it.`,
+      );
+    }
   }
-  return new TextDecoder().decode(bytes);
+
+  const rawText = new TextDecoder().decode(bytes);
+  const trimmed = rawText.trim();
+  if (trimmed === "{}" && contentType.includes("gzip")) {
+    throw new Error(
+      "CORRUPT_R2_GZIP_MANIFEST: The R2 book manifest is corrupted (an empty '{}' placeholder was uploaded as gzip by CapacitorHttp). Update the mobile app and Push Books from your source device to repair it.",
+    );
+  }
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    return rawText;
+  }
+  if (contentType.includes("gzip")) {
+    throw new Error(
+      "CORRUPT_R2_GZIP_MANIFEST: The compressed data was not valid (incorrect gzip header). Update the mobile app and Push Books from your source device to repair it.",
+    );
+  }
+  return rawText;
 }
 
 export async function fetchWorkerCapabilities(
@@ -852,7 +965,7 @@ export async function fetchWorkerCapabilities(
 ): Promise<WorkerCapabilities> {
   const { baseUrl, token } = assertConfigured(config);
   try {
-    const res = await fetch(`${baseUrl}/health`, {
+    const res = await nativeFetch(`${baseUrl}/health`, {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
@@ -903,9 +1016,10 @@ export async function testR2BookSyncConnection(
 export async function fetchR2Manifest(
   config: BookSyncConfig,
   signal?: AbortSignal,
+  options?: { allowCorruptFallback?: boolean },
 ): Promise<R2Manifest> {
   const { baseUrl, token } = assertConfigured(config);
-  const res = await fetch(`${baseUrl}/manifest`, {
+  const res = await nativeFetch(`${baseUrl}/manifest`, {
     method: "GET",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -924,8 +1038,24 @@ export async function fetchR2Manifest(
     throw new Error(`Failed to fetch R2 manifest (${res.status}).`);
   }
 
-  const text = await decodeManifestResponse(res);
-  const parsed = text ? (JSON.parse(text) as Partial<R2Manifest> | null) : null;
+  let parsed: Partial<R2Manifest> | null = null;
+  try {
+    const text = await decodeManifestResponse(res);
+    parsed = text ? (JSON.parse(text) as Partial<R2Manifest> | null) : null;
+  } catch (err) {
+    if (options?.allowCorruptFallback) {
+      console.warn(
+        "[BookSync] Recovering from corrupted R2 manifest by treating remote manifest as empty:",
+        err,
+      );
+      return createEmptyManifest();
+    }
+    if (err instanceof Error) {
+      throw new Error(err.message.replace(/^CORRUPT_R2_GZIP_MANIFEST:\s*/, ""));
+    }
+    throw err;
+  }
+
   if (!parsed || typeof parsed !== "object") {
     return createEmptyManifest();
   }
@@ -948,7 +1078,7 @@ async function saveR2Manifest(
 ): Promise<void> {
   const { baseUrl, token } = assertConfigured(config);
   const compressed = await compressManifestJson(JSON.stringify(manifest));
-  const res = await fetch(`${baseUrl}/manifest`, {
+  const res = await nativeFetch(`${baseUrl}/manifest`, {
     method: "PUT",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -986,7 +1116,7 @@ async function requestPresignedUrlsBatch(
   for (let i = 0; i < items.length; i += PRESIGN_BATCH_LIMIT) {
     assertNotAborted(signal);
     const chunk = items.slice(i, i + PRESIGN_BATCH_LIMIT);
-    const res = await fetch(`${baseUrl}/presign`, {
+    const res = await nativeFetch(`${baseUrl}/presign`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -1026,18 +1156,19 @@ function uploadBinaryWithProgress(
       return;
     }
 
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url, true);
+    const nativeXhr = createNativeXhr();
+    const { xhr } = nativeXhr;
+    nativeXhr.open("PUT", url, true);
     if (token) {
-      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      nativeXhr.setRequestHeader("Authorization", `Bearer ${token}`);
     }
     if (contentType) {
-      xhr.setRequestHeader("Content-Type", contentType);
+      nativeXhr.setRequestHeader("Content-Type", contentType);
     }
 
     const onAbort = () => {
       try {
-        xhr.abort();
+        nativeXhr.abort();
       } catch {
         // Ignore abort errors
       }
@@ -1058,7 +1189,9 @@ function uploadBinaryWithProgress(
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress(data.byteLength);
         const etag =
-          xhr.getResponseHeader("ETag") || xhr.getResponseHeader("etag") || null;
+          nativeXhr.getResponseHeader("ETag") ||
+          nativeXhr.getResponseHeader("etag") ||
+          null;
         resolve({ etag });
       } else if (xhr.status === 401 || xhr.status === 403) {
         reject(
@@ -1095,7 +1228,7 @@ function uploadBinaryWithProgress(
       data instanceof ArrayBuffer
         ? data
         : new Uint8Array(data).buffer;
-    xhr.send(payloadBytes);
+    nativeXhr.send(payloadBytes);
   });
 }
 
@@ -1113,16 +1246,17 @@ function downloadBinaryWithProgress(
       return;
     }
 
-    const xhr = new XMLHttpRequest();
-    xhr.open("GET", url, true);
+    const nativeXhr = createNativeXhr();
+    const { xhr } = nativeXhr;
+    nativeXhr.open("GET", url, true);
     xhr.responseType = "arraybuffer";
     if (token) {
-      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      nativeXhr.setRequestHeader("Authorization", `Bearer ${token}`);
     }
 
     const onAbort = () => {
       try {
-        xhr.abort();
+        nativeXhr.abort();
       } catch {
         // Ignore abort errors
       }
@@ -1180,7 +1314,7 @@ function downloadBinaryWithProgress(
       reject(new DOMException("Sync cancelled by user.", "AbortError"));
     };
 
-    xhr.send();
+    nativeXhr.send();
   });
 }
 
@@ -1200,7 +1334,7 @@ async function uploadBookMultipartDirect(
   const totalBytes = buffer.byteLength;
   const partCount = Math.ceil(totalBytes / MULTIPART_PART_SIZE_BYTES);
 
-  const createRes = await fetch(`${baseUrl}/multipart/create`, {
+  const createRes = await nativeFetch(`${baseUrl}/multipart/create`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1275,7 +1409,7 @@ async function uploadBookMultipartDirect(
     );
 
     uploadedParts.sort((a, b) => a.partNumber - b.partNumber);
-    const completeRes = await fetch(`${baseUrl}/multipart/complete`, {
+    const completeRes = await nativeFetch(`${baseUrl}/multipart/complete`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -1299,7 +1433,7 @@ async function uploadBookMultipartDirect(
     }
     onProgress(totalBytes);
   } catch (err) {
-    void fetch(`${baseUrl}/multipart/abort`, {
+    void nativeFetch(`${baseUrl}/multipart/abort`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -1319,7 +1453,7 @@ async function putCoverToR2(
   presignedPutUrl?: string,
 ): Promise<void> {
   if (presignedPutUrl) {
-    const res = await fetch(presignedPutUrl, {
+    const res = await nativeFetch(presignedPutUrl, {
       method: "PUT",
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
@@ -1334,7 +1468,7 @@ async function putCoverToR2(
   }
 
   const { baseUrl, token } = assertConfigured(config);
-  const res = await fetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
+  const res = await nativeFetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
     method: "PUT",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1355,10 +1489,10 @@ async function getCoverFromR2(
   presignedGetUrl?: string,
 ): Promise<string | null> {
   const res = presignedGetUrl
-    ? await fetch(presignedGetUrl, { method: "GET", signal })
+    ? await nativeFetch(presignedGetUrl, { method: "GET", signal })
     : await (() => {
         const { baseUrl, token } = assertConfigured(config);
-        return fetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
+        return nativeFetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
           method: "GET",
           headers: { Authorization: `Bearer ${token}` },
           signal,
@@ -1378,7 +1512,7 @@ async function deleteObjectFromR2(
   path: string,
 ): Promise<void> {
   const { baseUrl, token } = assertConfigured(config);
-  const res = await fetch(`${baseUrl}${path}`, {
+  const res = await nativeFetch(`${baseUrl}${path}`, {
     method: "DELETE",
     headers: {
       Authorization: `Bearer ${token}`,
@@ -1472,7 +1606,9 @@ export async function inspectBookPushConflict(
   config: BookSyncConfig,
   signal?: AbortSignal,
 ): Promise<{ conflict: BookPushConflictInfo | null; manifest: R2Manifest }> {
-  const manifest = await fetchR2Manifest(config, signal);
+  const manifest = await fetchR2Manifest(config, signal, {
+    allowCorruptFallback: true,
+  });
   const remoteFileCount = Object.keys(manifest.files).length;
   const remoteLib = manifest.library ?? null;
   const hasCloudBackup =
@@ -1567,7 +1703,7 @@ export async function pushLibraryToR2(
           files: { ...prefetchedManifest.files },
           covers: { ...prefetchedManifest.covers },
         })
-      : fetchR2Manifest(config, signal),
+      : fetchR2Manifest(config, signal, { allowCorruptFallback: true }),
     auditLocalBookAvailability(snapshot.books),
     fetchWorkerCapabilities(config, signal),
   ]);
@@ -2653,7 +2789,9 @@ export async function deleteBooksFromR2(
     return { deletedFileCount: 0, deletedCoverCount: 0 };
   }
 
-  const manifest = await fetchR2Manifest(config);
+  const manifest = await fetchR2Manifest(config, undefined, {
+    allowCorruptFallback: true,
+  });
   const deletedIdSet = new Set(nonSampleDeleted.map((b) => b.id));
   const remainingHashes = new Set<string>();
   const remainingCoverKeys = new Set<string>();

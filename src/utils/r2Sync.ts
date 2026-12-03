@@ -215,6 +215,21 @@ async function runWithConcurrency<T>(
   return results;
 }
 
+function nativeWebFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  if (typeof window !== "undefined") {
+    const capFetch = (
+      window as Window & { CapacitorWebFetch?: typeof fetch }
+    ).CapacitorWebFetch;
+    if (typeof capFetch === "function") {
+      return capFetch.call(window, input, init);
+    }
+  }
+  return fetch(input, init);
+}
+
 async function r2Fetch(
   baseUrl: string,
   token: string,
@@ -223,7 +238,7 @@ async function r2Fetch(
 ): Promise<Response> {
   const headers = new Headers(init?.headers || {});
   headers.set("Authorization", `Bearer ${token}`);
-  return fetch(`${baseUrl}${path}`, {
+  return nativeWebFetch(`${baseUrl}${path}`, {
     ...init,
     headers,
     cache: "no-store",
@@ -295,11 +310,8 @@ export async function decompressPayloadBytes(
 ): Promise<string> {
   const isGzipMagic =
     bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-  const isGzipHeader = Boolean(
-    contentType && contentType.toLowerCase().includes("gzip"),
-  );
 
-  if (isGzipMagic || isGzipHeader) {
+  if (isGzipMagic) {
     if (typeof DecompressionStream === "undefined") {
       throw new Error(
         "This browser does not support DecompressionStream ('gzip') required to read compressed R2 workspace payloads.",
@@ -316,7 +328,19 @@ export async function decompressPayloadBytes(
     return new TextDecoder().decode(outBytes);
   }
 
-  return new TextDecoder().decode(bytes);
+  const rawText = new TextDecoder().decode(bytes);
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    return rawText;
+  }
+
+  if (contentType && contentType.toLowerCase().includes("gzip")) {
+    throw new Error(
+      "R2 workspace payload has gzip Content-Type but an invalid gzip header. Re-push workspace (Force Full Sync) from a clean device to repair it.",
+    );
+  }
+
+  return rawText;
 }
 
 // ============================================================================

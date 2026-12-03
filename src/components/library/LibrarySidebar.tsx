@@ -1722,7 +1722,7 @@ const LibraryWorkspaceTreeBody: React.FC<
       {/* Offline Storage Summary & Full ZIP Backup Actions */}
       <div
         className={`border-t border-[var(--border-subtle)] space-y-2.5 shrink-0 ${
-          isTab ? "px-4 py-3 pb-safe bg-[var(--bg-surface)]/40" : "p-3"
+          isTab ? "px-4 pt-3 pb-6 bg-[var(--bg-surface)]/40" : "p-3"
         }`}
       >
         <button

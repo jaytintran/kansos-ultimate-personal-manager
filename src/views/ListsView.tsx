@@ -2,28 +2,25 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Calendar,
   Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Circle,
   Clock,
   Columns3,
-  ExternalLink,
   FileText,
   FolderPlus,
-  Globe,
   GripVertical,
+  Hash,
   Inbox,
   LayoutGrid,
   Leaf,
   Link2,
   List as ListIcon,
-  MoreVertical,
+  MoreHorizontal,
   PanelLeftOpen,
   PanelRight,
   PauseCircle,
@@ -31,9 +28,9 @@ import {
   Pin,
   Play,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
-  Square,
   Tag,
   Trash2,
   X,
@@ -44,6 +41,15 @@ import {
 } from "../components/IconLibrary";
 import { IconPicker } from "../components/IconPicker";
 import { ListsCaptureBar } from "../components/lists/ListsCaptureBar";
+import {
+  GridListCard,
+  KanbanListCard,
+  StackedListRow,
+} from "../components/lists/ListItemVisuals";
+import {
+  SublistFilterValue,
+  SublistTabStrip,
+} from "../components/lists/SublistTabStrip";
 import { RichContent } from "../components/RichContent";
 import {
   getEffectiveEntryContent,
@@ -112,9 +118,6 @@ import {
   toLocalDateKey,
 } from "../utils/date";
 import {
-  formatUrlDisplayLabel,
-  normalizeExternalUrl,
-  openExternalUrlSafely,
   removeListItemBookLinks,
   useListItemBookLinks,
 } from "../utils/listBookLinks";
@@ -123,7 +126,6 @@ import {
   removeCoursePlaybackProgress,
   useCoursePlaybackProgress,
 } from "../utils/coursePlaybackProgress";
-import { useListItemCover } from "../utils/listItemCovers";
 import { countLinkedNotesForListItems } from "../utils/listItemLinks";
 import { extractUrlFromListInput } from "../utils/nlp";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
@@ -295,7 +297,7 @@ function loadLocalWorkspaceState(
     activeTabKey: null,
     splitItemId: null,
     collapsedGroups: {},
-    droppedCollapsed: true,
+    droppedCollapsed: false,
     perListLayout: {},
     sidebarWidth: DEFAULT_LISTS_SIDEBAR_WIDTH,
     sidebarCollapsedDesktop: false,
@@ -410,253 +412,6 @@ function loadLocalWorkspaceState(
   }
 }
 
-const CourseGridThumbnail: React.FC<{
-  src: string | null;
-  alt: string;
-  isPlaylist: boolean;
-  isDone?: boolean;
-}> = ({ src, alt, isPlaylist, isDone = false }) => {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  if (src && failedSrc !== src) {
-    return (
-      <img
-        src={src}
-        alt={alt}
-        referrerPolicy="no-referrer"
-        onError={() => setFailedSrc(src)}
-        className={`w-full h-full object-cover transition-all duration-200 group-hover/thumb:scale-[1.02] ${
-          isDone ? "opacity-60 grayscale-[60%]" : ""
-        }`}
-      />
-    );
-  }
-  return (
-    <div
-      className={`w-full h-full flex flex-col items-center justify-center gap-1 text-xs font-medium ${
-        isDone ? "opacity-60 grayscale-[60%]" : ""
-      }`}
-      style={{
-        background:
-          "linear-gradient(135deg, var(--bg-surface-subtle), var(--accent-soft))",
-        color: "var(--text-secondary)",
-      }}
-    >
-      <Play className="w-5 h-5" style={{ color: "var(--accent)" }} />
-      <span>{isPlaylist ? "YouTube Playlist" : "YouTube Course"}</span>
-    </div>
-  );
-};
-
-const ListCardTopRegion: React.FC<{
-  item: ListItem;
-  inBoard: boolean;
-  isDone: boolean;
-  ytCourseInfo: ReturnType<typeof parseYouTubeCourseUrl>;
-  resumeLabel: string | null;
-  onPlayYouTube: () => void;
-  dueDateDisplay: { label: string; isOverdue: boolean } | null;
-  showCheckbox: boolean;
-  isChecked: boolean;
-  onToggleSelection: () => void;
-  dragHandle: React.ReactNode;
-  statusButton: React.ReactNode;
-  onOpenMenu: (e: React.MouseEvent) => void;
-  bottomChips: React.ReactNode;
-}> = ({
-  item,
-  inBoard,
-  isDone,
-  ytCourseInfo,
-  resumeLabel,
-  onPlayYouTube,
-  dueDateDisplay,
-  showCheckbox,
-  isChecked,
-  onToggleSelection,
-  dragHandle,
-  statusButton,
-  onOpenMenu,
-  bottomChips,
-}) => {
-  const { src } = useListItemCover(item);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-
-  const showYouTubeCover = !inBoard && Boolean(ytCourseInfo) && !item.coverUrl;
-  const showImageCover =
-    !inBoard &&
-    (!ytCourseInfo || Boolean(item.coverUrl)) &&
-    Boolean(src && failedSrc !== src);
-  const hasTopCover = showYouTubeCover || showImageCover;
-
-  const renderDueBadge = (overlay: boolean) => {
-    if (!dueDateDisplay) return null;
-    return (
-      <span
-        className={`pointer-events-none inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-mono tabular-nums leading-none ${
-          overlay
-            ? "absolute top-2.5 right-3 z-10 backdrop-blur-sm shadow-sm"
-            : "shrink-0"
-        }`}
-        style={{
-          backgroundColor: dueDateDisplay.isOverdue
-            ? overlay
-              ? "color-mix(in srgb, var(--danger) 16%, color-mix(in srgb, var(--bg-elevated) 90%, transparent))"
-              : "color-mix(in srgb, var(--danger) 10%, var(--bg-surface))"
-            : overlay
-              ? "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
-              : "var(--bg-surface-subtle)",
-          borderColor: dueDateDisplay.isOverdue
-            ? "color-mix(in srgb, var(--danger) 40%, transparent)"
-            : "var(--border-subtle)",
-          color: dueDateDisplay.isOverdue
-            ? "var(--danger)"
-            : "var(--text-secondary)",
-        }}
-        title={`Due Date: ${dueDateDisplay.label}`}
-      >
-        <Calendar className="w-2.5 h-2.5 shrink-0 opacity-80" />
-        <span>{dueDateDisplay.label}</span>
-      </span>
-    );
-  };
-
-  return (
-    <>
-      {!inBoard && hasTopCover && renderDueBadge(true)}
-
-      {showYouTubeCover && ytCourseInfo && (
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            onPlayYouTube();
-          }}
-          className="relative aspect-video w-full rounded-lg overflow-hidden border group/thumb cursor-pointer"
-          style={{
-            backgroundColor: "var(--bg-surface-subtle)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <CourseGridThumbnail
-            src={ytCourseInfo.thumbnailUrl}
-            alt={item.title}
-            isPlaylist={ytCourseInfo.kind === "playlist"}
-            isDone={isDone}
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent flex items-end justify-between p-2.5">
-            <span
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold shadow-sm"
-              style={{
-                backgroundColor: "rgba(15, 23, 42, 0.85)",
-                color: "#ffffff",
-              }}
-            >
-              <Play className="w-3 h-3 ml-0.5" />
-              <span>Play</span>
-            </span>
-
-            {resumeLabel && (
-              <span className="px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-mono tabular-nums">
-                {resumeLabel}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {showImageCover && src && (
-        <div
-          className="relative aspect-video w-full rounded-lg overflow-hidden border"
-          style={{
-            backgroundColor: "var(--bg-surface-subtle)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <img
-            src={src}
-            alt={item.title}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            onError={() => setFailedSrc(src)}
-            className={`w-full h-full object-cover transition-all duration-200 ${
-              isDone ? "opacity-60 grayscale-[60%]" : ""
-            }`}
-          />
-        </div>
-      )}
-
-      <div className="space-y-2.5">
-        <div className="flex items-start gap-2">
-          {(showCheckbox || isChecked) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleSelection();
-              }}
-              aria-label={isChecked ? "Deselect item" : "Select item"}
-              className="h-6 w-5 flex items-center justify-center rounded shrink-0 cursor-pointer transition-opacity"
-              style={{
-                color: isChecked ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              {isChecked ? (
-                <CheckSquare className="w-3.5 h-3.5" />
-              ) : (
-                <Square className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
-          {dragHandle}
-          {statusButton}
-
-          <div className="flex-1 min-w-0 pt-0.5">
-            <div className="space-y-0.5">
-              <div
-                title={item.title}
-                className={`text-sm font-semibold leading-snug truncate ${
-                  isDone ? "line-through" : ""
-                }`}
-                style={{ color: "var(--text-primary)" }}
-              >
-                {item.title}
-              </div>
-              {item.subtitle && (
-                <div
-                  className={`text-xs line-clamp-1 ${
-                    inBoard && dueDateDisplay && !bottomChips ? "pr-20" : ""
-                  }`}
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {item.subtitle}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {!inBoard && !hasTopCover && renderDueBadge(false)}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenMenu(e);
-              }}
-              className="h-6 w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-              aria-label="Item actions"
-            >
-              <MoreVertical className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {bottomChips}
-      </div>
-    </>
-  );
-};
-
 interface ListsViewProps {
   onOpenDetail: (target: DetailSheetTarget) => void;
   onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
@@ -719,32 +474,29 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
 
   const [search, setSearch] = useState("");
+  const [sublistFilter, setSublistFilter] = useState<SublistFilterValue>("all");
   const [statusPickerItemId, setStatusPickerItemId] = useState<string | null>(
     null,
   );
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
+  const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
+  const [tagDropdownQuery, setTagDropdownQuery] = useState("");
+  const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [addingGroupKey, setAddingGroupKey] = useState<string | null>(null);
+  const [groupDraftText, setGroupDraftText] = useState("");
 
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [focusedRowIndex, setFocusedRowIndex] = useState(-1);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [isWorkspaceTab, setIsWorkspaceTab] = useState(false);
   const [targetListPickerOpen, setTargetListPickerOpen] = useState(false);
-  const shelfRef = useRef<HTMLDivElement | null>(null);
-  const [shelfScrollState, setShelfScrollState] = useState<{
-    left: boolean;
-    right: boolean;
-  }>({ left: false, right: false });
-  const [shelfDropListId, setShelfDropListId] = useState<string | null>(null);
 
   const [navHistory, setNavHistory] = useState<
     { scope: ListsScope; tabKey: string | null }[]
   >(() => [{ scope: localState.scope, tabKey: localState.activeTabKey }]);
   const [navHistoryIndex, setNavHistoryIndex] = useState(0);
   const isRestoringHistoryRef = useRef(false);
-  const [shelfContextMenu, setShelfContextMenu] = useState<{
-    list: ListCollection;
-    x: number;
-    y: number;
-  } | null>(null);
 
   const [smartAddTargetListId, setSmartAddTargetListId] = useState<string>(
     () => activeLists[0]?.id || "",
@@ -1138,27 +890,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const splitVisible = isDesktop && prefs.splitOpen;
 
-  // Keep Tracked Items focused in the left pane whenever desktop split pane is active
-  useEffect(() => {
-    if (splitVisible && localState.subTab !== "items") {
-      setLocalState((prev) => ({
-        ...prev,
-        contextTab:
-          prev.subTab === "notes" || prev.subTab === "events"
-            ? prev.subTab
-            : prev.contextTab,
-        subTab: "items",
-      }));
-    }
-  }, [splitVisible, localState.subTab]);
-
-  // When an item tab is active, hide the Item Inspector and keep Linked Notes & Events toggleable.
-  // On a Smart Tab Home view, auto-switch right pane to "inspector".
+  // Dedicated right pane mode: Item Inspector on home canvas; Linked Notes & Events when viewing an open item tab
   const effectiveRightPaneMode: RightPaneMode = activeTabItem
     ? "linked"
-    : isSmartScope
-      ? "inspector"
-      : localState.rightPaneMode;
+    : "inspector";
 
   const listItemCountsByCollection = listCounts.totalCounts;
   const directListItemCountsByCollection = listCounts.directCounts;
@@ -1242,10 +977,53 @@ export const ListsView: React.FC<ListsViewProps> = ({
     Boolean(search.trim()),
   );
 
+  const { sublistFilterCounts, directSublistCount } = useMemo(() => {
+    const counts = new Map<string, number>();
+    let direct = 0;
+    if (!isSmartScope && effectiveBaseList && effectiveHasSublists) {
+      for (const item of scopeItemsAll) {
+        const branch = getDirectChildBranchId(
+          item.listId,
+          effectiveBaseList.id,
+          listTreeIndex.byId,
+        );
+        if (branch === "__direct__") {
+          direct++;
+        } else if (branch) {
+          counts.set(branch, (counts.get(branch) || 0) + 1);
+        }
+      }
+    }
+    return { sublistFilterCounts: counts, directSublistCount: direct };
+  }, [
+    isSmartScope,
+    effectiveBaseList,
+    effectiveHasSublists,
+    scopeItemsAll,
+    listTreeIndex.byId,
+  ]);
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopeItemsAll
       .filter((item) => {
+        if (
+          !isSmartScope &&
+          effectiveBaseList &&
+          effectiveHasSublists &&
+          sublistFilter !== "all"
+        ) {
+          const branch = getDirectChildBranchId(
+            item.listId,
+            effectiveBaseList.id,
+            listTreeIndex.byId,
+          );
+          if (sublistFilter === "direct") {
+            if (branch !== "__direct__") return false;
+          } else if (branch !== sublistFilter) {
+            return false;
+          }
+        }
         if (
           !isSmartScope &&
           localState.statusFilter !== "all" &&
@@ -1290,6 +1068,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
   }, [
     scopeItemsAll,
     isSmartScope,
+    effectiveBaseList,
+    effectiveHasSublists,
+    sublistFilter,
+    listTreeIndex.byId,
     localState.statusFilter,
     localState.tagFilter,
     search,
@@ -2300,16 +2082,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
       parentId: parentList.id,
     });
 
-  const handleSelectContextTab = (tab: ContextPaneTab) => {
-    if (splitVisible) {
-      setLocalState((prev) => ({
-        ...prev,
-        contextTab: tab,
-        rightPaneMode: "linked",
-      }));
-    } else {
-      setLocalState((prev) => ({ ...prev, subTab: tab }));
-    }
+  const handleSelectContextTab = (tab: ListsSubTab) => {
+    setLocalState((prev) => ({ ...prev, subTab: tab }));
   };
 
   // Kanban columns & callbacks
@@ -2567,14 +2341,64 @@ export const ListsView: React.FC<ListsViewProps> = ({
     },
   });
 
-  // Redesigned Grid / Kanban Card
+  const makeDragHandle = (item: ListItem) =>
+    isCustomSort ? (
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={`Reorder ${item.title}`}
+        title="Drag to reorder"
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse") return;
+          e.stopPropagation();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          activeDragItemIdRef.current = item.id;
+          setDraggingItemId(item.id);
+          setItemDropTarget(null);
+          setStatusGroupDropTarget(null);
+        }}
+        onPointerMove={(e) => {
+          if (e.pointerType === "mouse" || draggingItemId !== item.id) return;
+          const resolved = resolveTouchDrop(e.clientX, e.clientY, item.id);
+          setItemDropTarget(resolved.itemTarget);
+          setStatusGroupDropTarget(resolved.statusTarget);
+        }}
+        onPointerUp={(e) => {
+          if (e.pointerType === "mouse") return;
+          e.stopPropagation();
+          if (draggingItemId === item.id) {
+            const resolved = resolveTouchDrop(e.clientX, e.clientY, item.id);
+            const statusTarget = resolved.statusTarget ?? statusGroupDropTarget;
+            const targetItem = resolved.itemTarget ?? itemDropTarget;
+            clearAllDragStates();
+            if (statusTarget) {
+              handleChangeItemStatus(item.id, statusTarget);
+            } else if (targetItem && targetItem.itemId !== item.id) {
+              handleDropItemOnItem(
+                item.id,
+                targetItem.itemId,
+                targetItem.position,
+              );
+            }
+          } else {
+            clearAllDragStates();
+          }
+        }}
+        onPointerCancel={clearAllDragStates}
+        className="touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0"
+      >
+        <GripVertical className="w-3.5 h-3.5" />
+      </div>
+    ) : null;
+
+  // Grid / Kanban Card Renderer
   const renderCard = (item: ListItem, inBoard = false) => {
     const isBeingDragged = draggingItemId === item.id;
     const isDropTarget = itemDropTarget?.itemId === item.id;
     const isSelectedForEdit =
       isDesktop && prefs.splitOpen && localState.selectedItemId === item.id;
     const isChecked = selectedIds.has(item.id);
-    const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
     const itemList = listById.get(item.listId);
     const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
     const resumeLabel = ytCourseInfo
@@ -2585,244 +2409,47 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const linkedBookRecord = bookLink
       ? workspace.books.find((b) => b.id === bookLink.bookId) || null
       : null;
-    const showCheckbox = selectionMode || selectedIds.size > 0;
     const el = itemElRefs.current.get(item.id) ?? null;
     const singleCol = inBoard ? true : isSingleColumnForElement(el);
+    const statusMeta = STATUS_META[item.status] || STATUS_META.inbox;
 
-    const dragHandle = isCustomSort && (
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={`Reorder ${item.title}`}
-        title="Drag to reorder"
-        onClick={(e) => e.stopPropagation()}
-        onPointerDown={(e) => {
-          if (e.pointerType === "mouse") return;
-          e.stopPropagation();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          activeDragItemIdRef.current = item.id;
-          setDraggingItemId(item.id);
-          setItemDropTarget(null);
-          setStatusGroupDropTarget(null);
-        }}
-        onPointerMove={(e) => {
-          if (e.pointerType === "mouse" || draggingItemId !== item.id) return;
-          const resolved = resolveTouchDrop(e.clientX, e.clientY, item.id);
-          setItemDropTarget(resolved.itemTarget);
-          setStatusGroupDropTarget(resolved.statusTarget);
-        }}
-        onPointerUp={(e) => {
-          if (e.pointerType === "mouse") return;
-          e.stopPropagation();
-          if (draggingItemId === item.id) {
-            const resolved = resolveTouchDrop(e.clientX, e.clientY, item.id);
-            const statusTarget = resolved.statusTarget ?? statusGroupDropTarget;
-            const targetItem = resolved.itemTarget ?? itemDropTarget;
-            clearAllDragStates();
-            if (statusTarget) {
-              handleChangeItemStatus(item.id, statusTarget);
-            } else if (targetItem && targetItem.itemId !== item.id) {
-              handleDropItemOnItem(
-                item.id,
-                targetItem.itemId,
-                targetItem.position,
-              );
-            }
-          } else {
-            clearAllDragStates();
-          }
-        }}
-        onPointerCancel={clearAllDragStates}
-        className="touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0"
-      >
-        <GripVertical className="w-3.5 h-3.5" />
-      </div>
-    );
-
-    const isDone = item.status === "done";
-    const hasBottomBlock =
-      Boolean(validUrl && (inBoard || !ytCourseInfo)) ||
-      Boolean(bookLink && linkedBookRecord);
-    const dueDateDisplay = item.scheduledAt
-      ? (() => {
-          const dueKey = toLocalDateKey(item.scheduledAt);
-          return {
-            label: formatCompactDayHeading(dueKey),
-            isOverdue:
-              dueKey < todayKey &&
-              item.status !== "done" &&
-              item.status !== "dropped",
-          };
-        })()
-      : null;
-
-    const bottomChips =
-      (validUrl && (inBoard || !ytCourseInfo)) ||
-      (bookLink && linkedBookRecord) ? (
-        <div className="pl-8 flex flex-wrap items-center gap-1.5">
-          {validUrl && (inBoard || !ytCourseInfo) && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (ytCourseInfo && inBoard) {
-                  handlePlayYouTubeItem(item.id);
-                } else {
-                  openExternalUrlSafely(item.url!);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-medium max-w-full transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-surface-subtle)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-              title={ytCourseInfo ? "Play course video" : `Open ${validUrl}`}
-            >
-              {ytCourseInfo ? (
-                <Play
-                  className="w-3 h-3 shrink-0"
-                  style={{ color: "var(--accent)" }}
-                />
-              ) : (
-                <Globe className="w-3 h-3 shrink-0 opacity-75" />
-              )}
-              <span className="truncate">
-                {ytCourseInfo ? "Play Video" : formatUrlDisplayLabel(item.url!)}
-              </span>
-              {!ytCourseInfo && (
-                <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-65" />
-              )}
-            </button>
-          )}
-
-          {bookLink && linkedBookRecord && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onJumpToBookLocation?.(bookLink);
-              }}
-              className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-medium max-w-full transition-colors hover:border-[var(--accent)] cursor-pointer"
-              style={{
-                backgroundColor: "var(--accent-soft)",
-                borderColor: "transparent",
-                color: "var(--accent)",
-              }}
-              title={`Open "${linkedBookRecord.title}" in Library`}
-            >
-              <BookOpen className="w-3 h-3 shrink-0" />
-              <span className="truncate">{linkedBookRecord.title}</span>
-            </button>
-          )}
-        </div>
-      ) : null;
-
+    const CardComp = inBoard ? KanbanListCard : GridListCard;
     return (
-      <div
+      <CardComp
         key={item.id}
-        {...makeCommonDragHandlers(item)}
-        onClick={() => handleOpenItem(item)}
-        onDoubleClick={(e) => {
-          if (selectionMode || selectedIds.size > 0) return;
-          e.stopPropagation();
-          handleOpenItemTab(item.id);
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          onOpenContextMenu({ kind: "list_item", item }, e);
-        }}
-        className={`group relative rounded-xl border p-4 ${
-          inBoard && dueDateDisplay && (hasBottomBlock || !item.subtitle)
-            ? "pb-8"
-            : ""
-        } cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col justify-between gap-2.5 ${
-          isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-        } ${
-          isBeingDragged
-            ? "opacity-45 scale-[0.98]"
-            : isDone
-              ? "opacity-[0.58]"
-              : ""
-        } ${
-          isDropTarget
-            ? "ring-1 ring-[var(--accent)]/60 ring-offset-1 ring-offset-[var(--bg-canvas)]"
-            : ""
-        }`}
-        style={{
-          backgroundColor: isChecked
-            ? "var(--accent-soft)"
-            : isSelectedForEdit
-              ? "var(--bg-surface-subtle)"
-              : "var(--bg-surface)",
-          borderColor:
-            isDropTarget || isSelectedForEdit || isChecked
-              ? "var(--accent)"
-              : "var(--border-subtle)",
-        }}
-      >
-        {isDropTarget && (
-          <div
-            aria-hidden="true"
-            className={
-              singleCol
-                ? `pointer-events-none absolute inset-x-2 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                    itemDropTarget.position === "before"
-                      ? "-top-1.5"
-                      : "-bottom-1.5"
-                  }`
-                : `pointer-events-none absolute top-1 bottom-1 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                    itemDropTarget.position === "before"
-                      ? "-left-1.5"
-                      : "-right-1.5"
-                  }`
-            }
-          />
-        )}
-
-        <ListCardTopRegion
-          item={item}
-          inBoard={inBoard}
-          isDone={isDone}
-          ytCourseInfo={ytCourseInfo}
-          resumeLabel={resumeLabel}
-          onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
-          dueDateDisplay={dueDateDisplay}
-          showCheckbox={showCheckbox}
-          isChecked={isChecked}
-          onToggleSelection={() => toggleItemSelection(item.id)}
-          dragHandle={dragHandle}
-          statusButton={renderStatusButton(item)}
-          onOpenMenu={(e) => onOpenContextMenu({ kind: "list_item", item }, e)}
-          bottomChips={bottomChips}
-        />
-
-        {/* Small absolute-positioned Due Date badge near bottom-right corner on Kanban Cards */}
-        {inBoard && dueDateDisplay && (
-          <span
-            className="pointer-events-none absolute bottom-2.5 right-3 z-10 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-mono tabular-nums leading-none"
-            style={{
-              backgroundColor: dueDateDisplay.isOverdue
-                ? "color-mix(in srgb, var(--danger) 10%, var(--bg-surface))"
-                : "var(--bg-surface-subtle)",
-              borderColor: dueDateDisplay.isOverdue
-                ? "color-mix(in srgb, var(--danger) 35%, transparent)"
-                : "var(--border-subtle)",
-              color: dueDateDisplay.isOverdue
-                ? "var(--danger)"
-                : "var(--text-secondary)",
-            }}
-            title={`Due Date: ${dueDateDisplay.label}`}
-          >
-            <Calendar className="w-2.5 h-2.5 shrink-0 opacity-80" />
-            <span>{dueDateDisplay.label}</span>
-          </span>
-        )}
-      </div>
+        item={item}
+        itemList={itemList}
+        todayKey={todayKey}
+        isCustomSort={isCustomSort}
+        isDragging={isBeingDragged}
+        isDropTarget={isDropTarget}
+        dropPosition={itemDropTarget?.position}
+        isSingleCol={singleCol}
+        isSelectedForEdit={isSelectedForEdit}
+        isChecked={isChecked}
+        selectionActive={selectionMode || selectedIds.size > 0}
+        resumeLabel={resumeLabel}
+        bookLink={bookLink}
+        linkedBookTitle={linkedBookRecord?.title || null}
+        statusMeta={statusMeta}
+        renderStatusButton={() => renderStatusButton(item)}
+        dragHandle={makeDragHandle(item)}
+        dragBindings={makeCommonDragHandlers(item)}
+        onOpenInspector={() => handleOpenItem(item)}
+        onOpenTab={(activate = true) =>
+          handleOpenItemTab(item.id, { activate })
+        }
+        onToggleSelection={() => toggleItemSelection(item.id)}
+        onOpenContextMenu={(e) =>
+          onOpenContextMenu({ kind: "list_item", item }, e)
+        }
+        onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
+        onJumpToBook={onJumpToBookLocation}
+      />
     );
   };
 
-  // Quiet Ledger Row Renderer (38px single-line hairline rows; actions via context menu)
+  // Airy Card-like Stacked Row Renderer
   const renderItemRow = (item: ListItem) => {
     if (activeLayout.viewMode === "grid") {
       return renderCard(item, false);
@@ -2831,201 +2458,136 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const rowIdx = renderedItemOrder.findIndex((i) => i.id === item.id);
     const isKeyboardFocused =
       focusedRowIndex >= 0 && rowIdx === focusedRowIndex;
-    const isDone = item.status === "done";
     const isBeingDragged = draggingItemId === item.id;
     const isDropTarget = itemDropTarget?.itemId === item.id;
     const isSelectedForEdit =
       isDesktop && prefs.splitOpen && localState.selectedItemId === item.id;
     const isChecked = selectedIds.has(item.id);
-    const showCheckbox = selectionMode || selectedIds.size > 0;
-    const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
-    const srcList = listById.get(item.listId);
-    const showsListLabel =
-      isSmartScope ||
-      Boolean(
-        currentList &&
-          effectiveHasSublists &&
-          effectiveGroupBy !== "sublist" &&
-          item.listId !== currentList.id,
-      );
-    const listLabel = showsListLabel ? srcList?.title || null : null;
-    const domainLabel = validUrl ? formatUrlDisplayLabel(item.url!) : null;
-    const metaLabel =
-      listLabel && domainLabel
-        ? `${listLabel} · ${domainLabel}`
-        : listLabel || domainLabel;
-
+    const itemList = listById.get(item.listId);
+    const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
+    const resumeLabel = ytCourseInfo
+      ? formatCourseResumeLabel(courseProgressMap[item.id], item.status)
+      : null;
+    const bookLink =
+      itemList?.listType === "books" ? bookLinksMap[item.id] ?? null : null;
+    const linkedBookRecord = bookLink
+      ? workspace.books.find((b) => b.id === bookLink.bookId) || null
+      : null;
     const statusMeta = STATUS_META[item.status] || STATUS_META.inbox;
-    const StatusIcon = statusMeta.icon;
-
-    const dueKey = item.scheduledAt
-      ? toLocalDateKey(item.scheduledAt)
-      : toLocalDateKey(item.updatedAt || item.createdAt);
-    const isOverdue =
-      Boolean(item.scheduledAt) &&
-      dueKey < todayKey &&
-      item.status !== "done" &&
-      item.status !== "dropped";
-    const dateLabel = formatCompactDayHeading(dueKey);
-
-    const dragHandle = isCustomSort && (
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={`Reorder ${item.title}`}
-        title="Drag to reorder"
-        onClick={(e) => e.stopPropagation()}
-        onPointerDown={(e) => {
-          if (e.pointerType === "mouse") return;
-          e.stopPropagation();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          activeDragItemIdRef.current = item.id;
-          setDraggingItemId(item.id);
-          setItemDropTarget(null);
-          setStatusGroupDropTarget(null);
-        }}
-        onPointerMove={(e) => {
-          if (e.pointerType === "mouse" || draggingItemId !== item.id) return;
-          const resolved = resolveTouchDrop(e.clientX, e.clientY, item.id);
-          setItemDropTarget(resolved.itemTarget);
-          setStatusGroupDropTarget(resolved.statusTarget);
-        }}
-        onPointerUp={(e) => {
-          if (e.pointerType === "mouse") return;
-          e.stopPropagation();
-          if (draggingItemId === item.id) {
-            const resolved = resolveTouchDrop(e.clientX, e.clientY, item.id);
-            const statusTarget = resolved.statusTarget ?? statusGroupDropTarget;
-            const targetItem = resolved.itemTarget ?? itemDropTarget;
-            clearAllDragStates();
-            if (statusTarget) {
-              handleChangeItemStatus(item.id, statusTarget);
-            } else if (targetItem && targetItem.itemId !== item.id) {
-              handleDropItemOnItem(
-                item.id,
-                targetItem.itemId,
-                targetItem.position,
-              );
-            }
-          } else {
-            clearAllDragStates();
-          }
-        }}
-        onPointerCancel={clearAllDragStates}
-        className="touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0"
-      >
-        <GripVertical className="w-3.5 h-3.5" />
-      </div>
-    );
 
     return (
-      <div
+      <StackedListRow
         key={item.id}
-        {...makeCommonDragHandlers(item)}
-        onClick={(e) => {
-          if (e.ctrlKey || e.metaKey) {
-            e.preventDefault();
-            e.stopPropagation();
-            handleOpenItemTab(item.id, { activate: false });
-            return;
-          }
+        item={item}
+        itemList={itemList}
+        todayKey={todayKey}
+        isCustomSort={isCustomSort}
+        isDragging={isBeingDragged}
+        isDropTarget={isDropTarget}
+        dropPosition={itemDropTarget?.position}
+        isSingleCol
+        isSelectedForEdit={isSelectedForEdit}
+        isKeyboardFocused={isKeyboardFocused}
+        isChecked={isChecked}
+        selectionActive={selectionMode || selectedIds.size > 0}
+        resumeLabel={resumeLabel}
+        bookLink={bookLink}
+        linkedBookTitle={linkedBookRecord?.title || null}
+        statusMeta={statusMeta}
+        renderStatusButton={() => renderStatusButton(item)}
+        dragHandle={makeDragHandle(item)}
+        dragBindings={makeCommonDragHandlers(item)}
+        onOpenInspector={() => {
           setFocusedRowIndex(rowIdx);
           handleOpenItem(item);
         }}
-        onDoubleClick={(e) => {
-          if (selectionMode || selectedIds.size > 0) return;
-          e.stopPropagation();
-          handleOpenItemTab(item.id, { activate: true });
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          onOpenContextMenu({ kind: "list_item", item }, e);
-        }}
-        style={{
-          backgroundColor: isChecked
-            ? "var(--accent-soft)"
-            : isSelectedForEdit || isKeyboardFocused
-              ? "var(--bg-surface-subtle)"
-              : undefined,
-          boxShadow: isDropTarget
-            ? itemDropTarget.position === "before"
-              ? "inset 0 2.5px 0 var(--accent)"
-              : "inset 0 -2.5px 0 var(--accent)"
-            : isKeyboardFocused
-              ? "inset 0 0 0 1px var(--border-strong)"
-              : undefined,
-        }}
-        className={`group relative flex items-center gap-2.5 h-[38px] px-2 -mx-2 rounded-md cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]/75 ${
-          isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-        } ${
-          isBeingDragged
-            ? "opacity-50 bg-[var(--accent-soft)]"
-            : isDone
-              ? "opacity-[0.55]"
-              : ""
-        }`}
-      >
-        {(showCheckbox || isChecked) && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleItemSelection(item.id);
-            }}
-            aria-label={isChecked ? "Deselect item" : "Select item"}
-            className="h-5 w-5 flex items-center justify-center rounded shrink-0 cursor-pointer"
-            style={{
-              color: isChecked ? "var(--accent)" : "var(--text-muted)",
-            }}
-          >
-            {isChecked ? (
-              <CheckSquare className="w-3.5 h-3.5" />
-            ) : (
-              <Square className="w-3.5 h-3.5" />
-            )}
-          </button>
-        )}
-
-        {dragHandle}
-
-        <StatusIcon
-          className="w-3.5 h-3.5 shrink-0"
-          style={{ color: statusMeta.color }}
-        />
-
-        <span
-          className={`flex-1 min-w-0 text-[13.5px] font-medium truncate ${
-            isDone ? "line-through" : ""
-          }`}
-          style={{ color: "var(--text-primary)" }}
-          title={item.title}
-        >
-          {item.title}
-        </span>
-
-        <div className="flex items-center gap-3 shrink-0 text-[11.5px]">
-          {metaLabel && (
-            <span
-              className="hidden sm:inline max-w-[180px] truncate"
-              style={{ color: "var(--text-muted)" }}
-              title={metaLabel}
-            >
-              {metaLabel}
-            </span>
-          )}
-          <span
-            className="font-mono tabular-nums"
-            style={{
-              color: isOverdue ? "var(--danger)" : "var(--text-muted)",
-            }}
-            title={item.scheduledAt ? `Due: ${dateLabel}` : `Updated: ${dateLabel}`}
-          >
-            {dateLabel}
-          </span>
-        </div>
-      </div>
+        onOpenTab={(activate = true) =>
+          handleOpenItemTab(item.id, { activate })
+        }
+        onToggleSelection={() => toggleItemSelection(item.id)}
+        onOpenContextMenu={(e) =>
+          onOpenContextMenu({ kind: "list_item", item }, e)
+        }
+        onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
+        onJumpToBook={onJumpToBookLocation}
+        onInlineUpdateTitle={(nextTitle) =>
+          updateListItem(item.id, { title: nextTitle })
+        }
+        onInlineUpdateDueDate={(nextDateKey) =>
+          updateListItem(item.id, {
+            scheduledAt: nextDateKey
+              ? new Date(`${nextDateKey}T12:00:00`).toISOString()
+              : null,
+          })
+        }
+      />
     );
   };
+
+  const handleInlineAddInGroup = useCallback(
+    (
+      group: { key: string; label: string; listId?: string },
+      rawText: string,
+    ) => {
+      const trimmed = rawText.trim();
+      if (!trimmed) return;
+      const targetListId =
+        group.listId ||
+        (sublistFilter !== "all" && sublistFilter !== "direct"
+          ? sublistFilter
+          : currentList?.id) ||
+        smartAddTargetListId ||
+        activeLists[0]?.id;
+      if (!targetListId) return;
+
+      let targetStatus: ListItemStatus =
+        scope.kind === "smart"
+          ? scope.status
+          : localState.statusFilter === "all"
+            ? "inbox"
+            : localState.statusFilter;
+
+      if (
+        !isSmartScope &&
+        effectiveGroupBy === "status" &&
+        STATUS_ORDER.includes(group.key as ListItemStatus)
+      ) {
+        targetStatus = group.key as ListItemStatus;
+      }
+
+      let finalRaw = trimmed;
+      if (effectiveGroupBy === "tag" && group.label.startsWith("#")) {
+        const tagToken = group.label.slice(1).toLowerCase();
+        if (!finalRaw.toLowerCase().includes(`#${tagToken}`)) {
+          finalRaw = `${finalRaw} #${tagToken}`;
+        }
+      }
+
+      const created = handleQuickAddListItem(targetListId, finalRaw, targetStatus);
+      if (created && effectiveGroupBy === "date" && group.key.startsWith("date:")) {
+        const dateKey = group.key.slice("date:".length);
+        if (dateKey && !created.scheduledAt) {
+          updateListItem(created.id, {
+            scheduledAt: new Date(`${dateKey}T12:00:00`).toISOString(),
+          });
+        }
+      }
+      setAddingGroupKey(null);
+      setGroupDraftText("");
+    },
+    [
+      sublistFilter,
+      currentList?.id,
+      smartAddTargetListId,
+      activeLists,
+      scope,
+      localState.statusFilter,
+      isSmartScope,
+      effectiveGroupBy,
+      handleQuickAddListItem,
+      updateListItem,
+    ],
+  );
 
   const renderLinkedNotesContent = (compactPane: boolean) => {
     if (!linkedContextList) return null;
@@ -3248,6 +2810,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
           subTab: nextScope.kind === "smart" ? "items" : prev.subTab,
         };
       });
+      setSublistFilter("all");
+      setAddingGroupKey(null);
+      setGroupDraftText("");
       setSelectedIds(new Set());
       setSelectionMode(false);
       setIsWorkspaceTab(false);
@@ -3257,13 +2822,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [listTreeIndex.byId, pushNavHistory],
   );
 
-  // Global Ctrl+K Quick Switcher & Quiet-row Keyboard Navigation
+  // Global Ctrl+K Quick Switcher & Stacked-row Keyboard Navigation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setQuickSwitcherOpen((o) => !o);
         return;
+      }
+
+      if (e.key === "Escape") {
+        setHeaderMenuOpen(false);
+        setStatusDropdownOpen(false);
+        setTagDropdownOpen(false);
+        setDisplayMenuOpen(false);
       }
 
       if (
@@ -3292,12 +2864,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
         return;
       }
 
-      if (e.key === "ArrowDown") {
+      if (e.key === "ArrowDown" || e.key === "j") {
         e.preventDefault();
         setFocusedRowIndex((idx) =>
           Math.min(renderedItemOrder.length - 1, idx + 1),
         );
-      } else if (e.key === "ArrowUp") {
+      } else if (e.key === "ArrowUp" || e.key === "k") {
         e.preventDefault();
         setFocusedRowIndex((idx) => Math.max(0, idx - 1));
       } else if (e.key === "Enter" && focusedRowIndex >= 0) {
@@ -3305,6 +2877,21 @@ export const ListsView: React.FC<ListsViewProps> = ({
         if (item) {
           e.preventDefault();
           handleOpenItem(item);
+        }
+      } else if (e.key === " " && focusedRowIndex >= 0) {
+        const item = renderedItemOrder[focusedRowIndex];
+        if (item) {
+          e.preventDefault();
+          const curIdx = STATUS_ORDER.indexOf(item.status);
+          const nextStatus =
+            STATUS_ORDER[(curIdx + 1) % STATUS_ORDER.length] || "inbox";
+          handleChangeItemStatus(item.id, nextStatus);
+        }
+      } else if (e.key.toLowerCase() === "x" && focusedRowIndex >= 0) {
+        const item = renderedItemOrder[focusedRowIndex];
+        if (item) {
+          e.preventDefault();
+          toggleItemSelection(item.id);
         }
       } else if (e.key === "Escape" && focusedRowIndex >= 0) {
         setFocusedRowIndex(-1);
@@ -3323,415 +2910,140 @@ export const ListsView: React.FC<ListsViewProps> = ({
     activeTabItem,
     activeLayout.viewMode,
     renderedItemOrder,
-    focusedRowIndex,
-    handleOpenItem,
   ]);
 
-  // Horizontal Shelf Items: child sub-lists inside parent list, matching root lists inside Smart Status, or all matching lists during search
-  const listLastActivityByListId = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const item of workspace.listItems) {
-      const ts = item.updatedAt || item.createdAt;
-      const cur = map.get(item.listId);
-      if (!cur || ts > cur) map.set(item.listId, ts);
-    }
-    return map;
-  }, [workspace.listItems]);
+  const filteredDropdownTags = useMemo(() => {
+    const q = tagDropdownQuery.trim().toLowerCase();
+    if (!q) return scopeUniqueTags;
+    return scopeUniqueTags.filter((t) => t.toLowerCase().includes(q));
+  }, [scopeUniqueTags, tagDropdownQuery]);
 
-  const listsShelfItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (q) {
-      return flattenedLists
-        .filter(
-          (n) =>
-            n.list.title.toLowerCase().includes(q) ||
-            n.pathLabel.toLowerCase().includes(q),
-        )
-        .map((n) => ({
-          list: n.list,
-          pathLabel: n.depth > 0 ? n.pathLabel : null,
-          count: listItemCountsByCollection.get(n.list.id) || 0,
-        }));
+  const inProgressYouTubeCourses = useMemo(() => {
+    if (!isCoursesScope) return [];
+    const candidates: {
+      item: ListItem;
+      yt: NonNullable<ReturnType<typeof parseYouTubeCourseUrl>>;
+      resumeLabel: string;
+      sortStamp: number;
+    }[] = [];
+    for (const item of scopeItemsAll) {
+      if (item.status === "done" || item.status === "dropped" || !item.url) {
+        continue;
+      }
+      const yt = parseYouTubeCourseUrl(item.url);
+      if (!yt) continue;
+      const progress = courseProgressMap[item.id];
+      const hasProgress = Boolean(progress && progress.currentTime > 0);
+      if (!hasProgress && item.status !== "processing") continue;
+      const resumeLabel =
+        formatCourseResumeLabel(progress, item.status) || "Resume";
+      const sortStamp = progress?.updatedAt
+        ? new Date(progress.updatedAt).getTime()
+        : new Date(item.updatedAt || item.createdAt).getTime();
+      candidates.push({ item, yt, resumeLabel, sortStamp });
     }
+    candidates.sort((a, b) => b.sortStamp - a.sortStamp);
+    return candidates.slice(0, 3);
+  }, [isCoursesScope, scopeItemsAll, courseProgressMap]);
 
-    if (scope.kind === "list" && directSublists.length > 0) {
-      return directSublists.map((sub) => ({
-        list: sub,
-        pathLabel: null,
-        count: listItemCountsByCollection.get(sub.id) || 0,
-      }));
-    }
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      (!isSmartScope && localState.statusFilter !== "all") ||
+      localState.tagFilter !== "all" ||
+      sublistFilter !== "all",
+  );
 
-    if (scope.kind === "smart") {
-      const matchingListIds = new Set(
-        workspace.listItems
-          .filter((i) => i.status === scope.status)
-          .map((i) => i.listId),
-      );
-      const rootLists = listTreeIndex.rootLists;
-      return rootLists
-        .filter((root) => {
-          const descendants = getDescendantListIds(
-            root.id,
-            listTreeIndex.childrenMap,
-          );
-          return descendants.some((id) => matchingListIds.has(id));
-        })
-        .map((root) => {
-          const descendants = new Set(
-            getDescendantListIds(root.id, listTreeIndex.childrenMap),
-          );
-          const count = workspace.listItems.filter(
-            (i) => i.status === scope.status && descendants.has(i.listId),
-          ).length;
-          return { list: root, pathLabel: null, count };
-        });
-    }
-
-    return [];
-  }, [
-    search,
-    flattenedLists,
-    listItemCountsByCollection,
-    scope,
-    directSublists,
-    workspace.listItems,
-    listTreeIndex.rootLists,
-    listTreeIndex.childrenMap,
-  ]);
-
-  const syncShelfScrollState = useCallback(() => {
-    const el = shelfRef.current;
-    if (!el) {
-      setShelfScrollState({ left: false, right: false });
-      return;
-    }
-    setShelfScrollState({
-      left: el.scrollLeft > 4,
-      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4,
-    });
+  const handleResetAllFilters = useCallback(() => {
+    setSearch("");
+    setSublistFilter("all");
+    setLocalState((prev) => ({
+      ...prev,
+      statusFilter: "all",
+      tagFilter: "all",
+    }));
   }, []);
 
-  useEffect(() => {
-    syncShelfScrollState();
-  }, [listsShelfItems.length, syncShelfScrollState]);
+  const resolvedCaptureTargetListId = useMemo(() => {
+    const savedListTarget = listAddTargetByScope[scopeKey];
+    if (scope.kind === "smart") {
+      return smartAddTargetListId && listById.has(smartAddTargetListId)
+        ? smartAddTargetListId
+        : activeLists[0]?.id || "";
+    }
+    if (savedListTarget && listById.has(savedListTarget)) {
+      return savedListTarget;
+    }
+    if (
+      sublistFilter !== "all" &&
+      sublistFilter !== "direct" &&
+      listById.has(sublistFilter)
+    ) {
+      return sublistFilter;
+    }
+    return currentList?.id || activeLists[0]?.id || "";
+  }, [
+    listAddTargetByScope,
+    scopeKey,
+    scope.kind,
+    smartAddTargetListId,
+    listById,
+    activeLists,
+    sublistFilter,
+    currentList?.id,
+  ]);
 
-  const renderListsShelf = () => {
-    if (listsShelfItems.length === 0) return null;
-    const shelfHeading = search.trim()
-      ? `Matching Lists (${listsShelfItems.length})`
-      : scope.kind === "smart"
-        ? `Lists with ${activeSmartMeta?.label || "Items"}`
-        : `Sub-lists (${listsShelfItems.length})`;
+  const resolvedCaptureStatus: ListItemStatus =
+    captureStatusByScope[scopeKey] ??
+    (scope.kind === "smart"
+      ? scope.status
+      : localState.statusFilter === "all"
+        ? "inbox"
+        : localState.statusFilter);
 
-    return (
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className="text-[11px] font-semibold uppercase tracking-wider"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {shelfHeading}
-          </span>
-          <div className="flex items-center gap-1">
-            {currentList && !search.trim() && (
-              <button
-                type="button"
-                onClick={() => openCreateSublistModal(currentList)}
-                className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-                title={`New sub-list inside ${currentList.title}`}
-              >
-                <Plus className="w-3 h-3" />
-                <span>Sub-list</span>
-              </button>
-            )}
-            {(shelfScrollState.left || shelfScrollState.right) && (
-              <div className="hidden sm:flex items-center gap-0.5">
-                <button
-                  type="button"
-                  disabled={!shelfScrollState.left}
-                  onClick={() =>
-                    shelfRef.current?.scrollBy({ left: -240, behavior: "smooth" })
-                  }
-                  aria-label="Scroll lists left"
-                  className="h-6 w-6 flex items-center justify-center rounded-md disabled:opacity-30 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!shelfScrollState.right}
-                  onClick={() =>
-                    shelfRef.current?.scrollBy({ left: 240, behavior: "smooth" })
-                  }
-                  aria-label="Scroll lists right"
-                  className="h-6 w-6 flex items-center justify-center rounded-md disabled:opacity-30 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div
-          ref={shelfRef}
-          onScroll={syncShelfScrollState}
-          className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1"
-        >
-          {listsShelfItems.map(({ list, pathLabel, count }) => {
-            const listColor = list.color || "#4f46e5";
-            const childCount = (listTreeIndex.childrenMap.get(list.id) || []).length;
-            const lastTs = listLastActivityByListId.get(list.id);
-            const isDropHover = shelfDropListId === list.id;
-
-            return (
-              <div
-                key={list.id}
-                role="button"
-                tabIndex={0}
-                onClick={(e) => {
-                  if (e.ctrlKey || e.metaKey) {
-                    e.preventDefault();
-                    handlePinScopeTab(makeListTabKey(list.id));
-                    return;
-                  }
-                  handleSelectScope({ kind: "list", listId: list.id });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handleSelectScope({ kind: "list", listId: list.id });
-                  }
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setShelfContextMenu({
-                    list,
-                    x: e.clientX,
-                    y: e.clientY,
-                  });
-                }}
-                onDragOver={(e) => {
-                  if (
-                    !e.dataTransfer.types.includes(
-                      "application/x-kanso-list-item-id",
-                    )
-                  ) {
-                    return;
-                  }
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  setShelfDropListId(list.id);
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                    setShelfDropListId((prev) =>
-                      prev === list.id ? null : prev,
-                    );
-                  }
-                }}
-                onDrop={(e) => {
-                  if (
-                    !e.dataTransfer.types.includes(
-                      "application/x-kanso-list-item-id",
-                    )
-                  ) {
-                    return;
-                  }
-                  const itemId =
-                    e.dataTransfer.getData("application/x-kanso-list-item-id") ||
-                    activeDragItemIdRef.current;
-                  setShelfDropListId(null);
-                  clearAllDragStates();
-                  if (!itemId) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  handleMoveItemToList(itemId, list.id);
-                }}
-                className="shrink-0 w-[196px] rounded-xl border px-3 py-2.5 flex flex-col justify-between gap-2 cursor-pointer transition-colors hover:border-[var(--border-strong)]"
-                style={{
-                  backgroundColor: isDropHover
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface)",
-                  borderColor: isDropHover
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                }}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span
-                    className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
-                    style={{
-                      backgroundColor: `${listColor}1a`,
-                      color: listColor,
-                    }}
-                  >
-                    <CollectionIcon name={list.icon} className="w-3.5 h-3.5" />
-                  </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {count}
-                  </span>
-                </div>
-
-                <div className="min-w-0">
-                  <div
-                    className="text-[13px] font-semibold truncate"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {list.title}
-                  </div>
-                  <div
-                    className="text-[11px] truncate flex items-center gap-1.5"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {pathLabel ? (
-                      <span className="truncate">{pathLabel}</span>
-                    ) : childCount > 0 ? (
-                      <span className="font-mono tabular-nums">
-                        {childCount} {childCount === 1 ? "sub-list" : "sub-lists"}
-                      </span>
-                    ) : lastTs ? (
-                      <span className="font-mono tabular-nums">
-                        {formatCompactDayHeading(toLocalDateKey(lastTs))}
-                      </span>
-                    ) : (
-                      <span>Empty</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {shelfContextMenu && (
-          <div
-            className="fixed inset-0 z-[80]"
-            onClick={() => setShelfContextMenu(null)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setShelfContextMenu(null);
-            }}
-          >
-            <div
-              className="fixed w-48 rounded-xl border p-1 space-y-0.5"
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                left:
-                  typeof window !== "undefined"
-                    ? Math.min(
-                        Math.max(12, shelfContextMenu.x),
-                        window.innerWidth - 204,
-                      )
-                    : shelfContextMenu.x,
-                top:
-                  typeof window !== "undefined"
-                    ? Math.min(
-                        Math.max(12, shelfContextMenu.y),
-                        window.innerHeight - 196,
-                      )
-                    : shelfContextMenu.y,
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-strong)",
-                boxShadow: "var(--shadow-popover)",
-              }}
-            >
-              <div
-                className="px-2.5 py-1 text-[11px] font-semibold truncate border-b mb-0.5"
-                style={{
-                  color: "var(--text-muted)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                {shelfContextMenu.list.title}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = shelfContextMenu.list;
-                  setShelfContextMenu(null);
-                  handleSelectScope({ kind: "list", listId: target.id });
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <ExternalLink className="w-3.5 h-3.5 opacity-75" />
-                <span>Open List</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = shelfContextMenu.list;
-                  setShelfContextMenu(null);
-                  handlePinScopeTab(makeListTabKey(target.id));
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <Pin className="w-3.5 h-3.5 opacity-75" />
-                <span>Pin as Tab</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = shelfContextMenu.list;
-                  setShelfContextMenu(null);
-                  openCreateSublistModal(target);
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <FolderPlus className="w-3.5 h-3.5 opacity-75" />
-                <span>New Sublist</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = shelfContextMenu.list;
-                  setShelfContextMenu(null);
-                  setListModal({
-                    mode: "edit",
-                    list: target,
-                    title: target.title,
-                    icon: target.icon,
-                    color: target.color || LIST_COLORS[0],
-                    listType: target.listType || "custom",
-                    parentId: target.parentId ?? null,
-                  });
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <Pencil className="w-3.5 h-3.5 opacity-75" />
-                <span>Rename / Edit</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = shelfContextMenu.list;
-                  setShelfContextMenu(null);
-                  setDeleteTargetList(target);
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--danger)" }}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete List</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  };
+  const renderCaptureComposer = (
+    previewPosition: "top" | "bottom",
+    elevated = false,
+  ) => (
+    <ListsCaptureBar
+      lists={activeLists}
+      targetListId={resolvedCaptureTargetListId}
+      onTargetListChange={(nextId) => {
+        if (scope.kind === "smart") {
+          setSmartAddTargetListId(nextId);
+        } else {
+          setListAddTargetByScope((prev) => ({
+            ...prev,
+            [scopeKey]: nextId,
+          }));
+        }
+      }}
+      status={resolvedCaptureStatus}
+      onStatusChange={(nextStatus) =>
+        setCaptureStatusByScope((prev) => ({
+          ...prev,
+          [scopeKey]: nextStatus,
+        }))
+      }
+      availableTags={scopeUniqueTags}
+      onSubmitItem={(targetId, raw, chosenStatus) => {
+        const created = handleQuickAddListItem(targetId, raw, chosenStatus);
+        if (!created) return false;
+        if (scope.kind === "list" && !scopedListIdSet?.has(targetId)) {
+          const targetTitle = listById.get(targetId)?.title || "target list";
+          pushToast(`Added to ${targetTitle}`, "neutral");
+        } else if (scope.kind === "smart" && chosenStatus !== scope.status) {
+          pushToast(
+            `Added to ${STATUS_META[chosenStatus].label}`,
+            "neutral",
+          );
+        }
+        return true;
+      }}
+      previewPosition={previewPosition}
+      compact
+      elevated={elevated}
+    />
+  );
 
   return (
     <div
@@ -3822,366 +3134,233 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onToggleSplitItem={handleToggleSplitItem}
       />
 
-      {/* ================= PINNED TOP CHROME (Home View Only) ================= */}
+      {/* ================= PINNED TWO-TIER TOP CHROME + STICKY COMPOSER ================= */}
       {!isWorkspaceTab && !activeTabItem && (
-      <div className="shrink-0 relative z-20">
-        {/* Row 1: Unified Compact View Header */}
-        <header
-          className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-3.5 pb-3 border-b"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          {currentList ? (
-            <>
-              <div className="flex items-center gap-2 min-w-0">
-                {/* Desktop Collapsed Sidebar Reopen */}
-                {localState.sidebarCollapsedDesktop && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        sidebarCollapsedDesktop: false,
-                      }))
-                    }
-                    title="Show lists sidebar"
-                    aria-label="Show lists sidebar"
-                    className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <PanelLeftOpen className="w-4 h-4" />
-                  </button>
-                )}
-
-                {/* Back / Forward Navigation */}
-                <div className="hidden sm:flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={!canGoBack}
-                    onClick={handleGoBack}
-                    title="Back"
-                    aria-label="Go back"
-                    className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canGoForward}
-                    onClick={handleGoForward}
-                    title="Forward"
-                    aria-label="Go forward"
-                    className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <span
-                  className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: `${currentList.color || "#4f46e5"}1c`,
-                    color: currentList.color || "#4f46e5",
-                  }}
-                >
-                  <CollectionIcon
-                    name={currentList.icon}
-                    className="w-3.5 h-3.5"
-                  />
-                </span>
-                <div className="min-w-0">
-                  <nav
-                    aria-label="List hierarchy breadcrumb"
-                    className="flex items-center gap-1 text-[11px] min-w-0 mb-0.5"
-                    style={{ color: "var(--text-muted)" }}
-                  >
+        <div className="shrink-0 relative z-20">
+          {/* Tier 1: Title Bar + Canvas Sub-Tabs + Pin / Inspector / Overflow */}
+          <header
+            className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 pt-3 pb-2.5 border-b"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            {currentList ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  {localState.sidebarCollapsedDesktop && (
                     <button
                       type="button"
                       onClick={() =>
-                        handleSelectScope({ kind: "smart", status: "inbox" })
+                        setLocalState((prev) => ({
+                          ...prev,
+                          sidebarCollapsedDesktop: false,
+                        }))
                       }
-                      className="hover:underline cursor-pointer shrink-0"
+                      title="Show lists sidebar"
+                      aria-label="Show lists sidebar"
+                      className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
                     >
-                      Lists
+                      <PanelLeftOpen className="w-4 h-4" />
                     </button>
-                    {currentAncestors.slice(0, -1).map((anc) => (
-                      <React.Fragment key={anc.id}>
-                        <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                  )}
+
+                  <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canGoBack}
+                      onClick={handleGoBack}
+                      title="Back"
+                      aria-label="Go back"
+                      className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canGoForward}
+                      onClick={handleGoForward}
+                      title="Forward"
+                      aria-label="Go forward"
+                      className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <span
+                    className="h-8 w-8 rounded-xl flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: `${currentList.color || "#4f46e5"}1c`,
+                      color: currentList.color || "#4f46e5",
+                    }}
+                  >
+                    <CollectionIcon
+                      name={currentList.icon}
+                      className="w-4 h-4"
+                    />
+                  </span>
+
+                  <div className="min-w-0">
+                    {currentAncestors.length > 1 && (
+                      <nav
+                        aria-label="List hierarchy breadcrumb"
+                        className="flex items-center gap-1 text-[11px] min-w-0 mb-0.5"
+                        style={{ color: "var(--text-muted)" }}
+                      >
                         <button
                           type="button"
                           onClick={() =>
-                            handleSelectScope({ kind: "list", listId: anc.id })
+                            handleSelectScope({ kind: "smart", status: "inbox" })
                           }
-                          className="hover:underline truncate max-w-[140px] cursor-pointer"
-                          style={{ color: "var(--text-secondary)" }}
-                          title={`Open ${anc.title}`}
+                          className="hover:underline cursor-pointer shrink-0"
                         >
-                          {anc.title}
+                          Lists
                         </button>
-                      </React.Fragment>
-                    ))}
-                  </nav>
-                  <div className="flex items-baseline gap-2.5 min-w-0">
-                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
-                      {currentList.title}
-                    </h1>
-                    <span
-                      className="text-xs font-mono tabular-nums shrink-0 hidden sm:inline"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {scopeItemsAll.length}{" "}
-                      {scopeItemsAll.length === 1 ? "item" : "items"}
-                    </span>
+                        {currentAncestors.slice(0, -1).map((anc) => (
+                          <React.Fragment key={anc.id}>
+                            <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSelectScope({
+                                  kind: "list",
+                                  listId: anc.id,
+                                })
+                              }
+                              className="hover:underline truncate max-w-[140px] cursor-pointer"
+                              style={{ color: "var(--text-secondary)" }}
+                              title={`Open ${anc.title}`}
+                            >
+                              {anc.title}
+                            </button>
+                          </React.Fragment>
+                        ))}
+                      </nav>
+                    )}
+
+                    <div className="flex items-baseline gap-2 min-w-0">
+                      <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
+                        {currentList.title}
+                      </h1>
+                      <span
+                        className="text-xs font-mono tabular-nums shrink-0"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {scopeItemsAll.length}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setQuickSwitcherOpen(true)}
-                  title="Quick Switcher (Ctrl+K)"
-                  aria-label="Quick Switcher"
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline font-mono text-[10px] opacity-70">
-                    Ctrl+K
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handlePinScopeTab(makeListTabKey(currentList.id))}
-                  title="Pin list as tab"
-                  aria-label="Pin list as tab"
-                  className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: localState.pinnedScopeKeys.includes(
-                      makeListTabKey(currentList.id),
-                    )
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: localState.pinnedScopeKeys.includes(
-                      makeListTabKey(currentList.id),
-                    )
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: localState.pinnedScopeKeys.includes(
-                      makeListTabKey(currentList.id),
-                    )
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  <Pin className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openCreateSublistModal(currentList)}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                  title={`New sub-list inside ${currentList.title}`}
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">Sub-list</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setListModal({
-                      mode: "edit",
-                      list: currentList,
-                      title: currentList.title,
-                      icon: currentList.icon,
-                      color: currentList.color || LIST_COLORS[0],
-                      listType: currentList.listType || "custom",
-                      parentId: currentList.parentId ?? null,
-                    })
-                  }
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                  title="Edit list"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Edit</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDeleteTargetList(currentList)}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--danger)",
-                  }}
-                  title="Delete list"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Delete</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
-                  }
-                  className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: prefs.splitOpen
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: prefs.splitOpen
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: prefs.splitOpen
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                  }}
-                  title={
-                    prefs.splitOpen ? "Hide right pane" : "Show right pane"
-                  }
-                  aria-pressed={prefs.splitOpen}
-                >
-                  <PanelRight className="w-3.5 h-3.5" />
-                  <span>
-                    {effectiveRightPaneMode === "inspector"
-                      ? "Inspector"
-                      : "Linked"}
-                  </span>
-                </button>
-              </div>
-            </>
-          ) : activeSmartMeta && SmartHeaderIcon ? (
-            <>
-              <div className="flex items-center gap-2 min-w-0">
-                {/* Desktop Collapsed Sidebar Reopen */}
-                {localState.sidebarCollapsedDesktop && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        sidebarCollapsedDesktop: false,
-                      }))
-                    }
-                    title="Show lists sidebar"
-                    aria-label="Show lists sidebar"
-                    className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                {/* Right: Canvas Sub-tabs (Items | Notes | Events) + Pin + Inspector + Overflow */}
+                <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                  <div
+                    role="tablist"
+                    aria-label="List canvas sections"
+                    className="inline-flex items-center p-0.5 rounded-lg border"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
                     }}
                   >
-                    <PanelLeftOpen className="w-4 h-4" />
-                  </button>
-                )}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={localState.subTab === "items"}
+                      onClick={() => handleSelectContextTab("items")}
+                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          localState.subTab === "items"
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                        color:
+                          localState.subTab === "items"
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <span>Items</span>
+                      <span className="font-mono tabular-nums text-[11px] opacity-75">
+                        {scopeItemsAll.length}
+                      </span>
+                    </button>
 
-                <div className="hidden sm:flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={!canGoBack}
-                    onClick={handleGoBack}
-                    title="Back"
-                    aria-label="Go back"
-                    className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canGoForward}
-                    onClick={handleGoForward}
-                    title="Forward"
-                    aria-label="Go forward"
-                    className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={localState.subTab === "notes"}
+                      onClick={() => handleSelectContextTab("notes")}
+                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          localState.subTab === "notes"
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                        color:
+                          localState.subTab === "notes"
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Notes</span>
+                      <span className="font-mono tabular-nums text-[11px] opacity-75">
+                        {linkedNotes.length}
+                      </span>
+                    </button>
 
-                <span
-                  className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    color: activeSmartMeta.color,
-                  }}
-                >
-                  <SmartHeaderIcon className="w-3.5 h-3.5" />
-                </span>
-                <div className="flex items-baseline gap-2.5 min-w-0">
-                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
-                    All {activeSmartMeta.label}
-                  </h1>
-                  <span
-                    className="text-xs font-mono tabular-nums shrink-0 hidden sm:inline"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {scopeItemsAll.length}{" "}
-                    {scopeItemsAll.length === 1 ? "item" : "items"} across lists
-                  </span>
-                </div>
-              </div>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={localState.subTab === "events"}
+                      onClick={() => handleSelectContextTab("events")}
+                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          localState.subTab === "events"
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                        color:
+                          localState.subTab === "events"
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Events</span>
+                      <span className="font-mono tabular-nums text-[11px] opacity-75">
+                        {linkedEvents.length}
+                      </span>
+                    </button>
+                  </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setQuickSwitcherOpen(true)}
-                  title="Quick Switcher (Ctrl+K)"
-                  aria-label="Quick Switcher"
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline font-mono text-[10px] opacity-70">
-                    Ctrl+K
-                  </span>
-                </button>
-                {scope.kind === "smart" && (
                   <button
                     type="button"
                     onClick={() =>
-                      handlePinScopeTab(makeSmartStatusTabKey(scope.status))
+                      handlePinScopeTab(makeListTabKey(currentList.id))
                     }
-                    title="Pin smart view as tab"
-                    aria-label="Pin smart view as tab"
+                    title="Pin list as tab"
+                    aria-label="Pin list as tab"
                     className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                     style={{
                       backgroundColor: localState.pinnedScopeKeys.includes(
-                        makeSmartStatusTabKey(scope.status),
+                        makeListTabKey(currentList.id),
                       )
                         ? "var(--accent-soft)"
                         : "var(--bg-surface)",
                       borderColor: localState.pinnedScopeKeys.includes(
-                        makeSmartStatusTabKey(scope.status),
+                        makeListTabKey(currentList.id),
                       )
                         ? "var(--accent)"
                         : "var(--border-subtle)",
                       color: localState.pinnedScopeKeys.includes(
-                        makeSmartStatusTabKey(scope.status),
+                        makeListTabKey(currentList.id),
                       )
                         ? "var(--accent)"
                         : "var(--text-secondary)",
@@ -4189,247 +3368,331 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   >
                     <Pin className="w-3.5 h-3.5" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
-                  }
-                  className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: prefs.splitOpen
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: prefs.splitOpen
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: prefs.splitOpen
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                  }}
-                  aria-pressed={prefs.splitOpen}
-                >
-                  <PanelRight className="w-3.5 h-3.5" />
-                  <span>Inspector</span>
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-between w-full gap-2">
-              <div className="flex items-center gap-2">
-                {localState.sidebarCollapsedDesktop && (
+
                   <button
                     type="button"
                     onClick={() =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        sidebarCollapsedDesktop: false,
-                      }))
+                      setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
                     }
-                    title="Show lists sidebar"
-                    aria-label="Show lists sidebar"
-                    className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                    className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: prefs.splitOpen
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: prefs.splitOpen
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: prefs.splitOpen
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                    title={
+                      prefs.splitOpen
+                        ? "Hide item inspector"
+                        : "Show item inspector"
+                    }
+                    aria-pressed={prefs.splitOpen}
+                  >
+                    <PanelRight className="w-3.5 h-3.5" />
+                    <span>Inspector</span>
+                  </button>
+
+                  {/* Overflow Menu: New Sub-list, Edit List, Delete List */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setHeaderMenuOpen((o) => !o)}
+                      aria-expanded={headerMenuOpen}
+                      aria-haspopup="menu"
+                      title="List actions"
+                      aria-label="List actions"
+                      className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{
+                        backgroundColor: headerMenuOpen
+                          ? "var(--bg-surface-subtle)"
+                          : "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+
+                    {headerMenuOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setHeaderMenuOpen(false)}
+                        />
+                        <div
+                          role="menu"
+                          className="absolute right-0 top-9 z-40 w-44 rounded-xl border p-1 space-y-0.5"
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            borderColor: "var(--border-strong)",
+                            boxShadow: "var(--shadow-popover)",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              openCreateSublistModal(currentList);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            <FolderPlus className="w-3.5 h-3.5 opacity-75" />
+                            <span>New Sub-list</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              setListModal({
+                                mode: "edit",
+                                list: currentList,
+                                title: currentList.title,
+                                icon: currentList.icon,
+                                color: currentList.color || LIST_COLORS[0],
+                                listType: currentList.listType || "custom",
+                                parentId: currentList.parentId ?? null,
+                              });
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            <Pencil className="w-3.5 h-3.5 opacity-75" />
+                            <span>Edit List</span>
+                          </button>
+
+                          <div
+                            className="my-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setHeaderMenuOpen(false);
+                              setDeleteTargetList(currentList);
+                            }}
+                            className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{ color: "var(--danger)" }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete List</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
+            ) : activeSmartMeta && SmartHeaderIcon ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  {localState.sidebarCollapsedDesktop && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLocalState((prev) => ({
+                          ...prev,
+                          sidebarCollapsedDesktop: false,
+                        }))
+                      }
+                      title="Show lists sidebar"
+                      aria-label="Show lists sidebar"
+                      className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <PanelLeftOpen className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canGoBack}
+                      onClick={handleGoBack}
+                      title="Back"
+                      aria-label="Go back"
+                      className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canGoForward}
+                      onClick={handleGoForward}
+                      title="Forward"
+                      aria-label="Go forward"
+                      className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-30 cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <span
+                    className="h-8 w-8 rounded-xl flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      color: activeSmartMeta.color,
+                    }}
+                  >
+                    <SmartHeaderIcon className="w-4 h-4" />
+                  </span>
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
+                      All {activeSmartMeta.label}
+                    </h1>
+                    <span
+                      className="text-xs font-mono tabular-nums shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {scopeItemsAll.length}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {scope.kind === "smart" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePinScopeTab(makeSmartStatusTabKey(scope.status))
+                      }
+                      title="Pin smart view as tab"
+                      aria-label="Pin smart view as tab"
+                      className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{
+                        backgroundColor: localState.pinnedScopeKeys.includes(
+                          makeSmartStatusTabKey(scope.status),
+                        )
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                        borderColor: localState.pinnedScopeKeys.includes(
+                          makeSmartStatusTabKey(scope.status),
+                        )
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: localState.pinnedScopeKeys.includes(
+                          makeSmartStatusTabKey(scope.status),
+                        )
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      <Pin className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
+                    }
+                    className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: prefs.splitOpen
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: prefs.splitOpen
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: prefs.splitOpen
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                    aria-pressed={prefs.splitOpen}
+                  >
+                    <PanelRight className="w-3.5 h-3.5" />
+                    <span>Inspector</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-between w-full gap-2">
+                <div className="flex items-center gap-2">
+                  {localState.sidebarCollapsedDesktop && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLocalState((prev) => ({
+                          ...prev,
+                          sidebarCollapsedDesktop: false,
+                        }))
+                      }
+                      title="Show lists sidebar"
+                      aria-label="Show lists sidebar"
+                      className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <PanelLeftOpen className="w-4 h-4" />
+                    </button>
+                  )}
+                  <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
+                    Lists
+                  </h1>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setQuickSwitcherOpen(true)}
+                    title="Quick Switcher (Ctrl+K)"
+                    aria-label="Quick Switcher"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
                       color: "var(--text-secondary)",
                     }}
                   >
-                    <PanelLeftOpen className="w-4 h-4" />
-                  </button>
-                )}
-                <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
-                  Lists
-                </h1>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setQuickSwitcherOpen(true)}
-                  title="Quick Switcher (Ctrl+K)"
-                  aria-label="Quick Switcher"
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline font-mono text-[10px] opacity-70">
-                    Ctrl+K
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={openCreateListModal}
-                  className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
-                  }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New List</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </header>
-
-        {/* Row 3: Status Counts & Linked Context Triggers (shown for concrete lists) */}
-        {currentList && (
-          <div
-            className="flex items-center justify-between gap-3 px-4 sm:px-6 py-1.5 border-b overflow-x-auto no-scrollbar"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
-            {/* Left: Status Counts */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  setLocalState((prev) => ({
-                    ...prev,
-                    statusFilter: "all",
-                    subTab: "items",
-                  }))
-                }
-                className="h-7 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                style={{
-                  backgroundColor:
-                    localState.subTab === "items" &&
-                    localState.statusFilter === "all"
-                      ? "var(--bg-surface)"
-                      : "transparent",
-                  color:
-                    localState.subTab === "items" &&
-                    localState.statusFilter === "all"
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                }}
-              >
-                <span>All</span>
-                <span className="font-mono tabular-nums text-[11px] opacity-75">
-                  {scopeItemsAll.length}
-                </span>
-              </button>
-
-              {STATUS_ORDER.map((st) => {
-                const sm = STATUS_META[st];
-                const active =
-                  localState.subTab === "items" &&
-                  localState.statusFilter === st;
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        subTab: "items",
-                        statusFilter: prev.statusFilter === st ? "all" : st,
-                      }))
-                    }
-                    className="h-7 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface)]/60 cursor-pointer"
-                    style={{
-                      backgroundColor: active
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                      color: active ? "var(--accent)" : "var(--text-secondary)",
-                    }}
-                  >
-                    <span>{sm.chipLabel}</span>
-                    <span className="font-mono tabular-nums text-[11px] opacity-75">
-                      {scopeStatusCounts[st]}
+                    <Search className="w-3.5 h-3.5" />
+                    <span className="font-mono text-[10px] opacity-75">
+                      Ctrl+K
                     </span>
                   </button>
-                );
-              })}
-            </div>
+                  <button
+                    type="button"
+                    onClick={openCreateListModal}
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New List</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </header>
 
-            {/* Right: Linked Notes & Events Triggers */}
+          {/* Tier 2: Unified Search + Status Dropdown + Searchable Tags Dropdown + Inline View Mode + Display Popover */}
+          {(currentList || isSmartScope) && localState.subTab === "items" && (
             <div
-              className="flex items-center gap-1 shrink-0 pl-2 border-l"
+              className="px-4 sm:px-6 py-2 border-b bg-[var(--bg-canvas)]"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              <button
-                type="button"
-                onClick={() => {
-                  handleSelectContextTab("notes");
-                  if (isDesktop && !prefs.splitOpen) {
-                    setPrefs((p) => ({ ...p, splitOpen: true }));
-                  }
-                }}
-                className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface)]/60 cursor-pointer"
-                style={{
-                  backgroundColor:
-                    (splitVisible &&
-                      effectiveRightPaneMode === "linked" &&
-                      localState.contextTab === "notes") ||
-                    (!splitVisible && localState.subTab === "notes")
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                  color:
-                    (splitVisible &&
-                      effectiveRightPaneMode === "linked" &&
-                      localState.contextTab === "notes") ||
-                    (!splitVisible && localState.subTab === "notes")
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                }}
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>Notes</span>
-                <span className="font-mono tabular-nums text-[11px] opacity-75">
-                  {linkedNotes.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleSelectContextTab("events");
-                  if (isDesktop && !prefs.splitOpen) {
-                    setPrefs((p) => ({ ...p, splitOpen: true }));
-                  }
-                }}
-                className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface)]/60 cursor-pointer"
-                style={{
-                  backgroundColor:
-                    (splitVisible &&
-                      effectiveRightPaneMode === "linked" &&
-                      localState.contextTab === "events") ||
-                    (!splitVisible && localState.subTab === "events")
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                  color:
-                    (splitVisible &&
-                      effectiveRightPaneMode === "linked" &&
-                      localState.contextTab === "events") ||
-                    (!splitVisible && localState.subTab === "events")
-                      ? "var(--accent)"
-                      : "var(--text-secondary)",
-                }}
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Events</span>
-                <span className="font-mono tabular-nums text-[11px] opacity-75">
-                  {linkedEvents.length}
-                </span>
-              </button>
-            </div>
-          </div>
-        )}
-        {(currentList || isSmartScope) &&
-          (splitVisible || localState.subTab === "items") && (
-            <div
-              className="px-4 sm:px-6 pt-2.5 pb-2.5 border-b bg-[var(--bg-canvas)]"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              {/* Filter / ViewMode / Multi-Select Bar */}
               <div className="flex flex-wrap items-center gap-2">
+                {/* Unified Search & Quick Switcher Command Bar */}
                 <div
-                  className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border flex-1 min-w-[150px]"
+                  className="flex items-center gap-1.5 h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border flex-1 min-w-[175px]"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -4443,7 +3706,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Filter items..."
+                    placeholder="Filter items or jump…"
                     className="flex-1 min-w-0 bg-transparent text-xs outline-none"
                     style={{ color: "var(--text-primary)" }}
                   />
@@ -4452,18 +3715,315 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       type="button"
                       onClick={() => setSearch("")}
                       aria-label="Clear search"
-                      className="opacity-70 hover:opacity-100 cursor-pointer"
+                      className="opacity-70 hover:opacity-100 cursor-pointer shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setQuickSwitcherOpen(true)}
+                    title="Open Quick Switcher (Ctrl+K)"
+                    className="h-5 px-1.5 rounded border text-[10px] font-mono inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    <span>Ctrl+K</span>
+                  </button>
                 </div>
+
+                {/* Single Status Dropdown Filter (Concrete Lists) */}
+                {currentList && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusDropdownOpen((o) => !o);
+                        setTagDropdownOpen(false);
+                        setDisplayMenuOpen(false);
+                      }}
+                      aria-expanded={statusDropdownOpen}
+                      aria-haspopup="listbox"
+                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          localState.statusFilter !== "all"
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                        borderColor:
+                          localState.statusFilter !== "all"
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                        color:
+                          localState.statusFilter !== "all"
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <span>
+                        {localState.statusFilter === "all"
+                          ? "Status: All"
+                          : STATUS_META[localState.statusFilter].chipLabel}
+                      </span>
+                      <ChevronDown className="w-3 h-3 opacity-65" />
+                    </button>
+
+                    {statusDropdownOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setStatusDropdownOpen(false)}
+                        />
+                        <div
+                          role="listbox"
+                          aria-label="Filter by status"
+                          className="absolute left-0 top-9 z-40 w-48 rounded-xl border p-1 space-y-0.5"
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            borderColor: "var(--border-strong)",
+                            boxShadow: "var(--shadow-popover)",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={localState.statusFilter === "all"}
+                            onClick={() => {
+                              setLocalState((prev) => ({
+                                ...prev,
+                                statusFilter: "all",
+                              }));
+                              setStatusDropdownOpen(false);
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{
+                              backgroundColor:
+                                localState.statusFilter === "all"
+                                  ? "var(--accent-soft)"
+                                  : "transparent",
+                              color:
+                                localState.statusFilter === "all"
+                                  ? "var(--accent)"
+                                  : "var(--text-primary)",
+                            }}
+                          >
+                            <span>All statuses</span>
+                            <span className="font-mono text-[11px] opacity-70">
+                              {scopeItemsAll.length}
+                            </span>
+                          </button>
+
+                          {STATUS_ORDER.map((st) => {
+                            const sm = STATUS_META[st];
+                            const Icon = sm.icon;
+                            const active = localState.statusFilter === st;
+                            return (
+                              <button
+                                key={st}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                onClick={() => {
+                                  setLocalState((prev) => ({
+                                    ...prev,
+                                    statusFilter: st,
+                                  }));
+                                  setStatusDropdownOpen(false);
+                                }}
+                                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                style={{
+                                  backgroundColor: active
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                                }}
+                              >
+                                <span className="inline-flex items-center gap-2 min-w-0">
+                                  <Icon
+                                    className="w-3.5 h-3.5 shrink-0"
+                                    style={{ color: sm.color }}
+                                  />
+                                  <span className="truncate">{sm.label}</span>
+                                </span>
+                                <span className="font-mono text-[11px] opacity-70">
+                                  {scopeStatusCounts[st]}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Filterable Tag Dropdown Menu */}
+                {scopeUniqueTags.length > 0 && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTagDropdownOpen((o) => !o);
+                        setTagDropdownQuery("");
+                        setStatusDropdownOpen(false);
+                        setDisplayMenuOpen(false);
+                      }}
+                      aria-expanded={tagDropdownOpen}
+                      aria-haspopup="listbox"
+                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          localState.tagFilter !== "all"
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                        borderColor:
+                          localState.tagFilter !== "all"
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                        color:
+                          localState.tagFilter !== "all"
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <Hash className="w-3 h-3" />
+                      <span className="max-w-[110px] truncate">
+                        {localState.tagFilter === "all"
+                          ? "Tags"
+                          : localState.tagFilter}
+                      </span>
+                      <ChevronDown className="w-3 h-3 opacity-65" />
+                    </button>
+
+                    {tagDropdownOpen && (
+                      <>
+                        <div
+                          className="fixed inset-0 z-30"
+                          onClick={() => setTagDropdownOpen(false)}
+                        />
+                        <div
+                          role="listbox"
+                          aria-label="Filter by tag"
+                          className="absolute right-0 sm:left-0 sm:right-auto top-9 z-40 w-56 rounded-xl border p-1.5 space-y-1.5"
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            borderColor: "var(--border-strong)",
+                            boxShadow: "var(--shadow-popover)",
+                          }}
+                        >
+                          <div
+                            className="flex items-center gap-1.5 h-7 px-2 rounded-lg border"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <Search
+                              className="w-3 h-3 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                            <input
+                              type="text"
+                              value={tagDropdownQuery}
+                              onChange={(e) =>
+                                setTagDropdownQuery(e.target.value)
+                              }
+                              placeholder="Search tags..."
+                              autoFocus
+                              className="flex-1 min-w-0 bg-transparent text-xs outline-none"
+                              style={{ color: "var(--text-primary)" }}
+                            />
+                          </div>
+
+                          <div className="max-h-52 overflow-y-auto space-y-0.5">
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={localState.tagFilter === "all"}
+                              onClick={() => {
+                                setLocalState((prev) => ({
+                                  ...prev,
+                                  tagFilter: "all",
+                                }));
+                                setTagDropdownOpen(false);
+                              }}
+                              className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                              style={{
+                                backgroundColor:
+                                  localState.tagFilter === "all"
+                                    ? "var(--accent-soft)"
+                                    : "transparent",
+                                color:
+                                  localState.tagFilter === "all"
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                              }}
+                            >
+                              <span>All tags</span>
+                              <span className="font-mono text-[11px] opacity-70">
+                                {scopeUniqueTags.length}
+                              </span>
+                            </button>
+
+                            {filteredDropdownTags.length === 0 ? (
+                              <div
+                                className="px-2 py-2 text-xs text-center"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                No matching tags
+                              </div>
+                            ) : (
+                              filteredDropdownTags.map((t) => {
+                                const active = localState.tagFilter === t;
+                                return (
+                                  <button
+                                    key={t}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={active}
+                                    onClick={() => {
+                                      setLocalState((prev) => ({
+                                        ...prev,
+                                        tagFilter:
+                                          prev.tagFilter === t ? "all" : t,
+                                      }));
+                                      setTagDropdownOpen(false);
+                                    }}
+                                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-mono hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                    style={{
+                                      backgroundColor: active
+                                        ? "var(--accent-soft)"
+                                        : "transparent",
+                                      color: active
+                                        ? "var(--accent)"
+                                        : "var(--text-primary)",
+                                    }}
+                                  >
+                                    <span className="truncate">#{t}</span>
+                                    {active && (
+                                      <Check className="w-3 h-3 shrink-0" />
+                                    )}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {/* Mobile Filters Sheet Trigger */}
                 <button
                   type="button"
                   onClick={() => setMobileFilterOpen(true)}
-                  className="lg:hidden h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  className="lg:hidden h-9 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   style={{
                     backgroundColor:
                       activeMobileFilterCount > 0
@@ -4480,7 +4040,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   }}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Filters</span>
+                  <span>Display</span>
                   {activeMobileFilterCount > 0 && (
                     <span className="font-mono text-[11px]">
                       {activeMobileFilterCount}
@@ -4488,9 +4048,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   )}
                 </button>
 
-                {/* Desktop View Mode: Quiet Ledger / Grid Cards / Kanban Board */}
+                {/* Inline View Mode Switcher (Stacked | Grid | Board) */}
                 <div
-                  className="hidden lg:inline-flex items-center h-8 p-0.5 rounded-lg border"
+                  className="inline-flex items-center h-9 lg:h-8 p-0.5 rounded-xl lg:rounded-lg border shrink-0"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -4498,7 +4058,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 >
                   {(
                     [
-                      { id: "stacked", icon: ListIcon, label: "Quiet ledger" },
+                      { id: "stacked", icon: ListIcon, label: "Stacked list" },
                       { id: "grid", icon: LayoutGrid, label: "Grid cards" },
                       { id: "board", icon: Columns3, label: "Kanban board" },
                     ] as {
@@ -4513,12 +4073,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <button
                         key={vm.id}
                         type="button"
-                        onClick={() =>
-                          updateActiveLayout({ viewMode: vm.id })
-                        }
+                        onClick={() => updateActiveLayout({ viewMode: vm.id })}
                         title={vm.label}
                         aria-label={vm.label}
-                        className="h-6.5 w-7 flex items-center justify-center rounded-md cursor-pointer"
+                        className="h-7.5 lg:h-6.5 w-8 lg:w-7 flex items-center justify-center rounded-lg lg:rounded-md cursor-pointer"
                         style={{
                           backgroundColor: active
                             ? "var(--accent-soft)"
@@ -4534,152 +4092,226 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   })}
                 </div>
 
-                {/* Desktop Board Column Axis Switch (when viewing parent list in Kanban mode) */}
-                {activeLayout.viewMode === "board" &&
-                  currentList &&
-                  effectiveHasSublists && (
-                    <select
-                      value={effectiveBoardBy}
-                      onChange={(e) =>
-                        setLocalState((prev) => ({
-                          ...prev,
-                          boardByByScope: {
-                            ...prev.boardByByScope,
-                            [scopeKey]: e.target.value as "status" | "sublist",
-                          },
-                        }))
-                      }
-                      aria-label="Board columns"
-                      className="hidden lg:block h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      <option value="sublist">Columns: Sublists</option>
-                      <option value="status">Columns: Status</option>
-                    </select>
-                  )}
-
-                {/* Desktop Group By & Then By (hidden in Kanban board mode since columns define grouping) */}
-                {activeLayout.viewMode !== "board" && (
-                  <>
-                    <select
-                      value={effectiveGroupBy}
-                      onChange={(e) =>
-                        updateActiveLayout({
-                          groupBy: e.target.value as ListsGroupBy,
-                        })
-                      }
-                      aria-label="Group by"
-                      className="hidden lg:block h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      {effectiveHasSublists && (
-                        <option value="sublist">Group: Sublist</option>
-                      )}
-                      <option value="status">Group: Status</option>
-                      <option value="date">Group: Date</option>
-                      <option value="tag">Group: Tag</option>
-                      <option value="none">Group: None</option>
-                    </select>
-
-                    {effectiveGroupBy !== "none" && (
-                      <select
-                        value={effectiveThenBy}
-                        onChange={(e) =>
-                          updateActiveLayout({
-                            thenBy: e.target.value as ListsGroupBy,
-                          })
-                        }
-                        aria-label="Then by"
-                        className="hidden lg:block h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <option value="none">Then: None</option>
-                        {effectiveHasSublists &&
-                          effectiveGroupBy !== "sublist" && (
-                            <option value="sublist">Then: Sublist</option>
-                          )}
-                        {effectiveGroupBy !== "tag" && (
-                          <option value="tag">Then: Tag</option>
-                        )}
-                        {effectiveGroupBy !== "date" && (
-                          <option value="date">Then: Date</option>
-                        )}
-                        {effectiveGroupBy !== "status" && (
-                          <option value="status">Then: Status</option>
-                        )}
-                      </select>
-                    )}
-                  </>
-                )}
-
-                {/* Desktop Sort Selector + Custom Order Toggle */}
-                <div className="hidden lg:flex items-center gap-1">
-                  <select
-                    value={activeLayout.sortBy}
-                    onChange={(e) =>
-                      updateActiveLayout({
-                        sortBy: e.target.value as ListsSortMode,
-                      })
-                    }
-                    aria-label="Sort items"
-                    className="h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <option value="custom">Sort: Custom Order</option>
-                    <option value="newest">Sort: Recently Added</option>
-                    <option value="oldest">Sort: Oldest First</option>
-                    <option value="title">Sort: Title A–Z</option>
-                  </select>
-
+                {/* Desktop Compact Display Popover (Group By, Then By, Sort, Board Columns, Custom Order) */}
+                <div className="hidden lg:block relative">
                   <button
                     type="button"
-                    onClick={() =>
-                      updateActiveLayout({
-                        sortBy: isCustomSort ? "newest" : "custom",
-                      })
-                    }
-                    title={
-                      isCustomSort
-                        ? "Custom order active — drag items to rearrange"
-                        : "Enable Custom Order (drag & drop)"
-                    }
-                    aria-label={
-                      isCustomSort
-                        ? "Custom drag order active"
-                        : "Switch to Custom Order"
-                    }
-                    aria-pressed={isCustomSort}
-                    className="h-8 w-8 inline-flex items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0"
+                    onClick={() => {
+                      setDisplayMenuOpen((o) => !o);
+                      setStatusDropdownOpen(false);
+                      setTagDropdownOpen(false);
+                    }}
+                    aria-expanded={displayMenuOpen}
+                    aria-haspopup="dialog"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                     style={{
-                      backgroundColor: isCustomSort
+                      backgroundColor: displayMenuOpen
                         ? "var(--accent-soft)"
                         : "var(--bg-surface)",
-                      borderColor: isCustomSort
+                      borderColor: displayMenuOpen
                         ? "var(--accent)"
                         : "var(--border-subtle)",
-                      color: isCustomSort
+                      color: displayMenuOpen
                         ? "var(--accent)"
                         : "var(--text-secondary)",
                     }}
                   >
-                    <GripVertical className="w-3.5 h-3.5" />
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Display</span>
+                    <ChevronDown className="w-3 h-3 opacity-65" />
                   </button>
+
+                  {displayMenuOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-30"
+                        onClick={() => setDisplayMenuOpen(false)}
+                      />
+                      <div
+                        role="dialog"
+                        aria-label="Display options"
+                        className="absolute right-0 top-9 z-40 w-64 rounded-2xl border p-3 space-y-3"
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-strong)",
+                          boxShadow: "var(--shadow-popover)",
+                        }}
+                      >
+                        {activeLayout.viewMode === "board" &&
+                        currentList &&
+                        effectiveHasSublists ? (
+                          <div className="space-y-1">
+                            <label
+                              className="text-[11px] font-semibold uppercase tracking-wide"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Board Columns
+                            </label>
+                            <select
+                              value={effectiveBoardBy}
+                              onChange={(e) =>
+                                setLocalState((prev) => ({
+                                  ...prev,
+                                  boardByByScope: {
+                                    ...prev.boardByByScope,
+                                    [scopeKey]: e.target.value as
+                                      | "status"
+                                      | "sublist",
+                                  },
+                                }))
+                              }
+                              aria-label="Board columns"
+                              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-primary)",
+                              }}
+                            >
+                              <option value="sublist">Sublists</option>
+                              <option value="status">Status</option>
+                            </select>
+                          </div>
+                        ) : (
+                          activeLayout.viewMode !== "board" && (
+                            <>
+                              <div className="space-y-1">
+                                <label
+                                  className="text-[11px] font-semibold uppercase tracking-wide"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  Group By
+                                </label>
+                                <select
+                                  value={effectiveGroupBy}
+                                  onChange={(e) =>
+                                    updateActiveLayout({
+                                      groupBy: e.target.value as ListsGroupBy,
+                                    })
+                                  }
+                                  aria-label="Group by"
+                                  className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: "var(--text-primary)",
+                                  }}
+                                >
+                                  {effectiveHasSublists && (
+                                    <option value="sublist">Sublist</option>
+                                  )}
+                                  <option value="status">Status</option>
+                                  <option value="date">Due / Updated</option>
+                                  <option value="tag">Tag</option>
+                                  <option value="none">None</option>
+                                </select>
+                              </div>
+
+                              {effectiveGroupBy !== "none" && (
+                                <div className="space-y-1">
+                                  <label
+                                    className="text-[11px] font-semibold uppercase tracking-wide"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    Then By
+                                  </label>
+                                  <select
+                                    value={effectiveThenBy}
+                                    onChange={(e) =>
+                                      updateActiveLayout({
+                                        thenBy: e.target.value as ListsGroupBy,
+                                      })
+                                    }
+                                    aria-label="Then by"
+                                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
+                                    style={{
+                                      backgroundColor: "var(--bg-surface)",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--text-primary)",
+                                    }}
+                                  >
+                                    <option value="none">None</option>
+                                    {effectiveHasSublists &&
+                                      effectiveGroupBy !== "sublist" && (
+                                        <option value="sublist">Sublist</option>
+                                      )}
+                                    {effectiveGroupBy !== "tag" && (
+                                      <option value="tag">Tag</option>
+                                    )}
+                                    {effectiveGroupBy !== "date" && (
+                                      <option value="date">Due / Updated</option>
+                                    )}
+                                    {effectiveGroupBy !== "status" && (
+                                      <option value="status">Status</option>
+                                    )}
+                                  </select>
+                                </div>
+                              )}
+                            </>
+                          )
+                        )}
+
+                        <div className="space-y-1">
+                          <label
+                            className="text-[11px] font-semibold uppercase tracking-wide"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Sort Order
+                          </label>
+                          <select
+                            value={activeLayout.sortBy}
+                            onChange={(e) =>
+                              updateActiveLayout({
+                                sortBy: e.target.value as ListsSortMode,
+                              })
+                            }
+                            aria-label="Sort items"
+                            className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-primary)",
+                            }}
+                          >
+                            <option value="custom">Custom Drag Order</option>
+                            <option value="newest">Recently Added</option>
+                            <option value="oldest">Oldest First</option>
+                            <option value="title">Title A–Z</option>
+                          </select>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateActiveLayout({
+                              sortBy: isCustomSort ? "newest" : "custom",
+                            })
+                          }
+                          aria-pressed={isCustomSort}
+                          className="w-full h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: isCustomSort
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                            borderColor: isCustomSort
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: isCustomSort
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <GripVertical className="w-3.5 h-3.5" />
+                            <span>Drag-to-reorder</span>
+                          </span>
+                          <span className="font-mono text-[10px] uppercase">
+                            {isCustomSort ? "On" : "Off"}
+                          </span>
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* Multi-select Toggle Button */}
@@ -4697,7 +4329,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   title="Select multiple items for bulk actions"
                   aria-label="Toggle multi-select mode"
                   aria-pressed={selectionMode || selectedIds.size > 0}
-                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                  className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                   style={{
                     backgroundColor:
                       selectionMode || selectedIds.size > 0
@@ -4719,7 +4351,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
               </div>
             </div>
           )}
-      </div>
+
+          {/* Sticky Top Quick-Capture Composer (Desktop & Tablet md+) */}
+          {(currentList || isSmartScope) && localState.subTab === "items" && (
+            <div
+              className="hidden md:block px-4 sm:px-6 py-2 border-b bg-[var(--bg-canvas)]"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              {renderCaptureComposer("bottom", false)}
+            </div>
+          )}
+        </div>
       )}
 
       {/* ================= FULL-HEIGHT SPLIT BODY ================= */}
@@ -5027,293 +4669,85 @@ export const ListsView: React.FC<ListsViewProps> = ({
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* LEFT PRIMARY PANE + COHESIVE BOTTOM CAPTURE BAR */}
+          {/* FULL-BLEED MAIN CANVAS COLUMN */}
           <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
-            <section className="flex-1 min-w-0 overflow-y-auto overscroll-none px-4 sm:px-6 py-4 space-y-4">
-            {/* TRACKED ITEMS */}
-            {(splitVisible || localState.subTab === "items") && (
-              <>
-                {renderListsShelf()}
+            {localState.subTab === "items" &&
+            activeLayout.viewMode === "board" ? (
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-4 sm:px-6 pt-3 pb-2 gap-3">
+                {/* Compact Horizontal Sub-list Filter Tab Strip */}
+                {currentList && effectiveHasSublists && (
+                  <SublistTabStrip
+                    parentList={currentList}
+                    sublists={effectiveBaseDirectSublists}
+                    activeFilter={sublistFilter}
+                    allCount={scopeItemsAll.length}
+                    directCount={directSublistCount}
+                    sublistCounts={sublistFilterCounts}
+                    onSelectFilter={setSublistFilter}
+                    onFocusSublist={(subId) =>
+                      handleSelectScope({ kind: "list", listId: subId })
+                    }
+                    onCreateSublist={() => openCreateSublistModal(currentList)}
+                    onDropItemOnList={handleMoveItemToList}
+                    activeDragItemIdRef={activeDragItemIdRef}
+                    onClearAllDragStates={clearAllDragStates}
+                  />
+                )}
 
-                {/* Quiet Course Progress Summary Bar */}
-                {isCoursesScope && courseProgressStats && courseProgressStats.total > 0 && (
-                  <div
-                    className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-4"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-center gap-2 text-xs min-w-0">
-                      <span
-                        className="font-semibold font-mono tabular-nums"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        {courseProgressStats.completed} / {courseProgressStats.total} completed
-                      </span>
-                      {courseProgressStats.inProgress > 0 && (
-                        <>
-                          <span aria-hidden="true" style={{ color: "var(--text-muted)" }}>
-                            ·
-                          </span>
+                {/* Courses Header Progress Bar */}
+                {isCoursesScope &&
+                  courseProgressStats &&
+                  courseProgressStats.total > 0 && (
+                    <div
+                      className="rounded-xl border px-3.5 py-2 flex items-center justify-between gap-4 shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="flex items-center gap-2 text-xs min-w-0">
+                        <span
+                          className="font-semibold font-mono tabular-nums"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {courseProgressStats.completed} /{" "}
+                          {courseProgressStats.total} completed
+                        </span>
+                        {courseProgressStats.inProgress > 0 && (
                           <span
                             className="font-mono tabular-nums"
                             style={{ color: "var(--text-muted)" }}
                           >
-                            {courseProgressStats.inProgress} active
+                            · {courseProgressStats.inProgress} active
                           </span>
-                        </>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2.5 shrink-0">
-                      <div
-                        className="w-24 sm:w-36 h-1.5 rounded-full overflow-hidden"
-                        style={{ backgroundColor: "var(--bg-surface-subtle)" }}
-                      >
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{
-                            width: `${courseProgressStats.percent}%`,
-                            backgroundColor: "var(--accent)",
-                          }}
-                        />
+                        )}
                       </div>
-                      <span
-                        className="text-[11px] font-mono tabular-nums w-8 text-right"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {courseProgressStats.percent}%
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Quick-Add & Filter/Search/Select controls are pinned above */}
-
-                {/* Multi-Select Bulk Action Bar */}
-                {(selectionMode || selectedIds.size > 0) && (
-                  <div
-                    className="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--accent)",
-                    }}
-                  >
-                    <div className="flex items-center gap-2 text-xs">
-                      <span
-                        className="font-semibold font-mono tabular-nums"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        {selectedIds.size} selected
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (
-                            selectedIds.size === filteredItems.length &&
-                            filteredItems.length > 0
-                          ) {
-                            setSelectedIds(new Set());
-                          } else {
-                            setSelectedIds(
-                              new Set(filteredItems.map((i) => i.id)),
-                            );
-                          }
-                        }}
-                        className="px-2 py-0.5 rounded-md hover:bg-[var(--bg-surface-hover)] font-medium cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {selectedIds.size === filteredItems.length &&
-                        filteredItems.length > 0
-                          ? "Clear"
-                          : `Select all (${filteredItems.length})`}
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <select
-                        value=""
-                        disabled={selectedIds.size === 0}
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            handleBulkStatus(e.target.value as ListItemStatus);
-                          }
-                        }}
-                        aria-label="Bulk set status"
-                        className="h-7 px-2 rounded-lg border text-xs outline-none disabled:opacity-45 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
-                        }}
-                      >
-                        <option value="">Set status…</option>
-                        {STATUS_ORDER.map((st) => (
-                          <option key={st} value={st}>
-                            {STATUS_META[st].label}
-                          </option>
-                        ))}
-                      </select>
-
-                      {activeLists.length > 1 && (
-                        <select
-                          value=""
-                          disabled={selectedIds.size === 0}
-                          onChange={(e) => {
-                            if (e.target.value) {
-                              handleBulkMoveList(e.target.value);
-                            }
-                          }}
-                          aria-label="Bulk move to list"
-                          className="h-7 px-2 rounded-lg border text-xs outline-none disabled:opacity-45 cursor-pointer"
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div
+                          className="w-24 sm:w-40 h-1.5 rounded-full overflow-hidden"
                           style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-primary)",
+                            backgroundColor: "var(--bg-surface-subtle)",
                           }}
                         >
-                          <option value="">Move to list…</option>
-                          {flattenedLists.map((node) => (
-                            <option key={node.list.id} value={node.list.id}>
-                              {formatIndentedListOptionLabel(node)}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-
-                      {bulkTagOpen ? (
-                        <form
-                          onSubmit={handleBulkAddTag}
-                          className="inline-flex items-center gap-1"
-                        >
-                          <input
-                            type="text"
-                            value={bulkTagInput}
-                            onChange={(e) => setBulkTagInput(e.target.value)}
-                            placeholder="tag"
-                            autoFocus
-                            className="h-7 w-24 px-2 rounded-lg border text-xs font-mono outline-none"
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
                             style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--accent)",
-                              color: "var(--text-primary)",
+                              width: `${courseProgressStats.percent}%`,
+                              backgroundColor: "var(--accent)",
                             }}
                           />
-                          <button
-                            type="submit"
-                            className="h-7 px-2 rounded-lg text-xs font-semibold cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                              color: "var(--accent-fg)",
-                            }}
-                          >
-                            Add
-                          </button>
-                        </form>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={selectedIds.size === 0}
-                          onClick={() => setBulkTagOpen(true)}
-                          className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-secondary)",
-                          }}
+                        </div>
+                        <span
+                          className="text-[11px] font-mono tabular-nums w-8 text-right"
+                          style={{ color: "var(--text-muted)" }}
                         >
-                          <Tag className="w-3 h-3" />
-                          <span>Tag</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={selectedIds.size === 0}
-                        onClick={handleBulkDelete}
-                        className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--danger)",
-                        }}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Delete</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectionMode(false);
-                          setSelectedIds(new Set());
-                          setBulkTagOpen(false);
-                        }}
-                        className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                        aria-label="Exit selection mode"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                          {courseProgressStats.percent}%
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {/* Conditional Tag Filter Band */}
-                {scopeUniqueTags.length >= 2 && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLocalState((prev) => ({
-                          ...prev,
-                          tagFilter: "all",
-                        }))
-                      }
-                      className="h-6 px-2 rounded-md text-xs font-mono transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          localState.tagFilter === "all"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          localState.tagFilter === "all"
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                      }}
-                    >
-                      All tags
-                    </button>
-                    {scopeUniqueTags.map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() =>
-                          setLocalState((prev) => ({
-                            ...prev,
-                            tagFilter: prev.tagFilter === t ? "all" : t,
-                          }))
-                        }
-                        className="h-6 px-2 rounded-md text-xs font-mono transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                        style={{
-                          backgroundColor:
-                            localState.tagFilter === t
-                              ? "var(--accent-soft)"
-                              : "transparent",
-                          color:
-                            localState.tagFilter === t
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
-                        }}
-                      >
-                        #{t}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {/* Main Items Display: Kanban Board vs Grouped List/Grid */}
-                {activeLayout.viewMode === "board" ? (
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                   <ListKanbanBoard
                     columns={kanbanColumns}
                     droppedCollapsed={localState.droppedCollapsed}
@@ -5331,845 +4765,1086 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     onInlineAddInColumn={handleInlineAddInKanbanColumn}
                     renderCard={(item) => renderCard(item, true)}
                   />
-                ) : filteredItems.length === 0 ? (
-                  <div
-                    className="rounded-xl border border-dashed py-12 px-4 text-center text-xs"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-muted)",
-                    }}
-                  >
-                    No items match your current filter. Add one using the bar
-                    below.
-                  </div>
-                ) : (
-                  <div className="space-y-5 pb-4">
-                    {groupedTree.map((group) => {
-                      const groupKey = `${scopeKey}:${group.key}`;
-                      const collapsed = Boolean(
-                        localState.collapsedGroups[groupKey],
-                      );
-                      const isStatusGroup =
-                        !isSmartScope && effectiveGroupBy === "status";
-                      const statusKey = isStatusGroup
-                        ? (group.key as ListItemStatus)
-                        : null;
-                      const isStatusDropHover =
-                        isStatusGroup &&
-                        statusKey !== null &&
-                        statusGroupDropTarget === statusKey;
+                </div>
+              </div>
+            ) : (
+              <section
+                className={`flex-1 min-w-0 overflow-y-auto overscroll-none px-4 sm:px-6 py-4 space-y-4 ${
+                  selectionMode || selectedIds.size > 0 ? "pb-24" : ""
+                }`}
+              >
+                {/* TRACKED ITEMS */}
+                {localState.subTab === "items" && (
+                  <>
+                    {/* Compact Horizontal Sub-list Filter Tab Strip */}
+                    {currentList && effectiveHasSublists && (
+                      <SublistTabStrip
+                        parentList={currentList}
+                        sublists={effectiveBaseDirectSublists}
+                        activeFilter={sublistFilter}
+                        allCount={scopeItemsAll.length}
+                        directCount={directSublistCount}
+                        sublistCounts={sublistFilterCounts}
+                        onSelectFilter={setSublistFilter}
+                        onFocusSublist={(subId) =>
+                          handleSelectScope({ kind: "list", listId: subId })
+                        }
+                        onCreateSublist={() =>
+                          openCreateSublistModal(currentList)
+                        }
+                        onDropItemOnList={handleMoveItemToList}
+                        activeDragItemIdRef={activeDragItemIdRef}
+                        onClearAllDragStates={clearAllDragStates}
+                      />
+                    )}
 
-                      const isSublistGroup =
-                        !isSmartScope &&
-                        effectiveGroupBy === "sublist" &&
-                        Boolean(group.listId);
-                      const sublistGroupId = isSublistGroup
-                        ? group.listId || null
-                        : null;
-                      const isSublistDropHover =
-                        isSublistGroup &&
-                        sublistGroupId !== null &&
-                        sublistGroupDropTarget === sublistGroupId;
-                      const isGroupDropHover =
-                        isStatusDropHover || isSublistDropHover;
-
-                      const gridClassName = splitVisible
-                        ? "grid grid-cols-1 md:grid-cols-2 gap-3"
-                        : "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3";
-
-                      return (
-                        <div
-                          key={group.key}
-                          className={`space-y-1.5 rounded-xl transition-colors ${
-                            isGroupDropHover
-                              ? "ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]/50 p-1.5 -m-1.5"
-                              : ""
-                          }`}
-                        >
-                          {group.label && (
-                            <div className="flex items-center justify-between gap-2">
-                              <button
-                                ref={(el) => {
-                                  if (!statusKey) return;
-                                  if (el)
-                                    statusDropZoneRefs.current.set(statusKey, el);
-                                  else
-                                    statusDropZoneRefs.current.delete(statusKey);
-                                }}
-                                type="button"
-                                onDragOver={(e) => {
-                                  if (
-                                    !e.dataTransfer.types.includes(
-                                      "application/x-kanso-list-item-id",
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  if (isStatusGroup && statusKey) {
-                                    e.preventDefault();
-                                    e.dataTransfer.dropEffect = "move";
-                                    setItemDropTarget(null);
-                                    setStatusGroupDropTarget(statusKey);
-                                  } else if (isSublistGroup && sublistGroupId) {
-                                    e.preventDefault();
-                                    e.dataTransfer.dropEffect = "move";
-                                    setItemDropTarget(null);
-                                    setSublistGroupDropTarget(sublistGroupId);
-                                  }
-                                }}
-                                onDragLeave={(e) => {
-                                  if (
-                                    !e.currentTarget.contains(
-                                      e.relatedTarget as Node,
-                                    )
-                                  ) {
-                                    if (statusKey) {
-                                      setStatusGroupDropTarget((prev) =>
-                                        prev === statusKey ? null : prev,
-                                      );
-                                    }
-                                    if (sublistGroupId) {
-                                      setSublistGroupDropTarget((prev) =>
-                                        prev === sublistGroupId ? null : prev,
-                                      );
-                                    }
-                                  }
-                                }}
-                                onDrop={(e) => {
-                                  if (
-                                    !e.dataTransfer.types.includes(
-                                      "application/x-kanso-list-item-id",
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  const itemId =
-                                    e.dataTransfer.getData(
-                                      "application/x-kanso-list-item-id",
-                                    ) || activeDragItemIdRef.current;
-                                  clearAllDragStates();
-                                  if (!itemId) return;
-                                  if (isStatusGroup && statusKey) {
-                                    e.preventDefault();
-                                    handleChangeItemStatus(itemId, statusKey);
-                                  } else if (isSublistGroup && sublistGroupId) {
-                                    e.preventDefault();
-                                    handleMoveItemToList(itemId, sublistGroupId);
-                                  }
-                                }}
-                                onClick={() =>
-                                  setLocalState((prev) => ({
-                                    ...prev,
-                                    collapsedGroups: {
-                                      ...prev.collapsedGroups,
-                                      [groupKey]:
-                                        !prev.collapsedGroups[groupKey],
-                                    },
-                                  }))
-                                }
-                                className={`flex items-center gap-1.5 text-xs font-semibold py-1 px-1.5 -mx-1.5 rounded-lg transition-colors cursor-pointer ${
-                                  isGroupDropHover
-                                    ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                                    : ""
-                                }`}
-                                style={{
-                                  color: isGroupDropHover
-                                    ? "var(--accent)"
-                                    : "var(--text-secondary)",
-                                }}
+                    {/* Courses Progress Bar + Prominent Video Resume Cards */}
+                    {isCoursesScope &&
+                      courseProgressStats &&
+                      courseProgressStats.total > 0 && (
+                        <div className="space-y-3">
+                          <div
+                            className="rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <div className="flex items-center gap-2 text-xs min-w-0">
+                              <span
+                                className="font-semibold font-mono tabular-nums"
+                                style={{ color: "var(--text-primary)" }}
                               >
-                                {collapsed ? (
-                                  <ChevronRight className="w-3.5 h-3.5" />
-                                ) : (
-                                  <ChevronDown className="w-3.5 h-3.5" />
-                                )}
-                                {isSublistGroup && group.icon && (
-                                  <CollectionIcon
-                                    name={group.icon}
-                                    className="w-3.5 h-3.5 shrink-0"
-                                    style={{ color: group.color || "#4f46e5" }}
-                                  />
-                                )}
-                                <span>{group.label}</span>
+                                {courseProgressStats.completed} /{" "}
+                                {courseProgressStats.total} completed
+                              </span>
+                              {courseProgressStats.inProgress > 0 && (
                                 <span
-                                  className="font-mono tabular-nums text-[11px]"
+                                  className="font-mono tabular-nums"
                                   style={{ color: "var(--text-muted)" }}
                                 >
-                                  {group.items.length}
+                                  · {courseProgressStats.inProgress} active
                                 </span>
-                              </button>
-
-                              {isSublistGroup &&
-                                sublistGroupId &&
-                                !group.isDirect && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleSelectScope({
-                                        kind: "list",
-                                        listId: sublistGroupId,
-                                      })
-                                    }
-                                    className="text-[11px] font-medium px-1.5 py-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                                    style={{ color: "var(--text-muted)" }}
-                                    title={`Open ${group.label}`}
-                                  >
-                                    Open
-                                  </button>
-                                )}
+                              )}
                             </div>
-                          )}
 
-                          {!collapsed &&
-                            (group.hasSubGroups ? (
-                              <div
-                                className="space-y-3 pl-3 border-l"
-                                style={{ borderColor: "var(--border-subtle)" }}
-                              >
-                                {group.subGroups.map((sub) => (
-                                  <div key={sub.key} className="space-y-1">
-                                    <div
-                                      className="text-[11px] font-mono font-medium pt-0.5"
-                                      style={{ color: "var(--text-muted)" }}
+                            <div className="flex items-center gap-3 shrink-0">
+                              {inProgressYouTubeCourses[0] && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handlePlayYouTubeItem(
+                                      inProgressYouTubeCourses[0].item.id,
+                                    )
+                                  }
+                                  className="h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                  style={{
+                                    backgroundColor: "var(--accent)",
+                                    color: "var(--accent-fg)",
+                                  }}
+                                >
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>
+                                    {inProgressYouTubeCourses[0].resumeLabel}
+                                  </span>
+                                </button>
+                              )}
+                              <div className="flex items-center gap-2">
+                                <div
+                                  className="w-24 sm:w-40 h-1.5 rounded-full overflow-hidden"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface-subtle)",
+                                  }}
+                                >
+                                  <div
+                                    className="h-full rounded-full transition-all duration-300"
+                                    style={{
+                                      width: `${courseProgressStats.percent}%`,
+                                      backgroundColor: "var(--accent)",
+                                    }}
+                                  />
+                                </div>
+                                <span
+                                  className="text-[11px] font-mono tabular-nums w-8 text-right"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {courseProgressStats.percent}%
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {inProgressYouTubeCourses.length > 0 && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                              {inProgressYouTubeCourses.map(
+                                ({ item, yt, resumeLabel }) => (
+                                  <div
+                                    key={`resume:${item.id}`}
+                                    onClick={() => handleOpenItem(item)}
+                                    className="group rounded-xl border p-2.5 flex items-center gap-3 cursor-pointer transition-colors hover:border-[var(--border-strong)]"
+                                    style={{
+                                      backgroundColor: "var(--bg-surface)",
+                                      borderColor: "var(--border-subtle)",
+                                    }}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handlePlayYouTubeItem(item.id);
+                                      }}
+                                      aria-label={`Play ${item.title}`}
+                                      className="relative w-24 aspect-video rounded-lg overflow-hidden shrink-0 bg-black/15 cursor-pointer"
                                     >
-                                      {sub.label} ({sub.items.length})
-                                    </div>
-                                    <div
-                                      className={
-                                        activeLayout.viewMode === "grid"
-                                          ? gridClassName
-                                          : "divide-y border-y"
-                                      }
-                                      style={
-                                        activeLayout.viewMode === "grid"
-                                          ? undefined
-                                          : {
-                                              borderColor:
-                                                "var(--border-subtle)",
-                                            }
-                                      }
-                                    >
-                                      {sub.items.map(renderItemRow)}
+                                      <img
+                                        src={yt.thumbnailUrl}
+                                        alt=""
+                                        className="w-full h-full object-cover"
+                                        loading="lazy"
+                                      />
+                                      <span className="absolute inset-0 bg-black/30 group-hover:bg-black/15 flex items-center justify-center transition-colors">
+                                        <span className="h-7 w-7 rounded-full bg-white/95 text-slate-900 flex items-center justify-center shadow-sm">
+                                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                                        </span>
+                                      </span>
+                                    </button>
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div
+                                        className="text-xs font-semibold truncate"
+                                        style={{ color: "var(--text-primary)" }}
+                                      >
+                                        {item.title}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handlePlayYouTubeItem(item.id);
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer"
+                                        style={{
+                                          backgroundColor: "var(--accent-soft)",
+                                          color: "var(--accent)",
+                                        }}
+                                      >
+                                        <Play className="w-2.5 h-2.5 fill-current" />
+                                        <span>{resumeLabel}</span>
+                                      </button>
                                     </div>
                                   </div>
+                                ),
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                    {/* Minimal Empty State with One-Click Reset */}
+                    {filteredItems.length === 0 ? (
+                      <div
+                        className="rounded-2xl border border-dashed py-12 px-4 text-center space-y-2.5"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        <p className="text-xs">
+                          {hasActiveFilters
+                            ? "No items match your active filters."
+                            : "This list is empty. Capture your first item above."}
+                        </p>
+                        {hasActiveFilters && (
+                          <button
+                            type="button"
+                            onClick={handleResetAllFilters}
+                            className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-primary)",
+                            }}
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Reset filters</span>
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-4 pb-2">
+                        {groupedTree.map((group) => {
+                          const groupKey = `${scopeKey}:${group.key}`;
+                          const collapsed = Boolean(
+                            localState.collapsedGroups[groupKey],
+                          );
+                          const isStatusGroup =
+                            !isSmartScope && effectiveGroupBy === "status";
+                          const statusKey = isStatusGroup
+                            ? (group.key as ListItemStatus)
+                            : null;
+                          const isStatusDropHover =
+                            isStatusGroup &&
+                            statusKey !== null &&
+                            statusGroupDropTarget === statusKey;
+
+                          const isSublistGroup =
+                            !isSmartScope &&
+                            effectiveGroupBy === "sublist" &&
+                            Boolean(group.listId);
+                          const sublistGroupId = isSublistGroup
+                            ? group.listId || null
+                            : null;
+                          const isSublistDropHover =
+                            isSublistGroup &&
+                            sublistGroupId !== null &&
+                            sublistGroupDropTarget === sublistGroupId;
+                          const isGroupDropHover =
+                            isStatusDropHover || isSublistDropHover;
+
+                          const gridClassName = splitVisible
+                            ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
+                            : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5";
+
+                          const isAddingHere = addingGroupKey === group.key;
+
+                          return (
+                            <section
+                              key={group.key}
+                              className={`group/panel rounded-2xl border p-3.5 sm:p-4 space-y-2.5 transition-colors ${
+                                isGroupDropHover
+                                  ? "ring-2 ring-[var(--accent)]"
+                                  : ""
+                              }`}
+                              style={{
+                                backgroundColor: isGroupDropHover
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface)",
+                                borderColor: isGroupDropHover
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                              }}
+                            >
+                              {group.label && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <button
+                                    ref={(el) => {
+                                      if (!statusKey) return;
+                                      if (el)
+                                        statusDropZoneRefs.current.set(
+                                          statusKey,
+                                          el,
+                                        );
+                                      else
+                                        statusDropZoneRefs.current.delete(
+                                          statusKey,
+                                        );
+                                    }}
+                                    type="button"
+                                    onDragOver={(e) => {
+                                      if (
+                                        !e.dataTransfer.types.includes(
+                                          "application/x-kanso-list-item-id",
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      if (isStatusGroup && statusKey) {
+                                        e.preventDefault();
+                                        e.dataTransfer.dropEffect = "move";
+                                        setItemDropTarget(null);
+                                        setStatusGroupDropTarget(statusKey);
+                                      } else if (
+                                        isSublistGroup &&
+                                        sublistGroupId
+                                      ) {
+                                        e.preventDefault();
+                                        e.dataTransfer.dropEffect = "move";
+                                        setItemDropTarget(null);
+                                        setSublistGroupDropTarget(
+                                          sublistGroupId,
+                                        );
+                                      }
+                                    }}
+                                    onDragLeave={(e) => {
+                                      if (
+                                        !e.currentTarget.contains(
+                                          e.relatedTarget as Node,
+                                        )
+                                      ) {
+                                        if (statusKey) {
+                                          setStatusGroupDropTarget((prev) =>
+                                            prev === statusKey ? null : prev,
+                                          );
+                                        }
+                                        if (sublistGroupId) {
+                                          setSublistGroupDropTarget((prev) =>
+                                            prev === sublistGroupId
+                                              ? null
+                                              : prev,
+                                          );
+                                        }
+                                      }
+                                    }}
+                                    onDrop={(e) => {
+                                      if (
+                                        !e.dataTransfer.types.includes(
+                                          "application/x-kanso-list-item-id",
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      const itemId =
+                                        e.dataTransfer.getData(
+                                          "application/x-kanso-list-item-id",
+                                        ) || activeDragItemIdRef.current;
+                                      clearAllDragStates();
+                                      if (!itemId) return;
+                                      if (isStatusGroup && statusKey) {
+                                        e.preventDefault();
+                                        handleChangeItemStatus(
+                                          itemId,
+                                          statusKey,
+                                        );
+                                      } else if (
+                                        isSublistGroup &&
+                                        sublistGroupId
+                                      ) {
+                                        e.preventDefault();
+                                        handleMoveItemToList(
+                                          itemId,
+                                          sublistGroupId,
+                                        );
+                                      }
+                                    }}
+                                    onClick={() =>
+                                      setLocalState((prev) => ({
+                                        ...prev,
+                                        collapsedGroups: {
+                                          ...prev.collapsedGroups,
+                                          [groupKey]:
+                                            !prev.collapsedGroups[groupKey],
+                                        },
+                                      }))
+                                    }
+                                    className="flex items-center gap-2 text-xs font-semibold py-1 px-1.5 -mx-1.5 rounded-lg transition-colors cursor-pointer"
+                                    style={{
+                                      color: isGroupDropHover
+                                        ? "var(--accent)"
+                                        : "var(--text-primary)",
+                                    }}
+                                  >
+                                    {collapsed ? (
+                                      <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                                    ) : (
+                                      <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                                    )}
+                                    {isSublistGroup && group.icon && (
+                                      <CollectionIcon
+                                        name={group.icon}
+                                        className="w-3.5 h-3.5 shrink-0"
+                                        style={{
+                                          color: group.color || "#4f46e5",
+                                        }}
+                                      />
+                                    )}
+                                    <span>{group.label}</span>
+                                    <span
+                                      className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-md"
+                                      style={{
+                                        backgroundColor:
+                                          "var(--bg-surface-subtle)",
+                                        color: "var(--text-muted)",
+                                      }}
+                                    >
+                                      {group.items.length}
+                                    </span>
+                                  </button>
+
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isAddingHere) {
+                                          setAddingGroupKey(null);
+                                          setGroupDraftText("");
+                                        } else {
+                                          setAddingGroupKey(group.key);
+                                          setGroupDraftText("");
+                                        }
+                                      }}
+                                      title={`Add item to ${group.label}`}
+                                      aria-label={`Add item to ${group.label}`}
+                                      className={`h-7 px-2 rounded-lg text-xs font-medium inline-flex items-center gap-1 transition-opacity hover:bg-[var(--bg-surface-subtle)] cursor-pointer ${
+                                        isAddingHere
+                                          ? "opacity-100"
+                                          : "opacity-100 sm:opacity-0 sm:group-hover/panel:opacity-100 focus:opacity-100"
+                                      }`}
+                                      style={{
+                                        color: isAddingHere
+                                          ? "var(--accent)"
+                                          : "var(--text-muted)",
+                                      }}
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                      <span className="hidden sm:inline">
+                                        Add
+                                      </span>
+                                    </button>
+
+                                    {isSublistGroup &&
+                                      sublistGroupId &&
+                                      !group.isDirect && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleSelectScope({
+                                              kind: "list",
+                                              listId: sublistGroupId,
+                                            })
+                                          }
+                                          className="text-[11px] font-medium px-2 py-1 rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                                          style={{ color: "var(--text-muted)" }}
+                                          title={`Open ${group.label}`}
+                                        >
+                                          Open
+                                        </button>
+                                      )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Inline Group Quick-Add Composer */}
+                              {isAddingHere && (
+                                <form
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    handleInlineAddInGroup(
+                                      group,
+                                      groupDraftText,
+                                    );
+                                  }}
+                                  className="flex items-center gap-2 p-2 rounded-xl border"
+                                  style={{
+                                    backgroundColor: "var(--bg-canvas)",
+                                    borderColor: "var(--accent)",
+                                  }}
+                                >
+                                  <input
+                                    type="text"
+                                    value={groupDraftText}
+                                    onChange={(e) =>
+                                      setGroupDraftText(e.target.value)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Escape") {
+                                        setAddingGroupKey(null);
+                                        setGroupDraftText("");
+                                      }
+                                    }}
+                                    placeholder={`Add to ${group.label}...`}
+                                    autoFocus
+                                    className="flex-1 min-w-0 bg-transparent text-xs outline-none px-1"
+                                    style={{ color: "var(--text-primary)" }}
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={!groupDraftText.trim()}
+                                    className="h-7 px-2.5 rounded-lg text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                                    style={{
+                                      backgroundColor: "var(--accent)",
+                                      color: "var(--accent-fg)",
+                                    }}
+                                  >
+                                    Add
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAddingGroupKey(null);
+                                      setGroupDraftText("");
+                                    }}
+                                    aria-label="Cancel inline add"
+                                    className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </form>
+                              )}
+
+                              {!collapsed &&
+                                (group.hasSubGroups ? (
+                                  <div
+                                    className="space-y-3 pl-3 border-l"
+                                    style={{
+                                      borderColor: "var(--border-subtle)",
+                                    }}
+                                  >
+                                    {group.subGroups.map((sub) => (
+                                      <div key={sub.key} className="space-y-1.5">
+                                        <div
+                                          className="text-[11px] font-mono font-medium pt-0.5"
+                                          style={{ color: "var(--text-muted)" }}
+                                        >
+                                          {sub.label} ({sub.items.length})
+                                        </div>
+                                        <div
+                                          className={
+                                            activeLayout.viewMode === "grid"
+                                              ? gridClassName
+                                              : "space-y-2"
+                                          }
+                                        >
+                                          {sub.items.map(renderItemRow)}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div
+                                    className={
+                                      activeLayout.viewMode === "grid"
+                                        ? gridClassName
+                                        : "space-y-2"
+                                    }
+                                  >
+                                    {group.items.map(renderItemRow)}
+                                  </div>
                                 ))}
-                              </div>
-                            ) : (
-                              <div
-                                className={
-                                  activeLayout.viewMode === "grid"
-                                    ? gridClassName
-                                    : "divide-y border-y"
-                                }
-                                style={
-                                  activeLayout.viewMode === "grid"
-                                    ? undefined
-                                    : { borderColor: "var(--border-subtle)" }
-                                }
-                              >
-                                {group.items.map(renderItemRow)}
-                              </div>
-                            ))}
-                        </div>
-                      );
-                    })}
+                            </section>
+                          );
+                        })}
 
-                    {/* Quick Drop Targets for Empty Status Groups While Dragging */}
-                    {emptyStatusesForDrag.length > 0 && (
-                      <div className="pt-1 space-y-1.5">
-                        <div
-                          className="text-[11px] font-medium"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Drop to change status
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {emptyStatusesForDrag.map((st) => {
-                            const sm = STATUS_META[st];
-                            const Icon = sm.icon;
-                            const isHover = statusGroupDropTarget === st;
-                            return (
-                              <div
-                                key={st}
-                                ref={(el) => {
-                                  if (el) statusDropZoneRefs.current.set(st, el);
-                                  else statusDropZoneRefs.current.delete(st);
-                                }}
-                                onDragOver={(e) => {
-                                  if (
-                                    !e.dataTransfer.types.includes(
-                                      "application/x-kanso-list-item-id",
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  e.preventDefault();
-                                  e.dataTransfer.dropEffect = "move";
-                                  setItemDropTarget(null);
-                                  setStatusGroupDropTarget(st);
-                                }}
-                                onDragLeave={(e) => {
-                                  if (
-                                    !e.currentTarget.contains(
-                                      e.relatedTarget as Node,
-                                    )
-                                  ) {
-                                    setStatusGroupDropTarget((prev) =>
-                                      prev === st ? null : prev,
-                                    );
-                                  }
-                                }}
-                                onDrop={(e) => {
-                                  if (
-                                    !e.dataTransfer.types.includes(
-                                      "application/x-kanso-list-item-id",
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  const itemId =
-                                    e.dataTransfer.getData(
-                                      "application/x-kanso-list-item-id",
-                                    ) || activeDragItemIdRef.current;
-                                  clearAllDragStates();
-                                  if (!itemId) return;
-                                  e.preventDefault();
-                                  handleChangeItemStatus(itemId, st);
-                                }}
-                                className="h-9 px-3 rounded-xl border border-dashed inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
-                                style={{
-                                  borderColor: isHover
-                                    ? "var(--accent)"
-                                    : "var(--border-strong)",
-                                  backgroundColor: isHover
-                                    ? "var(--accent-soft)"
-                                    : "var(--bg-surface)",
-                                  color: isHover
-                                    ? "var(--accent)"
-                                    : "var(--text-secondary)",
-                                }}
-                              >
-                                <Icon
-                                  className="w-3.5 h-3.5"
-                                  style={{ color: sm.color }}
-                                />
-                                <span>{sm.label}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
+                        {/* Quick Drop Targets for Empty Status Groups While Dragging */}
+                        {emptyStatusesForDrag.length > 0 && (
+                          <div className="pt-1 space-y-1.5">
+                            <div
+                              className="text-[11px] font-medium"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Drop to change status
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {emptyStatusesForDrag.map((st) => {
+                                const sm = STATUS_META[st];
+                                const Icon = sm.icon;
+                                const isHover = statusGroupDropTarget === st;
+                                return (
+                                  <div
+                                    key={st}
+                                    ref={(el) => {
+                                      if (el)
+                                        statusDropZoneRefs.current.set(st, el);
+                                      else
+                                        statusDropZoneRefs.current.delete(st);
+                                    }}
+                                    onDragOver={(e) => {
+                                      if (
+                                        !e.dataTransfer.types.includes(
+                                          "application/x-kanso-list-item-id",
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      e.dataTransfer.dropEffect = "move";
+                                      setItemDropTarget(null);
+                                      setStatusGroupDropTarget(st);
+                                    }}
+                                    onDragLeave={(e) => {
+                                      if (
+                                        !e.currentTarget.contains(
+                                          e.relatedTarget as Node,
+                                        )
+                                      ) {
+                                        setStatusGroupDropTarget((prev) =>
+                                          prev === st ? null : prev,
+                                        );
+                                      }
+                                    }}
+                                    onDrop={(e) => {
+                                      if (
+                                        !e.dataTransfer.types.includes(
+                                          "application/x-kanso-list-item-id",
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      const itemId =
+                                        e.dataTransfer.getData(
+                                          "application/x-kanso-list-item-id",
+                                        ) || activeDragItemIdRef.current;
+                                      clearAllDragStates();
+                                      if (!itemId) return;
+                                      e.preventDefault();
+                                      handleChangeItemStatus(itemId, st);
+                                    }}
+                                    className="h-9 px-3 rounded-xl border border-dashed inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
+                                    style={{
+                                      borderColor: isHover
+                                        ? "var(--accent)"
+                                        : "var(--border-strong)",
+                                      backgroundColor: isHover
+                                        ? "var(--accent-soft)"
+                                        : "var(--bg-surface)",
+                                      color: isHover
+                                        ? "var(--accent)"
+                                        : "var(--text-secondary)",
+                                    }}
+                                  >
+                                    <Icon
+                                      className="w-3.5 h-3.5"
+                                      style={{ color: sm.color }}
+                                    />
+                                    <span>{sm.label}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Quick Drop Targets for Empty Sublists While Dragging */}
+                        {emptySublistsForDrag.length > 0 && (
+                          <div className="pt-1 space-y-1.5">
+                            <div
+                              className="text-[11px] font-medium"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Drop to move to sublist
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {emptySublistsForDrag.map((sub) => {
+                                const isHover =
+                                  sublistGroupDropTarget === sub.id;
+                                const subColor =
+                                  sub.color ||
+                                  effectiveBaseList?.color ||
+                                  "#4f46e5";
+                                return (
+                                  <div
+                                    key={sub.id}
+                                    onDragOver={(e) => {
+                                      if (
+                                        !e.dataTransfer.types.includes(
+                                          "application/x-kanso-list-item-id",
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      e.dataTransfer.dropEffect = "move";
+                                      setItemDropTarget(null);
+                                      setSublistGroupDropTarget(sub.id);
+                                    }}
+                                    onDragLeave={(e) => {
+                                      if (
+                                        !e.currentTarget.contains(
+                                          e.relatedTarget as Node,
+                                        )
+                                      ) {
+                                        setSublistGroupDropTarget((prev) =>
+                                          prev === sub.id ? null : prev,
+                                        );
+                                      }
+                                    }}
+                                    onDrop={(e) => {
+                                      if (
+                                        !e.dataTransfer.types.includes(
+                                          "application/x-kanso-list-item-id",
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      const itemId =
+                                        e.dataTransfer.getData(
+                                          "application/x-kanso-list-item-id",
+                                        ) || activeDragItemIdRef.current;
+                                      clearAllDragStates();
+                                      if (!itemId) return;
+                                      e.preventDefault();
+                                      handleMoveItemToList(itemId, sub.id);
+                                    }}
+                                    className="h-9 px-3 rounded-xl border border-dashed inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
+                                    style={{
+                                      borderColor: isHover
+                                        ? "var(--accent)"
+                                        : "var(--border-strong)",
+                                      backgroundColor: isHover
+                                        ? "var(--accent-soft)"
+                                        : "var(--bg-surface)",
+                                      color: isHover
+                                        ? "var(--accent)"
+                                        : "var(--text-secondary)",
+                                    }}
+                                  >
+                                    <CollectionIcon
+                                      name={sub.icon}
+                                      className="w-3.5 h-3.5"
+                                      style={{ color: subColor }}
+                                    />
+                                    <span>{sub.title}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Subtle Keyboard Navigation Shortcut Hint (Stacked Mode) */}
+                        {activeLayout.viewMode === "stacked" && (
+                          <div
+                            className="hidden lg:flex items-center justify-center gap-3 pt-1 text-[11px] font-mono"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            <span>↑↓ navigate</span>
+                            <span>·</span>
+                            <span>Space cycle status</span>
+                            <span>·</span>
+                            <span>Enter inspect</span>
+                            <span>·</span>
+                            <span>X select</span>
+                            <span>·</span>
+                            <span>Double-click title rename</span>
+                          </div>
+                        )}
                       </div>
                     )}
+                  </>
+                )}
 
-                    {/* Quick Drop Targets for Empty Sublists While Dragging */}
-                    {emptySublistsForDrag.length > 0 && (
-                      <div className="pt-1 space-y-1.5">
-                        <div
-                          className="text-[11px] font-medium"
-                          style={{ color: "var(--text-muted)" }}
+                {/* CANVAS TAB: LINKED NOTES (Desktop & Mobile) */}
+                {currentList && localState.subTab === "notes" && (
+                  <div className="space-y-3 pb-8">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        Linked Notes ({linkedNotes.length})
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setAttachModalKind("notes")}
+                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
                         >
-                          Drop to move to sublist
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {emptySublistsForDrag.map((sub) => {
-                            const isHover = sublistGroupDropTarget === sub.id;
-                            const subColor =
-                              sub.color ||
-                              effectiveBaseList?.color ||
-                              "#4f46e5";
-                            return (
-                              <div
-                                key={sub.id}
-                                onDragOver={(e) => {
-                                  if (
-                                    !e.dataTransfer.types.includes(
-                                      "application/x-kanso-list-item-id",
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  e.preventDefault();
-                                  e.dataTransfer.dropEffect = "move";
-                                  setItemDropTarget(null);
-                                  setSublistGroupDropTarget(sub.id);
-                                }}
-                                onDragLeave={(e) => {
-                                  if (
-                                    !e.currentTarget.contains(
-                                      e.relatedTarget as Node,
-                                    )
-                                  ) {
-                                    setSublistGroupDropTarget((prev) =>
-                                      prev === sub.id ? null : prev,
-                                    );
-                                  }
-                                }}
-                                onDrop={(e) => {
-                                  if (
-                                    !e.dataTransfer.types.includes(
-                                      "application/x-kanso-list-item-id",
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  const itemId =
-                                    e.dataTransfer.getData(
-                                      "application/x-kanso-list-item-id",
-                                    ) || activeDragItemIdRef.current;
-                                  clearAllDragStates();
-                                  if (!itemId) return;
-                                  e.preventDefault();
-                                  handleMoveItemToList(itemId, sub.id);
-                                }}
-                                className="h-9 px-3 rounded-xl border border-dashed inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
-                                style={{
-                                  borderColor: isHover
-                                    ? "var(--accent)"
-                                    : "var(--border-strong)",
-                                  backgroundColor: isHover
-                                    ? "var(--accent-soft)"
-                                    : "var(--bg-surface)",
-                                  color: isHover
-                                    ? "var(--accent)"
-                                    : "var(--text-secondary)",
-                                }}
-                              >
-                                <CollectionIcon
-                                  name={sub.icon}
-                                  className="w-3.5 h-3.5"
-                                  style={{ color: subColor }}
-                                />
-                                <span>{sub.title}</span>
-                              </div>
-                            );
-                          })}
-                        </div>
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>Attach</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDetail({
+                              mode: "note",
+                              draft: {
+                                type: "note",
+                                title: "",
+                                listIds: [currentList.id],
+                              },
+                            })
+                          }
+                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>New Note</span>
+                        </button>
                       </div>
-                    )}
+                    </div>
+                    {renderLinkedNotesContent(false)}
                   </div>
                 )}
-              </>
+
+                {/* CANVAS TAB: LINKED EVENTS (Desktop & Mobile) */}
+                {currentList && localState.subTab === "events" && (
+                  <div className="space-y-3 pb-8">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-xs font-semibold"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        Linked Events ({linkedEvents.length})
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setAttachModalKind("events")}
+                          className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>Attach</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDetail({
+                              mode: "event",
+                              draft: {
+                                type: "event",
+                                title: "",
+                                listIds: [currentList.id],
+                              },
+                            })
+                          }
+                          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>New Event</span>
+                        </button>
+                      </div>
+                    </div>
+                    {renderLinkedEventsContent()}
+                  </div>
+                )}
+              </section>
             )}
 
-            {/* MOBILE / COLLAPSED-SPLIT LINKED NOTES */}
-            {!splitVisible &&
-              currentList &&
-              localState.subTab === "notes" && (
-                <div className="space-y-3 pb-8">
-                  <div className="flex items-center justify-between gap-2">
+            {/* Floating Bottom Bulk Action Dock */}
+            {(selectionMode || selectedIds.size > 0) && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex justify-center px-3">
+                <div
+                  className="pointer-events-auto rounded-2xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 w-full max-w-3xl"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--accent)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  <div className="flex items-center gap-2 text-xs">
                     <span
-                      className="text-xs font-semibold"
-                      style={{ color: "var(--text-secondary)" }}
+                      className="font-semibold font-mono tabular-nums"
+                      style={{ color: "var(--accent)" }}
                     >
-                      Linked Notes ({linkedNotes.length})
+                      {selectedIds.size} selected
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setAttachModalKind("notes")}
-                        className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <Link2 className="w-3.5 h-3.5" />
-                        <span>Attach</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenDetail({
-                            mode: "note",
-                            draft: {
-                              type: "note",
-                              title: "",
-                              listIds: [currentList.id],
-                            },
-                          })
-                        }
-                        className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>New Note</span>
-                      </button>
-                    </div>
-                  </div>
-                  {renderLinkedNotesContent(false)}
-                </div>
-              )}
-
-            {/* MOBILE / COLLAPSED-SPLIT LINKED EVENTS */}
-            {!splitVisible &&
-              currentList &&
-              localState.subTab === "events" && (
-                <div className="space-y-3 pb-8">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className="text-xs font-semibold"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Linked Events ({linkedEvents.length})
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setAttachModalKind("events")}
-                        className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <Link2 className="w-3.5 h-3.5" />
-                        <span>Attach</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenDetail({
-                            mode: "event",
-                            draft: {
-                              type: "event",
-                              title: "",
-                              listIds: [currentList.id],
-                            },
-                          })
-                        }
-                        className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>New Event</span>
-                      </button>
-                    </div>
-                  </div>
-                  {renderLinkedEventsContent()}
-                </div>
-              )}
-          </section>
-
-            {/* Cohesive Bottom Capture Bar (Docked Mobile · Floating Desktop) */}
-            {(currentList || isSmartScope) &&
-              (splitVisible || localState.subTab === "items") &&
-              (() => {
-                const savedListTarget = listAddTargetByScope[scopeKey];
-                const resolvedTargetListId =
-                  scope.kind === "smart"
-                    ? smartAddTargetListId && listById.has(smartAddTargetListId)
-                      ? smartAddTargetListId
-                      : activeLists[0]?.id || ""
-                    : savedListTarget && listById.has(savedListTarget)
-                      ? savedListTarget
-                      : currentList?.id || activeLists[0]?.id || "";
-
-                const resolvedCaptureStatus: ListItemStatus =
-                  captureStatusByScope[scopeKey] ??
-                  (scope.kind === "smart"
-                    ? scope.status
-                    : localState.statusFilter === "all"
-                      ? "inbox"
-                      : localState.statusFilter);
-
-                return (
-                  <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 lg:border-t-0 lg:bg-transparent lg:px-6 lg:pb-4 lg:pt-1">
-                    <div className="max-w-5xl mx-auto">
-                      <ListsCaptureBar
-                        lists={activeLists}
-                        targetListId={resolvedTargetListId}
-                        onTargetListChange={(nextId) => {
-                          if (scope.kind === "smart") {
-                            setSmartAddTargetListId(nextId);
-                          } else {
-                            setListAddTargetByScope((prev) => ({
-                              ...prev,
-                              [scopeKey]: nextId,
-                            }));
-                          }
-                        }}
-                        status={resolvedCaptureStatus}
-                        onStatusChange={(nextStatus) =>
-                          setCaptureStatusByScope((prev) => ({
-                            ...prev,
-                            [scopeKey]: nextStatus,
-                          }))
-                        }
-                        availableTags={scopeUniqueTags}
-                        onSubmitItem={(targetId, raw, chosenStatus) => {
-                          const created = handleQuickAddListItem(
-                            targetId,
-                            raw,
-                            chosenStatus,
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          selectedIds.size === filteredItems.length &&
+                          filteredItems.length > 0
+                        ) {
+                          setSelectedIds(new Set());
+                        } else {
+                          setSelectedIds(
+                            new Set(filteredItems.map((i) => i.id)),
                           );
-                          if (!created) return false;
-                          if (
-                            scope.kind === "list" &&
-                            !scopedListIdSet?.has(targetId)
-                          ) {
-                            const targetTitle =
-                              listById.get(targetId)?.title || "target list";
-                            pushToast(`Added to ${targetTitle}`, "neutral");
-                          } else if (
-                            scope.kind === "smart" &&
-                            chosenStatus !== scope.status
-                          ) {
-                            pushToast(
-                              `Added to ${STATUS_META[chosenStatus].label}`,
-                              "neutral",
-                            );
-                          }
-                          return true;
-                        }}
-                        previewPosition="top"
-                        compact
-                        elevated
-                      />
-                    </div>
+                        }
+                      }}
+                      className="px-2 py-1 rounded-md hover:bg-[var(--bg-surface-subtle)] font-medium cursor-pointer"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {selectedIds.size === filteredItems.length &&
+                      filteredItems.length > 0
+                        ? "Clear"
+                        : `Select all (${filteredItems.length})`}
+                    </button>
                   </div>
-                );
-              })()}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <select
+                      value=""
+                      disabled={selectedIds.size === 0}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          handleBulkStatus(e.target.value as ListItemStatus);
+                        }
+                      }}
+                      aria-label="Bulk set status"
+                      className="h-8 px-2 rounded-lg border text-xs outline-none disabled:opacity-45 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <option value="">Set status…</option>
+                      {STATUS_ORDER.map((st) => (
+                        <option key={st} value={st}>
+                          {STATUS_META[st].label}
+                        </option>
+                      ))}
+                    </select>
+
+                    {activeLists.length > 1 && (
+                      <select
+                        value=""
+                        disabled={selectedIds.size === 0}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            handleBulkMoveList(e.target.value);
+                          }
+                        }}
+                        aria-label="Bulk move to list"
+                        className="h-8 px-2 rounded-lg border text-xs outline-none disabled:opacity-45 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <option value="">Move to list…</option>
+                        {flattenedLists.map((node) => (
+                          <option key={node.list.id} value={node.list.id}>
+                            {formatIndentedListOptionLabel(node)}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {bulkTagOpen ? (
+                      <form
+                        onSubmit={handleBulkAddTag}
+                        className="inline-flex items-center gap-1"
+                      >
+                        <input
+                          type="text"
+                          value={bulkTagInput}
+                          onChange={(e) => setBulkTagInput(e.target.value)}
+                          placeholder="tag"
+                          autoFocus
+                          className="h-8 w-24 px-2 rounded-lg border text-xs font-mono outline-none"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--accent)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="h-8 px-2.5 rounded-lg text-xs font-semibold cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          Add
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={selectedIds.size === 0}
+                        onClick={() => setBulkTagOpen(true)}
+                        className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <Tag className="w-3 h-3" />
+                        <span>Tag</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={selectedIds.size === 0}
+                      onClick={handleBulkDelete}
+                      className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--danger)",
+                      }}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Delete</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectionMode(false);
+                        setSelectedIds(new Set());
+                        setBulkTagOpen(false);
+                      }}
+                      className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                      aria-label="Exit selection mode"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Mobile Clean Bottom Capture Bar (< md) */}
+            {(currentList || isSmartScope) &&
+              localState.subTab === "items" &&
+              !(selectionMode || selectedIds.size > 0) && (
+                <div className="md:hidden shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2">
+                  {renderCaptureComposer("top", true)}
+                </div>
+              )}
           </div>
 
-          {/* DESKTOP RIGHT SPLIT PANE: Toggles smoothly between Item Inspector & Linked Notes/Events */}
+          {/* DEDICATED DESKTOP ITEM INSPECTOR PANE */}
           {splitVisible && (
             <aside
-              aria-label="List item inspector and linked notes"
+              aria-label="Item inspector"
               className="hidden lg:flex lg:flex-col w-80 xl:w-[400px] shrink-0 border-l overflow-hidden"
               style={{
                 borderColor: "var(--border-subtle)",
                 backgroundColor: "var(--bg-canvas)",
               }}
             >
-              {/* Mode Toggle Header */}
-              {currentList && (
-                <div
-                  className="shrink-0 flex items-center justify-between gap-2 px-4 py-2 border-b"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <div
-                    className="inline-flex items-center p-0.5 rounded-lg border"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLocalState((prev) => ({
-                          ...prev,
-                          rightPaneMode: "inspector",
-                        }))
-                      }
-                      className="h-6.5 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          effectiveRightPaneMode === "inspector"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          effectiveRightPaneMode === "inspector"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      Item
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLocalState((prev) => ({
-                          ...prev,
-                          rightPaneMode: "linked",
-                        }))
-                      }
-                      className="h-6.5 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          effectiveRightPaneMode === "linked"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          effectiveRightPaneMode === "linked"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <span>Linked</span>
-                      <span className="font-mono text-[11px] opacity-75">
-                        {linkedNotes.length + linkedEvents.length}
-                      </span>
-                    </button>
-                  </div>
-
-                  {effectiveRightPaneMode === "linked" && (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAttachModalKind(localState.contextTab)
-                        }
-                        title="Attach existing note or event"
-                        className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        <Link2 className="w-3 h-3" />
-                        <span>Attach</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          localState.contextTab === "notes"
-                            ? onOpenDetail({
-                                mode: "note",
-                                draft: {
-                                  type: "note",
-                                  title: "",
-                                  listIds: [currentList.id],
-                                },
-                              })
-                            : onOpenDetail({
-                                mode: "event",
-                                draft: {
-                                  type: "event",
-                                  title: "",
-                                  listIds: [currentList.id],
-                                },
-                              })
-                        }
-                        className="h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>
-                          {localState.contextTab === "notes" ? "Note" : "Event"}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Pane Content */}
-              {effectiveRightPaneMode === "inspector" ? (
-                selectedInspectorItem ? (
-                  <ListItemInspector
-                    key={selectedInspectorItem.id}
-                    item={selectedInspectorItem}
-                    lists={activeLists}
-                    sameListTags={scopeUniqueTags}
-                    onClose={() =>
-                      setLocalState((prev) => ({
-                        ...prev,
-                        selectedItemId: null,
-                      }))
-                    }
-                    onOpenAsTab={handleOpenItemTab}
-                    onJumpToBookLocation={onJumpToBookLocation}
-                    onJumpToNote={onJumpToNote}
-                    onPlayYouTubeItem={handlePlayYouTubeItem}
-                  />
-                ) : (
-                  <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
-                    <ListIcon
-                      className="w-6 h-6 opacity-40"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                    <p
-                      className="text-xs font-medium"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      Select an item to inspect
-                    </p>
-                    <p
-                      className="text-xs max-w-[230px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Click any row or card to edit its details, URL, tags, and
-                      rich notes inline.
-                    </p>
-                  </div>
-                )
+              {selectedInspectorItem ? (
+                <ListItemInspector
+                  key={selectedInspectorItem.id}
+                  item={selectedInspectorItem}
+                  lists={activeLists}
+                  sameListTags={scopeUniqueTags}
+                  onClose={() => {
+                    setLocalState((prev) => ({
+                      ...prev,
+                      selectedItemId: null,
+                    }));
+                    setPrefs((p) => ({ ...p, splitOpen: false }));
+                  }}
+                  onOpenAsTab={handleOpenItemTab}
+                  onJumpToBookLocation={onJumpToBookLocation}
+                  onJumpToNote={onJumpToNote}
+                  onPlayYouTubeItem={handlePlayYouTubeItem}
+                />
               ) : (
-                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                  {/* Notes / Events Sub-Switch */}
-                  <div
-                    className="px-4 py-2 border-b flex items-center gap-1.5 shrink-0"
-                    style={{ borderColor: "var(--border-subtle)" }}
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2.5">
+                  <ListIcon
+                    className="w-6 h-6 opacity-40"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                  <p
+                    className="text-xs font-medium"
+                    style={{ color: "var(--text-primary)" }}
                   >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLocalState((prev) => ({
-                          ...prev,
-                          contextTab: "notes",
-                        }))
-                      }
-                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          localState.contextTab === "notes"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          localState.contextTab === "notes"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <span>Notes</span>
-                      <span className="font-mono text-[11px] opacity-75">
-                        {linkedNotes.length}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLocalState((prev) => ({
-                          ...prev,
-                          contextTab: "events",
-                        }))
-                      }
-                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          localState.contextTab === "events"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        color:
-                          localState.contextTab === "events"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                      }}
-                    >
-                      <span>Events</span>
-                      <span className="font-mono text-[11px] opacity-75">
-                        {linkedEvents.length}
-                      </span>
-                    </button>
-                  </div>
-
-                  <div className="flex-1 overflow-y-auto px-4 py-3.5">
-                    {localState.contextTab === "notes"
-                      ? renderLinkedNotesContent(true)
-                      : renderLinkedEventsContent()}
-                  </div>
+                    Select an item to inspect
+                  </p>
+                  <p
+                    className="text-xs max-w-[230px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Click any row or card to edit its details, URL, tags, and
+                    rich notes inline.
+                  </p>
                 </div>
               )}
             </aside>
