@@ -5,7 +5,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Bookmark, FolderKanban, LayoutGrid } from "lucide-react";
+import { Bookmark, Equal, FolderKanban, LayoutGrid, Volume1, Volume2, VolumeX } from "lucide-react";
 import {
   StackSlot,
   StreamItem,
@@ -81,6 +81,9 @@ interface StreamerTabCanvasProps {
   ) => void;
   onQuickEditStream: (streamId: string) => void;
   onToggleFavoriteStream: (streamId: string) => void;
+  onChangeMasterVolume?: (vol: number) => void;
+  onQuietLayer?: () => void;
+  onBalanceAll?: () => void;
 }
 
 function resolveGridColumns(
@@ -151,7 +154,27 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   onRegisterController,
   onQuickEditStream,
   onToggleFavoriteStream,
+  onChangeMasterVolume,
+  onQuietLayer,
+  onBalanceAll,
 }) => {
+  const masterSliderRef = useRef<HTMLDivElement | null>(null);
+  const activeMasterPointerIdRef = useRef<number | null>(null);
+  const pendingMasterTouchRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
+  const computeMasterVolFromClientX = (clientX: number): number => {
+    const el = masterSliderRef.current;
+    if (!el) return masterVolume;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return masterVolume;
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return Math.round(frac * 100);
+  };
+
   const activeSlots = useMemo(
     () => slots.filter((sl) => streamById.has(sl.streamId)),
     [slots, streamById],
@@ -1571,6 +1594,223 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           }
           style={gridContainerStyle}
         >
+          {viewMode === "mixer" && !isDesktopGridViewport && (
+            <div
+              className="rounded-xl border p-3 space-y-2.5"
+              style={{
+                order: -1,
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+              aria-label="Master Mix Controls"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Master Mix
+                  </span>
+                  <span
+                    className="text-xs font-mono tabular-nums font-semibold"
+                    style={{ color: allActiveMuted ? "var(--danger)" : "var(--accent)" }}
+                  >
+                    {allActiveMuted ? 0 : masterVolume}%
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onQuietLayer && (
+                    <button
+                      type="button"
+                      onClick={onQuietLayer}
+                      className="h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <Volume1
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>Quiet 20%</span>
+                    </button>
+                  )}
+                  {onBalanceAll && (
+                    <button
+                      type="button"
+                      onClick={onBalanceAll}
+                      className="h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <Equal
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>Balance 50%</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleToggleViewMute(false)}
+                  className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: allActiveMuted
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface-subtle)",
+                    borderColor: allActiveMuted
+                      ? "var(--danger)"
+                      : "var(--border-subtle)",
+                    color: allActiveMuted ? "var(--danger)" : "var(--text-secondary)",
+                  }}
+                  title={allActiveMuted ? "Unmute all channels" : "Mute all channels"}
+                  aria-label={allActiveMuted ? "Unmute all channels" : "Mute all channels"}
+                  aria-pressed={allActiveMuted}
+                >
+                  {allActiveMuted ? (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                <div
+                  ref={masterSliderRef}
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Master volume"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={allActiveMuted ? 0 : masterVolume}
+                  onPointerDown={(e) => {
+                    if (!onChangeMasterVolume) return;
+                    if (e.pointerType === "mouse") {
+                      e.stopPropagation();
+                      activeMasterPointerIdRef.current = e.pointerId;
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // ignore
+                      }
+                      onChangeMasterVolume(computeMasterVolFromClientX(e.clientX));
+                    } else {
+                      pendingMasterTouchRef.current = {
+                        pointerId: e.pointerId,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                      };
+                    }
+                  }}
+                  onPointerMove={(e) => {
+                    if (!onChangeMasterVolume) return;
+                    if (activeMasterPointerIdRef.current === e.pointerId) {
+                      e.stopPropagation();
+                      onChangeMasterVolume(computeMasterVolFromClientX(e.clientX));
+                      return;
+                    }
+                    const pending = pendingMasterTouchRef.current;
+                    if (pending && pending.pointerId === e.pointerId) {
+                      const dx = Math.abs(e.clientX - pending.startX);
+                      const dy = Math.abs(e.clientY - pending.startY);
+                      if (dy > 6 && dy > dx) {
+                        pendingMasterTouchRef.current = null;
+                        return;
+                      }
+                      if (dx >= 6 && dx >= dy) {
+                        e.stopPropagation();
+                        pendingMasterTouchRef.current = null;
+                        activeMasterPointerIdRef.current = e.pointerId;
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore
+                        }
+                        onChangeMasterVolume(computeMasterVolFromClientX(e.clientX));
+                      }
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    if (!onChangeMasterVolume) return;
+                    if (activeMasterPointerIdRef.current === e.pointerId) {
+                      e.stopPropagation();
+                      onChangeMasterVolume(computeMasterVolFromClientX(e.clientX));
+                      activeMasterPointerIdRef.current = null;
+                      pendingMasterTouchRef.current = null;
+                      return;
+                    }
+                    const pending = pendingMasterTouchRef.current;
+                    if (pending && pending.pointerId === e.pointerId) {
+                      const moved = Math.hypot(
+                        e.clientX - pending.startX,
+                        e.clientY - pending.startY,
+                      );
+                      pendingMasterTouchRef.current = null;
+                      if (moved < 6) {
+                        e.stopPropagation();
+                        onChangeMasterVolume(computeMasterVolFromClientX(e.clientX));
+                      }
+                    }
+                  }}
+                  onPointerCancel={(e) => {
+                    if (activeMasterPointerIdRef.current === e.pointerId) {
+                      activeMasterPointerIdRef.current = null;
+                    }
+                    if (pendingMasterTouchRef.current?.pointerId === e.pointerId) {
+                      pendingMasterTouchRef.current = null;
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (!onChangeMasterVolume) return;
+                    if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                      e.preventDefault();
+                      onChangeMasterVolume(Math.max(0, masterVolume - 5));
+                    } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                      e.preventDefault();
+                      onChangeMasterVolume(Math.min(100, masterVolume + 5));
+                    }
+                  }}
+                  className="relative flex-1 min-w-0 h-8 flex items-center touch-pan-y select-none cursor-pointer"
+                >
+                  <div
+                    className="relative w-full h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: "var(--border-strong)" }}
+                  >
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${allActiveMuted ? 0 : masterVolume}%`,
+                        backgroundColor: allActiveMuted
+                          ? "var(--text-muted)"
+                          : "var(--accent)",
+                      }}
+                    />
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full shadow-xs"
+                    style={{
+                      left: `${allActiveMuted ? 0 : masterVolume}%`,
+                      backgroundColor: allActiveMuted
+                        ? "var(--text-muted)"
+                        : "var(--accent)",
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {viewMode === "table" && (
             <div
               className="hidden md:grid md:grid-cols-[72px_minmax(0,1fr)_32px_32px_92px_98px_58px] items-center gap-x-2 sticky top-0 z-20 px-3 py-2 rounded-t-[11px] border-b text-[11px] font-semibold uppercase tracking-wider select-none"
@@ -1602,6 +1842,15 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             const slotPlayback = playbackProgress[slot.slotId];
             const slotState = playerStates[slot.slotId];
             const isSlotPlaying = slotState === 1 || slotState === 3;
+            const canSoloSlot = activeSlots.length > 1;
+            const isSlotSoloed =
+              canSoloSlot &&
+              !viewMuted &&
+              !slot.muted &&
+              slot.volume > 0 &&
+              activeSlots.every(
+                (sl) => sl.slotId === slot.slotId || sl.muted || sl.volume === 0,
+              );
 
             return (
               <StreamSlotCard
@@ -1751,6 +2000,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 }
                 onResetLoop={() => handleResetSlotLoop(slot)}
                 onRemove={() => onRemoveSlot(slot.slotId)}
+                canSolo={canSoloSlot}
+                isSoloed={isSlotSoloed}
+                onSoloToggle={() => handleSoloSlotToggle(slot)}
                 onOpenContextMenu={
                   isDesktopGridViewport
                     ? (x, y) =>

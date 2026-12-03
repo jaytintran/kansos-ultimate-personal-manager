@@ -91,10 +91,23 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
   const [tabsMenuOpen, setTabsMenuOpen] = useState(false);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const mobileTabsMenuRef = useRef<HTMLDivElement | null>(null);
   const tabsMenuRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activePreset =
+    activeTabKey && activeTabKey !== "scratch"
+      ? presetMap.get(activeTabKey) ?? null
+      : null;
+  const activeTabLabel =
+    activeTabKey === "scratch"
+      ? "Scratch Mix"
+      : activePreset?.name ?? "No playlist selected";
+  const activeTabPlayingCount = activeTabKey
+    ? playingCountByTab[activeTabKey] || 0
+    : 0;
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -174,6 +187,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (menuRef.current?.contains(target)) return;
+      if (mobileTabsMenuRef.current?.contains(target)) return;
       if (tabsMenuRef.current?.contains(target)) return;
       setContextMenu(null);
       setTabsMenuOpen(false);
@@ -244,6 +258,141 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
       ? presetMap.get(contextMenu.tabKey) ?? null
       : null;
 
+  const renderOpenTabsMenuContent = () => (
+    <>
+      <div
+        className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold border-b mb-1"
+        style={{
+          color: "var(--text-muted)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <span>Open Tabs ({totalTabCount})</span>
+        {totalTabCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setTabsMenuOpen(false);
+              onCloseAllTabs();
+            }}
+            className="font-medium hover:underline cursor-pointer"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Close all
+          </button>
+        )}
+      </div>
+
+      {!scratchTabOpen && (
+        <button
+          type="button"
+          onClick={() => {
+            setTabsMenuOpen(false);
+            onOpenScratchMix();
+          }}
+          className="w-full flex items-center gap-1.5 rounded-lg px-2 py-2 md:py-1.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          style={{ color: "var(--accent)" }}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+          <span className="font-medium">Open Scratch Mix Tab</span>
+        </button>
+      )}
+
+      {scratchTabOpen && (
+        <div
+          className="group flex items-center gap-1 rounded-lg px-2 py-2 md:py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
+          style={{
+            backgroundColor:
+              activeTabKey === "scratch"
+                ? "var(--accent-soft)"
+                : "transparent",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setTabsMenuOpen(false);
+              onSelectTab("scratch");
+            }}
+            className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+            style={{
+              color:
+                activeTabKey === "scratch"
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+            }}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 opacity-80" />
+            <span className="truncate font-medium">Scratch Mix</span>
+            {(playingCountByTab["scratch"] || 0) > 0 && (
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: "var(--accent)" }}
+              />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => onCloseTab("scratch")}
+            aria-label="Close Scratch Mix tab"
+            className="p-1 md:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5 md:w-3 md:h-3" />
+          </button>
+        </div>
+      )}
+
+      {openPresets.map((preset) => {
+        const isActive = activeTabKey === preset.id;
+        const playingCount = playingCountByTab[preset.id] || 0;
+        return (
+          <div
+            key={preset.id}
+            className="group flex items-center gap-1 rounded-lg px-2 py-2 md:py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
+            style={{
+              backgroundColor: isActive
+                ? "var(--accent-soft)"
+                : "transparent",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setTabsMenuOpen(false);
+                onSelectTab(preset.id);
+              }}
+              className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+              style={{
+                color: isActive ? "var(--accent)" : "var(--text-primary)",
+              }}
+            >
+              {preset.pinned ? (
+                <Pin className="w-3 h-3 shrink-0 opacity-80" />
+              ) : (
+                <ListMusic className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              )}
+              <span className="truncate">{preset.name}</span>
+              {playingCount > 0 && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => onCloseTab(preset.id)}
+              aria-label={`Close ${preset.name}`}
+              className="p-1 md:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5 md:w-3 md:h-3" />
+            </button>
+          </div>
+        );
+      })}
+    </>
+  );
+
   return (
     <>
       <div
@@ -251,7 +400,106 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
         aria-label="Open playlist tabs"
         className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none shrink-0"
       >
-        <div className="h-10 lg:h-9 px-2 flex items-end gap-1">
+        {/* Mobile-only (< md): Single Active Playlist Dropdown Switcher + New Tab button */}
+        <div
+          ref={mobileTabsMenuRef}
+          className="md:hidden relative px-3 py-2 flex items-center gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => setTabsMenuOpen((o) => !o)}
+            aria-haspopup="menu"
+            aria-expanded={tabsMenuOpen}
+            aria-label={`Active playlist: ${activeTabLabel}. Switch open tabs`}
+            className="flex-1 min-w-0 h-9 px-3 rounded-lg border flex items-center justify-between gap-2 text-xs font-medium transition-colors cursor-pointer"
+            style={{
+              backgroundColor: tabsMenuOpen
+                ? "var(--accent-soft)"
+                : "var(--bg-surface)",
+              borderColor: tabsMenuOpen
+                ? "var(--accent)"
+                : "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <span className="min-w-0 flex items-center gap-2">
+              {activeTabKey === "scratch" ? (
+                <SlidersHorizontal
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                />
+              ) : activePreset?.pinned ? (
+                <Pin
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                />
+              ) : (
+                <ListMusic
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{
+                    color: activeTabKey
+                      ? "var(--accent)"
+                      : "var(--text-muted)",
+                  }}
+                />
+              )}
+              <span className="truncate font-semibold">{activeTabLabel}</span>
+              {activeTabPlayingCount > 0 && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
+                  style={{ backgroundColor: "var(--accent)" }}
+                  title={`${activeTabPlayingCount} playing`}
+                />
+              )}
+            </span>
+
+            <span
+              className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums shrink-0"
+              style={{
+                color: tabsMenuOpen ? "var(--accent)" : "var(--text-muted)",
+              }}
+            >
+              <span>{totalTabCount}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  tabsMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onCreateNewTab}
+            title="New playlist tab"
+            aria-label="New playlist tab"
+            className="h-9 w-9 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+
+          {tabsMenuOpen && (
+            <div
+              role="menu"
+              aria-label="All open tabs"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+              className="absolute left-3 right-3 top-full mt-1 z-50 max-h-80 overflow-y-auto rounded-xl border p-1.5 text-xs space-y-0.5"
+            >
+              {renderOpenTabsMenuContent()}
+            </div>
+          )}
+        </div>
+
+        {/* Tablet & Desktop (>= md): Horizontal Draggable Tab Strip */}
+        <div className="hidden md:flex h-10 lg:h-9 px-2 items-end gap-1">
           {/* Left Scroll Overflow Arrow */}
           {canScrollLeft && (
             <button
@@ -579,138 +827,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   }}
                   className="absolute right-0 top-full mt-1 z-50 w-64 max-h-80 overflow-y-auto rounded-xl border p-1.5 text-xs space-y-0.5"
                 >
-                  <div
-                    className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold border-b mb-1"
-                    style={{
-                      color: "var(--text-muted)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <span>Open Tabs ({totalTabCount})</span>
-                    {totalTabCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTabsMenuOpen(false);
-                          onCloseAllTabs();
-                        }}
-                        className="font-medium hover:underline cursor-pointer"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        Close all
-                      </button>
-                    )}
-                  </div>
-
-                  {!scratchTabOpen && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTabsMenuOpen(false);
-                        onOpenScratchMix();
-                      }}
-                      className="w-full flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                      <span className="font-medium">Open Scratch Mix Tab</span>
-                    </button>
-                  )}
-
-                  {scratchTabOpen && (
-                    <div
-                      className="group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
-                      style={{
-                        backgroundColor:
-                          activeTabKey === "scratch"
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTabsMenuOpen(false);
-                          onSelectTab("scratch");
-                        }}
-                        className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
-                        style={{
-                          color:
-                            activeTabKey === "scratch"
-                              ? "var(--accent)"
-                              : "var(--text-primary)",
-                        }}
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <span className="truncate font-medium">Scratch Mix</span>
-                        {(playingCountByTab["scratch"] || 0) > 0 && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: "var(--accent)" }}
-                          />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onCloseTab("scratch")}
-                        aria-label="Close Scratch Mix tab"
-                        className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  )}
-
-                  {openPresets.map((preset) => {
-                    const isActive = activeTabKey === preset.id;
-                    const playingCount = playingCountByTab[preset.id] || 0;
-                    return (
-                      <div
-                        key={preset.id}
-                        className="group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
-                        style={{
-                          backgroundColor: isActive
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTabsMenuOpen(false);
-                            onSelectTab(preset.id);
-                          }}
-                          className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
-                          style={{
-                            color: isActive
-                              ? "var(--accent)"
-                              : "var(--text-primary)",
-                          }}
-                        >
-                          {preset.pinned ? (
-                            <Pin className="w-3 h-3 shrink-0 opacity-80" />
-                          ) : (
-                            <ListMusic className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                          )}
-                          <span className="truncate">{preset.name}</span>
-                          {playingCount > 0 && (
-                            <span
-                              className="w-1.5 h-1.5 rounded-full shrink-0"
-                              style={{ backgroundColor: "var(--accent)" }}
-                            />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onCloseTab(preset.id)}
-                          aria-label={`Close ${preset.name}`}
-                          className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
+                  {renderOpenTabsMenuContent()}
                 </div>
               )}
             </div>

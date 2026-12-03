@@ -318,8 +318,10 @@ export const StreamerView = forwardRef<
   useEffect(() => {
     if (!isDesktopGridViewport) {
       setQuickEditStreamId(null);
+    } else if (subView === "playlists") {
+      setSubView("grid");
     }
-  }, [isDesktopGridViewport]);
+  }, [isDesktopGridViewport, subView]);
 
   const firstSortedPlaylist = useMemo(() => {
     if (streamPresets.length === 0) return null;
@@ -1168,12 +1170,21 @@ export const StreamerView = forwardRef<
 
       {/* Main Studio Body below TopBar + TransportBar */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Sidebar (Desktop resizable + Mobile full-screen modal; hidden in Vault subview) */}
-        {subView === "grid" && (
+        {/* Left Sidebar (Desktop resizable + Tablet modal drawer + Phone inline Playlists subview; hidden in Vault subview) */}
+        {(subView === "grid" ||
+          (subView === "playlists" && !isDesktopGridViewport)) && (
           <StreamerLeftSidebar
             sidebarWidth={sidebarWidth}
             isCollapsedDesktop={!desktopSidebarOpen}
-            mobileOpen={isActiveView && !isLargeViewport && mobileSidebarOpen}
+            mobileOpen={
+              isActiveView &&
+              isDesktopGridViewport &&
+              !isLargeViewport &&
+              mobileSidebarOpen
+            }
+            inlineMobileOpen={
+              subView === "playlists" && !isDesktopGridViewport
+            }
             onCloseMobile={() => setMobileSidebarOpen(false)}
             onSidebarWidthChange={handleSidebarWidthChange}
             streams={streams}
@@ -1185,12 +1196,22 @@ export const StreamerView = forwardRef<
             activeTabKey={activeTabKey}
             activeStreamIdSet={activeTabStreamIdSet}
             playingCountByTab={playingCountByTab}
-            onOpenPlaylistTab={(presetId) => openStreamPlaylistTab(presetId)}
-            onOpenScratchMixTab={openScratchMixTab}
-            onCreatePlaylistTab={(folderId) =>
-              createNewStreamPlaylistTab({ folderId: folderId ?? null })
-            }
-            onLayerPreset={(presetId) => loadStreamPreset(presetId, "append")}
+            onOpenPlaylistTab={(presetId) => {
+              openStreamPlaylistTab(presetId);
+              if (subView === "playlists") setSubView("grid");
+            }}
+            onOpenScratchMixTab={() => {
+              openScratchMixTab();
+              if (subView === "playlists") setSubView("grid");
+            }}
+            onCreatePlaylistTab={(folderId) => {
+              createNewStreamPlaylistTab({ folderId: folderId ?? null });
+              if (subView === "playlists") setSubView("grid");
+            }}
+            onLayerPreset={(presetId) => {
+              loadStreamPreset(presetId, "append");
+              if (subView === "playlists") setSubView("grid");
+            }}
             onUpdatePreset={updateStreamPreset}
             onMovePlaylistToFolder={moveStreamPlaylistToFolder}
             onDeletePreset={deleteStreamPreset}
@@ -1299,6 +1320,25 @@ export const StreamerView = forwardRef<
                     nextFav ? "Added to favorites" : "Removed from favorites",
                     "success",
                   );
+                }}
+                onChangeMasterVolume={(vol) =>
+                  updateStreamerState({
+                    masterVolume: Math.max(0, Math.min(100, vol)),
+                  })
+                }
+                onQuietLayer={() => {
+                  updateAllStreamSlots(
+                    (sl) => ({ ...sl, volume: 20, muted: false }),
+                    tab.tabKey,
+                  );
+                  pushToast("Quiet Layer set (20% bed)", "success");
+                }}
+                onBalanceAll={() => {
+                  updateAllStreamSlots(
+                    (sl) => ({ ...sl, volume: 50, muted: false }),
+                    tab.tabKey,
+                  );
+                  pushToast("Balanced all layers to 50%", "success");
                 }}
               />
             ))}

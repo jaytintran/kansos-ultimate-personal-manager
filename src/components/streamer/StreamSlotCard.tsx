@@ -60,6 +60,9 @@ interface StreamSlotCardProps {
   onChangeLoopCount: (count: number) => void;
   onResetLoop: () => void;
   onRemove: () => void;
+  canSolo?: boolean;
+  isSoloed?: boolean;
+  onSoloToggle?: () => void;
   onOpenContextMenu?: (x: number, y: number) => void;
 }
 
@@ -115,6 +118,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   onChangeLoopCount,
   onResetLoop,
   onRemove,
+  canSolo = false,
+  isSoloed = false,
+  onSoloToggle,
   onOpenContextMenu,
 }) => {
   const effectiveMuted = isGloballyMuted || slot.muted || slot.volume === 0;
@@ -126,16 +132,18 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       ? `${completedLoops}/${slot.loopCount} done`
       : `${completedLoops}/${slot.loopCount} loops`;
 
+  const isMixer = viewMode === 'mixer';
+  const isTiles = viewMode === 'tiles';
+  const isTable = viewMode === 'table';
+  const isMobileTable = isTable && !isDesktopGridViewport;
+  const isMobileMixer = isMixer && !isDesktopGridViewport;
+
   const displayTitle = stream.customLabel || stream.title;
   const subtitleParts = [
     stream.channel || 'YouTube',
     stream.category || 'General',
-    loopStatusText,
+    isMobileTable || isMobileMixer ? '' : loopStatusText,
   ].filter(Boolean);
-
-  const isMixer = viewMode === 'mixer';
-  const isTiles = viewMode === 'tiles';
-  const isTable = viewMode === 'table';
 
   const [tableExpanded, setTableExpanded] = useState(false);
   const isTableExpanded = isTable && isDesktopGridViewport && tableExpanded;
@@ -420,9 +428,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   const tooltipSeconds =
     activeTooltipFraction !== null && canSeek ? activeTooltipFraction * duration : 0;
 
-  // Thin custom volume bar state (shows % tooltip strictly while adjusting)
+  // Thin custom volume bar state (supports pan-y vertical scrolling on touch; shows % tooltip strictly while adjusting)
   const volumeTrackRef = useRef<HTMLDivElement | null>(null);
   const activeVolumePointerIdRef = useRef<number | null>(null);
+  const pendingVolumeTouchRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
   const volumeToastTimerRef = useRef<number | null>(null);
   const [isAdjustingVolume, setIsAdjustingVolume] = useState(false);
 
@@ -628,108 +641,174 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     </div>
   );
 
-  const renderVolumeSlider = () => (
-    <div
-      ref={volumeTrackRef}
-      role="slider"
-      tabIndex={0}
-      aria-label={`Volume for ${displayTitle}`}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={displayedVolume}
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        activeVolumePointerIdRef.current = e.pointerId;
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
-        if (volumeToastTimerRef.current !== null) {
-          window.clearTimeout(volumeToastTimerRef.current);
-          volumeToastTimerRef.current = null;
-        }
-        setIsAdjustingVolume(true);
-        onChangeVolume(computeVolumeFromClientX(e.clientX));
-      }}
-      onPointerMove={(e) => {
-        if (activeVolumePointerIdRef.current !== e.pointerId) return;
-        e.stopPropagation();
-        onChangeVolume(computeVolumeFromClientX(e.clientX));
-      }}
-      onPointerUp={(e) => {
-        if (activeVolumePointerIdRef.current !== e.pointerId) return;
-        e.stopPropagation();
-        activeVolumePointerIdRef.current = null;
-        setIsAdjustingVolume(false);
-      }}
-      onPointerCancel={(e) => {
-        if (activeVolumePointerIdRef.current === e.pointerId) {
-          activeVolumePointerIdRef.current = null;
-          setIsAdjustingVolume(false);
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-          e.preventDefault();
-          flashVolumeTooltip();
-          onChangeVolume(Math.max(0, displayedVolume - 5));
-        } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          flashVolumeTooltip();
-          onChangeVolume(Math.min(100, displayedVolume + 5));
-        }
-      }}
-      className="relative flex-1 min-w-[44px] h-6 flex items-center touch-none select-none cursor-pointer group/vol"
-    >
-      {/* Numeric volume percentage popover shown strictly while adjusting */}
-      {isAdjustingVolume && (
+  const renderVolumeSlider = (options?: {
+    consoleStyle?: boolean;
+    mobileTall?: boolean;
+  }) => {
+    const consoleStyle = Boolean(options?.consoleStyle);
+    const mobileTall = Boolean(options?.mobileTall);
+    return (
+      <div
+        ref={volumeTrackRef}
+        role="slider"
+        tabIndex={0}
+        aria-label={`Volume for ${displayTitle}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={displayedVolume}
+        onPointerDown={(e) => {
+          if (volumeToastTimerRef.current !== null) {
+            window.clearTimeout(volumeToastTimerRef.current);
+            volumeToastTimerRef.current = null;
+          }
+          if (e.pointerType === 'mouse') {
+            e.stopPropagation();
+            activeVolumePointerIdRef.current = e.pointerId;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+            setIsAdjustingVolume(true);
+            onChangeVolume(computeVolumeFromClientX(e.clientX));
+          } else {
+            pendingVolumeTouchRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+            };
+          }
+        }}
+        onPointerMove={(e) => {
+          if (activeVolumePointerIdRef.current === e.pointerId) {
+            e.stopPropagation();
+            onChangeVolume(computeVolumeFromClientX(e.clientX));
+            return;
+          }
+          const pending = pendingVolumeTouchRef.current;
+          if (pending && pending.pointerId === e.pointerId) {
+            const dx = Math.abs(e.clientX - pending.startX);
+            const dy = Math.abs(e.clientY - pending.startY);
+            if (dy > 6 && dy > dx) {
+              pendingVolumeTouchRef.current = null;
+              return;
+            }
+            if (dx >= 6 && dx >= dy) {
+              e.stopPropagation();
+              pendingVolumeTouchRef.current = null;
+              activeVolumePointerIdRef.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              setIsAdjustingVolume(true);
+              onChangeVolume(computeVolumeFromClientX(e.clientX));
+            }
+          }
+        }}
+        onPointerUp={(e) => {
+          if (activeVolumePointerIdRef.current === e.pointerId) {
+            e.stopPropagation();
+            onChangeVolume(computeVolumeFromClientX(e.clientX));
+            activeVolumePointerIdRef.current = null;
+            pendingVolumeTouchRef.current = null;
+            setIsAdjustingVolume(false);
+            return;
+          }
+          const pending = pendingVolumeTouchRef.current;
+          if (pending && pending.pointerId === e.pointerId) {
+            const moved = Math.hypot(
+              e.clientX - pending.startX,
+              e.clientY - pending.startY,
+            );
+            pendingVolumeTouchRef.current = null;
+            if (moved < 6) {
+              e.stopPropagation();
+              onChangeVolume(computeVolumeFromClientX(e.clientX));
+              flashVolumeTooltip();
+            }
+          }
+        }}
+        onPointerCancel={(e) => {
+          if (activeVolumePointerIdRef.current === e.pointerId) {
+            activeVolumePointerIdRef.current = null;
+            setIsAdjustingVolume(false);
+          }
+          if (pendingVolumeTouchRef.current?.pointerId === e.pointerId) {
+            pendingVolumeTouchRef.current = null;
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            flashVolumeTooltip();
+            onChangeVolume(Math.max(0, displayedVolume - 5));
+          } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            flashVolumeTooltip();
+            onChangeVolume(Math.min(100, displayedVolume + 5));
+          }
+        }}
+        className={`relative flex-1 min-w-[44px] ${
+          consoleStyle || mobileTall ? 'h-8 md:h-6' : 'h-6'
+        } flex items-center touch-pan-y select-none cursor-pointer group/vol`}
+      >
+        {/* Numeric volume percentage popover shown strictly while adjusting */}
+        {isAdjustingVolume && !consoleStyle && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 rounded-md border text-[10px] font-mono tabular-nums whitespace-nowrap z-30"
+            style={{
+              left: `${Math.min(90, Math.max(10, displayedVolume))}%`,
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+              boxShadow: 'var(--shadow-popover)',
+            }}
+          >
+            {displayedVolume}%
+          </div>
+        )}
+
+        {/* Horizontal track */}
+        <div
+          className={`relative w-full ${
+            consoleStyle ? 'h-1.5' : 'h-1 group-hover/vol:h-1.5'
+          } rounded-full overflow-hidden transition-[height]`}
+          style={{ backgroundColor: 'var(--border-strong)' }}
+        >
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${displayedVolume}%`,
+              backgroundColor: effectiveMuted ? 'var(--text-muted)' : 'var(--accent)',
+            }}
+          />
+        </div>
+
+        {/* Thumb dot */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 rounded-md border text-[10px] font-mono tabular-nums whitespace-nowrap z-30"
+          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full transition-transform ${
+            consoleStyle
+              ? isAdjustingVolume
+                ? 'w-4 h-4 scale-110 shadow-sm'
+                : 'w-3.5 h-3.5 shadow-xs'
+              : isAdjustingVolume
+                ? 'w-3 h-3 scale-110'
+                : 'w-2.5 h-2.5 group-hover/vol:scale-110'
+          }`}
           style={{
-            left: `${Math.min(90, Math.max(10, displayedVolume))}%`,
-            backgroundColor: 'var(--bg-elevated)',
-            borderColor: 'var(--border-strong)',
-            color: 'var(--text-primary)',
-            boxShadow: 'var(--shadow-popover)',
-          }}
-        >
-          {displayedVolume}%
-        </div>
-      )}
-
-      {/* Slim horizontal track */}
-      <div
-        className="relative w-full h-1 group-hover/vol:h-1.5 rounded-full overflow-hidden transition-[height]"
-        style={{ backgroundColor: 'var(--border-strong)' }}
-      >
-        <div
-          className="h-full rounded-full"
-          style={{
-            width: `${displayedVolume}%`,
+            left: `${displayedVolume}%`,
             backgroundColor: effectiveMuted ? 'var(--text-muted)' : 'var(--accent)',
           }}
         />
       </div>
+    );
+  };
 
-      {/* Compact thumb dot */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full transition-transform ${
-          isAdjustingVolume
-            ? 'w-3 h-3 scale-110'
-            : 'w-2.5 h-2.5 group-hover/vol:scale-110'
-        }`}
-        style={{
-          left: `${displayedVolume}%`,
-          backgroundColor: effectiveMuted ? 'var(--text-muted)' : 'var(--accent)',
-        }}
-      />
-    </div>
-  );
-
-  const renderLoopControls = (compact: boolean) => (
+  const renderLoopControls = (compact: boolean, mobilePill = false) => (
     <div className="shrink-0">
       <button
         ref={loopTriggerRef}
@@ -746,8 +825,12 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               : `${completedLoops}/${slot.loopCount} loops (click to change)`
         }
         className={`${
-          compact ? 'h-6.5 px-1.5 text-[10px] gap-1' : 'h-7 px-2 text-[11px] gap-1.5'
-        } rounded-lg border font-medium inline-flex items-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+          mobilePill
+            ? 'h-8 px-3 rounded-full text-[11px] gap-1.5 md:h-6.5 md:px-1.5 md:rounded-lg md:text-[10px] md:gap-1'
+            : compact
+              ? 'h-6.5 px-1.5 rounded-lg text-[10px] gap-1'
+              : 'h-7 px-2 rounded-lg text-[11px] gap-1.5'
+        } border font-medium inline-flex items-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
         style={{
           backgroundColor: loopTargetReached
             ? 'var(--accent-soft)'
@@ -770,14 +853,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           </>
         ) : (
           <>
-            <Repeat className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0`} />
+            <Repeat className={`${compact && !mobilePill ? 'w-3 h-3' : 'w-3.5 h-3.5'} shrink-0`} />
             <span className="font-mono tabular-nums">
               {completedLoops}/{slot.loopCount}
             </span>
           </>
         )}
         <ChevronDown
-          className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} opacity-70 shrink-0 transition-transform ${
+          className={`${compact && !mobilePill ? 'w-2.5 h-2.5' : 'w-3 h-3'} opacity-70 shrink-0 transition-transform ${
             loopMenuOpen ? 'rotate-180' : ''
           }`}
         />
@@ -1050,9 +1133,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         className={
           isTable
             ? 'px-2.5 py-2 md:px-3 md:py-2 grid grid-cols-[64px_minmax(0,1fr)_auto] md:grid-cols-[72px_minmax(0,1fr)_32px_32px_92px_98px_58px] items-center gap-x-2.5 md:gap-x-2 gap-y-1.5'
-            : `rounded-[11px] overflow-hidden flex ${
-                isMixer ? 'flex-col sm:flex-row' : 'flex-col'
-              }`
+            : isMixer
+              ? 'grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 p-2.5 md:p-0 md:gap-0 md:flex md:flex-row rounded-[11px] overflow-hidden'
+              : 'rounded-[11px] overflow-hidden flex flex-col'
         }
       >
         {/* Video Frame (kept continuously mounted in identical DOM path across Grid / Tiles / Mixer / Table so audio never drops) */}
@@ -1063,7 +1146,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 ? 'md:col-start-1 md:col-span-7 md:row-start-2 md:mt-1.5 md:w-[440px] md:max-w-full rounded-lg overflow-hidden shrink-0 flex flex-col'
                 : 'col-start-1 row-start-1 w-[64px] h-[36px] md:w-[72px] md:h-[40px] rounded-md overflow-hidden shrink-0 flex flex-col'
               : isMixer
-                ? 'w-full sm:w-44 md:w-52 shrink-0 sm:order-1 flex flex-col'
+                ? 'col-start-1 row-start-1 w-[72px] rounded-lg overflow-hidden md:rounded-none md:w-48 lg:w-52 shrink-0 md:order-1 flex flex-col'
                 : 'w-full order-2 flex flex-col'
           }
         >
@@ -1078,7 +1161,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   lowPowerMode
                     ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
                     : `absolute inset-0 w-full h-full border-0 ${
-                        cleanPlayer || isAnyDragging || (isTable && !isTableExpanded)
+                        cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
                           ? 'pointer-events-none'
                           : ''
                       }`
@@ -1101,13 +1184,21 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-neutral-900 text-white/45">
-                      <Headphones className={isTable && !isTableExpanded ? 'w-4 h-4' : 'w-7 h-7'} />
+                      <Headphones className={(isTable && !isTableExpanded) || isMobileMixer ? 'w-4 h-4' : 'w-7 h-7'} />
                     </div>
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-black/35" />
-                  {isTable && !isTableExpanded ? (
+                  {(isTable && !isTableExpanded) || isMobileMixer ? (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <Headphones className="w-3.5 h-3.5 text-white/90 drop-shadow" />
+                      {!isDesktopGridViewport ? (
+                        isPlaying ? (
+                          <Pause className="w-4 h-4 text-white fill-current drop-shadow" />
+                        ) : (
+                          <Play className="w-4 h-4 text-white fill-current ml-0.5 drop-shadow" />
+                        )
+                      ) : (
+                        <Headphones className="w-3.5 h-3.5 text-white/90 drop-shadow" />
+                      )}
                     </div>
                   ) : (
                     <div
@@ -1121,8 +1212,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   )}
                 </div>
               )}
-              {isTable && !isTableExpanded ? (
-                /* Desktop-only inline expand overlay; on mobile, tapping preview cleanly toggles play/pause */
+              {(isTable && !isTableExpanded) || isMobileMixer ? (
+                /* Desktop-only inline expand overlay in Table mode; on mobile Table & Mobile Mixer, tapping mini preview toggles play/pause */
                 isDesktopGridViewport ? (
                   <button
                     type="button"
@@ -1211,8 +1302,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               )}
             </div>
 
-            {/* Top-left Play/Pause pill on the video frame in Clean or Low-Power mode (hidden on collapsed Table mini preview) */}
-            {(cleanPlayer || lowPowerMode) && !isAnyDragging && (!isTable || isTableExpanded) && (
+            {/* Top-left Play/Pause pill on the video frame in Clean or Low-Power mode (hidden on collapsed Table & Mobile Mixer mini preview) */}
+            {(cleanPlayer || lowPowerMode) &&
+              !isAnyDragging &&
+              (!isTable || isTableExpanded) &&
+              !isMobileMixer && (
               <button
                 type="button"
                 onPointerDown={handlePlayButtonPointerDown}
@@ -1256,8 +1350,12 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               </button>
             )}
 
-            {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge (hidden in Table view) */}
-            {(cleanPlayer || lowPowerMode) && !isAnyDragging && !isTable && renderFlushSeekBar()}
+            {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge (hidden in Table & Mobile Mixer mini thumb) */}
+            {(cleanPlayer || lowPowerMode) &&
+              !isAnyDragging &&
+              !isTable &&
+              !isMobileMixer &&
+              renderFlushSeekBar()}
           </div>
         </div>
 
@@ -1314,8 +1412,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               </div>
             </div>
 
-            {/* Row 2 on Mobile (tight strip) / Cols 3-6 on Desktop (md:contents) */}
-            <div className="col-span-3 row-start-2 flex items-center gap-1.5 pt-1.5 border-t border-[var(--border-subtle)]/60 md:contents">
+            {/* Row 2 on Mobile (Mute pill + 50% width Volume + Loop pill pushed right) / Cols 3-6 on Desktop */}
+            <div className="col-span-3 row-start-2 flex items-center gap-2 pt-2 border-t border-[var(--border-subtle)]/60 md:contents">
               <button
                 type="button"
                 onPointerDown={handlePlayButtonPointerDown}
@@ -1337,26 +1435,33 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               <button
                 type="button"
                 onClick={onToggleMute}
-                className="h-7 w-7 -ml-1 md:ml-0 rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] md:col-start-4 md:row-start-1 md:justify-self-center"
+                className="h-8 px-3 rounded-full border md:h-7 md:w-7 md:px-0 md:rounded-md md:border-0 flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)] md:col-start-4 md:row-start-1 md:justify-self-center"
                 style={{
+                  backgroundColor:
+                    !isDesktopGridViewport
+                      ? effectiveMuted
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-surface-subtle)'
+                      : 'transparent',
+                  borderColor: effectiveMuted ? 'var(--danger)' : 'var(--border-subtle)',
                   color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
                 }}
                 title={effectiveMuted ? 'Unmute card' : 'Mute card'}
                 aria-label={effectiveMuted ? 'Unmute card' : 'Mute card'}
               >
                 {effectiveMuted ? (
-                  <VolumeX className="w-3.5 h-3.5" />
+                  <VolumeX className="w-4 h-4 md:w-3.5 md:h-3.5" />
                 ) : (
-                  <Volume2 className="w-3.5 h-3.5" />
+                  <Volume2 className="w-4 h-4 md:w-3.5 md:h-3.5" />
                 )}
               </button>
 
-              <div className="flex-1 min-w-[44px] flex items-center md:col-start-5 md:row-start-1 md:w-full">
-                {renderVolumeSlider()}
+              <div className="w-1/2 shrink-0 flex items-center md:col-start-5 md:row-start-1 md:w-full">
+                {renderVolumeSlider({ mobileTall: !isDesktopGridViewport })}
               </div>
 
-              <div className="shrink-0 md:col-start-6 md:row-start-1 md:justify-self-start">
-                {renderLoopControls(true)}
+              <div className="ml-auto shrink-0 md:ml-0 md:col-start-6 md:row-start-1 md:justify-self-start">
+                {renderLoopControls(true, !isDesktopGridViewport)}
               </div>
             </div>
 
@@ -1391,7 +1496,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
           <div
             className={
               isMixer
-                ? 'flex-1 min-w-0 flex flex-col justify-between sm:order-2'
+                ? 'contents md:flex md:flex-1 md:min-w-0 md:flex-col md:justify-between md:order-2'
                 : 'contents'
             }
           >
@@ -1407,29 +1512,41 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   e.preventDefault();
                 }
               }}
-              className={`px-3 ${isTiles ? 'py-1.5' : 'py-2'} border-b flex items-center justify-between gap-2 select-none ${
-                isMixer ? '' : 'order-1'
+              className={`${
+                isMobileMixer
+                  ? 'col-start-2 row-start-1 min-w-0 py-0.5 flex items-center justify-between gap-1.5 select-none'
+                  : `px-3 ${isTiles ? 'py-1.5' : 'py-2'} border-b flex items-center justify-between gap-2 select-none ${
+                      isMixer ? '' : 'order-1'
+                    }`
               } ${canReorder ? 'cursor-grab active:cursor-grabbing' : ''} ${
                 isDragging ? 'touch-none' : ''
               }`}
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-surface-subtle)',
-              }}
+              style={
+                isMobileMixer
+                  ? undefined
+                  : {
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-subtle)',
+                    }
+              }
               title={canReorder ? 'Drag header to reorder' : undefined}
             >
               <div className="min-w-0 flex-1">
                 <div
-                  className={`${isTiles ? 'text-xs' : 'text-sm'} font-medium leading-snug truncate`}
+                  className={`${
+                    isTiles ? 'text-xs' : isMobileMixer ? 'text-[13px]' : 'text-sm'
+                  } font-medium leading-snug truncate`}
                   title={displayTitle}
                 >
                   {displayTitle}
                 </div>
                 {!isTiles && (
                   <div
-                    className="text-[11px] truncate font-mono tabular-nums"
+                    className={`text-[11px] truncate ${
+                      isMobileMixer ? '' : 'font-mono tabular-nums'
+                    }`}
                     style={{
-                      color: loopTargetReached ? 'var(--accent)' : 'var(--text-muted)',
+                      color: loopTargetReached && !isMobileMixer ? 'var(--accent)' : 'var(--text-muted)',
                     }}
                   >
                     {subtitleParts.join(' · ')}
@@ -1453,7 +1570,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 <button
                   type="button"
                   onClick={onRemove}
-                  className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
+                  className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
                   style={{ color: 'var(--text-muted)' }}
                   title="Remove from stack"
                   aria-label={`Remove ${displayTitle} from stack`}
@@ -1514,11 +1631,147 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
                 {renderLoopControls(true)}
               </div>
+            ) : isMobileMixer ? (
+              /* Mobile Mixer Mode (< md): Audio Console Channel Strip */
+              <div
+                className="col-span-2 row-start-2 pt-2 border-t flex flex-col gap-2"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {/* Console Row 1: Play/Pause + Mute + Wide Horizontal Fader + Live % Badge */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onPointerDown={handlePlayButtonPointerDown}
+                    onClick={handlePlayButtonClick}
+                    className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: isPlaying
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-surface-subtle)',
+                      borderColor: isPlaying
+                        ? 'var(--accent)'
+                        : 'var(--border-subtle)',
+                      color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                    title={isPlaying ? 'Pause stream' : 'Play stream'}
+                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                    aria-pressed={isPlaying}
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-3.5 h-3.5 fill-current" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleMute}
+                    className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: effectiveMuted
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-surface-subtle)',
+                      borderColor: effectiveMuted
+                        ? 'var(--danger)'
+                        : 'var(--border-subtle)',
+                      color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
+                    }}
+                    title={effectiveMuted ? 'Unmute channel' : 'Mute channel'}
+                    aria-label={effectiveMuted ? `Unmute ${displayTitle}` : `Mute ${displayTitle}`}
+                    aria-pressed={effectiveMuted}
+                  >
+                    {effectiveMuted ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  <div className="flex-1 min-w-0 flex items-center">
+                    {renderVolumeSlider({ consoleStyle: true })}
+                  </div>
+
+                  <span
+                    className="w-10 text-right text-xs font-mono tabular-nums font-semibold shrink-0"
+                    style={{
+                      color: effectiveMuted ? 'var(--text-muted)' : 'var(--text-primary)',
+                    }}
+                  >
+                    {displayedVolume}%
+                  </span>
+                </div>
+
+                {/* Console Row 2: Solo + Preset Volume Chips (20%, 50%, 100%) + Loop Pill */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {onSoloToggle && (
+                    <button
+                      type="button"
+                      disabled={!canSolo}
+                      onClick={onSoloToggle}
+                      className="h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center shrink-0 transition-colors disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: isSoloed
+                          ? 'var(--accent)'
+                          : 'var(--bg-surface-subtle)',
+                        borderColor: isSoloed
+                          ? 'var(--accent)'
+                          : 'var(--border-subtle)',
+                        color: isSoloed ? 'var(--accent-fg)' : 'var(--text-secondary)',
+                      }}
+                      title={
+                        !canSolo
+                          ? 'Add at least 2 streams to Solo'
+                          : isSoloed
+                            ? 'Unsolo (restore all channels)'
+                            : `Solo ${displayTitle}`
+                      }
+                      aria-label={isSoloed ? `Unsolo ${displayTitle}` : `Solo ${displayTitle}`}
+                      aria-pressed={isSoloed}
+                    >
+                      Solo
+                    </button>
+                  )}
+
+                  <div className="flex items-center gap-1">
+                    {[20, 50, 100].map((presetVol) => {
+                      const activeChip = !effectiveMuted && slot.volume === presetVol;
+                      return (
+                        <button
+                          key={presetVol}
+                          type="button"
+                          onClick={() => onChangeVolume(presetVol)}
+                          className="h-8 px-2 rounded-lg border text-[11px] font-mono tabular-nums font-medium transition-colors shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: activeChip
+                              ? 'var(--accent-soft)'
+                              : 'var(--bg-surface-subtle)',
+                            borderColor: activeChip
+                              ? 'var(--accent)'
+                              : 'var(--border-subtle)',
+                            color: activeChip ? 'var(--accent)' : 'var(--text-secondary)',
+                          }}
+                          aria-label={`Set ${displayTitle} volume to ${presetVol}%`}
+                          aria-pressed={activeChip}
+                        >
+                          {presetVol}%
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="ml-auto shrink-0">
+                    {renderLoopControls(false)}
+                  </div>
+                </div>
+              </div>
             ) : (
-              /* Grid & Mixer Mode: Clean single transport row below video (seekbar lives flush on video bottom edge) */
+              /* Grid & Desktop Mixer Mode: Clean single transport row below video (seekbar lives flush on video bottom edge) */
               <div
                 className={`px-3 py-2 flex items-center gap-1.5 ${
-                  isMixer ? 'border-t sm:border-t-0' : 'border-t order-3'
+                  isMixer ? 'border-t md:border-t-0' : 'border-t order-3'
                 }`}
                 style={{
                   borderColor: 'var(--border-subtle)',

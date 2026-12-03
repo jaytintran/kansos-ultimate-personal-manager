@@ -424,34 +424,6 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             type="button"
             onClick={() => {
               setOpenPopover(null);
-              onToggleSidebar();
-            }}
-            className="w-8 h-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-            style={{
-              backgroundColor: sidebarOpen
-                ? "var(--accent-soft)"
-                : "var(--bg-surface)",
-              borderColor: sidebarOpen
-                ? "var(--accent)"
-                : "var(--border-subtle)",
-              color: sidebarOpen ? "var(--accent)" : "var(--text-secondary)",
-            }}
-            title={sidebarOpen ? "Hide playlists sidebar" : "Show playlists sidebar"}
-            aria-label={
-              sidebarOpen ? "Hide playlists sidebar" : "Show playlists sidebar"
-            }
-          >
-            {sidebarOpen ? (
-              <PanelLeftClose className="w-3.5 h-3.5" />
-            ) : (
-              <PanelLeftOpen className="w-3.5 h-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setOpenPopover(null);
               setControlsSheetOpen(true);
             }}
             className="h-8 px-2 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1 shrink-0 transition-colors cursor-pointer"

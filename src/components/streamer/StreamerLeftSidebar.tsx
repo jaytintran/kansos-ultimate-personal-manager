@@ -50,6 +50,7 @@ interface StreamerLeftSidebarProps {
   sidebarWidth: number;
   isCollapsedDesktop: boolean;
   mobileOpen: boolean;
+  inlineMobileOpen?: boolean;
   onCloseMobile: () => void;
   onSidebarWidthChange: (width: number) => void;
   streams: StreamItem[];
@@ -1265,7 +1266,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           )}
         </div>
 
-        {/* Segmented 3-Pills Switcher: Pinned | Playlists | Vault */}
+        {/* Segmented 3-Pills Switcher: Pinned | Playlists | Browse */}
         <div
           role="tablist"
           aria-label="Sidebar sections"
@@ -1279,7 +1280,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             [
               { id: "pinned", label: "Pinned", title: `Pinned (${pinnedPresets.length})` },
               { id: "playlists", label: "Playlists", title: `Playlists (${presets.length})` },
-              { id: "vault", label: "Vault", title: `Vault (${streams.length})` },
+              { id: "vault", label: "Browse", title: `Browse Vault (${streams.length})` },
             ] as const
           ).map((pill) => {
             const isSelected = activeSection === pill.id;
@@ -2128,6 +2129,7 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
     sidebarWidth,
     isCollapsedDesktop,
     mobileOpen,
+    inlineMobileOpen = false,
     onCloseMobile,
     onSidebarWidthChange,
   } = props;
@@ -2164,7 +2166,7 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
   return (
     <>
       {/* Desktop Resizable Left Sidebar (below Header + TransportBar; toggle button ONLY in TransportBar) */}
-      {!isCollapsedDesktop && (
+      {!isCollapsedDesktop && !inlineMobileOpen && (
         <div className="hidden lg:block h-full shrink-0">
           <aside
             className="relative h-full flex flex-col border-r shrink-0 select-none"
@@ -2197,10 +2199,20 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
         </div>
       )}
 
-      {/* Mobile Full-Screen Modal Drawer */}
-      {mobileOpen && (
+      {/* Phone Inline Playlists Subview (keeps TopBar segmented controller & Quick-Add visible) */}
+      {inlineMobileOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-50 flex flex-col overflow-hidden"
+          className="md:hidden flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+          aria-label="Playlists and Browse"
+        >
+          <StreamerSidebarBody {...props} isMobileDrawer={false} />
+        </div>
+      )}
+
+      {/* Tablet Modal Drawer (md..lg) */}
+      {mobileOpen && !inlineMobileOpen && (
+        <div
+          className="hidden md:flex lg:hidden fixed inset-0 z-50 flex-col overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-label="Playlists and Vault"

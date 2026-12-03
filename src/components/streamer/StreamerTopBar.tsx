@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { FolderKanban, LayoutGrid, Loader2, Plus } from "lucide-react";
+import { FolderKanban, LayoutGrid, ListMusic, Loader2, Plus } from "lucide-react";
 
-export type StreamerSubView = "grid" | "vault";
+export type StreamerSubView = "grid" | "playlists" | "vault";
 
 interface StreamerTopBarProps {
   subView: StreamerSubView;
@@ -41,9 +41,9 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
         borderColor: "var(--border-subtle)",
       }}
     >
-      {/* Mobile-only Full-Width Segmented Pill Switcher (no count text) */}
+      {/* Mobile-only Full-Width Segmented Pill Switcher: Streamer | Playlists | Vault */}
       <div
-        className="md:hidden grid grid-cols-2 p-0.5 rounded-lg border gap-0.5 w-full"
+        className="md:hidden grid grid-cols-3 p-0.5 rounded-lg border gap-0.5 w-full"
         style={{
           backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-subtle)",
@@ -56,7 +56,7 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
           role="tab"
           aria-selected={subView === "grid"}
           onClick={() => onChangeSubView("grid")}
-          className="h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          className="h-8 px-2 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           style={{
             backgroundColor:
               subView === "grid" ? "var(--accent-soft)" : "transparent",
@@ -71,9 +71,26 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
         <button
           type="button"
           role="tab"
+          aria-selected={subView === "playlists"}
+          onClick={() => onChangeSubView("playlists")}
+          className="h-8 px-2 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          style={{
+            backgroundColor:
+              subView === "playlists" ? "var(--accent-soft)" : "transparent",
+            color:
+              subView === "playlists" ? "var(--accent)" : "var(--text-secondary)",
+          }}
+        >
+          <ListMusic className="w-3.5 h-3.5 shrink-0" />
+          <span>Playlists</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={subView === "vault"}
           onClick={() => onChangeSubView("vault")}
-          className="h-7 px-2.5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          className="h-8 px-2 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           style={{
             backgroundColor:
               subView === "vault" ? "var(--accent-soft)" : "transparent",
@@ -151,7 +168,7 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
         </button>
       </div>
 
-      {/* Row 2 on mobile (hidden in Vault where header +Add exists) / Right on desktop: Slim Quick-Add URL Form */}
+      {/* Row 2 on mobile (hidden only in Vault where header +Add exists; visible on Streamer & Playlists) / Right on desktop */}
       <div
         className={`${
           subView === "vault" ? "hidden md:flex" : "flex"
