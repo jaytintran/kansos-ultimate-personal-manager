@@ -989,16 +989,12 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     };
   }, [syncScrollSpy]);
 
-  const hasExpandedDesktopToc =
-    tocHeadings.length >= 3 &&
-    tocVisibleDesktop &&
-    !connOpenDesktop &&
-    tocModeDesktop === "full";
+  const hasDesktopTocRail = tocHeadings.length >= 3 && tocVisibleDesktop;
 
   // Keep centered reading prose at max-w-3xl while wide (5+ col) tables smoothly break out into free side gutters
   useEffect(() => {
     const container = canvasScrollRef.current;
-    if (!container || fullWidth) {
+    if (!container || fullWidth || hasDesktopTocRail) {
       setTableBreakoutPx(0);
       return;
     }
@@ -1010,7 +1006,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         return;
       }
       const horizontalPad = 80; // lg:px-10
-      const rightReserve = hasExpandedDesktopToc ? 236 : 44;
+      const rightReserve = 44;
       const available = Math.max(0, w - horizontalPad - rightReserve);
       const extraPerSide = Math.max(
         0,
@@ -1039,7 +1035,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       if (ro) ro.disconnect();
       window.removeEventListener("resize", scheduleBreakout);
     };
-  }, [fullWidth, hasExpandedDesktopToc, displayPrefs.pageWidth]);
+  }, [fullWidth, hasDesktopTocRail, displayPrefs.pageWidth]);
 
   useEffect(() => {
     const handleSync = (e: Event) => {
@@ -1766,24 +1762,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
 
       {/* Main Writing Canvas + Sticky Right Floating TOC */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
-        {tocVisibleDesktop && (
-          <DesktopFloatingToc
-            headings={tocHeadings}
-            activeHeadingId={activeHeadingId}
-            isScrolledDown={isScrolledDown}
-            hasSubPagesSection={!note.archived}
-            subPagesCount={childSubPages.length}
-            connOpenDesktop={connOpenDesktop}
-            preferredMode={tocModeDesktop}
-            onTogglePreferredMode={() =>
-              setTocModeDesktop((m) => (m === "full" ? "compact" : "full"))
-            }
-            onJumpToHeading={handleJumpToHeading}
-            onJumpToTop={handleJumpToTop}
-            onJumpToSubPages={handleJumpToSubPages}
-          />
-        )}
-
         <div
           ref={canvasScrollRef}
           data-reader-font={displayPrefs.fontFamily}
@@ -1797,20 +1775,17 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             fullWidth ? "kanso-note-full-width" : ""
           } flex-1 min-h-0 overflow-y-auto overscroll-none px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24 lg:pb-12`}
         >
-          <div
-            style={
-              fullWidth
-                ? undefined
-                : { maxWidth: `${displayPrefs.pageWidth}px` }
-            }
-            className={`${
-              fullWidth
-                ? `w-full max-w-6xl mx-auto ${
-                    hasExpandedDesktopToc ? "lg:pr-[236px]" : ""
-                  }`
-                : "w-full mx-auto"
-            } space-y-5 transition-[max-width] duration-150`}
-          >
+          <div className="flex items-start justify-center gap-6">
+            <div
+              style={
+                fullWidth
+                  ? undefined
+                  : { maxWidth: `${displayPrefs.pageWidth}px` }
+              }
+              className={`${
+                fullWidth ? "w-full min-w-0 max-w-6xl" : "w-full min-w-0"
+              } space-y-5 transition-[max-width] duration-150`}
+            >
           {/* Stacked Editorial Page Icon + Full-Width Auto-Growing Display Title */}
           <div className="space-y-1.5">
             <div className="relative inline-block">
@@ -2688,6 +2663,25 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 </div>
               )}
             </section>
+          )}
+          </div>
+
+          {tocVisibleDesktop && (
+            <DesktopFloatingToc
+              headings={tocHeadings}
+              activeHeadingId={activeHeadingId}
+              isScrolledDown={isScrolledDown}
+              hasSubPagesSection={!note.archived}
+              subPagesCount={childSubPages.length}
+              connOpenDesktop={connOpenDesktop}
+              preferredMode={tocModeDesktop}
+              onTogglePreferredMode={() =>
+                setTocModeDesktop((m) => (m === "full" ? "compact" : "full"))
+              }
+              onJumpToHeading={handleJumpToHeading}
+              onJumpToTop={handleJumpToTop}
+              onJumpToSubPages={handleJumpToSubPages}
+            />
           )}
           </div>
         </div>
