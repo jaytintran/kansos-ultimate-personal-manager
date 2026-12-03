@@ -49,6 +49,8 @@ import type {
   ContactRecord,
   ContactRelationshipLink,
 } from "../../types/contacts";
+import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
+import { useContactContent } from "../../lib/bodyStore";
 import { getTodayKey } from "../../utils/date";
 import { TiptapEditor } from "../TiptapEditor";
 import { ContactAvatar } from "./ContactAvatar";
@@ -124,6 +126,22 @@ export const ContactInspector: React.FC<ContactInspectorProps> = ({
   const [relTargetId, setRelTargetId] = useState("");
   const [relCustomName, setRelCustomName] = useState("");
   const [relRole, setRelRole] = useState("");
+
+  const { content: hydratedBioHtml, isLoading: bioLoading } =
+    useContactContent(contact);
+
+  const {
+    draft: bioDraft,
+    setDraft: setBioDraft,
+    flushNow: flushBioDraft,
+  } = useBodyDraftSync({
+    entityId: contact.id,
+    persistedContent: hydratedBioHtml,
+    isLoading: bioLoading,
+    onCommit: (id, nextHtml) => {
+      onUpdate(id, { bioHtml: nextHtml });
+    },
+  });
 
   useEffect(() => {
     setConfirmDelete(false);
@@ -1964,13 +1982,24 @@ export const ContactInspector: React.FC<ContactInspectorProps> = ({
                 >
                   Bio, Context &amp; Memories
                 </div>
-                <TiptapEditor
-                  docId={`contact-bio-${contact.id}`}
-                  content={contact.bioHtml}
-                  onChange={(html) => onUpdate(contact.id, { bioHtml: html })}
-                  placeholder="Write how you met, shared interests, context, or key memories..."
-                  minHeight={180}
-                />
+                {bioLoading ? (
+                  <div
+                    className="h-[240px] rounded-xl border animate-pulse"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  />
+                ) : (
+                  <TiptapEditor
+                    docId={`contact-bio-${contact.id}`}
+                    content={bioDraft}
+                    onChange={setBioDraft}
+                    onBlur={() => void flushBioDraft()}
+                    placeholder="Write how you met, shared interests, context, memories, or [[WikiLink]] a Note..."
+                    minHeight={240}
+                  />
+                )}
               </section>
             </>
           )}

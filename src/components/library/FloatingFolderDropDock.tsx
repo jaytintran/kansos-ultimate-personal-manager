@@ -107,9 +107,19 @@ export const FloatingFolderDropDock: React.FC<FloatingFolderDropDockProps> = ({
     measureOverflow();
 
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measureOverflow);
+    let rafId = 0;
+    const observer = new ResizeObserver(() => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        measureOverflow();
+      });
+    });
     observer.observe(wrapEl);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [visible, currentViewFolders, flatSidebarFolders]);
 
   if (!visible) return null;

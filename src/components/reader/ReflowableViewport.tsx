@@ -39,6 +39,13 @@ import type {
   ParsedChapter,
   ReaderPreferences,
 } from "../../types/library";
+import {
+  ensureRichHtml,
+  isEmptyRichHtml,
+  stripHtmlToText,
+} from "../../utils/noteMarkdown";
+import { RichContent } from "../RichContent";
+import { TiptapEditor } from "../TiptapEditor";
 import { FootnotePopover, type FootnotePreviewState } from "./FootnotePopover";
 import { ImageLightbox, type LightboxImageState } from "./ImageLightbox";
 
@@ -326,7 +333,10 @@ function applyHighlightsToDom(
       const mark = document.createElement("mark");
       mark.className = `folio-hl folio-hl-${hl.color}`;
       mark.dataset.highlightId = hl.id;
-      if (hl.note) mark.title = hl.note;
+      if (hl.note) {
+        const plain = stripHtmlToText(hl.note);
+        if (plain) mark.title = plain;
+      }
       mark.textContent = middle;
       frag.appendChild(mark);
 
@@ -544,9 +554,19 @@ const ContinuousChapterCard: React.FC<ContinuousChapterCardProps> = React.memo(
       };
 
       report();
-      const ro = new ResizeObserver(report);
+      let rafId = 0;
+      const ro = new ResizeObserver(() => {
+        if (rafId) window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          report();
+        });
+      });
       ro.observe(card);
-      return () => ro.disconnect();
+      return () => {
+        if (rafId) window.cancelAnimationFrame(rafId);
+        ro.disconnect();
+      };
     }, [isHydrated, chapter.index, onHeightMeasured]);
 
     const endVirtualPage = startVirtualPage + virtualPageCount - 1;
@@ -852,9 +872,19 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
     };
 
     measure();
-    const observer = new ResizeObserver(measure);
+    let rafId = 0;
+    const observer = new ResizeObserver(() => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        measure();
+      });
+    });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [isPaginated, prefs.readingLayout]);
 
   // Continuous Scroll: Observe near-viewport chapter slots for lazy DOM hydration
@@ -1914,7 +1944,12 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
       return;
     }
 
-    if (el.closest("button, input, textarea, select")) return;
+    if (
+      el.closest(
+        "button, input, textarea, select, [contenteditable='true'], .kanso-tiptap",
+      )
+    )
+      return;
 
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
@@ -2293,7 +2328,7 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
             top: `${activeHighlightPopover.y}px`,
           }}
           onClick={(e) => e.stopPropagation()}
-          className={`fixed z-50 w-76 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 ${
+          className={`fixed z-50 w-80 sm:w-96 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 ${
             activeHighlightPopover.placeBelow ? "" : "-translate-y-full"
           } rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-3 space-y-2.5`}
         >
@@ -2363,9 +2398,10 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
                   aria-label="Send excerpt to Kanso Notes"
                   onClick={() => {
                     const hl = activeHighlightPopover.highlight;
+                    const notePlain = stripHtmlToText(hl.note);
                     const body = [
                       hl.selectedText,
-                      hl.note.trim() ? `Note: ${hl.note.trim()}` : "",
+                      notePlain ? `Note: ${notePlain}` : "",
                     ]
                       .filter(Boolean)
                       .join("\n\n");
@@ -2425,18 +2461,21 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
           {/* Inline Note Viewer / Editor */}
           {activeHighlightPopover.editingNote ? (
             <div className="space-y-2">
-              <textarea
-                rows={3}
-                autoFocus
-                value={activeHighlightPopover.noteDraft}
-                onChange={(e) =>
-                  setActiveHighlightPopover((prev) =>
-                    prev ? { ...prev, noteDraft: e.target.value } : null,
-                  )
-                }
-                placeholder="Write a reflection or note..."
-                className="w-full px-2.5 py-1.5 text-xs rounded border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-              />
+              <div className="max-h-[240px] overflow-y-auto">
+                <TiptapEditor
+                  docId={`epub-hl-edit-${activeHighlightPopover.highlight.id}`}
+                  content={activeHighlightPopover.noteDraft}
+                  onChange={(val) =>
+                    setActiveHighlightPopover((prev) =>
+                      prev ? { ...prev, noteDraft: val } : null,
+                    )
+                  }
+                  compact
+                  autoFocus
+                  minHeight={140}
+                  placeholder="Write a reflection or link [[Notes]]..."
+                />
+              </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -2446,7 +2485,7 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
                         ? {
                             ...prev,
                             editingNote: false,
-                            noteDraft: prev.highlight.note,
+                            noteDraft: ensureRichHtml(prev.highlight.note),
                           }
                         : null,
                     )
@@ -2458,9 +2497,14 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    const nextNote = isEmptyRichHtml(
+                      activeHighlightPopover.noteDraft,
+                    )
+                      ? ""
+                      : activeHighlightPopover.noteDraft;
                     const updated: HighlightRecord = {
                       ...activeHighlightPopover.highlight,
-                      note: activeHighlightPopover.noteDraft.trim(),
+                      note: nextNote,
                     };
                     onUpdateHighlight?.(updated);
                     setActiveHighlightPopover((prev) =>
@@ -2480,11 +2524,14 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
                 </button>
               </div>
             </div>
-          ) : activeHighlightPopover.highlight.note ? (
+          ) : !isEmptyRichHtml(activeHighlightPopover.highlight.note) ? (
             <div className="space-y-1">
-              <p className="text-xs text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
-                {activeHighlightPopover.highlight.note}
-              </p>
+              <div className="max-h-[180px] overflow-y-auto">
+                <RichContent
+                  html={ensureRichHtml(activeHighlightPopover.highlight.note)}
+                  className="text-xs text-[var(--text-primary)] leading-relaxed"
+                />
+              </div>
               <button
                 type="button"
                 onClick={() =>
@@ -2493,7 +2540,7 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
                       ? {
                           ...prev,
                           editingNote: true,
-                          noteDraft: prev.highlight.note,
+                          noteDraft: ensureRichHtml(prev.highlight.note),
                         }
                       : null,
                   )
@@ -2572,7 +2619,7 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
               </button>
             </div>
           ) : (
-            <div className="w-72 p-1.5 space-y-2.5">
+            <div className="w-80 sm:w-96 max-w-[calc(100vw-2rem)] p-1.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   {HIGHLIGHT_COLORS.map((c) => (
@@ -2599,14 +2646,17 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <textarea
-                rows={3}
-                autoFocus
-                value={noteText}
-                onChange={(e) => setNoteText(e.target.value)}
-                placeholder="Write a note for this highlight..."
-                className="w-full px-2.5 py-2 text-xs rounded border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-              />
+              <div className="max-h-[240px] overflow-y-auto">
+                <TiptapEditor
+                  docId={`epub-hl-new-${selectionMenu.unitIndex}`}
+                  content={noteText}
+                  onChange={setNoteText}
+                  compact
+                  autoFocus
+                  minHeight={140}
+                  placeholder="Write a note or link [[Notes]] for this highlight..."
+                />
+              </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -2617,7 +2667,12 @@ export const ReflowableViewport: React.FC<ReflowableViewportProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => commitHighlight(noteColor, noteText.trim())}
+                  onClick={() =>
+                    commitHighlight(
+                      noteColor,
+                      isEmptyRichHtml(noteText) ? "" : noteText,
+                    )
+                  }
                   className="px-3 py-1 text-xs font-medium rounded bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] cursor-pointer"
                 >
                   Save Highlight

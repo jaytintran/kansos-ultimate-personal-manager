@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type {
   AiChatBodyRecord,
+  ContactBodyRecord,
+  ContactRecord,
   Entry,
   EntryType,
   ListItem,
@@ -15,6 +17,8 @@ import {
 import {
   AI_VAULT_BODY_CHANGE_EVENT,
   aiVaultDb,
+  CONTACT_BODY_CHANGE_EVENT,
+  contactBodiesDb,
   LIST_ITEM_BODY_CHANGE_EVENT,
   listItemBodiesDb,
   NOTE_BODY_CHANGE_EVENT,
@@ -27,7 +31,7 @@ import {
 export const LONG_ENTRY_CONTENT_THRESHOLD = 2000;
 export const SYNC_BODY_DIRTY_EVENT = "kanso:sync-body-dirty";
 
-export type SyncDirtyKind = "note" | "listItem" | "image" | "ai";
+export type SyncDirtyKind = "note" | "listItem" | "image" | "ai" | "contact";
 
 export function emitSyncBodyDirty(kind: SyncDirtyKind, id = ""): void {
   if (typeof window !== "undefined") {
@@ -49,6 +53,12 @@ export function shouldExternalizeListItemBody(
   content: string | undefined | null,
 ): boolean {
   return typeof content === "string" && content.length > 0;
+}
+
+export function shouldExternalizeContactBio(
+  bioHtml: string | undefined | null,
+): boolean {
+  return typeof bioHtml === "string" && bioHtml.length > 0;
 }
 
 export function buildContentPreview(plainText: string, maxChars = 200): string {
@@ -118,6 +128,24 @@ export function computeListItemDerivedFields(
   };
 }
 
+export interface ContactBioDerivedFields {
+  bioPreview: string;
+  bioWordCount: number;
+  searchText: string;
+}
+
+export function computeContactBioDerivedFields(
+  bioHtml: string,
+): ContactBioDerivedFields {
+  const html = bioHtml || "";
+  const searchText = stripHtmlToText(html);
+  return {
+    bioPreview: buildContentPreview(searchText, 220),
+    bioWordCount: searchText ? countWords(html) : 0,
+    searchText,
+  };
+}
+
 export function extractReferencedNoteImageIds(html: string): string[] {
   if (!html || !html.includes(NOTE_IMAGE_URI_PREFIX)) return [];
   const ids = new Set<string>();
@@ -173,6 +201,7 @@ class LruCache<T> {
 
 const noteBodyCache = new LruCache<string>(50);
 const listItemBodyCache = new LruCache<string>(40);
+const contactBodyCache = new LruCache<string>(40);
 const aiChatBodyCache = new LruCache<AiChatBodyRecord>(20);
 
 export function getCachedNoteBody(noteId: string): string | undefined {
@@ -201,6 +230,19 @@ export function deleteCachedListItemBody(itemId: string): void {
   listItemBodyCache.delete(itemId);
 }
 
+export function getCachedContactBody(contactId: string): string | undefined {
+  return contactBodyCache.get(contactId);
+}
+
+export function setCachedContactBody(contactId: string, bioHtml: string): void {
+  if (!contactId) return;
+  contactBodyCache.set(contactId, bioHtml);
+}
+
+export function deleteCachedContactBody(contactId: string): void {
+  contactBodyCache.delete(contactId);
+}
+
 export function getCachedAiChatBody(
   chatId: string,
 ): AiChatBodyRecord | undefined {
@@ -215,6 +257,7 @@ export function setCachedAiChatBody(record: AiChatBodyRecord): void {
 export function clearAllBodyCaches(): void {
   noteBodyCache.clear();
   listItemBodyCache.clear();
+  contactBodyCache.clear();
   aiChatBodyCache.clear();
 }
 
@@ -240,6 +283,17 @@ export function getEffectiveListItemContent(
   if (item.content) return item.content;
   if (item.bodyExternalized) {
     return listItemBodyCache.get(item.id) ?? "";
+  }
+  return "";
+}
+
+export function getEffectiveContactBio(
+  contact: Pick<ContactRecord, "id" | "bioHtml" | "bodyExternalized"> | null | undefined,
+): string {
+  if (!contact) return "";
+  if (contact.bioHtml) return contact.bioHtml;
+  if (contact.bodyExternalized) {
+    return contactBodyCache.get(contact.id) ?? "";
   }
   return "";
 }
@@ -275,6 +329,23 @@ export async function resolveListItemContent(
   const rec = await listItemBodiesDb.getBody(item.id);
   const resolved = rec?.content ?? item.content ?? "";
   listItemBodyCache.set(item.id, resolved);
+  return resolved;
+}
+
+export async function resolveContactBio(
+  contact: Pick<ContactRecord, "id" | "bioHtml" | "bodyExternalized"> | null | undefined,
+): Promise<string> {
+  if (!contact) return "";
+  if (!contact.bodyExternalized) {
+    const inline = contact.bioHtml || "";
+    if (inline) contactBodyCache.set(contact.id, inline);
+    return inline;
+  }
+  const cached = contactBodyCache.get(contact.id);
+  if (cached !== undefined) return cached;
+  const rec = await contactBodiesDb.getBody(contact.id);
+  const resolved = rec?.bioHtml ?? contact.bioHtml ?? "";
+  contactBodyCache.set(contact.id, resolved);
   return resolved;
 }
 
@@ -316,6 +387,25 @@ export async function saveListItemBody(
   }
 }
 
+export async function saveContactBody(
+  contactId: string,
+  bioHtml: string,
+  updatedAt = new Date().toISOString(),
+  markDirty = true,
+): Promise<void> {
+  if (!contactId) return;
+  contactBodyCache.set(contactId, bioHtml);
+  await contactBodiesDb.saveBody({
+    contactId,
+    bioHtml,
+    searchText: stripHtmlToText(bioHtml),
+    updatedAt,
+  });
+  if (markDirty) {
+    emitSyncBodyDirty("contact", contactId);
+  }
+}
+
 export async function ensureAllNoteBodiesLoaded(): Promise<
   Map<string, NoteBodyRecord>
 > {
@@ -342,6 +432,19 @@ export async function ensureAllListItemBodiesLoaded(): Promise<
   return map;
 }
 
+export async function ensureAllContactBodiesLoaded(): Promise<
+  Map<string, ContactBodyRecord>
+> {
+  const all = await contactBodiesDb.getAllBodies();
+  const map = new Map<string, ContactBodyRecord>();
+  for (const rec of all) {
+    if (rec?.contactId) {
+      map.set(rec.contactId, rec);
+    }
+  }
+  return map;
+}
+
 // ============================================================================
 // Migration & Pulled-Payload Application
 // ============================================================================
@@ -349,17 +452,22 @@ export async function ensureAllListItemBodiesLoaded(): Promise<
 export async function migrateInlineBodiesToIndexedDb(params: {
   entries: Entry[];
   listItems: ListItem[];
+  contacts?: ContactRecord[];
 }): Promise<{
   entries: Entry[];
   listItems: ListItem[];
+  contacts: ContactRecord[];
   changed: boolean;
 }> {
   const noteBodiesToSave: NoteBodyRecord[] = [];
   const listBodiesToSave: ListItemBodyRecord[] = [];
+  const contactBodiesToSave: ContactBodyRecord[] = [];
   let changed = false;
 
   const existingNoteBodiesMap = new Map<string, NoteBodyRecord>();
   const existingListBodiesMap = new Map<string, ListItemBodyRecord>();
+  const existingContactBodiesMap = new Map<string, ContactBodyRecord>();
+  const inputContacts = Array.isArray(params.contacts) ? params.contacts : [];
 
   const needsNoteCheck = params.entries.some(
     (e) =>
@@ -377,6 +485,13 @@ export async function migrateInlineBodiesToIndexedDb(params: {
       (i.bodyExternalized &&
         (i.contentPreview === undefined || i.wordCount === undefined)),
   );
+  const needsContactCheck = inputContacts.some(
+    (c) =>
+      (shouldExternalizeContactBio(c.bioHtml) && !c.bodyExternalized) ||
+      (c.bodyExternalized &&
+        (c.bioPreview === undefined || c.bioWordCount === undefined)) ||
+      (shouldExternalizeContactBio(c.bioHtml) && c.bodyExternalized),
+  );
 
   if (needsNoteCheck) {
     const existingNotes = await noteBodiesDb.getAllBodies();
@@ -385,6 +500,10 @@ export async function migrateInlineBodiesToIndexedDb(params: {
   if (needsListCheck) {
     const existingList = await listItemBodiesDb.getAllBodies();
     for (const r of existingList) existingListBodiesMap.set(r.itemId, r);
+  }
+  if (needsContactCheck) {
+    const existingContacts = await contactBodiesDb.getAllBodies();
+    for (const r of existingContacts) existingContactBodiesMap.set(r.contactId, r);
   }
 
   const nextEntries = params.entries.map((entry) => {
@@ -489,14 +608,61 @@ export async function migrateInlineBodiesToIndexedDb(params: {
     return item;
   });
 
+  const nextContacts = inputContacts.map((contact) => {
+    const inlineBio = contact.bioHtml || "";
+    if (inlineBio.length > 0) {
+      const derived = computeContactBioDerivedFields(inlineBio);
+      contactBodyCache.set(contact.id, inlineBio);
+      contactBodiesToSave.push({
+        contactId: contact.id,
+        bioHtml: inlineBio,
+        searchText: derived.searchText,
+        updatedAt:
+          contact.updatedAt || contact.createdAt || new Date().toISOString(),
+      });
+      changed = true;
+      return {
+        ...contact,
+        bioHtml: "",
+        bodyExternalized: true,
+        bioPreview: derived.bioPreview,
+        bioWordCount: derived.bioWordCount,
+      };
+    }
+
+    if (
+      contact.bodyExternalized &&
+      (contact.bioPreview === undefined || contact.bioWordCount === undefined)
+    ) {
+      const existingRec = existingContactBodiesMap.get(contact.id);
+      const derived = computeContactBioDerivedFields(existingRec?.bioHtml || "");
+      changed = true;
+      return {
+        ...contact,
+        bioPreview: contact.bioPreview ?? derived.bioPreview,
+        bioWordCount: contact.bioWordCount ?? derived.bioWordCount,
+      };
+    }
+
+    return contact;
+  });
+
   if (noteBodiesToSave.length > 0) {
     await noteBodiesDb.saveManyBodies(noteBodiesToSave);
   }
   if (listBodiesToSave.length > 0) {
     await listItemBodiesDb.saveManyBodies(listBodiesToSave);
   }
+  if (contactBodiesToSave.length > 0) {
+    await contactBodiesDb.saveManyBodies(contactBodiesToSave);
+  }
 
-  return { entries: nextEntries, listItems: nextListItems, changed };
+  return {
+    entries: nextEntries,
+    listItems: nextListItems,
+    contacts: nextContacts,
+    changed,
+  };
 }
 
 export async function applyPulledNoteBodies(
@@ -540,6 +706,28 @@ export async function applyPulledListItemBodies(
   }
   for (const rec of records) {
     listItemBodyCache.set(rec.itemId, rec.content);
+  }
+}
+
+export async function applyPulledContactBodies(
+  records: ContactBodyRecord[],
+  mode: "replace" | "merge" = "replace",
+  pruneValidIds?: string[],
+): Promise<void> {
+  if (mode === "replace") {
+    contactBodyCache.clear();
+    await contactBodiesDb.replaceAllBodies(records);
+  } else {
+    if (records.length > 0) {
+      await contactBodiesDb.saveManyBodies(records);
+    }
+    if (pruneValidIds !== undefined) {
+      const deleted = await contactBodiesDb.pruneBodies(new Set(pruneValidIds));
+      for (const id of deleted) contactBodyCache.delete(id);
+    }
+  }
+  for (const rec of records) {
+    contactBodyCache.set(rec.contactId, rec.bioHtml);
   }
 }
 
@@ -873,5 +1061,127 @@ export function useListItemBodiesSearchCache(
   return map;
 }
 
+export function useContactContent(
+  contact:
+    | Pick<ContactRecord, "id" | "bioHtml" | "bodyExternalized">
+    | null
+    | undefined,
+): {
+  content: string;
+  isLoading: boolean;
+  isExternalized: boolean;
+} {
+  const contactId = contact?.id ?? "";
+  const isExternalized = Boolean(contact?.bodyExternalized);
+  const inlineContent = contact?.bioHtml ?? "";
+
+  const [state, setState] = useState<{
+    id: string;
+    content: string;
+    isLoading: boolean;
+  }>(() => {
+    if (!contactId) return { id: "", content: "", isLoading: false };
+    if (!isExternalized) {
+      return { id: contactId, content: inlineContent, isLoading: false };
+    }
+    const cached = contactBodyCache.get(contactId);
+    if (cached !== undefined) {
+      return { id: contactId, content: cached, isLoading: false };
+    }
+    return { id: contactId, content: inlineContent, isLoading: true };
+  });
+
+  useEffect(() => {
+    if (!contactId) {
+      setState({ id: "", content: "", isLoading: false });
+      return;
+    }
+
+    if (!isExternalized) {
+      if (inlineContent) contactBodyCache.set(contactId, inlineContent);
+      setState({ id: contactId, content: inlineContent, isLoading: false });
+      return;
+    }
+
+    const cached = contactBodyCache.get(contactId);
+    if (cached !== undefined) {
+      setState({ id: contactId, content: cached, isLoading: false });
+    } else {
+      setState((prev) => ({
+        id: contactId,
+        content: prev.id === contactId ? prev.content : inlineContent,
+        isLoading: true,
+      }));
+    }
+
+    let cancelled = false;
+    const loadFromDb = async () => {
+      const rec = await contactBodiesDb.getBody(contactId);
+      if (cancelled) return;
+      const resolved = rec?.bioHtml ?? inlineContent ?? "";
+      contactBodyCache.set(contactId, resolved);
+      setState({ id: contactId, content: resolved, isLoading: false });
+    };
+
+    void loadFromDb();
+
+    const handleChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ contactId?: string }>).detail;
+      if (!detail?.contactId || detail.contactId === contactId) {
+        void loadFromDb();
+      }
+    };
+    window.addEventListener(CONTACT_BODY_CHANGE_EVENT, handleChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(CONTACT_BODY_CHANGE_EVENT, handleChange);
+    };
+  }, [contactId, isExternalized, inlineContent]);
+
+  return {
+    content: state.id === contactId ? state.content : "",
+    isLoading: state.id === contactId ? state.isLoading : isExternalized,
+    isExternalized,
+  };
+}
+
+export function useContactBodiesSearchCache(
+  enabled: boolean,
+): Map<string, ContactBodyRecord> {
+  const [map, setMap] = useState<Map<string, ContactBodyRecord>>(
+    () => new Map(),
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      setMap(new Map());
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      const all = await contactBodiesDb.getAllBodies();
+      if (cancelled) return;
+      const next = new Map<string, ContactBodyRecord>();
+      for (const rec of all) {
+        if (rec?.contactId) next.set(rec.contactId, rec);
+      }
+      setMap(next);
+    };
+    void load();
+
+    const onChanged = () => {
+      void load();
+    };
+    window.addEventListener(CONTACT_BODY_CHANGE_EVENT, onChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(CONTACT_BODY_CHANGE_EVENT, onChanged);
+    };
+  }, [enabled]);
+
+  return map;
+}
+
 // Re-export AI Vault body cache refresher for convenience
 export { AI_VAULT_BODY_CHANGE_EVENT };
+

@@ -1,6 +1,7 @@
 import { AlertTriangle, Check, Cloud, CloudDownload, FileUp, Folder, Link2, Plus, Trash2, X } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { isAndroidCapacitor } from "../../utils/androidSaf";
+import { ensureRichHtml, isEmptyRichHtml } from "../../utils/noteMarkdown";
 import {
   flattenFoldersHierarchy,
   formatFileSize,
@@ -18,6 +19,7 @@ import type {
   FolderRecord,
   ReadingStatus,
 } from "../../types/library";
+import { TiptapEditor } from "../TiptapEditor";
 import { BookCover } from "./BookCover";
 import { CoverCustomizer } from "./CoverCustomizer";
 
@@ -69,7 +71,9 @@ export const MetadataDrawer: React.FC<MetadataDrawerProps> = ({
   const [publisher, setPublisher] = useState(book.publisher);
   const [year, setYear] = useState(book.year);
   const [language, setLanguage] = useState(book.language);
-  const [description, setDescription] = useState(book.description);
+  const [description, setDescription] = useState(() =>
+    ensureRichHtml(book.description),
+  );
   const [categoryId, setCategoryId] = useState<string>(book.categoryId ?? "");
   const [folderIds, setFolderIds] = useState<string[]>(() =>
     getBookFolderIds(book),
@@ -173,7 +177,7 @@ export const MetadataDrawer: React.FC<MetadataDrawerProps> = ({
           publisher: (publisher ?? "").trim(),
           year: (year ?? "").trim(),
           language: (language ?? "").trim() || "en",
-          description: (description ?? "").trim(),
+          description: isEmptyRichHtml(description) ? "" : description,
           categoryId: categoryId || null,
           status,
           progress: status === book.status ? book.progress : updatedProgress,
@@ -205,7 +209,7 @@ export const MetadataDrawer: React.FC<MetadataDrawerProps> = ({
         aria-modal="true"
         aria-label={`Edit metadata for ${book.title}`}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg h-full bg-[var(--bg-elevated)] border-l border-[var(--border-subtle)] flex flex-col shadow-2xl"
+        className="w-full max-w-2xl h-full bg-[var(--bg-elevated)] border-l border-[var(--border-subtle)] flex flex-col shadow-2xl"
       >
         {/* Header */}
         <div className="h-14 px-6 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
@@ -711,15 +715,16 @@ export const MetadataDrawer: React.FC<MetadataDrawerProps> = ({
 
           {/* Description */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+            <span className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
               Synopsis &amp; Notes
-            </label>
-            <textarea
-              rows={4}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Summary or personal notes about this book..."
-              className="w-full px-3 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] resize-y"
+            </span>
+            <TiptapEditor
+              docId={`book-desc-${book.id}`}
+              content={description}
+              onChange={setDescription}
+              compact
+              minHeight={180}
+              placeholder="Summary, key takeaways, or link [[Notes]]..."
             />
           </div>
         </form>

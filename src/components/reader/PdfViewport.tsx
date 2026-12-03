@@ -16,6 +16,8 @@ import {
 import type { PdfDocumentHandle } from "../../lib/parsers/pdfParser";
 import { resolvePdfCanvasFilter } from "../../lib/readerUtils";
 import type { HighlightColor, ReaderPreferences } from "../../types/library";
+import { isEmptyRichHtml } from "../../utils/noteMarkdown";
+import { TiptapEditor } from "../TiptapEditor";
 
 interface PdfSelectionMenu {
   text: string;
@@ -692,12 +694,21 @@ export const PdfViewport: React.FC<PdfViewportProps> = ({
       }
     };
     syncWidth(el.clientWidth);
+    let rafId = 0;
     const observer = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width;
-      if (w) syncWidth(w);
+      if (!w) return;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncWidth(w);
+      });
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, []);
 
   // Observe visible PDF page slots in Continuous mode for windowed rendering
@@ -879,7 +890,11 @@ export const PdfViewport: React.FC<PdfViewportProps> = ({
   const handleCanvasClick = (e: React.MouseEvent) => {
     if (justSwipedRef.current) return;
     const el = e.target as HTMLElement | null;
-    if (!el || el.closest("button, input, textarea")) return;
+    if (
+      !el ||
+      el.closest("button, input, textarea, [contenteditable='true'], .kanso-tiptap")
+    )
+      return;
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
     setSelectionMenu(null);
@@ -1041,7 +1056,7 @@ export const PdfViewport: React.FC<PdfViewportProps> = ({
               </button>
             </div>
           ) : (
-            <div className="w-72 p-1.5 space-y-2.5">
+            <div className="w-80 sm:w-96 max-w-[calc(100vw-2rem)] p-1.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   {HIGHLIGHT_COLORS.map((c) => (
@@ -1066,14 +1081,17 @@ export const PdfViewport: React.FC<PdfViewportProps> = ({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <textarea
-                rows={3}
-                autoFocus
-                value={noteText}
-                onChange={(e) => setNoteText(e.target.value)}
-                placeholder="Write a note for this excerpt..."
-                className="w-full px-2.5 py-2 text-xs rounded border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-              />
+              <div className="max-h-[240px] overflow-y-auto">
+                <TiptapEditor
+                  docId={`pdf-hl-new-${selectionMenu.pageNumber}`}
+                  content={noteText}
+                  onChange={setNoteText}
+                  compact
+                  autoFocus
+                  minHeight={140}
+                  placeholder="Write a note or link [[Notes]] for this excerpt..."
+                />
+              </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
@@ -1084,7 +1102,12 @@ export const PdfViewport: React.FC<PdfViewportProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => commitHighlight(noteColor, noteText.trim())}
+                  onClick={() =>
+                    commitHighlight(
+                      noteColor,
+                      isEmptyRichHtml(noteText) ? "" : noteText,
+                    )
+                  }
                   className="px-3 py-1 text-xs font-medium rounded bg-[var(--accent)] text-[var(--accent-contrast)] cursor-pointer"
                 >
                   Save Highlight

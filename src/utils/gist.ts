@@ -1,21 +1,26 @@
 import {
   aiVaultDb,
   computeSha256Hex,
+  contactBodiesDb,
   listItemBodiesDb,
   noteBodiesDb,
   noteImageDb,
   type StoredNoteImage,
 } from "../lib/db";
 import {
+  computeContactBioDerivedFields,
   computeEntryDerivedFields,
   computeListItemDerivedFields,
   extractReferencedNoteImageIds,
+  shouldExternalizeContactBio,
   shouldExternalizeEntryBody,
   shouldExternalizeListItemBody,
 } from "../lib/bodyStore";
 import { stripHtmlToText } from "./noteMarkdown";
 import type {
   AiChatBodyRecord,
+  ContactBodyRecord,
+  ContactRecord,
   Entry,
   GistPayloadDiagnostics,
   GistSectionManifestEntry,
@@ -95,6 +100,7 @@ export interface KansoGistShardEnvelopeV2 {
 interface NotesShardPayload {
   noteBodies: NoteBodyRecord[];
   listItemBodies: ListItemBodyRecord[];
+  contactBodies?: ContactBodyRecord[];
 }
 
 interface ImagesShardPayload {
@@ -120,6 +126,7 @@ export interface GistPushResult {
 export interface GistPullValidBodyIds {
   noteIds: string[];
   listItemIds: string[];
+  contactIds?: string[];
   imageIds: string[];
   aiChatIds: string[];
 }
@@ -140,6 +147,7 @@ export interface GistPullPreview {
   workspace: KansoWorkspace;
   noteBodies: NoteBodyRecord[];
   listItemBodies: ListItemBodyRecord[];
+  contactBodies?: ContactBodyRecord[];
   noteImages: StoredNoteImage[];
   aiBodies: AiChatBodyRecord[];
   syncedKinds: {
@@ -182,6 +190,7 @@ export interface ExportedWorkspaceBodies {
   version: 1;
   noteBodies: NoteBodyRecord[];
   listItemBodies: ListItemBodyRecord[];
+  contactBodies?: ContactBodyRecord[];
   noteImages: StoredNoteImage[];
   aiBodies: AiChatBodyRecord[];
 }
@@ -492,6 +501,15 @@ export function canonicalListItemBody(rec: ListItemBodyRecord): ListItemBodyReco
   };
 }
 
+export function canonicalContactBody(rec: ContactBodyRecord): ContactBodyRecord {
+  return {
+    contactId: rec.contactId,
+    bioHtml: rec.bioHtml,
+    searchText: rec.searchText,
+    updatedAt: rec.updatedAt,
+  };
+}
+
 export function canonicalNoteImage(img: StoredNoteImage): StoredNoteImage {
   return {
     id: img.id,
@@ -563,9 +581,10 @@ export function buildWorkspaceSectionsData(params: {
   workspace: KansoWorkspace;
   slimEntries: Entry[];
   slimListItems: ListItem[];
+  slimContacts?: ContactRecord[];
   viewPreferences: Record<string, string>;
 }): WorkspaceSectionsDataMap {
-  const { workspace, slimEntries, slimListItems, viewPreferences } = params;
+  const { workspace, slimEntries, slimListItems, slimContacts, viewPreferences } = params;
   const sanitizedStreamPresets = Array.isArray(workspace.streamPresets)
     ? workspace.streamPresets.map((preset) => ({
         ...preset,
@@ -644,7 +663,7 @@ export function buildWorkspaceSectionsData(params: {
       aiChatFolders: workspace.aiChatFolders ?? [],
     },
     contacts: {
-      contacts: workspace.contacts ?? [],
+      contacts: slimContacts ?? workspace.contacts ?? [],
       contactCircles: workspace.contactCircles ?? [],
     },
     finance: {
@@ -667,6 +686,7 @@ export function buildWorkspaceSectionsData(params: {
 export function buildLocalSlimWorkspaceSlices(workspace: KansoWorkspace): {
   slimEntries: Entry[];
   slimListItems: ListItem[];
+  slimContacts: ContactRecord[];
 } {
   const slimEntries = workspace.entries.map((entry) => {
     const inlineHtml = entry.content || "";
@@ -706,7 +726,25 @@ export function buildLocalSlimWorkspaceSlices(workspace: KansoWorkspace): {
     return item;
   });
 
-  return { slimEntries, slimListItems };
+  const slimContacts = (workspace.contacts ?? []).map((contact) => {
+    const inlineBio = contact.bioHtml || "";
+    const isExt =
+      Boolean(contact.bodyExternalized) ||
+      shouldExternalizeContactBio(inlineBio);
+    if (isExt && inlineBio.length > 0) {
+      const derived = computeContactBioDerivedFields(inlineBio);
+      return {
+        ...contact,
+        bioHtml: "",
+        bodyExternalized: true,
+        bioPreview: contact.bioPreview ?? derived.bioPreview,
+        bioWordCount: contact.bioWordCount ?? derived.bioWordCount,
+      };
+    }
+    return contact;
+  });
+
+  return { slimEntries, slimListItems, slimContacts };
 }
 
 export function assembleWorkspaceFromSections(
@@ -888,17 +926,20 @@ export async function buildGistPayloadBundle(
 
   const existingNoteBodiesMap = new Map<string, NoteBodyRecord>();
   const existingListBodiesMap = new Map<string, ListItemBodyRecord>();
+  const existingContactBodiesMap = new Map<string, ContactBodyRecord>();
   const existingImagesMap = new Map<string, StoredNoteImage>();
   let aiChatBodies: AiChatBodyRecord[] = [];
 
   if (syncNoteBodies) {
-    const [noteBodies, listBodies, allImages] = await Promise.all([
+    const [noteBodies, listBodies, contactBodies, allImages] = await Promise.all([
       noteBodiesDb.getAllBodies(),
       listItemBodiesDb.getAllBodies(),
+      contactBodiesDb.getAllBodies(),
       noteImageDb.listAllImages(),
     ]);
     for (const r of noteBodies) existingNoteBodiesMap.set(r.noteId, r);
     for (const r of listBodies) existingListBodiesMap.set(r.itemId, r);
+    for (const r of contactBodies) existingContactBodiesMap.set(r.contactId, r);
     for (const img of allImages) existingImagesMap.set(img.id, img);
   }
 
@@ -906,10 +947,11 @@ export async function buildGistPayloadBundle(
     aiChatBodies = await aiVaultDb.getAllBodies();
   }
 
-  // Collect note/entry bodies + slim entries for workspace payload
+  // Collect note/entry/contact bodies + slim entries/contacts for workspace payload
   type NoteShardItem =
     | { kind: "note"; record: NoteBodyRecord }
-    | { kind: "listItem"; record: ListItemBodyRecord };
+    | { kind: "listItem"; record: ListItemBodyRecord }
+    | { kind: "contact"; record: ContactBodyRecord };
 
   const noteShardPackItems: PackableItem<NoteShardItem>[] = [];
   const referencedImageIds = new Set<string>();
@@ -1003,6 +1045,48 @@ export async function buildGistPayloadBundle(
     return item;
   });
 
+  const slimContacts = (workspace.contacts ?? []).map((contact) => {
+    const inlineBio = contact.bioHtml || "";
+    const dbRec = existingContactBodiesMap.get(contact.id);
+    const effectiveHtml =
+      inlineBio.length > 0 ? inlineBio : dbRec?.bioHtml || "";
+    const isExt =
+      Boolean(contact.bodyExternalized) ||
+      shouldExternalizeContactBio(effectiveHtml);
+
+    if (isExt) {
+      const derived = computeContactBioDerivedFields(effectiveHtml);
+      if (syncNoteBodies && effectiveHtml.length > 0) {
+        collectImagesFromHtml(effectiveHtml);
+        const rec = canonicalContactBody({
+          contactId: contact.id,
+          bioHtml: effectiveHtml,
+          searchText: dbRec?.searchText ?? derived.searchText,
+          updatedAt:
+            dbRec?.updatedAt ||
+            contact.updatedAt ||
+            contact.createdAt ||
+            updatedAt,
+        });
+        noteShardPackItems.push({
+          key: `contact:${contact.id}`,
+          id: `contact:${contact.id}`,
+          rawBytes: new TextEncoder().encode(JSON.stringify(rec)).byteLength,
+          data: { kind: "contact", record: rec },
+        });
+      }
+      return {
+        ...contact,
+        bioHtml: "",
+        bodyExternalized: true,
+        bioPreview: contact.bioPreview ?? derived.bioPreview,
+        bioWordCount: contact.bioWordCount ?? derived.bioWordCount,
+      };
+    }
+
+    return contact;
+  });
+
   // Image items referenced by synced notes / list items
   const imagePackItems: PackableItem<StoredNoteImage>[] = [];
   if (syncNoteBodies) {
@@ -1069,6 +1153,7 @@ export async function buildGistPayloadBundle(
     workspace,
     slimEntries,
     slimListItems,
+    slimContacts,
     viewPreferences: collectSyncedViewPreferences(),
   });
 
@@ -1112,11 +1197,17 @@ export async function buildGistPayloadBundle(
       serializeBucket: (items) => {
         const noteBodies: NoteBodyRecord[] = [];
         const listItemBodies: ListItemBodyRecord[] = [];
+        const contactBodies: ContactBodyRecord[] = [];
         for (const item of items) {
           if (item.data.kind === "note") noteBodies.push(item.data.record);
-          else listItemBodies.push(item.data.record);
+          else if (item.data.kind === "listItem")
+            listItemBodies.push(item.data.record);
+          else contactBodies.push(item.data.record);
         }
-        const payload: NotesShardPayload = { noteBodies, listItemBodies };
+        const payload: NotesShardPayload =
+          contactBodies.length > 0
+            ? { noteBodies, listItemBodies, contactBodies }
+            : { noteBodies, listItemBodies };
         return JSON.stringify(payload);
       },
     }),
@@ -1595,6 +1686,7 @@ function extractValidBodyIdsFromManifest(
 ): GistPullValidBodyIds {
   const noteIds: string[] = [];
   const listItemIds: string[] = [];
+  const contactIds: string[] = [];
   const imageIds: string[] = [];
   const aiChatIds: string[] = [];
 
@@ -1604,6 +1696,7 @@ function extractValidBodyIdsFromManifest(
       for (const id of ids) {
         if (id.startsWith("note:")) noteIds.push(id.slice(5));
         else if (id.startsWith("li:")) listItemIds.push(id.slice(3));
+        else if (id.startsWith("contact:")) contactIds.push(id.slice(8));
       }
     } else if (shardMeta.kind === "images") {
       for (const id of ids) {
@@ -1616,7 +1709,7 @@ function extractValidBodyIdsFromManifest(
     }
   }
 
-  return { noteIds, listItemIds, imageIds, aiChatIds };
+  return { noteIds, listItemIds, contactIds, imageIds, aiChatIds };
 }
 
 function summarizeShardCountsFromManifest(
@@ -1682,6 +1775,7 @@ async function resolveChangedShardsOnly(params: {
 }): Promise<{
   noteBodies: NoteBodyRecord[];
   listItemBodies: ListItemBodyRecord[];
+  contactBodies: ContactBodyRecord[];
   noteImages: StoredNoteImage[];
   aiBodies: AiChatBodyRecord[];
   downloadedShardCount: number;
@@ -1695,17 +1789,21 @@ async function resolveChangedShardsOnly(params: {
   const hasImagesShards = shardEntries.some((s) => s.kind === "images");
   const hasAiShards = shardEntries.some((s) => s.kind === "ai");
 
-  const [localNotes, localListItems, localImages, localAi] = await Promise.all([
-    hasNotesShards ? noteBodiesDb.getAllBodies() : Promise.resolve([]),
-    hasNotesShards ? listItemBodiesDb.getAllBodies() : Promise.resolve([]),
-    hasImagesShards ? noteImageDb.listAllImages() : Promise.resolve([]),
-    hasAiShards ? aiVaultDb.getAllBodies() : Promise.resolve([]),
-  ]);
+  const [localNotes, localListItems, localContacts, localImages, localAi] =
+    await Promise.all([
+      hasNotesShards ? noteBodiesDb.getAllBodies() : Promise.resolve([]),
+      hasNotesShards ? listItemBodiesDb.getAllBodies() : Promise.resolve([]),
+      hasNotesShards ? contactBodiesDb.getAllBodies() : Promise.resolve([]),
+      hasImagesShards ? noteImageDb.listAllImages() : Promise.resolve([]),
+      hasAiShards ? aiVaultDb.getAllBodies() : Promise.resolve([]),
+    ]);
 
   const localNoteMap = new Map<string, NoteBodyRecord>();
   for (const r of localNotes) localNoteMap.set(r.noteId, r);
   const localListMap = new Map<string, ListItemBodyRecord>();
   for (const r of localListItems) localListMap.set(r.itemId, r);
+  const localContactMap = new Map<string, ContactBodyRecord>();
+  for (const r of localContacts) localContactMap.set(r.contactId, r);
   const localImgMap = new Map<string, StoredNoteImage>();
   for (const img of localImages) localImgMap.set(img.id, img);
   const localAiMap = new Map<string, AiChatBodyRecord>();
@@ -1724,6 +1822,7 @@ async function resolveChangedShardsOnly(params: {
     if (shardMeta.kind === "notes") {
       const noteBodies: NoteBodyRecord[] = [];
       const listItemBodies: ListItemBodyRecord[] = [];
+      const contactBodies: ContactBodyRecord[] = [];
       let allPresent = true;
       for (const id of shardMeta.itemIds) {
         if (id.startsWith("note:")) {
@@ -1740,13 +1839,24 @@ async function resolveChangedShardsOnly(params: {
             break;
           }
           listItemBodies.push(canonicalListItemBody(rec));
+        } else if (id.startsWith("contact:")) {
+          const rec = localContactMap.get(id.slice(8));
+          if (!rec) {
+            allPresent = false;
+            break;
+          }
+          contactBodies.push(canonicalContactBody(rec));
         } else {
           allPresent = false;
           break;
         }
       }
       if (allPresent) {
-        const localJson = JSON.stringify({ noteBodies, listItemBodies });
+        const localJson = JSON.stringify(
+          contactBodies.length > 0
+            ? { noteBodies, listItemBodies, contactBodies }
+            : { noteBodies, listItemBodies },
+        );
         const localHash = await computeTextSha256(localJson);
         matchedLocally = localHash === shardMeta.sha256;
       }
@@ -1791,6 +1901,7 @@ async function resolveChangedShardsOnly(params: {
 
   const noteBodies: NoteBodyRecord[] = [];
   const listItemBodies: ListItemBodyRecord[] = [];
+  const contactBodies: ContactBodyRecord[] = [];
   const noteImages: StoredNoteImage[] = [];
   const aiBodies: AiChatBodyRecord[] = [];
   let downloadedShardCount = 0;
@@ -1833,8 +1944,12 @@ async function resolveChangedShardsOnly(params: {
         const lb = Array.isArray(typed.listItemBodies)
           ? typed.listItemBodies
           : [];
+        const cb = Array.isArray(typed.contactBodies)
+          ? typed.contactBodies
+          : [];
         noteBodies.push(...nb);
         listItemBodies.push(...lb);
+        contactBodies.push(...cb);
       } else if (shardMeta.kind === "images") {
         const typed = payload as Partial<ImagesShardPayload>;
         const imgs = Array.isArray(typed.images) ? typed.images : [];
@@ -1860,6 +1975,7 @@ async function resolveChangedShardsOnly(params: {
   return {
     noteBodies,
     listItemBodies,
+    contactBodies,
     noteImages,
     aiBodies,
     downloadedShardCount,
@@ -2129,6 +2245,7 @@ export async function pullWorkspaceFromGist(
       workspace: workspaceObj,
       noteBodies: shardResult.noteBodies,
       listItemBodies: shardResult.listItemBodies,
+      contactBodies: shardResult.contactBodies,
       noteImages: shardResult.noteImages,
       aiBodies: shardResult.aiBodies,
       syncedKinds: {
@@ -2281,6 +2398,7 @@ export async function pullWorkspaceFromGist(
       workspace: workspaceObj,
       noteBodies: shardResult.noteBodies,
       listItemBodies: shardResult.listItemBodies,
+      contactBodies: shardResult.contactBodies,
       noteImages: shardResult.noteImages,
       aiBodies: shardResult.aiBodies,
       syncedKinds: {
@@ -2367,6 +2485,7 @@ export async function pullWorkspaceFromGist(
     workspace: legacyBodies.slimWorkspace,
     noteBodies: legacyBodies.noteBodies,
     listItemBodies: legacyBodies.listItemBodies,
+    contactBodies: legacyBodies.contactBodies,
     noteImages: [],
     aiBodies: [],
     syncedKinds: {
@@ -2435,9 +2554,11 @@ export function extractLegacyInlineBodies(ws: KansoWorkspace): {
   slimWorkspace: KansoWorkspace;
   noteBodies: NoteBodyRecord[];
   listItemBodies: ListItemBodyRecord[];
+  contactBodies: ContactBodyRecord[];
 } {
   const noteBodies: NoteBodyRecord[] = [];
   const listItemBodies: ListItemBodyRecord[] = [];
+  const contactBodies: ContactBodyRecord[] = [];
   const fallbackNow = new Date().toISOString();
 
   const slimEntries = ws.entries.map((entry) => {
@@ -2486,14 +2607,37 @@ export function extractLegacyInlineBodies(ws: KansoWorkspace): {
     };
   });
 
+  const slimContacts = (ws.contacts ?? []).map((contact) => {
+    const html = contact.bioHtml || "";
+    if (!shouldExternalizeContactBio(html)) {
+      return contact;
+    }
+    const derived = computeContactBioDerivedFields(html);
+    contactBodies.push({
+      contactId: contact.id,
+      bioHtml: html,
+      searchText: derived.searchText,
+      updatedAt: contact.updatedAt || contact.createdAt || fallbackNow,
+    });
+    return {
+      ...contact,
+      bioHtml: "",
+      bodyExternalized: true,
+      bioPreview: contact.bioPreview ?? derived.bioPreview,
+      bioWordCount: contact.bioWordCount ?? derived.bioWordCount,
+    };
+  });
+
   return {
     slimWorkspace: {
       ...ws,
       entries: slimEntries,
       listItems: slimListItems,
+      contacts: slimContacts,
     },
     noteBodies,
     listItemBodies,
+    contactBodies,
   };
 }
 
@@ -2504,12 +2648,14 @@ export function extractLegacyInlineBodies(ws: KansoWorkspace): {
 export async function downloadWorkspaceJson(
   workspace: KansoWorkspace,
 ): Promise<void> {
-  const [noteBodies, listItemBodies, noteImages, aiBodies] = await Promise.all([
-    noteBodiesDb.getAllBodies(),
-    listItemBodiesDb.getAllBodies(),
-    noteImageDb.listAllImages(),
-    aiVaultDb.getAllBodies(),
-  ]);
+  const [noteBodies, listItemBodies, contactBodies, noteImages, aiBodies] =
+    await Promise.all([
+      noteBodiesDb.getAllBodies(),
+      listItemBodiesDb.getAllBodies(),
+      contactBodiesDb.getAllBodies(),
+      noteImageDb.listAllImages(),
+      aiVaultDb.getAllBodies(),
+    ]);
 
   const payload = {
     ...workspace,
@@ -2518,6 +2664,7 @@ export async function downloadWorkspaceJson(
       version: 1 as const,
       noteBodies,
       listItemBodies,
+      contactBodies,
       noteImages,
       aiBodies,
     } satisfies ExportedWorkspaceBodies,
@@ -2541,6 +2688,7 @@ export function extractImportedBackupBodies(parsed: unknown): {
   workspace: KansoWorkspace;
   noteBodies: NoteBodyRecord[];
   listItemBodies: ListItemBodyRecord[];
+  contactBodies: ContactBodyRecord[];
   noteImages: StoredNoteImage[];
   aiBodies: AiChatBodyRecord[];
   hasAiBodiesSection: boolean;
@@ -2557,6 +2705,9 @@ export function extractImportedBackupBodies(parsed: unknown): {
     const listItemBodies = Array.isArray(bundled.listItemBodies)
       ? bundled.listItemBodies
       : [];
+    const contactBodies = Array.isArray(bundled.contactBodies)
+      ? bundled.contactBodies
+      : [];
     const noteImages = Array.isArray(bundled.noteImages)
       ? bundled.noteImages
       : [];
@@ -2566,6 +2717,7 @@ export function extractImportedBackupBodies(parsed: unknown): {
     const legacy = extractLegacyInlineBodies(workspaceClean);
     const noteIdSet = new Set(noteBodies.map((r) => r.noteId));
     const listIdSet = new Set(listItemBodies.map((r) => r.itemId));
+    const contactIdSet = new Set(contactBodies.map((r) => r.contactId));
 
     return {
       workspace: legacy.slimWorkspace,
@@ -2576,6 +2728,10 @@ export function extractImportedBackupBodies(parsed: unknown): {
       listItemBodies: [
         ...listItemBodies,
         ...legacy.listItemBodies.filter((r) => !listIdSet.has(r.itemId)),
+      ],
+      contactBodies: [
+        ...contactBodies,
+        ...legacy.contactBodies.filter((r) => !contactIdSet.has(r.contactId)),
       ],
       noteImages,
       aiBodies,
@@ -2588,6 +2744,7 @@ export function extractImportedBackupBodies(parsed: unknown): {
     workspace: legacy.slimWorkspace,
     noteBodies: legacy.noteBodies,
     listItemBodies: legacy.listItemBodies,
+    contactBodies: legacy.contactBodies,
     noteImages: [],
     aiBodies: [],
     hasAiBodiesSection: false,

@@ -36,7 +36,13 @@ import type {
   FinanceTransaction,
   FinanceTransactionType,
 } from "../types/finance";
+import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
 import { formatCompactDayHeading, getTodayKey } from "../utils/date";
+import { stripHtmlToText } from "../utils/noteMarkdown";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 
 const FINANCE_PREFS_KEY = "kanso_finance_prefs_v1";
@@ -158,6 +164,30 @@ export const FinanceView: React.FC = () => {
       window.removeEventListener(VIEW_PREFERENCE_SYNC_EVENT, handleSync);
   }, []);
 
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "finance") return;
+      const targetTx = transactions.find((t) => t.id === payload.sourceId);
+      if (!targetTx) return;
+      setPrefs((prev) =>
+        prev.subTab === "ledger" ? prev : { ...prev, subTab: "ledger" },
+      );
+      setEditingTx(targetTx);
+      setQuickPrefill(null);
+      setDrawerOpen(true);
+    };
+    applyJump(consumePendingDomainJump("finance"));
+    const onJump = (e: Event) => {
+      const detail = (e as CustomEvent<DomainJumpPayload>).detail;
+      if (detail?.viewId === "finance") {
+        consumePendingDomainJump("finance");
+        applyJump(detail);
+      }
+    };
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, [transactions]);
+
   // Auto-log due recurring subscriptions once on mount
   const autoLogCheckedRef = useRef(false);
   useEffect(() => {
@@ -274,7 +304,7 @@ export const FinanceView: React.FC = () => {
             : "";
           const haystack = [
             tx.merchant || "",
-            tx.note || "",
+            stripHtmlToText(tx.note || ""),
             catName,
             accName,
             toAccName,
@@ -1018,9 +1048,9 @@ export const FinanceView: React.FC = () => {
                                       · {tx.timeHHMM}
                                     </span>
                                   )}
-                                  {tx.note && (
+                                  {tx.note && stripHtmlToText(tx.note) && (
                                     <span className="truncate">
-                                      · {tx.note}
+                                      · {stripHtmlToText(tx.note)}
                                     </span>
                                   )}
                                 </div>

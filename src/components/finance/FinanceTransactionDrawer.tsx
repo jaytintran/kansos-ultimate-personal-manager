@@ -13,6 +13,8 @@ import type {
   FinanceTransactionType,
 } from "../../types/finance";
 import { getTodayKey } from "../../utils/date";
+import { ensureRichHtml, isEmptyRichHtml } from "../../utils/noteMarkdown";
+import { TiptapEditor } from "../TiptapEditor";
 import { FinanceIcon } from "./FinanceIcon";
 
 interface FinanceTransactionDrawerProps {
@@ -73,7 +75,7 @@ export const FinanceTransactionDrawer: React.FC<
       );
       setCategoryId(editingTransaction.categoryId || "");
       setMerchant(editingTransaction.merchant || "");
-      setNote(editingTransaction.note || "");
+      setNote(ensureRichHtml(editingTransaction.note || ""));
       setDateKey(editingTransaction.dateKey);
       setTimeHHMM(editingTransaction.timeHHMM || "");
       return;
@@ -142,7 +144,7 @@ export const FinanceTransactionDrawer: React.FC<
             : null,
         categoryId: type === "transfer" ? null : categoryId || null,
         merchant: merchant.trim(),
-        note: note.trim(),
+        note: isEmptyRichHtml(note) ? "" : note,
         dateKey,
         timeHHMM: timeHHMM || null,
       },
@@ -165,7 +167,7 @@ export const FinanceTransactionDrawer: React.FC<
       />
       <form
         onSubmit={handleSubmit}
-        className="relative z-10 w-full sm:max-w-lg max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border overflow-hidden flex flex-col pb-safe sm:pb-0"
+        className="relative z-10 w-full sm:max-w-2xl max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border overflow-hidden flex flex-col pb-safe sm:pb-0"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-subtle)",
@@ -490,19 +492,16 @@ export const FinanceTransactionDrawer: React.FC<
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider mb-1" style={{ color: "var(--text-muted)" }}>
+            <label className="block text-[11px] font-semibold uppercase tracking-wider mb-1.5" style={{ color: "var(--text-muted)" }}>
               Note
             </label>
-            <textarea
-              rows={2}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Optional memo or receipt note..."
-              className="w-full p-2.5 rounded-xl border text-xs resize-none outline-none focus:border-[var(--accent)]"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
+            <TiptapEditor
+              docId={editingTransaction?.id ? `fin-tx-${editingTransaction.id}` : "fin-tx-new"}
+              content={note}
+              onChange={setNote}
+              compact
+              minHeight={170}
+              placeholder="Optional memo, receipt notes, or [[WikiLink]] a Note..."
             />
           </div>
         </div>

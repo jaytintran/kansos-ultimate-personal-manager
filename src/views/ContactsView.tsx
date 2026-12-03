@@ -41,6 +41,12 @@ import type {
   ContactClosenessTier,
   ContactRecord,
 } from "../types/contacts";
+import { useContactBodiesSearchCache } from "../lib/bodyStore";
+import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
 import { getTodayKey, stripHtmlToText } from "../utils/date";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 
@@ -141,6 +147,26 @@ export const ContactsView: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "contacts") return;
+      if (contacts.some((c) => c.id === payload.sourceId)) {
+        setSelectedContactId(payload.sourceId);
+        setMobileInspectorOpen(true);
+      }
+    };
+    applyJump(consumePendingDomainJump("contacts"));
+    const onJump = (e: Event) => {
+      const detail = (e as CustomEvent<DomainJumpPayload>).detail;
+      if (detail?.viewId === "contacts") {
+        consumePendingDomainJump("contacts");
+        applyJump(detail);
+      }
+    };
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, [contacts]);
+
+  useEffect(() => {
     if (
       selectedContactId &&
       !contacts.some((c) => c.id === selectedContactId)
@@ -149,6 +175,10 @@ export const ContactsView: React.FC = () => {
       setMobileInspectorOpen(false);
     }
   }, [contacts, selectedContactId]);
+
+  const contactBodiesCache = useContactBodiesSearchCache(
+    Boolean(searchQuery.trim()),
+  );
 
   const todayKey = getTodayKey();
 
@@ -256,7 +286,7 @@ export const ContactsView: React.FC = () => {
           ),
           ...c.tags,
           ...c.customFields.map((f) => `${f.key} ${f.value}`),
-          stripHtmlToText(c.bioHtml),
+          stripHtmlToText(contactBodiesCache.get(c.id)?.bioHtml ?? c.bioHtml),
         ]
           .join(" ")
           .toLowerCase();
@@ -288,7 +318,7 @@ export const ContactsView: React.FC = () => {
       return getContactDisplayName(a).localeCompare(getContactDisplayName(b));
     });
     return sorted;
-  }, [contacts, scope, searchQuery, prefs.sortBy, todayKey]);
+  }, [contacts, scope, searchQuery, prefs.sortBy, todayKey, contactBodiesCache]);
 
   const activeScopeTitle = useMemo(() => {
     if (scope.kind === "all") return "All Contacts";
@@ -932,7 +962,7 @@ export const ContactsView: React.FC = () => {
       {/* Pane 3 (Desktop): Docked Right Profile Inspector */}
       {selectedContact && (
         <aside
-          className="hidden lg:block w-[420px] xl:w-[460px] shrink-0 border-l h-full min-h-0 overflow-hidden"
+          className="hidden lg:block w-[440px] xl:w-[500px] shrink-0 border-l h-full min-h-0 overflow-hidden"
           style={{ borderColor: "var(--border-subtle)" }}
           aria-label="Contact profile inspector"
         >

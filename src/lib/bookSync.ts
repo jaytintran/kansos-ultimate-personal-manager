@@ -160,7 +160,7 @@ const CORS_HEADERS = {
   "Access-Control-Max-Age": "86400",
 };
 
-const WORKSPACE_KINDS = new Set(["note", "li", "img", "ai"]);
+const WORKSPACE_KINDS = new Set(["note", "li", "img", "ai", "contact"]);
 
 function withCors(response) {
   const headers = new Headers(response.headers);

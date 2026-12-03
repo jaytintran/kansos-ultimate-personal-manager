@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useListItemContent } from "../../lib/bodyStore";
 import type {
   BookNoteLink,
@@ -120,13 +121,12 @@ interface ListItemInspectorProps {
   onPlayYouTubeItem?: (itemId: string) => void;
 }
 
-function buildSnapshot(src: {
+function buildMetaSnapshot(src: {
   title: string;
   subtitle: string;
   status: ListItemStatus;
   listId: string;
   tags: string[];
-  content: string;
   url: string;
   coverUrl: string;
   dueDate: string;
@@ -158,7 +158,34 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   const [listId, setListId] = useState(() => item.listId);
   const [tags, setTags] = useState<string[]>(() => item.tags ?? []);
   const [tagInput, setTagInput] = useState("");
-  const [content, setContent] = useState(() => resolvedContent);
+  const commitInspectorBody = useCallback(
+    (id: string, nextContent: string) => {
+      updateListItem(id, { content: nextContent });
+      setSaveState("saved");
+    },
+    [updateListItem],
+  );
+
+  const {
+    draft: content,
+    setDraft: setBodyDraft,
+    flushNow: flushBodySave,
+  } = useBodyDraftSync({
+    entityId: item.id,
+    persistedContent: resolvedContent,
+    isLoading: isBodyLoading,
+    debounceMs: 350,
+    onCommit: commitInspectorBody,
+  });
+
+  const handleBodyChange = useCallback(
+    (nextHtml: string) => {
+      setSaveState("saving");
+      setBodyDraft(nextHtml);
+    },
+    [setBodyDraft],
+  );
+
   const [url, setUrl] = useState(() => item.url ?? "");
   const [coverUrl, setCoverUrl] = useState(() => item.coverUrl ?? "");
   const [coverImgErrorSrc, setCoverImgErrorSrc] = useState<string | null>(null);
@@ -177,18 +204,14 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
   const debounceTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
   const lastAutoFetchedUrlRef = useRef<string>(item.url ?? "");
-  const isBodyLoadingRef = useRef(isBodyLoading);
-  isBodyLoadingRef.current = isBodyLoading;
-  const wasBodyLoadingRef = useRef(isBodyLoading);
 
   const lastSavedSnapRef = useRef<string>(
-    buildSnapshot({
+    buildMetaSnapshot({
       title: item.title ?? "",
       subtitle: item.subtitle ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
       tags: item.tags ?? [],
-      content: resolvedContent,
       url: item.url ?? "",
       coverUrl: item.coverUrl ?? "",
       dueDate: item.scheduledAt ? item.scheduledAt.slice(0, 10) : "",
@@ -202,7 +225,6 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     status,
     listId,
     tags,
-    content,
     url,
     coverUrl,
     dueDate,
@@ -215,7 +237,6 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     status,
     listId,
     tags,
-    content,
     url,
     coverUrl,
     dueDate,
@@ -233,56 +254,38 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     el.style.height = `${el.scrollHeight}px`;
   }, [title, item.id]);
 
-  // Sync external mutations & async IndexedDB body hydration
+  // Sync external metadata mutations
   useEffect(() => {
-    if (isBodyLoading) {
-      wasBodyLoadingRef.current = true;
-      return;
-    }
-    const justFinishedHydrating = wasBodyLoadingRef.current;
-    wasBodyLoadingRef.current = false;
-
-    const incomingSnap = buildSnapshot({
+    const incomingSnap = buildMetaSnapshot({
       title: item.title ?? "",
       subtitle: item.subtitle ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
       tags: item.tags ?? [],
-      content: resolvedContent,
       url: item.url ?? "",
       coverUrl: item.coverUrl ?? "",
       dueDate: item.scheduledAt ? item.scheduledAt.slice(0, 10) : "",
     });
 
-    if (justFinishedHydrating) {
-      setContent(resolvedContent);
-      lastSavedSnapRef.current = incomingSnap;
-      if (latestDraftRef.current.content === "") {
-        latestDraftRef.current.content = resolvedContent;
-      }
-    }
-
     if (incomingSnap === lastSavedSnapRef.current) return;
 
-    const currentLocalSnap = buildSnapshot({
+    const currentLocalSnap = buildMetaSnapshot({
       title: latestDraftRef.current.title,
       subtitle: latestDraftRef.current.subtitle,
       status: latestDraftRef.current.status,
       listId: latestDraftRef.current.listId,
       tags: latestDraftRef.current.tags,
-      content: latestDraftRef.current.content,
       url: latestDraftRef.current.url,
       coverUrl: latestDraftRef.current.coverUrl,
       dueDate: latestDraftRef.current.dueDate,
     });
 
-    if (currentLocalSnap === lastSavedSnapRef.current || justFinishedHydrating) {
+    if (currentLocalSnap === lastSavedSnapRef.current) {
       setTitle(item.title ?? "");
       setSubtitle(item.subtitle ?? "");
       setStatus(item.status ?? "inbox");
       setListId(item.listId);
       setTags(item.tags ?? []);
-      setContent(resolvedContent);
       setUrl(item.url ?? "");
       setCoverUrl(item.coverUrl ?? "");
       setDueDate(item.scheduledAt ? item.scheduledAt.slice(0, 10) : "");
@@ -295,32 +298,27 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     item.status,
     item.listId,
     item.tags,
-    resolvedContent,
-    isBodyLoading,
     item.url,
     item.coverUrl,
     item.scheduledAt,
   ]);
 
   const flushSave = useCallback(() => {
-    if (isBodyLoadingRef.current) return;
-    const draft = latestDraftRef.current;
     const ed = editorRef.current;
-    const liveHtml = ed && !ed.isDestroyed ? ed.getHTML() : null;
-    const effectiveContent =
-      liveHtml !== null
-        ? liveHtml === "<p></p>"
-          ? ""
-          : liveHtml
-        : draft.content;
+    if (ed && !ed.isDestroyed) {
+      const liveHtml = ed.getHTML();
+      const normalized = liveHtml === "<p></p>" ? "" : liveHtml;
+      setBodyDraft(normalized);
+    }
+    flushBodySave();
 
-    const snap = buildSnapshot({
+    const draft = latestDraftRef.current;
+    const snap = buildMetaSnapshot({
       title: draft.title,
       subtitle: draft.subtitle,
       status: draft.status,
       listId: draft.listId,
       tags: draft.tags,
-      content: effectiveContent,
       url: draft.url,
       coverUrl: draft.coverUrl,
       dueDate: draft.dueDate,
@@ -348,25 +346,22 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
       status: draft.status,
       listId: draft.listId,
       tags: draft.tags,
-      content: effectiveContent,
       url: normalizedUrl,
       coverUrl: normalizedCoverUrl,
       scheduledAt,
     });
     lastSavedSnapRef.current = snap;
     setSaveState("saved");
-  }, [updateListItem]);
+  }, [updateListItem, setBodyDraft, flushBodySave]);
 
-  // Live 380ms autosave
+  // Live 350ms metadata autosave (body autosave handled by useBodyDraftSync)
   useEffect(() => {
-    if (isBodyLoading) return;
-    const currentSnap = buildSnapshot({
+    const currentSnap = buildMetaSnapshot({
       title,
       subtitle,
       status,
       listId,
       tags,
-      content,
       url,
       coverUrl,
       dueDate,
@@ -376,15 +371,15 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     setSaveState("saving");
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
-      if (!isComposingRef.current && !isBodyLoadingRef.current) flushSave();
-    }, 380);
+      if (!isComposingRef.current) flushSave();
+    }, 350);
 
     return () => {
       if (debounceTimerRef.current) {
         window.clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [isBodyLoading, title, subtitle, status, listId, tags, content, url, coverUrl, dueDate, flushSave]);
+  }, [title, subtitle, status, listId, tags, url, coverUrl, dueDate, flushSave]);
 
   // Flush unsaved edits cleanly on item switch / unmount
   useEffect(() => {
@@ -919,7 +914,13 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
           <TiptapEditor
             docId={item.id}
             content={content}
-            onChange={setContent}
+            onChange={handleBodyChange}
+            onBlur={(ed) => {
+              const html = ed.getHTML();
+              const normalized = html === "<p></p>" ? "" : html;
+              if (normalized !== content) setBodyDraft(normalized);
+              flushBodySave();
+            }}
             variant="borderless"
             placeholder="Write notes, links, or type / for blocks..."
             minHeight={220}

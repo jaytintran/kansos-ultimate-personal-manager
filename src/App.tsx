@@ -50,12 +50,17 @@ import {
   UniversalContextMenu,
 } from "./components/UniversalContextMenu";
 import { BookSyncProvider } from "./context/BookSyncContext";
+import { EditorWikiLinkProvider } from "./context/EditorWikiLinkContext";
 import {
   useGistSyncStatus,
   useWorkspace,
   useWorkspaceToasts,
   WorkspaceProvider,
 } from "./context/WorkspaceContext";
+import {
+  emitDomainJump,
+  type CrossViewBacklink,
+} from "./lib/crossViewBacklinks";
 import {
   AiVaultJumpRequest,
   BookJumpRequest,
@@ -113,12 +118,68 @@ const viewImporters: Record<ViewId, () => Promise<unknown>> = {
 };
 
 const prefetchedViews = new Set<ViewId>();
+const inFlightViewImports = new Map<ViewId, Promise<unknown>>();
+
+function loadViewModule<TMod>(
+  viewId: ViewId,
+  importer: () => Promise<TMod>,
+): Promise<TMod> {
+  const existing = inFlightViewImports.get(viewId) as Promise<TMod> | undefined;
+  if (existing) return existing;
+  const promise = importer().catch((err) => {
+    inFlightViewImports.delete(viewId);
+    prefetchedViews.delete(viewId);
+    throw err;
+  });
+  inFlightViewImports.set(viewId, promise);
+  return promise;
+}
+
 function preloadView(viewId: ViewId) {
   if (prefetchedViews.has(viewId)) return;
   prefetchedViews.add(viewId);
-  void viewImporters[viewId]().catch(() => {
-    prefetchedViews.delete(viewId);
+  void loadViewModule(viewId, viewImporters[viewId]).catch(() => {
+    // Failure is cleared in loadViewModule so subsequent navigation can retry cleanly
   });
+}
+
+function createResilientLazyView<TMod, TProps extends object>(
+  viewId: ViewId,
+  importer: () => Promise<TMod>,
+  resolveExport: (mod: TMod) => React.ComponentType<TProps>,
+): React.FC<TProps> {
+  let cachedLazy: React.LazyExoticComponent<React.ComponentType<TProps>> | null =
+    null;
+
+  const buildLazy = () =>
+    lazy(async () => {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const mod = await loadViewModule(viewId, importer);
+          return { default: resolveExport(mod) };
+        } catch (err) {
+          lastError = err;
+          inFlightViewImports.delete(viewId);
+          prefetchedViews.delete(viewId);
+          if (attempt < 2) {
+            await new Promise((r) => window.setTimeout(r, 120 * (attempt + 1)));
+          }
+        }
+      }
+      cachedLazy = null;
+      throw lastError;
+    });
+
+  const LazyWrapper: React.FC<TProps> = (props) => {
+    if (!cachedLazy) {
+      cachedLazy = buildLazy();
+    }
+    const Target = cachedLazy;
+    return <Target {...props} />;
+  };
+
+  return LazyWrapper;
 }
 
 const LIGHTWEIGHT_PREFETCH_VIEWS: ReadonlySet<ViewId> = new Set([
@@ -127,54 +188,25 @@ const LIGHTWEIGHT_PREFETCH_VIEWS: ReadonlySet<ViewId> = new Set([
   "habits",
   "events",
   "lists",
+  "notes",
   "contacts",
   "achievements",
 ]);
 
-const FocusView = lazy(() =>
-  import("./views/FocusView").then((m) => ({ default: m.FocusView })),
-);
-const TimelineView = lazy(() =>
-  import("./views/TimelineView").then((m) => ({ default: m.TimelineView })),
-);
-const HabitsView = lazy(() =>
-  import("./views/HabitsView").then((m) => ({ default: m.HabitsView })),
-);
-const AchievementsView = lazy(() =>
-  import("./views/AchievementsView").then((m) => ({
-    default: m.AchievementsView,
-  })),
-);
-const NotesView = lazy(() =>
-  import("./views/NotesView").then((m) => ({ default: m.NotesView })),
-);
-const AiVaultView = lazy(() =>
-  import("./views/AiVaultView").then((m) => ({ default: m.AiVaultView })),
-);
-const EventsView = lazy(() =>
-  import("./views/EventsView").then((m) => ({ default: m.EventsView })),
-);
-const ListsView = lazy(() =>
-  import("./views/ListsView").then((m) => ({ default: m.ListsView })),
-);
-const ContactsView = lazy(() =>
-  import("./views/ContactsView").then((m) => ({ default: m.ContactsView })),
-);
-const FinanceView = lazy(() =>
-  import("./views/FinanceView").then((m) => ({ default: m.FinanceView })),
-);
-const LanguagesView = lazy(() =>
-  import("./views/LanguagesView").then((m) => ({ default: m.LanguagesView })),
-);
-const LibraryView = lazy(() =>
-  import("./views/LibraryView").then((m) => ({ default: m.LibraryView })),
-);
-const StreamerView = lazy(() =>
-  import("./views/StreamerView").then((m) => ({ default: m.StreamerView })),
-);
-const AudioView = lazy(() =>
-  import("./views/AudioView").then((m) => ({ default: m.AudioView })),
-);
+const FocusView = createResilientLazyView("focus", () => import("./views/FocusView"), (m) => m.FocusView);
+const TimelineView = createResilientLazyView("timeline", () => import("./views/TimelineView"), (m) => m.TimelineView);
+const HabitsView = createResilientLazyView("habits", () => import("./views/HabitsView"), (m) => m.HabitsView);
+const AchievementsView = createResilientLazyView("achievements", () => import("./views/AchievementsView"), (m) => m.AchievementsView);
+const NotesView = createResilientLazyView("notes", () => import("./views/NotesView"), (m) => m.NotesView);
+const AiVaultView = createResilientLazyView("ai-vault", () => import("./views/AiVaultView"), (m) => m.AiVaultView);
+const EventsView = createResilientLazyView("events", () => import("./views/EventsView"), (m) => m.EventsView);
+const ListsView = createResilientLazyView("lists", () => import("./views/ListsView"), (m) => m.ListsView);
+const ContactsView = createResilientLazyView("contacts", () => import("./views/ContactsView"), (m) => m.ContactsView);
+const FinanceView = createResilientLazyView("finance", () => import("./views/FinanceView"), (m) => m.FinanceView);
+const LanguagesView = createResilientLazyView("languages", () => import("./views/LanguagesView"), (m) => m.LanguagesView);
+const LibraryView = createResilientLazyView("library", () => import("./views/LibraryView"), (m) => m.LibraryView);
+const StreamerView = createResilientLazyView("streamer", () => import("./views/StreamerView"), (m) => m.StreamerView);
+const AudioView = createResilientLazyView("audio", () => import("./views/AudioView"), (m) => m.AudioView);
 
 const ViewLoadingFallback: React.FC = () => (
   <div
@@ -191,12 +223,16 @@ const ViewLoadingFallback: React.FC = () => (
 
 class ViewErrorBoundary extends Component<
   { viewKey: string; children: React.ReactNode },
-  { hasError: boolean }
+  { hasError: boolean; retryNonce: number }
 > {
-  state = { hasError: false };
+  state = { hasError: false, retryNonce: 0 };
 
-  static getDerivedStateFromError(): { hasError: boolean } {
+  static getDerivedStateFromError(): Partial<{ hasError: boolean; retryNonce: number }> {
     return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown, info: React.ErrorInfo) {
+    console.error(`[ViewErrorBoundary:${this.props.viewKey}]`, error, info.componentStack);
   }
 
   componentDidUpdate(prevProps: { viewKey: string }) {
@@ -218,7 +254,12 @@ class ViewErrorBoundary extends Component<
           <p className="text-sm font-medium">Could not load this view.</p>
           <button
             type="button"
-            onClick={() => this.setState({ hasError: false })}
+            onClick={() =>
+              this.setState((prev) => ({
+                hasError: false,
+                retryNonce: prev.retryNonce + 1,
+              }))
+            }
             className="px-3.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer"
             style={{
               backgroundColor: "var(--bg-surface)",
@@ -231,7 +272,11 @@ class ViewErrorBoundary extends Component<
         </div>
       );
     }
-    return this.props.children;
+    return (
+      <React.Fragment key={this.state.retryNonce}>
+        {this.props.children}
+      </React.Fragment>
+    );
   }
 }
 
@@ -285,6 +330,7 @@ const KansoShell: React.FC = () => {
     openWorkspaceR2PushConflictPrompt,
     pushToast,
     updateSettings,
+    addNotePage,
   } = useWorkspace();
   const {
     gistSyncBusy,
@@ -901,6 +947,109 @@ const KansoShell: React.FC = () => {
     [handleJumpToListItem],
   );
 
+  const allActiveNotes = useMemo(
+    () =>
+      workspace.entries.filter(
+        (e) =>
+          e.type === "note" && !e.archived && e.noteStatus !== "archived",
+      ),
+    [workspace.entries],
+  );
+
+  const handleOpenWikiNote = useCallback(
+    (noteId: string, title?: string) => {
+      const normalizedTitle = (title || "").trim().toLowerCase();
+      const target =
+        (noteId
+          ? workspace.entries.find(
+              (e) => e.id === noteId && e.type === "note",
+            )
+          : undefined) ??
+        (normalizedTitle
+          ? workspace.entries.find(
+              (e) =>
+                e.type === "note" &&
+                (e.title || "").trim().toLowerCase() === normalizedTitle,
+            )
+          : undefined);
+      if (!target) {
+        pushToast("This linked note is no longer in Notes", "error");
+        return;
+      }
+      handleJumpToNote(target.id);
+    },
+    [workspace.entries, handleJumpToNote, pushToast],
+  );
+
+  const handleCreateLinkedWikiNote = useCallback(
+    (title: string) => {
+      return addNotePage({ title: title.trim() || "Untitled Note" });
+    },
+    [addNotePage],
+  );
+
+  const editorWikiLinkValue = useMemo(
+    () => ({
+      allNotes: allActiveNotes,
+      onOpenNote: handleOpenWikiNote,
+      onCreateLinkedNote: handleCreateLinkedWikiNote,
+    }),
+    [allActiveNotes, handleOpenWikiNote, handleCreateLinkedWikiNote],
+  );
+
+  const handleJumpToCrossViewBacklink = useCallback(
+    (backlink: CrossViewBacklink) => {
+      if (
+        backlink.sourceKind === "task" ||
+        backlink.sourceKind === "event" ||
+        backlink.sourceKind === "log" ||
+        backlink.sourceKind === "achievement"
+      ) {
+        const mode =
+          backlink.entryType === "event"
+            ? "event"
+            : backlink.entryType === "task"
+              ? "task"
+              : "log";
+        handleOpenDetail({ mode, id: backlink.sourceId });
+        return;
+      }
+      if (backlink.sourceKind === "list_item") {
+        handleJumpToListItem(backlink.sourceId);
+        return;
+      }
+      if (
+        backlink.sourceKind === "book" ||
+        backlink.sourceKind === "highlight"
+      ) {
+        handleJumpToBookLocation({
+          bookId: backlink.bookId || backlink.sourceId,
+          bookTitle: backlink.title,
+          unitIndex: backlink.unitIndex ?? 0,
+          scrollRatio: 0,
+          locationLabel: backlink.subtitle || "",
+        });
+        return;
+      }
+      emitDomainJump({
+        sourceKind: backlink.sourceKind,
+        sourceId: backlink.sourceId,
+        viewId: backlink.viewId,
+        listId: backlink.listId,
+        bookId: backlink.bookId,
+        unitIndex: backlink.unitIndex,
+        languageId: backlink.languageId,
+      });
+      navigateToView(backlink.viewId);
+    },
+    [
+      handleOpenDetail,
+      handleJumpToListItem,
+      handleJumpToBookLocation,
+      navigateToView,
+    ],
+  );
+
   const handleMuteBackgroundStreamer = useCallback(() => {
     if (
       hasVisitedStreamer &&
@@ -1199,6 +1348,7 @@ const KansoShell: React.FC = () => {
     activeView === "contacts";
 
   return (
+    <EditorWikiLinkProvider value={editorWikiLinkValue}>
     <div
       className="h-dvh overflow-hidden overscroll-none flex flex-col lg:h-auto lg:min-h-dvh lg:overflow-visible lg:flex-row"
       style={{
@@ -2409,6 +2559,7 @@ const KansoShell: React.FC = () => {
                 onJumpToBookLocation={handleJumpToBookLocation}
                 onJumpToListItem={handleJumpToListItem}
                 onJumpToAiChat={handleJumpToAiChat}
+                onJumpToCrossViewBacklink={handleJumpToCrossViewBacklink}
                 noteJumpRequest={noteJumpRequest}
                 onOpenTimestamps={handleOpenTimestamps}
                 openTabHandlerRef={notesOpenTabHandlerRef}
@@ -3805,6 +3956,7 @@ const KansoShell: React.FC = () => {
       {/* Non-intrusive Toast Feedback */}
       <ToastViewport />
     </div>
+    </EditorWikiLinkProvider>
   );
 };
 

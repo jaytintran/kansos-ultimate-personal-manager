@@ -16,6 +16,13 @@ import type {
   HighlightColor,
   HighlightRecord,
 } from "../../types/library";
+import {
+  ensureRichHtml,
+  isEmptyRichHtml,
+  stripHtmlToText,
+} from "../../utils/noteMarkdown";
+import { RichContent } from "../RichContent";
+import { TiptapEditor } from "../TiptapEditor";
 import { BookCover } from "./BookCover";
 
 interface HighlightsHubViewProps {
@@ -74,10 +81,10 @@ export const HighlightsHubView: React.FC<HighlightsHubViewProps> = ({
       if (!book) return false;
       if (bookFilter !== "all" && hl.bookId !== bookFilter) return false;
       if (colorFilter !== "all" && hl.color !== colorFilter) return false;
-      if (notesOnly && !hl.note.trim()) return false;
+      if (notesOnly && isEmptyRichHtml(hl.note)) return false;
       if (q) {
         const hay =
-          `${hl.selectedText} ${hl.note} ${book.title} ${book.subtitle ?? ""} ${book.author}`.toLowerCase();
+          `${hl.selectedText} ${stripHtmlToText(hl.note)} ${book.title} ${book.subtitle ?? ""} ${book.author}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -108,8 +115,9 @@ export const HighlightsHubView: React.FC<HighlightsHubViewProps> = ({
             : `Section ${item.unitIndex + 1}`;
         lines.push(`> ${item.selectedText.replace(/\n+/g, " ")}`);
         lines.push(`> — *${loc} · ${formatShortDate(item.createdAt)}*`);
-        if (item.note.trim()) {
-          lines.push("", `**Note:** ${item.note.trim()}`);
+        const notePlain = stripHtmlToText(item.note);
+        if (notePlain) {
+          lines.push("", `**Note:** ${notePlain}`);
         }
         lines.push("");
       }
@@ -336,9 +344,10 @@ export const HighlightsHubView: React.FC<HighlightsHubViewProps> = ({
                             book.format === "pdf"
                               ? `Page ${hl.unitIndex}`
                               : `Section ${hl.unitIndex + 1}`;
+                          const notePlain = stripHtmlToText(hl.note);
                           const body = [
                             hl.selectedText,
-                            hl.note.trim() ? `Note: ${hl.note.trim()}` : "",
+                            notePlain ? `Note: ${notePlain}` : "",
                           ]
                             .filter(Boolean)
                             .join("\n\n");
@@ -372,7 +381,7 @@ export const HighlightsHubView: React.FC<HighlightsHubViewProps> = ({
                       type="button"
                       onClick={() => {
                         setEditingId(hl.id);
-                        setDraftNote(hl.note);
+                        setDraftNote(ensureRichHtml(hl.note));
                       }}
                       title="Edit note"
                       aria-label="Edit highlight note"
@@ -400,14 +409,15 @@ export const HighlightsHubView: React.FC<HighlightsHubViewProps> = ({
                 {/* Study Note or Inline Editor */}
                 <div className="pl-10">
                   {isEditing ? (
-                    <div className="space-y-2 max-w-2xl">
-                      <textarea
-                        rows={3}
+                    <div className="space-y-2.5 max-w-3xl">
+                      <TiptapEditor
+                        docId={`hl-hub-${hl.id}`}
+                        content={draftNote}
+                        onChange={setDraftNote}
+                        compact
                         autoFocus
-                        value={draftNote}
-                        onChange={(e) => setDraftNote(e.target.value)}
-                        placeholder="Write your reflection or study note..."
-                        className="w-full px-3 py-2 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] resize-y"
+                        minHeight={150}
+                        placeholder="Write your reflection, study note, or link [[Notes]]..."
                       />
                       <div className="flex items-center gap-2">
                         <button
@@ -415,7 +425,7 @@ export const HighlightsHubView: React.FC<HighlightsHubViewProps> = ({
                           onClick={() => {
                             onUpdateHighlight({
                               ...hl,
-                              note: draftNote.trim(),
+                              note: isEmptyRichHtml(draftNote) ? "" : draftNote,
                             });
                             setEditingId(null);
                           }}
@@ -432,10 +442,13 @@ export const HighlightsHubView: React.FC<HighlightsHubViewProps> = ({
                         </button>
                       </div>
                     </div>
-                  ) : hl.note.trim() ? (
-                    <p className="text-xs leading-relaxed text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md px-3.5 py-2.5 max-w-3xl">
-                      {hl.note}
-                    </p>
+                  ) : !isEmptyRichHtml(hl.note) ? (
+                    <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md px-3.5 py-2.5 max-w-3xl">
+                      <RichContent
+                        html={ensureRichHtml(hl.note)}
+                        className="text-xs leading-relaxed text-[var(--text-secondary)]"
+                      />
+                    </div>
                   ) : null}
                 </div>
               </article>

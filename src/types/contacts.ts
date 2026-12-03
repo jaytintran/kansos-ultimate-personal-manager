@@ -83,8 +83,19 @@ export interface ContactRecord {
   syncBirthdayToTimeline?: boolean;
   lastContactedAt?: string | null; // YYYY-MM-DD
   bioHtml: string;
+  bodyExternalized?: boolean;
+  bioPreview?: string;
+  bioWordCount?: number;
   avatarColor?: string;
   hasLocalPhoto?: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+export interface ContactBodyRecord {
+  contactId: string;
+  bioHtml: string;
+  searchText: string;
+  updatedAt: string;
+}
+

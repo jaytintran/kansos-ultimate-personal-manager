@@ -751,6 +751,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         pulledBodies: {
           noteBodies: pullPreview.noteBodies,
           listItemBodies: pullPreview.listItemBodies,
+          contactBodies: pullPreview.contactBodies,
           noteImages: pullPreview.noteImages,
           aiBodies: pullPreview.aiBodies,
           syncedKinds: pullPreview.syncedKinds,
@@ -823,6 +824,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         pulledBodies: {
           noteBodies: r2PullPreview.noteBodies,
           listItemBodies: r2PullPreview.listItemBodies,
+          contactBodies: r2PullPreview.contactBodies,
           noteImages: r2PullPreview.noteImages,
           aiBodies: r2PullPreview.aiBodies,
           syncedKinds: r2PullPreview.syncedKinds,
@@ -891,6 +893,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
           pulledBodies: {
             noteBodies: extracted.noteBodies,
             listItemBodies: extracted.listItemBodies,
+            contactBodies: extracted.contactBodies,
             noteImages: extracted.noteImages,
             aiBodies: extracted.aiBodies,
             syncedKinds: {

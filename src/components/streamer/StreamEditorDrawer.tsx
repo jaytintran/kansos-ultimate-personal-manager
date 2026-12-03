@@ -16,7 +16,9 @@ import {
   X,
 } from 'lucide-react';
 import { StreamFolder, StreamItem } from '../../types';
+import { ensureRichHtml, isEmptyRichHtml } from '../../utils/noteMarkdown';
 import { fetchYouTubeMetadata, parseYouTubeUrl } from '../../utils/youtube';
+import { TiptapEditor } from '../TiptapEditor';
 import { compareStreamFolders } from './StreamVaultSidebar';
 
 interface StreamEditorDrawerProps {
@@ -113,8 +115,8 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
       setCustomLabel(stream.customLabel);
       setCategory(stream.category || 'General');
       setTagsText(stream.tags.join(', '));
-      setAffirmations(stream.affirmations ?? '');
-      setNotes(stream.notes ?? '');
+      setAffirmations(ensureRichHtml(stream.affirmations ?? ''));
+      setNotes(ensureRichHtml(stream.notes ?? ''));
       setFolderIds(stream.folderIds ?? []);
       setRating(stream.rating ?? 0);
       setListenCount(stream.listenCount ?? 0);
@@ -304,8 +306,8 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
           category: category.trim() || 'General',
           tags: cleanedTags,
           favorite,
-          notes: notes.trim(),
-          affirmations: affirmations.trim(),
+          notes: isEmptyRichHtml(notes) ? '' : notes,
+          affirmations: isEmptyRichHtml(affirmations) ? '' : affirmations,
           folderIds,
           rating,
           listenCount,
@@ -328,8 +330,8 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
         category: category.trim() || 'General',
         tags: cleanedTags,
         favorite,
-        notes: notes.trim(),
-        affirmations: affirmations.trim(),
+        notes: isEmptyRichHtml(notes) ? '' : notes,
+        affirmations: isEmptyRichHtml(affirmations) ? '' : affirmations,
         folderIds,
         rating,
         listenCount: Math.max(0, listenCount),
@@ -355,7 +357,7 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
       />
 
       <div
-        className="relative z-10 w-full max-w-lg h-full border-l flex flex-col overflow-hidden"
+        className="relative z-10 w-full max-w-2xl h-full border-l flex flex-col overflow-hidden"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
@@ -843,39 +845,31 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
 
           {/* Affirmations & Benefits */}
           <div className="space-y-1.5">
-            <label className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
+            <span className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
               Affirmations & Benefits
-            </label>
-            <textarea
-              rows={4}
-              value={affirmations}
-              onChange={(e) => setAffirmations(e.target.value)}
-              placeholder="Paste listed affirmations, key benefits, formulas, or creator description..."
-              className="w-full px-3 py-2 rounded-lg border text-xs leading-relaxed outline-none resize-y"
-              style={{
-                backgroundColor: 'var(--bg-surface-subtle)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
+            </span>
+            <TiptapEditor
+              docId={`stream-affirm-${stream?.id ?? 'new'}-${mode}`}
+              content={affirmations}
+              onChange={setAffirmations}
+              compact
+              minHeight={160}
+              placeholder="Paste listed affirmations, key benefits, formulas, or link [[Notes]]..."
             />
           </div>
 
           {/* Listening Notes */}
           <div className="space-y-1.5">
-            <label className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
+            <span className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
               Listening Notes
-            </label>
-            <textarea
-              rows={3}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Personal results, pairing ideas, volume level, or listening schedule notes..."
-              className="w-full px-3 py-2 rounded-lg border text-xs leading-relaxed outline-none resize-y"
-              style={{
-                backgroundColor: 'var(--bg-surface-subtle)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
+            </span>
+            <TiptapEditor
+              docId={`stream-notes-${stream?.id ?? 'new'}-${mode}`}
+              content={notes}
+              onChange={setNotes}
+              compact
+              minHeight={160}
+              placeholder="Personal results, pairing ideas, schedule notes, or [[WikiLinks]]..."
             />
           </div>
 

@@ -27,6 +27,8 @@ import type {
   LanguageSrsRating,
 } from "../../types/languages";
 import { getTodayKey } from "../../utils/date";
+import { ensureRichHtml, isEmptyRichHtml } from "../../utils/noteMarkdown";
+import { RichContent } from "../RichContent";
 
 type DrillMode = "flip" | "cloze" | "assembly";
 type QueueScope = "due" | "weak" | "all";
@@ -620,7 +622,7 @@ export const LanguageRecallLab: React.FC<LanguageRecallLabProps> = ({
                     </div>
                   </div>
 
-                  {currentItem.nuanceNotes && (
+                  {currentItem.nuanceNotes && !isEmptyRichHtml(currentItem.nuanceNotes) && (
                     <div
                       className="p-3 rounded-xl border text-xs leading-relaxed"
                       style={{
@@ -628,7 +630,10 @@ export const LanguageRecallLab: React.FC<LanguageRecallLabProps> = ({
                         color: "var(--text-secondary)",
                       }}
                     >
-                      {currentItem.nuanceNotes}
+                      <RichContent
+                        html={ensureRichHtml(currentItem.nuanceNotes)}
+                        className="text-xs leading-relaxed text-[var(--text-secondary)]"
+                      />
                     </div>
                   )}
 

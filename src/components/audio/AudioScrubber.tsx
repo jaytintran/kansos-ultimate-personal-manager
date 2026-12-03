@@ -640,9 +640,19 @@ export const AudioScrubber: React.FC<AudioScrubberProps> = ({
     if (!canvas) return;
     drawCanvasFrame();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => drawCanvasFrame());
+    let rafId = 0;
+    const ro = new ResizeObserver(() => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        drawCanvasFrame();
+      });
+    });
     ro.observe(canvas);
-    return () => ro.disconnect();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
   }, [drawCanvasFrame]);
 
   useEffect(() => {

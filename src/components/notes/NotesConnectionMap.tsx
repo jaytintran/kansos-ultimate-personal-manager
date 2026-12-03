@@ -28,7 +28,18 @@ import {
   type NoteConnectionKind,
 } from "../../lib/noteGraphUtils";
 import { resolveEntryContent } from "../../lib/bodyStore";
-import type { Entry, NoteNotebook } from "../../types";
+import { useWorkspace } from "../../context/WorkspaceContext";
+import {
+  computeCrossViewBacklinks,
+  type CrossViewBacklink,
+} from "../../lib/crossViewBacklinks";
+import type {
+  ContactBodyRecord,
+  Entry,
+  ListItemBodyRecord,
+  NoteBodyRecord,
+  NoteNotebook,
+} from "../../types";
 import type { AiChatRecord } from "../../types/aiVault";
 
 export type ConnectionMapMode = "tree" | "graph";
@@ -49,6 +60,10 @@ interface NotesConnectionMapProps {
   aiChats?: AiChatRecord[];
   onToggleAiChatLink?: (chatId: string, noteId: string) => void;
   onJumpToAiChat?: (chatId: string) => void;
+  entryBodyMap?: Map<string, NoteBodyRecord>;
+  listItemBodyMap?: Map<string, ListItemBodyRecord>;
+  contactBodyMap?: Map<string, ContactBodyRecord>;
+  onJumpToCrossViewBacklink?: (backlink: CrossViewBacklink) => void;
   onCloseDesktop: () => void;
   onCloseMobile: () => void;
 }
@@ -67,9 +82,14 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
   aiChats = [],
   onToggleAiChatLink,
   onJumpToAiChat,
+  entryBodyMap,
+  listItemBodyMap,
+  contactBodyMap,
+  onJumpToCrossViewBacklink,
   onCloseDesktop,
   onCloseMobile,
 }) => {
+  const { workspace } = useWorkspace();
   const [scope, setScope] = useState<ConnectionMapScope>("active");
   const [depthMode, setDepthMode] = useState<GraphDepthMode>("2-hop");
   const [enabledKinds, setEnabledKinds] = useState<Record<NoteConnectionKind, boolean>>({
@@ -166,6 +186,23 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
 
     return { ancestors, subPages, outgoing, backlinks, sharedTags: sharedTagEntries };
   }, [effectiveFocusNote, noteById, childrenMap, allEdges]);
+
+  const crossViewBacklinks = useMemo(() => {
+    if (!effectiveFocusNote) return [];
+    return computeCrossViewBacklinks({
+      targetNote: effectiveFocusNote,
+      workspace,
+      entryBodyMap,
+      listItemBodyMap,
+      contactBodyMap,
+    });
+  }, [
+    effectiveFocusNote,
+    workspace,
+    entryBodyMap,
+    listItemBodyMap,
+    contactBodyMap,
+  ]);
 
   // Workspace degree summary for Global Tree mode
   const workspaceHubs = useMemo(() => {
@@ -812,6 +849,60 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
                   ) : (
                     <p className="px-2 py-1.5 text-[11px]" style={{ color: "var(--text-muted)" }}>
                       No other notes link here yet.
+                    </p>
+                  ),
+                )}
+
+              {enabledKinds.wikilink &&
+                renderTreeGroup(
+                  "cross_view_backlinks",
+                  "Workspace References",
+                  crossViewBacklinks.length,
+                  <Globe className="w-3.5 h-3.5" />,
+                  crossViewBacklinks.length > 0 ? (
+                    crossViewBacklinks.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onJumpToCrossViewBacklink?.(item)}
+                        className="group w-full flex items-start justify-between gap-2 px-2 py-1.5 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="px-1.5 py-0.5 rounded text-[9.5px] font-mono font-semibold uppercase tracking-wide shrink-0"
+                              style={{
+                                backgroundColor: "var(--bg-surface-subtle)",
+                                color: "var(--accent)",
+                              }}
+                            >
+                              {item.sourceKindLabel}
+                            </span>
+                            <span
+                              className="text-xs font-medium truncate"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {item.title}
+                            </span>
+                          </div>
+                          {item.snippet && (
+                            <p
+                              className="text-[10.5px] line-clamp-2"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {item.snippet}
+                            </p>
+                          )}
+                        </div>
+                        <ArrowUpRight
+                          className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-70 group-hover:opacity-100"
+                          style={{ color: "var(--accent)" }}
+                        />
+                      </button>
+                    ))
+                  ) : (
+                    <p className="px-2 py-1.5 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      No tasks, events, lists, books, or contacts link here yet.
                     </p>
                   ),
                 )}

@@ -34,6 +34,42 @@ export function stripHtmlToText(html: string): string {
     .trim();
 }
 
+export function isEmptyRichHtml(html: string | undefined | null): boolean {
+  if (!html) return true;
+  const trimmed = html.trim();
+  if (!trimmed) return true;
+  if (
+    /<(img|table|hr|pre|blockquote)\b/i.test(trimmed) ||
+    /data-type=["'](image-embed|bookmark|callout|toggle|columns)["']/i.test(trimmed) ||
+    /data-wiki-link/i.test(trimmed)
+  ) {
+    return false;
+  }
+  return stripHtmlToText(trimmed).length === 0;
+}
+
+export function ensureRichHtml(raw: string | undefined | null): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (
+    /<(p|div|h[1-6]|ul|ol|li|blockquote|pre|table|hr|br)\b/i.test(trimmed) ||
+    /data-(wiki-link|type)=/i.test(trimmed)
+  ) {
+    return raw;
+  }
+  const escape = (s: string) =>
+    s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  return raw
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => (line.length > 0 ? `<p>${escape(line)}</p>` : "<p></p>"))
+    .join("");
+}
+
 export function countWords(html: string): number {
   const text = stripHtmlToText(html);
   if (!text) return 0;
@@ -290,6 +326,20 @@ function serializeNodeToMarkdown(node: globalThis.Node): string {
     return caption
       ? `![${alt}](${src})\n*${caption}*\n\n`
       : `![${alt}](${src})\n\n`;
+  }
+
+  if (el.getAttribute("data-type") === "columns") {
+    const cols = Array.from(el.children).filter(
+      (c) => c.getAttribute("data-type") === "column",
+    );
+    return cols
+      .map((col) => serializeInlineChildren(col).trim())
+      .filter(Boolean)
+      .join("\n\n") + "\n\n";
+  }
+
+  if (el.getAttribute("data-type") === "column") {
+    return `${serializeInlineChildren(el).trim()}\n\n`;
   }
 
   switch (tag) {

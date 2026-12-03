@@ -38,11 +38,19 @@ export const AutoGrowTextarea = React.forwardRef<
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let rafId = 0;
     const observer = new ResizeObserver(() => {
-      syncHeight();
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        syncHeight();
+      });
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [syncHeight]);
 
   return (

@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useEntryContent, useListItemContent } from "../../lib/bodyStore";
 import type { DetailSheetTarget, Entry, ListItem } from "../../types";
 import {
@@ -88,16 +89,37 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
     target.kind === "entry" ? isEntryBodyLoading : isListBodyLoading;
   const resolvedBodyContent =
     target.kind === "entry" ? resolvedEntryContent : resolvedListContent;
-  const isBodyLoadingRef = useRef(isBodyLoading);
-  isBodyLoadingRef.current = isBodyLoading;
-  const wasBodyLoadingRef = useRef(isBodyLoading);
 
   const initialRecordId =
     target.kind === "entry" ? `ent-${target.entry.id}` : `li-${target.item.id}`;
+  const rawRecordId =
+    target.kind === "entry" ? target.entry.id : target.item.id;
+
+  const commitAchievementBody = useCallback(
+    (compoundId: string, nextContent: string) => {
+      if (compoundId.startsWith("ent-")) {
+        updateEntry(compoundId.slice(4), { content: nextContent });
+      } else if (compoundId.startsWith("li-")) {
+        updateListItem(compoundId.slice(3), { content: nextContent });
+      }
+    },
+    [updateEntry, updateListItem],
+  );
+
+  const {
+    draft: content,
+    setDraft: setContent,
+    flushNow: flushBodySave,
+  } = useBodyDraftSync({
+    entityId: initialRecordId,
+    persistedContent: resolvedBodyContent,
+    isLoading: isBodyLoading,
+    debounceMs: 350,
+    onCommit: commitAchievementBody,
+  });
 
   const initialTitle =
     target.kind === "entry" ? target.entry.title : target.item.title;
-  const initialContent = resolvedBodyContent;
   const initialTags =
     target.kind === "entry" ? target.entry.tags || [] : target.item.tags || [];
   const initialAchievedIso =
@@ -108,7 +130,6 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
       : target.item.completedAt || target.item.updatedAt || target.item.createdAt;
 
   const [title, setTitle] = useState(initialTitle);
-  const [content, setContent] = useState(initialContent);
   const [tags, setTags] = useState<string[]>(initialTags);
   const [tagInput, setTagInput] = useState("");
   const [achievedDateKey, setAchievedDateKey] = useState(() =>
@@ -122,22 +143,14 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
   const lastSavedRef = useRef(
     JSON.stringify({
       title: initialTitle,
-      content: initialContent,
       tags: initialTags,
       dateKey: toLocalDateKey(initialAchievedIso),
       timeStr: toTimeInputValue(initialAchievedIso),
     }),
   );
 
-  // Sync local state if external updates or async IDB hydration complete
+  // Sync local metadata state if external updates occur
   useEffect(() => {
-    if (isBodyLoading) {
-      wasBodyLoadingRef.current = true;
-      return;
-    }
-    const justFinishedHydrating = wasBodyLoadingRef.current;
-    wasBodyLoadingRef.current = false;
-
     const nextIso =
       target.kind === "entry"
         ? target.entry.completedAt ||
@@ -148,7 +161,6 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
           target.item.createdAt;
     const nextTitle =
       target.kind === "entry" ? target.entry.title : target.item.title;
-    const nextContent = resolvedBodyContent;
     const nextTags =
       target.kind === "entry"
         ? target.entry.tags || []
@@ -158,30 +170,26 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
 
     const incomingSnap = JSON.stringify({
       title: nextTitle,
-      content: nextContent,
       tags: nextTags,
       dateKey: nextDateKey,
       timeStr: nextTimeStr,
     });
 
-    if (incomingSnap === lastSavedRef.current && !justFinishedHydrating) return;
+    if (incomingSnap === lastSavedRef.current) return;
     lastSavedRef.current = incomingSnap;
     setTitle(nextTitle);
-    setContent(nextContent);
     setTags(nextTags);
     setAchievedDateKey(nextDateKey);
     setAchievedTimeStr(nextTimeStr);
-  }, [target, resolvedBodyContent, isBodyLoading]);
+  }, [target]);
 
   const flushChanges = useCallback(
     (draft: {
       title: string;
-      content: string;
       tags: string[];
       dateKey: string;
       timeStr: string;
     }) => {
-      if (isBodyLoadingRef.current) return;
       const snap = JSON.stringify(draft);
       if (snap === lastSavedRef.current) return;
 
@@ -191,18 +199,16 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
       if (target.kind === "entry") {
         const patch: Partial<Entry> = {
           title: cleanTitle,
-          content: draft.content,
           tags: draft.tags,
           ...(nextIso ? { completedAt: nextIso } : {}),
         };
         if (target.entry.type === "log" && nextIso) {
           patch.createdAt = nextIso;
         }
-        updateEntry(target.entry.id, patch);
+        updateEntry(rawRecordId, patch);
       } else {
-        updateListItem(target.item.id, {
+        updateListItem(rawRecordId, {
           title: cleanTitle,
-          content: draft.content,
           tags: draft.tags,
           ...(nextIso ? { completedAt: nextIso } : {}),
         });
@@ -213,27 +219,23 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
         title: cleanTitle,
       });
     },
-    [target, updateEntry, updateListItem],
+    [target, rawRecordId, updateEntry, updateListItem],
   );
 
-  // Debounced auto-save
+  // Debounced metadata auto-save
   useEffect(() => {
-    if (isBodyLoading) return;
     const draft = {
       title,
-      content,
       tags,
       dateKey: achievedDateKey,
       timeStr: achievedTimeStr,
     };
     const timer = window.setTimeout(() => {
-      if (!isBodyLoadingRef.current) flushChanges(draft);
-    }, 260);
+      flushChanges(draft);
+    }, 350);
     return () => window.clearTimeout(timer);
   }, [
-    isBodyLoading,
     title,
-    content,
     tags,
     achievedDateKey,
     achievedTimeStr,
@@ -484,6 +486,12 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
             docId={initialRecordId}
             content={content}
             onChange={setContent}
+            onBlur={(ed) => {
+              const html = ed.getHTML();
+              const normalized = html === "<p></p>" ? "" : html;
+              if (normalized !== content) setContent(normalized);
+              flushBodySave();
+            }}
             variant="borderless"
             placeholder="Write reflections, context, or outcome notes..."
             minHeight={180}

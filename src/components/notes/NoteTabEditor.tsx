@@ -30,13 +30,27 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useEntryContent } from "../../lib/bodyStore";
 import {
   getNoteAncestorChain,
   getNoteDescendantIds,
   getNotebookAncestorChain,
 } from "../../lib/noteGraphUtils";
-import type { BookNoteLink, Entry, ListItemNoteLink, NoteNotebook } from "../../types";
+import {
+  computeCrossViewBacklinks,
+  type CrossViewBacklink,
+} from "../../lib/crossViewBacklinks";
+import { computeNoteBacklinks } from "../../utils/noteMarkdown";
+import type {
+  BookNoteLink,
+  ContactBodyRecord,
+  Entry,
+  ListItemBodyRecord,
+  ListItemNoteLink,
+  NoteBodyRecord,
+  NoteNotebook,
+} from "../../types";
 import {
   countWordsFromHtml,
   formatCompactDayHeading,
@@ -156,6 +170,9 @@ const PropertyRow: React.FC<{
 interface NoteTabEditorProps {
   note: Entry;
   allActiveNotes: Entry[];
+  entryBodyMap?: Map<string, NoteBodyRecord>;
+  listItemBodyMap?: Map<string, ListItemBodyRecord>;
+  contactBodyMap?: Map<string, ContactBodyRecord>;
   sidebarCollapsedDesktop: boolean;
   connOpenDesktop: boolean;
   isSplitView?: boolean;
@@ -184,16 +201,16 @@ interface NoteTabEditorProps {
   onOpenTimestamps?: (entryId: string, focus?: TimestampFieldFocus) => void;
   onJumpToBookLocation?: (bookLink: BookNoteLink) => void;
   onJumpToListItem?: (listItemId: string) => void;
+  onJumpToCrossViewBacklink?: (backlink: CrossViewBacklink) => void;
   onRequestArchive: (note: Entry) => void;
   onRequestDelete: (note: Entry) => void;
   onDuplicateNote?: (note: Entry) => void;
   onRestoreNote: (noteId: string) => void;
 }
 
-function buildNoteSnapshot(src: {
+function buildNoteMetaSnapshot(src: {
   title: string;
   icon: string;
-  content: string;
   tags: string[];
   pinned: boolean;
   listIds: string[];
@@ -209,6 +226,9 @@ function buildNoteSnapshot(src: {
 export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   note,
   allActiveNotes,
+  entryBodyMap,
+  listItemBodyMap,
+  contactBodyMap,
   sidebarCollapsedDesktop,
   connOpenDesktop,
   isSplitView = false,
@@ -230,6 +250,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onOpenTimestamps,
   onJumpToBookLocation,
   onJumpToListItem,
+  onJumpToCrossViewBacklink,
   onRequestArchive,
   onRequestDelete,
   onDuplicateNote,
@@ -245,7 +266,34 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const [subPageIconPickerId, setSubPageIconPickerId] = useState<string | null>(
     null,
   );
-  const [content, setContent] = useState(() => resolvedContent);
+  const commitNoteBody = useCallback(
+    (id: string, nextContent: string) => {
+      updateEntry(id, { content: nextContent });
+      setSaveState("saved");
+    },
+    [updateEntry],
+  );
+
+  const {
+    draft: content,
+    setDraft: setBodyDraft,
+    flushNow: flushBodySave,
+  } = useBodyDraftSync({
+    entityId: note.id,
+    persistedContent: resolvedContent,
+    isLoading: isBodyLoading,
+    debounceMs: 350,
+    onCommit: commitNoteBody,
+  });
+
+  const handleBodyChange = useCallback(
+    (nextHtml: string) => {
+      setSaveState("saving");
+      setBodyDraft(nextHtml);
+    },
+    [setBodyDraft],
+  );
+
   const [tags, setTags] = useState<string[]>(() => note.tags ?? []);
   const [tagInput, setTagInput] = useState("");
   const [pinned, setPinned] = useState(() => Boolean(note.pinned));
@@ -284,6 +332,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [isScrolledDown, setIsScrolledDown] = useState(false);
   const [subPagesCollapsed, setSubPagesCollapsed] = useState(false);
+  const [backlinksCollapsed, setBacklinksCollapsed] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
   const [editorDocTick, setEditorDocTick] = useState(0);
@@ -307,16 +356,11 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     null,
   );
   const isComposingRef = useRef(false);
-  const isBodyLoadingRef = useRef(isBodyLoading);
-  isBodyLoadingRef.current = isBodyLoading;
-  const wasBodyLoadingRef = useRef(isBodyLoading);
-  const hydratingPendingContentRef = useRef<string | null>(null);
 
   const lastSavedSnapRef = useRef<string>(
-    buildNoteSnapshot({
+    buildNoteMetaSnapshot({
       title: note.title ?? "",
       icon: note.icon ?? "",
-      content: resolvedContent,
       tags: note.tags ?? [],
       pinned: Boolean(note.pinned),
       listIds: note.listIds ?? [],
@@ -332,7 +376,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     noteId: note.id,
     title,
     icon,
-    content,
     tags,
     pinned,
     listIds,
@@ -347,7 +390,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     noteId: note.id,
     title,
     icon,
-    content,
     tags,
     pinned,
     listIds,
@@ -428,20 +470,12 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     el.style.height = `${el.scrollHeight}px`;
   }, [title, note.id]);
 
-  // Sync external mutations & async IndexedDB body hydration
+  // Sync external metadata mutations
   useEffect(() => {
-    if (isBodyLoading) {
-      wasBodyLoadingRef.current = true;
-      return;
-    }
-    const justFinishedHydrating = wasBodyLoadingRef.current;
-    wasBodyLoadingRef.current = false;
-
     const incomingListItemLinks = normalizeListItemNoteLinks(note.listItemLinks);
-    const incomingSnap = buildNoteSnapshot({
+    const incomingSnap = buildNoteMetaSnapshot({
       title: note.title ?? "",
       icon: note.icon ?? "",
-      content: resolvedContent,
       tags: note.tags ?? [],
       pinned: Boolean(note.pinned),
       listIds: note.listIds ?? [],
@@ -452,22 +486,11 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       listItemLinks: incomingListItemLinks,
     });
 
-    if (justFinishedHydrating) {
-      hydratingPendingContentRef.current = resolvedContent;
-      setContent(resolvedContent);
-      lastSavedSnapRef.current = incomingSnap;
-      setSaveState("saved");
-      if (latestDraftRef.current.content === "") {
-        latestDraftRef.current.content = resolvedContent;
-      }
-    }
-
     if (incomingSnap === lastSavedSnapRef.current) return;
 
-    const currentLocalSnap = buildNoteSnapshot({
+    const currentLocalSnap = buildNoteMetaSnapshot({
       title: latestDraftRef.current.title,
       icon: latestDraftRef.current.icon,
-      content: latestDraftRef.current.content,
       tags: latestDraftRef.current.tags,
       pinned: latestDraftRef.current.pinned,
       listIds: latestDraftRef.current.listIds,
@@ -478,10 +501,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       listItemLinks: latestDraftRef.current.listItemLinks,
     });
 
-    if (currentLocalSnap === lastSavedSnapRef.current || justFinishedHydrating) {
+    if (currentLocalSnap === lastSavedSnapRef.current) {
       setTitle(note.title ?? "");
       setIcon(note.icon ?? "");
-      setContent(resolvedContent);
       setTags(note.tags ?? []);
       setPinned(Boolean(note.pinned));
       setListIds(note.listIds ?? []);
@@ -496,8 +518,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     note.id,
     note.title,
     note.icon,
-    resolvedContent,
-    isBodyLoading,
     note.tags,
     note.pinned,
     note.listIds,
@@ -509,17 +529,18 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   ]);
 
   const flushSave = useCallback(() => {
-    if (isBodyLoadingRef.current) return;
-    const draft = latestDraftRef.current;
     const ed = editorRef.current;
-    const liveHtml = ed && !ed.isDestroyed ? ed.getHTML() : null;
-    const effectiveContent =
-      liveHtml !== null ? (liveHtml === "<p></p>" ? "" : liveHtml) : draft.content;
+    if (ed && !ed.isDestroyed) {
+      const liveHtml = ed.getHTML();
+      const normalized = liveHtml === "<p></p>" ? "" : liveHtml;
+      setBodyDraft(normalized);
+    }
+    flushBodySave();
 
-    const snap = buildNoteSnapshot({
+    const draft = latestDraftRef.current;
+    const snap = buildNoteMetaSnapshot({
       title: draft.title,
       icon: draft.icon,
-      content: effectiveContent,
       tags: draft.tags,
       pinned: draft.pinned,
       listIds: draft.listIds,
@@ -537,7 +558,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     updateEntry(draft.noteId, {
       title: draft.title.trim() || "Untitled Note",
       icon: draft.icon || "",
-      content: effectiveContent,
       tags: draft.tags,
       pinned: draft.pinned,
       listIds: draft.listIds,
@@ -550,23 +570,13 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     });
     lastSavedSnapRef.current = snap;
     setSaveState("saved");
-  }, [updateEntry]);
+  }, [updateEntry, setBodyDraft, flushBodySave]);
 
-  // Debounced autosave
+  // Debounced metadata autosave (body autosave handled by useBodyDraftSync)
   useEffect(() => {
-    if (isBodyLoading) return;
-    if (hydratingPendingContentRef.current !== null) {
-      if (content === hydratingPendingContentRef.current) {
-        hydratingPendingContentRef.current = null;
-      } else {
-        setSaveState("saved");
-        return;
-      }
-    }
-    const currentSnap = buildNoteSnapshot({
+    const currentSnap = buildNoteMetaSnapshot({
       title,
       icon,
-      content,
       tags,
       pinned,
       listIds,
@@ -588,7 +598,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     setSaveState("saving");
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
-      if (!isComposingRef.current && !isBodyLoadingRef.current) flushSave();
+      if (!isComposingRef.current) flushSave();
     }, 350);
 
     return () => {
@@ -597,10 +607,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       }
     };
   }, [
-    isBodyLoading,
     title,
     icon,
-    content,
     tags,
     pinned,
     listIds,
@@ -799,6 +807,35 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     [content, isBodyLoading, note.wordCount],
   );
 
+  const noteHtmlBodyMap = useMemo(() => {
+    if (!entryBodyMap || entryBodyMap.size === 0) return undefined;
+    const map = new Map<string, string>();
+    entryBodyMap.forEach((rec, id) => {
+      map.set(id, rec.content);
+    });
+    return map;
+  }, [entryBodyMap]);
+
+  const incomingNoteBacklinks = useMemo(
+    () => computeNoteBacklinks(note, allActiveNotes, noteHtmlBodyMap),
+    [note, allActiveNotes, noteHtmlBodyMap],
+  );
+
+  const crossViewBacklinks = useMemo(
+    () =>
+      computeCrossViewBacklinks({
+        targetNote: note,
+        workspace,
+        entryBodyMap,
+        listItemBodyMap,
+        contactBodyMap,
+      }),
+    [note, workspace, entryBodyMap, listItemBodyMap, contactBodyMap],
+  );
+
+  const totalBacklinkCount =
+    incomingNoteBacklinks.length + crossViewBacklinks.length;
+
   const tocHeadings = useMemo<TocHeadingItem[]>(() => {
     const raw: Array<{
       index: number;
@@ -871,15 +908,20 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       if (!container) return null;
 
       if (editorInstance && !editorInstance.isDestroyed) {
-        if (item.pos !== null) {
-          const dom = editorInstance.view.nodeDOM(item.pos);
-          if (dom instanceof HTMLElement) {
-            return dom;
+        try {
+          const view = editorInstance.view;
+          if (item.pos !== null) {
+            const dom = view.nodeDOM(item.pos);
+            if (dom instanceof HTMLElement) {
+              return dom;
+            }
           }
+          const headings =
+            view.dom.querySelectorAll<HTMLElement>("h1, h2, h3");
+          return headings[item.index] ?? null;
+        } catch {
+          // Editor view may not be mounted yet; fall back to container DOM query
         }
-        const headings =
-          editorInstance.view.dom.querySelectorAll<HTMLElement>("h1, h2, h3");
-        return headings[item.index] ?? null;
       }
 
       const headings = container.querySelectorAll<HTMLElement>(
@@ -978,15 +1020,24 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     };
 
     computeBreakout();
+    let rafId = 0;
+    const scheduleBreakout = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        computeBreakout();
+      });
+    };
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(computeBreakout);
+      ro = new ResizeObserver(scheduleBreakout);
       ro.observe(container);
     }
-    window.addEventListener("resize", computeBreakout);
+    window.addEventListener("resize", scheduleBreakout);
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       if (ro) ro.disconnect();
-      window.removeEventListener("resize", computeBreakout);
+      window.removeEventListener("resize", scheduleBreakout);
     };
   }, [fullWidth, hasExpandedDesktopToc, displayPrefs.pageWidth]);
 
@@ -2315,8 +2366,15 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             <TiptapEditor
               docId={note.id}
               content={content}
-              onChange={setContent}
+              onChange={handleBodyChange}
+              onBlur={(ed) => {
+                const html = ed.getHTML();
+                const normalized = html === "<p></p>" ? "" : html;
+                if (normalized !== content) setBodyDraft(normalized);
+                flushBodySave();
+              }}
               variant="borderless"
+              blockHandles
               placeholder="Write details, type [[ to link notes, or / for blocks..."
               minHeight={360}
               onEditorReady={setEditorInstance}
@@ -2493,6 +2551,145 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 ))}
             </section>
           )}
+
+          {/* Collapsible Backlinks & Cross-View References */}
+          {totalBacklinkCount > 0 && (
+            <section
+              className="pt-3 border-t space-y-2"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <button
+                type="button"
+                onClick={() => setBacklinksCollapsed((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold hover:opacity-85 cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {backlinksCollapsed ? (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+                <Link2 className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                <span>Backlinks &amp; Workspace References</span>
+                <span
+                  className="font-mono tabular-nums text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {totalBacklinkCount}
+                </span>
+              </button>
+
+              {!backlinksCollapsed && (
+                <div className="space-y-1.5">
+                  {incomingNoteBacklinks.map(({ note: srcNote, snippet }) => (
+                    <button
+                      key={`note:${srcNote.id}`}
+                      type="button"
+                      onClick={(e) =>
+                        handleNavigateToNote(srcNote.id, undefined, {
+                          newTab: e.ctrlKey || e.metaKey,
+                        })
+                      }
+                      className="group w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[9.5px] font-mono font-semibold uppercase tracking-wide shrink-0"
+                            style={{
+                              backgroundColor: "var(--accent-soft)",
+                              color: "var(--accent)",
+                            }}
+                          >
+                            Note
+                          </span>
+                          <NotePageIcon
+                            icon={srcNote.icon}
+                            className="w-3.5 h-3.5 shrink-0 opacity-80"
+                          />
+                          <span
+                            className="text-xs font-medium truncate"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {srcNote.title || "Untitled Note"}
+                          </span>
+                        </div>
+                        {snippet && (
+                          <p
+                            className="text-[11px] line-clamp-2"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {snippet}
+                          </p>
+                        )}
+                      </div>
+                      <ArrowUpRight
+                        className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-70 group-hover:opacity-100"
+                        style={{ color: "var(--accent)" }}
+                      />
+                    </button>
+                  ))}
+
+                  {crossViewBacklinks.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onJumpToCrossViewBacklink?.(item)}
+                      className="group w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[9.5px] font-mono font-semibold uppercase tracking-wide shrink-0"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              color: "var(--accent)",
+                            }}
+                          >
+                            {item.sourceKindLabel}
+                          </span>
+                          <span
+                            className="text-xs font-medium truncate"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {item.title}
+                          </span>
+                          {item.subtitle && (
+                            <span
+                              className="text-[11px] truncate"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              · {item.subtitle}
+                            </span>
+                          )}
+                        </div>
+                        {item.snippet && (
+                          <p
+                            className="text-[11px] line-clamp-2"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {item.snippet}
+                          </p>
+                        )}
+                      </div>
+                      <ArrowUpRight
+                        className="w-3.5 h-3.5 shrink-0 mt-0.5 opacity-70 group-hover:opacity-100"
+                        style={{ color: "var(--accent)" }}
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
           </div>
         </div>
       </div>
@@ -2515,6 +2712,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       <TiptapThumbToolbar
         editor={editorInstance}
         dismissMode="keyboard"
+        showBlockActions
         onDone={() => {
           editorInstance?.commands.blur();
           flushSave();

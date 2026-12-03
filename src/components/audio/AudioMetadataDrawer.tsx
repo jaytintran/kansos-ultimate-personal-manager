@@ -30,7 +30,9 @@ import type {
 } from "../../types/audio";
 import type { CoverStyle } from "../../types/library";
 import { isAndroidCapacitor } from "../../utils/androidSaf";
+import { ensureRichHtml, isEmptyRichHtml } from "../../utils/noteMarkdown";
 import { CoverCustomizer } from "../library/CoverCustomizer";
+import { TiptapEditor } from "../TiptapEditor";
 import { AudioArtwork } from "./AudioArtwork";
 
 interface AudioMetadataDrawerProps {
@@ -91,7 +93,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
   );
   const [year, setYear] = useState(track.year ?? "");
   const [genre, setGenre] = useState(track.genre ?? "");
-  const [notes, setNotes] = useState(track.notes ?? "");
+  const [notes, setNotes] = useState(() => ensureRichHtml(track.notes ?? ""));
   const [folderIds, setFolderIds] = useState<string[]>(() =>
     getAudioFolderIds(track),
   );
@@ -176,7 +178,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
             Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : null,
           year: year.trim(),
           genre: genre.trim(),
-          notes: notes.trim(),
+          notes: isEmptyRichHtml(notes) ? "" : notes,
           isFavorite,
           tags: finalTags,
           coverDataUrl,
@@ -206,7 +208,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
         aria-modal="true"
         aria-label={`Edit metadata for ${track.title}`}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg h-full bg-[var(--bg-elevated)] border-l border-[var(--border-subtle)] flex flex-col shadow-2xl"
+        className="w-full max-w-2xl h-full bg-[var(--bg-elevated)] border-l border-[var(--border-subtle)] flex flex-col shadow-2xl"
       >
         <div className="h-14 px-6 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
           <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
@@ -677,15 +679,16 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
 
           {/* Notes */}
           <div>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+            <span className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
               Track Notes
-            </label>
-            <textarea
-              rows={3}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Personal notes about this track, mix cue points, etc..."
-              className="w-full px-3 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] resize-y"
+            </span>
+            <TiptapEditor
+              docId={`audio-notes-${track.id}`}
+              content={notes}
+              onChange={setNotes}
+              compact
+              minHeight={180}
+              placeholder="Personal notes about this track, mix cue points, or link [[Notes]]..."
             />
           </div>
         </form>

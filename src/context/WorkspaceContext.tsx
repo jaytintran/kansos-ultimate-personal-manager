@@ -31,6 +31,7 @@ import {
   BookHighlight,
   BookNoteLink,
   BookRecord,
+  ContactBodyRecord,
   ContactCircle,
   ContactRecord,
   CustomFocusTab,
@@ -85,6 +86,7 @@ import { getContactDisplayName, getDeterministicAvatarColor, getNextOccurrenceIn
 import {
   aiVaultDb,
   audioDb,
+  contactBodiesDb,
   contactPhotoDb,
   libraryDb,
   listCoverDb,
@@ -95,18 +97,23 @@ import {
 } from "../lib/db";
 import {
   applyPulledAiBodies,
+  applyPulledContactBodies,
   applyPulledListItemBodies,
   applyPulledNoteBodies,
   applyPulledNoteImages,
   clearAllBodyCaches,
+  computeContactBioDerivedFields,
   computeEntryDerivedFields,
   computeListItemDerivedFields,
+  deleteCachedContactBody,
   deleteCachedListItemBody,
   deleteCachedNoteBody,
   migrateInlineBodiesToIndexedDb,
   resolveEntryContent,
+  saveContactBody,
   saveListItemBody,
   saveNoteBody,
+  shouldExternalizeContactBio,
   shouldExternalizeEntryBody,
   shouldExternalizeListItemBody,
   SYNC_BODY_DIRTY_EVENT,
@@ -269,6 +276,7 @@ function prepareEntryForState(entry: Entry, markDirty = true): Entry {
 export interface PulledBodiesPayload {
   noteBodies?: NoteBodyRecord[];
   listItemBodies?: ListItemBodyRecord[];
+  contactBodies?: ContactBodyRecord[];
   noteImages?: StoredNoteImage[];
   aiBodies?: AiChatBodyRecord[];
   syncedKinds?: {
@@ -2738,6 +2746,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           pulledBodies: {
             noteBodies: preview.noteBodies,
             listItemBodies: preview.listItemBodies,
+            contactBodies: preview.contactBodies,
             noteImages: preview.noteImages,
             aiBodies: preview.aiBodies,
             syncedKinds: preview.syncedKinds,
@@ -3079,10 +3088,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           for (const hl of wsHighlights) await libraryDb.saveHighlight(hl);
         }
 
-        // One-time / idempotent local migration: externalize Note, long Entry, and ListItem bodies into IndexedDB
+        // One-time / idempotent local migration: externalize Note, long Entry, ListItem, and Contact bodies into IndexedDB
         const migrated = await migrateInlineBodiesToIndexedDb({
           entries: effectiveWorkspace.entries,
           listItems: effectiveWorkspace.listItems,
+          contacts: effectiveWorkspace.contacts,
         });
         if (!cancelled && migrated.changed) {
           suppressAutoPushDirtyRef.current = true;
@@ -3090,6 +3100,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ...effectiveWorkspace,
             entries: migrated.entries,
             listItems: migrated.listItems,
+            contacts: migrated.contacts,
           };
           effectiveWorkspace = nextSlim;
           setWorkspace(nextSlim);
@@ -8370,6 +8381,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const firstName = draft.firstName ?? "";
       const lastName = draft.lastName ?? "";
       const seedName = `${firstName} ${lastName} ${draft.company || ""} ${id}`.trim();
+      const initialBio = draft.bioHtml ?? "";
+      const externalize = shouldExternalizeContactBio(initialBio);
+      const derivedBio = externalize
+        ? computeContactBioDerivedFields(initialBio)
+        : null;
+      if (externalize) {
+        void saveContactBody(id, initialBio, nowIso, true);
+      }
       const created: ContactRecord = {
         id,
         firstName,
@@ -8392,7 +8411,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         anniversary: draft.anniversary ?? null,
         syncBirthdayToTimeline: Boolean(draft.syncBirthdayToTimeline),
         lastContactedAt: draft.lastContactedAt ?? null,
-        bioHtml: draft.bioHtml ?? "",
+        bioHtml: "",
+        bodyExternalized: externalize,
+        bioPreview: derivedBio?.bioPreview ?? "",
+        bioWordCount: derivedBio?.bioWordCount ?? 0,
         avatarColor: draft.avatarColor || getDeterministicAvatarColor(seedName),
         hasLocalPhoto: Boolean(draft.hasLocalPhoto),
         createdAt: draft.createdAt || nowIso,
@@ -8410,14 +8432,46 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateContact = useCallback(
     (id: string, patch: Partial<ContactRecord>) => {
+      const nowIso = new Date().toISOString();
       mutateWorkspace((prev) => {
         let updatedRecord: ContactRecord | null = null;
         const nextContacts = (prev.contacts ?? []).map((c) => {
           if (c.id !== id) return c;
+          if (patch.bioHtml === undefined) {
+            updatedRecord = {
+              ...c,
+              ...patch,
+              updatedAt: nowIso,
+            };
+            return updatedRecord;
+          }
+          const incomingBio = patch.bioHtml ?? "";
+          if (shouldExternalizeContactBio(incomingBio)) {
+            const derived = computeContactBioDerivedFields(incomingBio);
+            void saveContactBody(id, incomingBio, nowIso, true);
+            updatedRecord = {
+              ...c,
+              ...patch,
+              bioHtml: "",
+              bodyExternalized: true,
+              bioPreview: derived.bioPreview,
+              bioWordCount: derived.bioWordCount,
+              updatedAt: nowIso,
+            };
+            return updatedRecord;
+          }
+          if (c.bodyExternalized) {
+            void contactBodiesDb.deleteBody(id);
+            deleteCachedContactBody(id);
+          }
           updatedRecord = {
             ...c,
             ...patch,
-            updatedAt: new Date().toISOString(),
+            bioHtml: "",
+            bodyExternalized: false,
+            bioPreview: "",
+            bioWordCount: 0,
+            updatedAt: nowIso,
           };
           return updatedRecord;
         });
@@ -8437,6 +8491,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const deleteContact = useCallback(
     (id: string) => {
       void contactPhotoDb.deletePhoto(id);
+      void contactBodiesDb.deleteBody(id);
+      deleteCachedContactBody(id);
       mutateWorkspace((prev) => ({
         ...prev,
         contacts: (prev.contacts ?? [])
@@ -8467,6 +8523,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const additions: ContactRecord[] = [];
         for (const item of incoming) {
           const id = uid("cnt");
+          const rawBio = item.bioHtml ?? "";
+          const externalize = shouldExternalizeContactBio(rawBio);
+          const derivedBio = externalize
+            ? computeContactBioDerivedFields(rawBio)
+            : null;
           const candidate: ContactRecord = {
             id,
             firstName: item.firstName ?? "",
@@ -8489,7 +8550,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             anniversary: item.anniversary ?? null,
             syncBirthdayToTimeline: false,
             lastContactedAt: item.lastContactedAt ?? null,
-            bioHtml: item.bioHtml ?? "",
+            bioHtml: "",
+            bodyExternalized: externalize,
+            bioPreview: derivedBio?.bioPreview ?? "",
+            bioWordCount: derivedBio?.bioWordCount ?? 0,
             avatarColor:
               item.avatarColor ||
               getDeterministicAvatarColor(
@@ -8501,6 +8565,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           const dedupKey = `${getContactDisplayName(candidate).toLowerCase()}|${candidate.emails[0]?.value?.toLowerCase() || ""}|${candidate.phones[0]?.value || ""}`;
           if (!existingKeys.has(dedupKey)) {
             existingKeys.add(dedupKey);
+            if (externalize) {
+              void saveContactBody(id, rawBio, nowIso, false);
+            }
             additions.push(candidate);
           }
         }
@@ -9681,6 +9748,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 bodyMode,
                 bodyMode === "merge" ? pb.validBodyIds?.listItemIds : undefined,
               );
+              await applyPulledContactBodies(
+                pb.contactBodies ?? [],
+                bodyMode,
+                bodyMode === "merge" ? pb.validBodyIds?.contactIds : undefined,
+              );
               if (!pb.isLegacyV1 || (pb.noteImages && pb.noteImages.length > 0)) {
                 await applyPulledNoteImages(
                   pb.noteImages ?? [],
@@ -9740,6 +9812,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     ) => {
       const removedNoteIds: string[] = [];
       const removedListItemIds: string[] = [];
+      const removedContactIds: string[] = [];
       const removedAiChatIds: string[] = [];
       mutateWorkspace((prev) => {
         const next = updater(prev);
@@ -9750,6 +9823,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const nextListItemSet = new Set(next.listItems.map((i) => i.id));
         for (const i of prev.listItems) {
           if (!nextListItemSet.has(i.id)) removedListItemIds.push(i.id);
+        }
+        const nextContactSet = new Set((next.contacts ?? []).map((c) => c.id));
+        for (const c of prev.contacts ?? []) {
+          if (!nextContactSet.has(c.id)) removedContactIds.push(c.id);
         }
         const nextAiSet = new Set((next.aiChats ?? []).map((c) => c.id));
         for (const c of prev.aiChats ?? []) {
@@ -9765,6 +9842,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         if (removedListItemIds.length > 0) {
           for (const id of removedListItemIds) deleteCachedListItemBody(id);
           void listItemBodiesDb.deleteBodies(removedListItemIds);
+        }
+        if (removedContactIds.length > 0) {
+          for (const id of removedContactIds) deleteCachedContactBody(id);
+          void contactBodiesDb.deleteBodies(removedContactIds);
+          for (const id of removedContactIds) void contactPhotoDb.deletePhoto(id);
         }
         if (removedAiChatIds.length > 0) {
           for (const id of removedAiChatIds) void aiVaultDb.deleteBody(id);
@@ -9902,6 +9984,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           pulledBodies: {
             noteBodies: preview.noteBodies,
             listItemBodies: preview.listItemBodies,
+            contactBodies: preview.contactBodies,
             noteImages: preview.noteImages,
             aiBodies: preview.aiBodies,
             syncedKinds: preview.syncedKinds,
@@ -10037,6 +10120,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           pulledBodies: {
             noteBodies: preview.noteBodies,
             listItemBodies: preview.listItemBodies,
+            contactBodies: preview.contactBodies,
             noteImages: preview.noteImages,
             aiBodies: preview.aiBodies,
             syncedKinds: preview.syncedKinds,
@@ -10129,6 +10213,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           await applyPulledNoteBodies(filteredPulledBodies.noteBodies, "merge");
           await applyPulledListItemBodies(
             filteredPulledBodies.listItemBodies,
+            "merge",
+          );
+          await applyPulledContactBodies(
+            filteredPulledBodies.contactBodies,
             "merge",
           );
           if (
@@ -10405,18 +10493,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           libraryDb.pruneBookFiles(validBookIds),
           noteBodiesDb.clearAllBodies(),
           listItemBodiesDb.clearAllBodies(),
+          contactBodiesDb.clearAllBodies(),
           noteImageDb.replaceAllImages([]),
           aiVaultDb.replaceAllBodies([]),
         ]);
         const migrated = await migrateInlineBodiesToIndexedDb({
           entries: seeded.entries,
           listItems: seeded.listItems,
+          contacts: seeded.contacts,
         });
         if (migrated.changed) {
           setWorkspace((prev) => ({
             ...prev,
             entries: migrated.entries,
             listItems: migrated.listItems,
+            contacts: migrated.contacts,
           }));
         }
       } catch {

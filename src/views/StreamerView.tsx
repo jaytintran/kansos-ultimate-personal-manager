@@ -30,6 +30,11 @@ import { StreamerTransportBar } from "../components/streamer/StreamerTransportBa
 import { StreamVaultView } from "../components/streamer/StreamVaultView";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import {
   StackSlot,
   StreamItem,
   StreamLayoutMode,
@@ -236,6 +241,21 @@ export const StreamerView = forwardRef<
   const [quickEditStreamId, setQuickEditStreamId] = useState<string | null>(
     null,
   );
+
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "streamer") return;
+      const target = streams.find((s) => s.id === payload.sourceId);
+      if (target) {
+        setQuickEditStreamId(null);
+        setEditingStreamId(target.id);
+      }
+    };
+    applyJump(consumePendingDomainJump("streamer"));
+    const onJump = () => applyJump(consumePendingDomainJump("streamer"));
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, [streams]);
   const [isLargeViewport, setIsLargeViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(min-width: 1024px)").matches

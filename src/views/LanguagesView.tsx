@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpDown,
   BookMarked,
@@ -25,6 +25,11 @@ import { LanguageSentenceStudio } from "../components/languages/LanguageSentence
 import { LanguageSetupModal } from "../components/languages/LanguageSetupModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
+import {
   computeLanguageStreak,
   isItemDueOnDate,
   LANGUAGE_CEFR_LEVELS,
@@ -44,6 +49,7 @@ import type {
   LanguageProfile,
 } from "../types/languages";
 import { getTodayKey } from "../utils/date";
+import { stripHtmlToText } from "../utils/noteMarkdown";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 
 const LANGUAGES_PREFS_KEY = "kanso_languages_prefs_v1";
@@ -180,14 +186,49 @@ export const LanguagesView: React.FC = () => {
     [allItems, activeLanguage],
   );
 
-  // Reset per-language filters when switching languages
+  const pendingLanguageJumpRef = useRef<{
+    itemId: string;
+    languageId?: string;
+  } | null>(null);
+
+  // Reset per-language filters when switching languages (preserving pending cross-view jumps)
   useEffect(() => {
-    setSelectedItemId(null);
+    const pending = pendingLanguageJumpRef.current;
+    if (pending && (!pending.languageId || pending.languageId === activeLanguage?.id)) {
+      pendingLanguageJumpRef.current = null;
+      setSelectedItemId(pending.itemId);
+    } else {
+      setSelectedItemId(null);
+    }
     setDeckFilter("all");
     setTagFilter("all");
     setTopicFilter("all");
     setStudioFocusedPatternId(null);
   }, [activeLanguage?.id]);
+
+  useEffect(() => {
+    const applyJump = (payload: DomainJumpPayload | null) => {
+      if (!payload || payload.viewId !== "languages") return;
+      const targetItem = allItems.find((it) => it.id === payload.sourceId);
+      if (!targetItem) return;
+      const targetLangId = payload.languageId || targetItem.languageId;
+      setStudioTab("vault");
+      setInspectorStartEdit(false);
+      if (targetLangId && targetLangId !== activeLanguage?.id) {
+        pendingLanguageJumpRef.current = {
+          itemId: targetItem.id,
+          languageId: targetLangId,
+        };
+        setActiveLanguageId(targetLangId);
+      } else {
+        setSelectedItemId(targetItem.id);
+      }
+    };
+    applyJump(consumePendingDomainJump("languages"));
+    const onJump = () => applyJump(consumePendingDomainJump("languages"));
+    window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+    return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+  }, [allItems, activeLanguage?.id, setActiveLanguageId]);
 
   const availableTopics = useMemo(() => {
     const set = new Set<string>(LANGUAGE_TOPIC_PACKS);
@@ -245,8 +286,8 @@ export const LanguagesView: React.FC = () => {
           it.meaning,
           it.patternFormula || "",
           it.partOfSpeech || "",
-          it.rootsAndEtymology || "",
-          it.nuanceNotes || "",
+          stripHtmlToText(it.rootsAndEtymology || ""),
+          stripHtmlToText(it.nuanceNotes || ""),
           it.topic,
           it.tags.join(" "),
           it.examples.map((e) => `${e.sentence} ${e.translation}`).join(" "),
@@ -1482,7 +1523,7 @@ export const LanguagesView: React.FC = () => {
 
             {/* Desktop Side Inspector Drawer */}
             {selectedItem && (
-              <div className="hidden xl:block w-[420px] shrink-0 sticky top-4 max-h-[calc(100dvh-2rem)] rounded-2xl overflow-hidden border" style={{ borderColor: "var(--border-subtle)" }}>
+              <div className="hidden xl:block w-[460px] 2xl:w-[500px] shrink-0 sticky top-4 max-h-[calc(100dvh-2rem)] rounded-2xl overflow-hidden border" style={{ borderColor: "var(--border-subtle)" }}>
                 <LanguageInspectorDrawer
                   item={selectedItem}
                   language={activeLanguage}
@@ -1572,7 +1613,7 @@ export const LanguagesView: React.FC = () => {
             if (e.target === e.currentTarget) setSelectedItemId(null);
           }}
         >
-          <div className="w-full max-w-md h-full">
+          <div className="w-full max-w-xl h-full">
             <LanguageInspectorDrawer
               item={selectedItem}
               language={activeLanguage}

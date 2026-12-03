@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useEntryContent } from "../../lib/bodyStore";
 import type {
   Entry,
@@ -70,10 +71,9 @@ interface EventInspectorProps {
   onOpenModal: (eventId: string) => void;
 }
 
-function buildSnapshot(src: {
+function buildMetaSnapshot(src: {
   title: string;
   icon: string;
-  content: string;
   tags: string[];
   location: string;
   eventCategory: EventCategory;
@@ -105,7 +105,34 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
   const [title, setTitle] = useState(() => event.title ?? "");
   const [icon, setIcon] = useState(() => event.icon ?? "");
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
-  const [content, setContent] = useState(() => resolvedContent);
+  const commitEventBody = useCallback(
+    (id: string, nextContent: string) => {
+      updateEntry(id, { content: nextContent });
+      setSaveState("saved");
+    },
+    [updateEntry],
+  );
+
+  const {
+    draft: content,
+    setDraft: setBodyDraft,
+    flushNow: flushBodySave,
+  } = useBodyDraftSync({
+    entityId: event.id,
+    persistedContent: resolvedContent,
+    isLoading: isBodyLoading,
+    debounceMs: 350,
+    onCommit: commitEventBody,
+  });
+
+  const handleBodyChange = useCallback(
+    (nextHtml: string) => {
+      setSaveState("saving");
+      setBodyDraft(nextHtml);
+    },
+    [setBodyDraft],
+  );
+
   const [tags, setTags] = useState<string[]>(() => event.tags ?? []);
   const [tagInput, setTagInput] = useState("");
   const [location, setLocation] = useState(() => event.location ?? "");
@@ -130,15 +157,11 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
   const editorRef = useRef<Editor | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
-  const isBodyLoadingRef = useRef(isBodyLoading);
-  isBodyLoadingRef.current = isBodyLoading;
-  const wasBodyLoadingRef = useRef(isBodyLoading);
 
   const lastSavedSnapRef = useRef<string>(
-    buildSnapshot({
+    buildMetaSnapshot({
       title: event.title ?? "",
       icon: event.icon ?? "",
-      content: resolvedContent,
       tags: event.tags ?? [],
       location: event.location ?? "",
       eventCategory: event.eventCategory ?? "personal",
@@ -154,7 +177,6 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
     eventId: event.id,
     title,
     icon,
-    content,
     tags,
     location,
     eventCategory,
@@ -169,7 +191,6 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
     eventId: event.id,
     title,
     icon,
-    content,
     tags,
     location,
     eventCategory,
@@ -191,19 +212,11 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
     el.style.height = `${el.scrollHeight}px`;
   }, [title, event.id]);
 
-  // Sync external mutations & async IndexedDB body hydration
+  // Sync external metadata mutations
   useEffect(() => {
-    if (isBodyLoading) {
-      wasBodyLoadingRef.current = true;
-      return;
-    }
-    const justFinishedHydrating = wasBodyLoadingRef.current;
-    wasBodyLoadingRef.current = false;
-
-    const incomingSnap = buildSnapshot({
+    const incomingSnap = buildMetaSnapshot({
       title: event.title ?? "",
       icon: event.icon ?? "",
-      content: resolvedContent,
       tags: event.tags ?? [],
       location: event.location ?? "",
       eventCategory: event.eventCategory ?? "personal",
@@ -214,21 +227,12 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
       endAt: event.endAt ?? null,
     });
 
-    if (justFinishedHydrating) {
-      setContent(resolvedContent);
-      lastSavedSnapRef.current = incomingSnap;
-      if (latestDraftRef.current.content === "") {
-        latestDraftRef.current.content = resolvedContent;
-      }
-    }
-
     if (incomingSnap === lastSavedSnapRef.current) return;
 
     const cur = latestDraftRef.current;
-    const localSnap = buildSnapshot({
+    const localSnap = buildMetaSnapshot({
       title: cur.title,
       icon: cur.icon,
-      content: cur.content,
       tags: cur.tags,
       location: cur.location,
       eventCategory: cur.eventCategory,
@@ -239,10 +243,9 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
       endAt: cur.endAt,
     });
 
-    if (localSnap === lastSavedSnapRef.current || justFinishedHydrating) {
+    if (localSnap === lastSavedSnapRef.current) {
       setTitle(event.title ?? "");
       setIcon(event.icon ?? "");
-      setContent(resolvedContent);
       setTags(event.tags ?? []);
       setLocation(event.location ?? "");
       setEventCategory(event.eventCategory ?? "personal");
@@ -257,8 +260,6 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
     event.id,
     event.title,
     event.icon,
-    resolvedContent,
-    isBodyLoading,
     event.tags,
     event.location,
     event.eventCategory,
@@ -270,21 +271,18 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
   ]);
 
   const flushSave = useCallback(() => {
-    if (isBodyLoadingRef.current) return;
-    const draft = latestDraftRef.current;
     const ed = editorRef.current;
-    const liveHtml = ed && !ed.isDestroyed ? ed.getHTML() : null;
-    const effectiveContent =
-      liveHtml !== null
-        ? liveHtml === "<p></p>"
-          ? ""
-          : liveHtml
-        : draft.content;
+    if (ed && !ed.isDestroyed) {
+      const liveHtml = ed.getHTML();
+      const normalized = liveHtml === "<p></p>" ? "" : liveHtml;
+      setBodyDraft(normalized);
+    }
+    flushBodySave();
 
-    const snap = buildSnapshot({
+    const draft = latestDraftRef.current;
+    const snap = buildMetaSnapshot({
       title: draft.title,
       icon: draft.icon,
-      content: effectiveContent,
       tags: draft.tags,
       location: draft.location,
       eventCategory: draft.eventCategory,
@@ -302,7 +300,6 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
     updateEntry(draft.eventId, {
       title: draft.title.trim() || "Untitled",
       icon: draft.icon || "",
-      content: effectiveContent,
       tags: draft.tags,
       location: draft.location,
       eventCategory: draft.eventCategory,
@@ -314,14 +311,12 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
     });
     lastSavedSnapRef.current = snap;
     setSaveState("saved");
-  }, [updateEntry]);
+  }, [updateEntry, setBodyDraft, flushBodySave]);
 
   useEffect(() => {
-    if (isBodyLoading) return;
-    const currentSnap = buildSnapshot({
+    const currentSnap = buildMetaSnapshot({
       title,
       icon,
-      content,
       tags,
       location,
       eventCategory,
@@ -340,10 +335,10 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
       window.clearTimeout(debounceTimerRef.current);
     }
     debounceTimerRef.current = window.setTimeout(() => {
-      if (!isComposingRef.current && !isBodyLoadingRef.current) {
+      if (!isComposingRef.current) {
         flushSave();
       }
-    }, 320);
+    }, 350);
 
     return () => {
       if (debounceTimerRef.current) {
@@ -351,10 +346,8 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
       }
     };
   }, [
-    isBodyLoading,
     title,
     icon,
-    content,
     tags,
     location,
     eventCategory,
@@ -891,7 +884,13 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
           <TiptapEditor
             docId={event.id}
             content={content}
-            onChange={setContent}
+            onChange={handleBodyChange}
+            onBlur={(ed) => {
+              const html = ed.getHTML();
+              const normalized = html === "<p></p>" ? "" : html;
+              if (normalized !== content) setBodyDraft(normalized);
+              flushBodySave();
+            }}
             variant="borderless"
             placeholder="Write event notes, agenda, or follow-ups..."
             minHeight={200}

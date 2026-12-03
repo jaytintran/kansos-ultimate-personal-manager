@@ -1,15 +1,18 @@
 import {
   aiVaultDb,
   computeSha256Hex,
+  contactBodiesDb,
   listItemBodiesDb,
   noteBodiesDb,
   noteImageDb,
   type StoredNoteImage,
 } from "../lib/db";
 import {
+  computeContactBioDerivedFields,
   computeEntryDerivedFields,
   computeListItemDerivedFields,
   extractReferencedNoteImageIds,
+  shouldExternalizeContactBio,
   shouldExternalizeEntryBody,
   shouldExternalizeListItemBody,
 } from "../lib/bodyStore";
@@ -21,6 +24,8 @@ import {
 } from "../lib/bookSync";
 import type {
   AiChatBodyRecord,
+  ContactBodyRecord,
+  ContactRecord,
   Entry,
   GistPayloadDiagnostics,
   GistWorkspaceSectionKey,
@@ -40,6 +45,7 @@ import {
   assembleWorkspaceFromSections,
   buildLocalSlimWorkspaceSlices,
   buildWorkspaceSectionsData,
+  canonicalContactBody,
   canonicalListItemBody,
   canonicalNoteBody,
   canonicalNoteImage,
@@ -72,6 +78,7 @@ export interface R2PullPreview {
   workspace: KansoWorkspace;
   noteBodies: NoteBodyRecord[];
   listItemBodies: ListItemBodyRecord[];
+  contactBodies: ContactBodyRecord[];
   noteImages: StoredNoteImage[];
   aiBodies: AiChatBodyRecord[];
   syncedKinds: {
@@ -148,6 +155,7 @@ export interface R2MergedWorkspaceResult {
   filteredPulledBodies: {
     noteBodies: NoteBodyRecord[];
     listItemBodies: ListItemBodyRecord[];
+    contactBodies: ContactBodyRecord[];
     noteImages: StoredNoteImage[];
     aiBodies: AiChatBodyRecord[];
     syncedKinds: {
@@ -370,6 +378,10 @@ function makeListItemBodySig(rec: ListItemBodyRecord): string {
   return `${rec.updatedAt}|${makeTextSignature("li", rec.content)}|${rec.searchText?.length ?? 0}`;
 }
 
+function makeContactBodySig(rec: ContactBodyRecord): string {
+  return `${rec.updatedAt}|${makeTextSignature("contact", rec.bioHtml)}|${rec.searchText?.length ?? 0}`;
+}
+
 function makeImageSig(img: StoredNoteImage): string {
   return `${img.createdAt}|${img.mimeType}|${img.byteLength}|${makeTextSignature("img", img.dataUrl)}`;
 }
@@ -479,17 +491,20 @@ async function prepareR2WorkspaceSnapshot(
 
   const existingNoteBodiesMap = new Map<string, NoteBodyRecord>();
   const existingListBodiesMap = new Map<string, ListItemBodyRecord>();
+  const existingContactBodiesMap = new Map<string, ContactBodyRecord>();
   const existingImagesMap = new Map<string, StoredNoteImage>();
   let aiChatBodies: AiChatBodyRecord[] = [];
 
   if (syncNoteBodies) {
-    const [noteBodies, listBodies, allImages] = await Promise.all([
+    const [noteBodies, listBodies, contactBodies, allImages] = await Promise.all([
       noteBodiesDb.getAllBodies(),
       listItemBodiesDb.getAllBodies(),
+      contactBodiesDb.getAllBodies(),
       noteImageDb.listAllImages(),
     ]);
     for (const r of noteBodies) existingNoteBodiesMap.set(r.noteId, r);
     for (const r of listBodies) existingListBodiesMap.set(r.itemId, r);
+    for (const r of contactBodies) existingContactBodiesMap.set(r.contactId, r);
     for (const img of allImages) existingImagesMap.set(img.id, img);
   }
 
@@ -604,6 +619,50 @@ async function prepareR2WorkspaceSnapshot(
     return item;
   });
 
+  const slimContacts: ContactRecord[] = (workspace.contacts ?? []).map((contact) => {
+    const inlineBio = contact.bioHtml || "";
+    const dbRec = existingContactBodiesMap.get(contact.id);
+    const effectiveBio = inlineBio.length > 0 ? inlineBio : dbRec?.bioHtml || "";
+    const isExt =
+      Boolean(contact.bodyExternalized) || shouldExternalizeContactBio(effectiveBio);
+
+    if (isExt) {
+      const derived = computeContactBioDerivedFields(effectiveBio);
+      if (syncNoteBodies && effectiveBio.length > 0) {
+        collectImagesFromHtml(effectiveBio);
+        const rec = canonicalContactBody({
+          contactId: contact.id,
+          bioHtml: effectiveBio,
+          searchText: dbRec?.searchText ?? derived.searchText,
+          updatedAt:
+            dbRec?.updatedAt || contact.updatedAt || contact.createdAt || updatedAt,
+        });
+        // Wire-compatible with deployed R2 Workers using kind="note" and id="contact:<id>"
+        const wireId = `contact:${contact.id}`;
+        pendingObjects.push({
+          key: wireId,
+          kind: "note",
+          id: wireId,
+          sig: makeContactBodySig(rec),
+          updatedAt: rec.updatedAt,
+          getJson: () => JSON.stringify(rec),
+        });
+      }
+      return {
+        ...contact,
+        bioHtml: "",
+        bodyExternalized: true,
+        bioPreview: contact.bioPreview ?? derived.bioPreview,
+        bioWordCount: contact.bioWordCount ?? derived.bioWordCount,
+      };
+    }
+
+    if (syncNoteBodies && inlineBio) {
+      collectImagesFromHtml(inlineBio);
+    }
+    return contact;
+  });
+
   if (syncNoteBodies) {
     for (const imgId of Array.from(referencedImageIds).sort()) {
       const img = existingImagesMap.get(imgId);
@@ -642,6 +701,7 @@ async function prepareR2WorkspaceSnapshot(
     workspace,
     slimEntries,
     slimListItems,
+    slimContacts,
     viewPreferences: collectSyncedViewPreferences(),
   });
 
@@ -1231,12 +1291,13 @@ export async function pullWorkspaceFromR2(
     {};
 
   if (localWorkspace) {
-    const { slimEntries, slimListItems } =
+    const { slimEntries, slimListItems, slimContacts } =
       buildLocalSlimWorkspaceSlices(localWorkspace);
     localSections = buildWorkspaceSectionsData({
       workspace: localWorkspace,
       slimEntries,
       slimListItems,
+      slimContacts,
       viewPreferences: collectSyncedViewPreferences(),
     });
     await Promise.all(
@@ -1287,18 +1348,22 @@ export async function pullWorkspaceFromR2(
 
   const localNoteMap = new Map<string, NoteBodyRecord>();
   const localListItemMap = new Map<string, ListItemBodyRecord>();
+  const localContactMap = new Map<string, ContactBodyRecord>();
   const localImageMap = new Map<string, StoredNoteImage>();
   const localAiMap = new Map<string, AiChatBodyRecord>();
 
   if (syncNoteBodies) {
-    const [notes, listItems, images] = await Promise.all([
+    const [notes, listItems, contacts, images] = await Promise.all([
       noteBodiesDb.getAllBodies(),
       listItemBodiesDb.getAllBodies(),
+      contactBodiesDb.getAllBodies(),
       noteImageDb.listAllImages(),
     ]);
     for (const r of notes) localNoteMap.set(r.noteId, canonicalNoteBody(r));
     for (const r of listItems)
       localListItemMap.set(r.itemId, canonicalListItemBody(r));
+    for (const r of contacts)
+      localContactMap.set(r.contactId, canonicalContactBody(r));
     for (const img of images) localImageMap.set(img.id, canonicalNoteImage(img));
   }
   if (syncAiChats) {
@@ -1314,7 +1379,19 @@ export async function pullWorkspaceFromR2(
       let localSig: string | null = null;
       let produceJson: (() => string) | null = null;
 
-      if (entry.kind === "note") {
+      const isContactObj =
+        entry.kind === "contact" ||
+        (entry.kind === "note" && entry.id.startsWith("contact:"));
+
+      if (isContactObj) {
+        const contactId =
+          entry.kind === "contact" ? entry.id : entry.id.slice("contact:".length);
+        const rec = localContactMap.get(contactId);
+        if (rec) {
+          localSig = makeContactBodySig(rec);
+          produceJson = () => JSON.stringify(rec);
+        }
+      } else if (entry.kind === "note") {
         const rec = localNoteMap.get(entry.id);
         if (rec) {
           localSig = makeNoteBodySig(rec);
@@ -1374,6 +1451,7 @@ export async function pullWorkspaceFromR2(
 
   const noteBodies: NoteBodyRecord[] = [];
   const listItemBodies: ListItemBodyRecord[] = [];
+  const contactBodies: ContactBodyRecord[] = [];
   const noteImages: StoredNoteImage[] = [];
   const aiBodies: AiChatBodyRecord[] = [];
 
@@ -1405,7 +1483,23 @@ export async function pullWorkspaceFromR2(
         downloadedObjectCount += 1;
         downloadedBytes += bytesLen;
 
-        if (objMeta.kind === "note") {
+        const isContactObj =
+          objMeta.kind === "contact" ||
+          (objMeta.kind === "note" && objMeta.id.startsWith("contact:"));
+
+        if (isContactObj) {
+          const rec = data as ContactBodyRecord;
+          if (rec?.contactId) {
+            contactBodies.push(rec);
+            nextCache[`obj:${objMeta.key}`] = {
+              sig: makeContactBodySig(canonicalContactBody(rec)),
+              sha256: objMeta.sha256,
+              rawBytes: objMeta.rawBytes,
+              compressedBytes: objMeta.compressedBytes,
+              encoding: objMeta.encoding,
+            };
+          }
+        } else if (objMeta.kind === "note") {
           const rec = data as NoteBodyRecord;
           if (rec?.noteId) {
             noteBodies.push(rec);
@@ -1483,11 +1577,22 @@ export async function pullWorkspaceFromR2(
   const aiBreakdown = emptyR2Breakdown();
   const noteIds: string[] = [];
   const listItemIds: string[] = [];
+  const contactIds: string[] = [];
   const imageIds: string[] = [];
   const aiChatIds: string[] = [];
 
   for (const entry of remoteEntries) {
-    if (entry.kind === "note") {
+    if (
+      entry.kind === "contact" ||
+      (entry.kind === "note" && entry.id.startsWith("contact:"))
+    ) {
+      contactIds.push(
+        entry.kind === "contact" ? entry.id : entry.id.slice("contact:".length),
+      );
+      notesBreakdown.objectCount += 1;
+      notesBreakdown.uncompressedBytes += entry.rawBytes || 0;
+      notesBreakdown.compressedBytes += entry.compressedBytes || 0;
+    } else if (entry.kind === "note") {
       noteIds.push(entry.id);
       notesBreakdown.objectCount += 1;
       notesBreakdown.uncompressedBytes += entry.rawBytes || 0;
@@ -1537,6 +1642,7 @@ export async function pullWorkspaceFromR2(
     workspace: workspaceObj,
     noteBodies,
     listItemBodies,
+    contactBodies,
     noteImages,
     aiBodies,
     syncedKinds: {
@@ -1547,6 +1653,7 @@ export async function pullWorkspaceFromR2(
     validBodyIds: {
       noteIds,
       listItemIds,
+      contactIds,
       imageIds,
       aiChatIds,
     },
@@ -1661,9 +1768,10 @@ export async function cleanupOrphanedR2Objects(
       orphanKeys.map((fullKey) => async () => {
         let route: string | null = null;
         const secMatch = /^workspace\/sections\/([^/]+)\.bin$/.exec(fullKey);
-        const objMatch = /^workspace\/objects\/(note|li|img|ai)\/(.+)\.bin$/.exec(
-          fullKey,
-        );
+        const objMatch =
+          /^workspace\/objects\/(note|li|img|ai|contact)\/(.+)\.bin$/.exec(
+            fullKey,
+          );
         if (secMatch) {
           route = `/workspace/sections/${encodeURIComponent(secMatch[1])}`;
         } else if (objMatch) {
@@ -1919,6 +2027,7 @@ export function mergeR2WorkspaceForPullThenPush(
   const remote = pullPreview.workspace;
   const newerLocalNoteIds = new Set<string>();
   const newerLocalListItemIds = new Set<string>();
+  const newerLocalContactIds = new Set<string>();
   const newerLocalAiChatIds = new Set<string>();
 
   const mergedEntries = mergeArrayByIdNewer(
@@ -2029,7 +2138,13 @@ export function mergeR2WorkspaceForPullThenPush(
     audioPlaylists: localWorkspace.audioPlaylists,
     audioMixPresets: localWorkspace.audioMixPresets,
     audioState: localWorkspace.audioState,
-    contacts: mergeArrayByIdNewer(remote.contacts, localWorkspace.contacts),
+    contacts: mergeArrayByIdNewer(
+      remote.contacts,
+      localWorkspace.contacts,
+      (id) => {
+        newerLocalContactIds.add(id);
+      },
+    ),
     contactCircles: mergeArrayByIdNewer(
       remote.contactCircles,
       localWorkspace.contactCircles,
@@ -2096,6 +2211,9 @@ export function mergeR2WorkspaceForPullThenPush(
       ),
       listItemBodies: pullPreview.listItemBodies.filter(
         (b) => !newerLocalListItemIds.has(b.itemId),
+      ),
+      contactBodies: pullPreview.contactBodies.filter(
+        (b) => !newerLocalContactIds.has(b.contactId),
       ),
       noteImages: pullPreview.noteImages,
       aiBodies: pullPreview.aiBodies.filter(

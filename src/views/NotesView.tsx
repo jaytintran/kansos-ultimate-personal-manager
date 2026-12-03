@@ -108,8 +108,11 @@ import {
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 import {
   getEffectiveEntryContent,
+  useContactBodiesSearchCache,
+  useListItemBodiesSearchCache,
   useNoteBodiesSearchCache,
 } from "../lib/bodyStore";
+import type { CrossViewBacklink } from "../lib/crossViewBacklinks";
 
 type NoteSort =
   | "custom"
@@ -303,6 +306,7 @@ interface NotesViewProps {
   onJumpToBookLocation?: (bookLink: BookNoteLink) => void;
   onJumpToListItem?: (listItemId: string) => void;
   onJumpToAiChat?: (chatId: string) => void;
+  onJumpToCrossViewBacklink?: (backlink: CrossViewBacklink) => void;
   noteJumpRequest?: NoteJumpRequest | null;
   onOpenTimestamps?: (entryId: string, focus?: TimestampFieldFocus) => void;
   openTabHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
@@ -315,6 +319,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   onJumpToBookLocation,
   onJumpToListItem,
   onJumpToAiChat,
+  onJumpToCrossViewBacklink,
   noteJumpRequest,
   onOpenTimestamps,
   openTabHandlerRef,
@@ -1166,7 +1171,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const isCustomSort = sortBy === "custom";
   const hasActiveSearchOrTag = Boolean(search.trim()) || selectedTag !== "all";
-  const noteBodiesMap = useNoteBodiesSearchCache(Boolean(search.trim()));
+  const backlinkCachesActive = Boolean(
+    activeTabNote || splitTabNote || connOpenDesktop || mobileConnOpen,
+  );
+  const noteBodiesMap = useNoteBodiesSearchCache(
+    Boolean(search.trim()) || backlinkCachesActive,
+  );
+  const listItemBodiesMap = useListItemBodiesSearchCache(backlinkCachesActive);
+  const contactBodiesMap = useContactBodiesSearchCache(backlinkCachesActive);
 
   const handleCycleColumnSort = useCallback(
     (col: TableColumnKey) => {
@@ -2709,15 +2721,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
     updateShelfScrollState();
     const el = notebookShelfRef.current;
     if (!el) return;
+    let rafId = 0;
+    const scheduleUpdate = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        updateShelfScrollState();
+      });
+    };
     const ro =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(updateShelfScrollState)
+        ? new ResizeObserver(scheduleUpdate)
         : null;
     ro?.observe(el);
-    window.addEventListener("resize", updateShelfScrollState);
+    window.addEventListener("resize", scheduleUpdate);
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       ro?.disconnect();
-      window.removeEventListener("resize", updateShelfScrollState);
+      window.removeEventListener("resize", scheduleUpdate);
     };
   }, [updateShelfScrollState, notebooksShelfItems.length]);
 
@@ -2882,6 +2903,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 key={activeTabNote.id}
                 note={activeTabNote}
                 allActiveNotes={allNotes}
+                entryBodyMap={noteBodiesMap}
+                listItemBodyMap={listItemBodiesMap}
+                contactBodyMap={contactBodiesMap}
                 sidebarCollapsedDesktop={sidebarCollapsedDesktop}
                 connOpenDesktop={connOpenDesktop}
                 isSplitView
@@ -2901,6 +2925,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}
                 onJumpToListItem={onJumpToListItem}
+                onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
                 onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
                 onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
                 onDuplicateNote={handleDuplicateNote}
@@ -2913,6 +2938,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 key={`split-${splitTabNote.id}`}
                 note={splitTabNote}
                 allActiveNotes={allNotes}
+                entryBodyMap={noteBodiesMap}
+                listItemBodyMap={listItemBodiesMap}
+                contactBodyMap={contactBodiesMap}
                 sidebarCollapsedDesktop={sidebarCollapsedDesktop}
                 connOpenDesktop={connOpenDesktop}
                 isSplitView
@@ -2927,6 +2955,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}
                 onJumpToListItem={onJumpToListItem}
+                onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
                 onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
                 onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
                 onDuplicateNote={handleDuplicateNote}
@@ -2941,6 +2970,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
               key={activeTabNote.id}
               note={activeTabNote}
               allActiveNotes={allNotes}
+              entryBodyMap={noteBodiesMap}
+              listItemBodyMap={listItemBodiesMap}
+              contactBodyMap={contactBodiesMap}
               sidebarCollapsedDesktop={sidebarCollapsedDesktop}
               connOpenDesktop={connOpenDesktop}
               canSplit={openNotes.length > 1}
@@ -2959,6 +2991,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               onOpenTimestamps={onOpenTimestamps}
               onJumpToBookLocation={onJumpToBookLocation}
               onJumpToListItem={onJumpToListItem}
+              onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
               onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
               onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
               onDuplicateNote={handleDuplicateNote}
@@ -7567,6 +7600,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
         aiChats={workspace.aiChats || []}
         onToggleAiChatLink={toggleAiChatNoteLink}
         onJumpToAiChat={onJumpToAiChat}
+        entryBodyMap={noteBodiesMap}
+        listItemBodyMap={listItemBodiesMap}
+        contactBodyMap={contactBodiesMap}
+        onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
         onCloseDesktop={() => setConnOpenDesktop(false)}
         onCloseMobile={() => setMobileConnOpen(false)}
       />

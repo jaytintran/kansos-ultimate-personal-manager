@@ -21,6 +21,7 @@ import type {
   HighlightRecord,
   ThemeMode,
 } from "../../types/library";
+import { stripHtmlToText } from "../../utils/noteMarkdown";
 import { BookCover } from "./BookCover";
 
 interface CommandPaletteProps {
@@ -163,7 +164,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         .filter((hl) => {
           const book = bookById.get(hl.bookId);
           if (!book) return false;
-          return `${hl.selectedText} ${hl.note}`.toLowerCase().includes(q);
+          return `${hl.selectedText} ${stripHtmlToText(hl.note)}`.toLowerCase().includes(q);
         })
         .slice(0, 6);
 

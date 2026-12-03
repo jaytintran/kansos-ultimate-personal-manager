@@ -1,3 +1,4 @@
+import { stripHtmlToText } from "../utils/noteMarkdown";
 import type {
   LanguageCefrLevel,
   LanguageDailyStat,
@@ -726,7 +727,7 @@ export function exportLanguageItemsToText(
       const noteBits = [
         item.patternFormula ? `Formula: ${item.patternFormula}` : "",
         item.partOfSpeech ? `POS: ${item.partOfSpeech}` : "",
-        item.nuanceNotes || "",
+        stripHtmlToText(item.nuanceNotes || ""),
       ]
         .filter(Boolean)
         .join(" | ");
@@ -789,7 +790,7 @@ export function exportLanguageItemsToText(
       ex?.sentence || "",
       ex?.translation || "",
       ex?.interlinearGloss || "",
-      item.nuanceNotes || "",
+      stripHtmlToText(item.nuanceNotes || ""),
       item.tags.join("; "),
     ];
     return cells.map((c) => escapeDelimitedCell(c, delimiter)).join(delimiter);

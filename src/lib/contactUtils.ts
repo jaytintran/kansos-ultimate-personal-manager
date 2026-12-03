@@ -626,7 +626,7 @@ export function exportContactsToVCard(contacts: ContactRecord[]): string {
     if (c.tags.length > 0) {
       lines.push(`CATEGORIES:${c.tags.map(escapeVCardValue).join(",")}`);
     }
-    const plainBio = c.bioHtml
+    const plainBio = (c.bioHtml || c.bioPreview || "")
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/p>/gi, "\n")
       .replace(/<[^>]+>/g, "")
@@ -833,7 +833,7 @@ export function exportContactsToCsv(
     const primaryAddr = c.addresses[0]
       ? formatContactAddressOneLine(c.addresses[0])
       : "";
-    const plainBio = c.bioHtml
+    const plainBio = (c.bioHtml || c.bioPreview || "")
       .replace(/<br\s*\/?>/gi, " ")
       .replace(/<\/p>/gi, " ")
       .replace(/<[^>]+>/g, "")

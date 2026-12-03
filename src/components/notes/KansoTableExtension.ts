@@ -210,6 +210,7 @@ export class KansoTableView extends TableView {
   cardsContainer: HTMLDivElement;
   resizeObserver: ResizeObserver | null = null;
   private onScrollBound: () => void;
+  private scrollFadeRafId = 0;
 
   constructor(
     node: PMNode,
@@ -249,7 +250,19 @@ export class KansoTableView extends TableView {
     });
 
     if (typeof ResizeObserver !== "undefined") {
-      this.resizeObserver = new ResizeObserver(() => this.syncScrollFades());
+      this.resizeObserver = new ResizeObserver(() => {
+        if (typeof window === "undefined") {
+          this.syncScrollFades();
+          return;
+        }
+        if (this.scrollFadeRafId) {
+          window.cancelAnimationFrame(this.scrollFadeRafId);
+        }
+        this.scrollFadeRafId = window.requestAnimationFrame(() => {
+          this.scrollFadeRafId = 0;
+          this.syncScrollFades();
+        });
+      });
       this.resizeObserver.observe(this.scrollWrap);
       this.resizeObserver.observe(this.table);
     }
@@ -601,6 +614,10 @@ export class KansoTableView extends TableView {
 
   destroy() {
     this.scrollWrap.removeEventListener("scroll", this.onScrollBound);
+    if (this.scrollFadeRafId && typeof window !== "undefined") {
+      window.cancelAnimationFrame(this.scrollFadeRafId);
+      this.scrollFadeRafId = 0;
+    }
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;

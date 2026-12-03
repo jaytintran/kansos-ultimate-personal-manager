@@ -31,6 +31,9 @@ import type {
   LanguageRegister,
 } from "../../types/languages";
 import { getTodayKey } from "../../utils/date";
+import { ensureRichHtml, isEmptyRichHtml } from "../../utils/noteMarkdown";
+import { RichContent } from "../RichContent";
+import { TiptapEditor } from "../TiptapEditor";
 
 interface LanguageInspectorDrawerProps {
   item: LanguageItem | null;
@@ -89,8 +92,8 @@ export const LanguageInspectorDrawer: React.FC<
     setSlotHints(item.slotHints || "");
     setPartOfSpeech(item.partOfSpeech || "");
     setRegister(item.register || "neutral");
-    setRootsAndEtymology(item.rootsAndEtymology || "");
-    setNuanceNotes(item.nuanceNotes || "");
+    setRootsAndEtymology(ensureRichHtml(item.rootsAndEtymology || ""));
+    setNuanceNotes(ensureRichHtml(item.nuanceNotes || ""));
     setTopic(item.topic || "Daily Life");
     setCefrLevel(item.cefrLevel || "");
     setDeckIds(item.deckIds || []);
@@ -146,8 +149,10 @@ export const LanguageInspectorDrawer: React.FC<
       slotHints: slotHints.trim() || undefined,
       partOfSpeech: partOfSpeech.trim() || undefined,
       register,
-      rootsAndEtymology: rootsAndEtymology.trim() || undefined,
-      nuanceNotes: nuanceNotes.trim() || undefined,
+      rootsAndEtymology: isEmptyRichHtml(rootsAndEtymology)
+        ? undefined
+        : rootsAndEtymology,
+      nuanceNotes: isEmptyRichHtml(nuanceNotes) ? undefined : nuanceNotes,
       topic: topic.trim() || "Daily Life",
       cefrLevel,
       deckIds,
@@ -541,39 +546,33 @@ export const LanguageInspectorDrawer: React.FC<
               </div>
             )}
 
-            <label className="block space-y-1 text-xs">
-              <span style={{ color: "var(--text-secondary)" }}>
+            <div className="block space-y-1.5 text-xs">
+              <span className="block font-medium" style={{ color: "var(--text-secondary)" }}>
                 Roots, Affixes &amp; Etymology
               </span>
-              <textarea
-                rows={2}
-                value={rootsAndEtymology}
-                onChange={(e) => setRootsAndEtymology(e.target.value)}
-                placeholder="Word breakdown, kanji radicals, cognates..."
-                className="w-full p-2.5 rounded-lg border text-xs leading-relaxed"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-surface-subtle)",
-                }}
+              <TiptapEditor
+                docId={`lang-roots-${item.id}`}
+                content={rootsAndEtymology}
+                onChange={setRootsAndEtymology}
+                compact
+                minHeight={145}
+                placeholder="Word breakdown, kanji radicals, cognates, or [[Notes]]..."
               />
-            </label>
+            </div>
 
-            <label className="block space-y-1 text-xs">
-              <span style={{ color: "var(--text-secondary)" }}>
+            <div className="block space-y-1.5 text-xs">
+              <span className="block font-medium" style={{ color: "var(--text-secondary)" }}>
                 Usage &amp; Nuance Notes
               </span>
-              <textarea
-                rows={2}
-                value={nuanceNotes}
-                onChange={(e) => setNuanceNotes(e.target.value)}
-                placeholder="Difference from synonyms, grammar restrictions..."
-                className="w-full p-2.5 rounded-lg border text-xs leading-relaxed"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-surface-subtle)",
-                }}
+              <TiptapEditor
+                docId={`lang-nuance-${item.id}`}
+                content={nuanceNotes}
+                onChange={setNuanceNotes}
+                compact
+                minHeight={145}
+                placeholder="Difference from synonyms, grammar restrictions, or [[WikiLinks]]..."
               />
-            </label>
+            </div>
 
             {/* Examples Editor */}
             <div
@@ -899,12 +898,13 @@ export const LanguageInspectorDrawer: React.FC<
             )}
 
             {/* Roots & Nuance Notes */}
-            {(item.rootsAndEtymology || item.nuanceNotes) && (
+            {((item.rootsAndEtymology && !isEmptyRichHtml(item.rootsAndEtymology)) ||
+              (item.nuanceNotes && !isEmptyRichHtml(item.nuanceNotes))) && (
               <div
                 className="space-y-3 pt-3 border-t"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
-                {item.rootsAndEtymology && (
+                {item.rootsAndEtymology && !isEmptyRichHtml(item.rootsAndEtymology) && (
                   <div className="space-y-1">
                     <div
                       className="text-xs font-semibold"
@@ -912,15 +912,13 @@ export const LanguageInspectorDrawer: React.FC<
                     >
                       Roots, Affixes &amp; Etymology
                     </div>
-                    <p
-                      className="text-xs leading-relaxed"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {item.rootsAndEtymology}
-                    </p>
+                    <RichContent
+                      html={ensureRichHtml(item.rootsAndEtymology)}
+                      className="text-xs leading-relaxed text-[var(--text-primary)]"
+                    />
                   </div>
                 )}
-                {item.nuanceNotes && (
+                {item.nuanceNotes && !isEmptyRichHtml(item.nuanceNotes) && (
                   <div className="space-y-1">
                     <div
                       className="text-xs font-semibold"
@@ -928,12 +926,10 @@ export const LanguageInspectorDrawer: React.FC<
                     >
                       Nuance &amp; Usage Notes
                     </div>
-                    <p
-                      className="text-xs leading-relaxed"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {item.nuanceNotes}
-                    </p>
+                    <RichContent
+                      html={ensureRichHtml(item.nuanceNotes)}
+                      className="text-xs leading-relaxed text-[var(--text-primary)]"
+                    />
                   </div>
                 )}
               </div>

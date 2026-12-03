@@ -1,13 +1,13 @@
 import type { BookmarkRecord, HighlightRecord } from "../types/library";
 import type { AiChatBodyRecord } from "../types/aiVault";
-import type { ListItemBodyRecord, NoteBodyRecord } from "../types";
+import type { ContactBodyRecord, ListItemBodyRecord, NoteBodyRecord } from "../types";
 import {
   generateSampleEpubBytes,
   generateSamplePdfBytes,
 } from "../utils/ebookStorage";
 
 const DB_NAME = "kanso_library_studio_v2";
-const DB_VERSION = 8;
+const DB_VERSION = 9;
 const FILES_STORE = "book_files";
 const BOOK_FILE_META_STORE = "book_file_meta";
 const AUDIO_FILES_STORE = "audio_files";
@@ -21,6 +21,7 @@ const LIST_ITEM_COVERS_STORE = "list_item_covers";
 const AI_VAULT_STORE = "ai_vault_conversations";
 const NOTE_BODIES_STORE = "note_bodies";
 const LIST_ITEM_BODIES_STORE = "list_item_bodies";
+const CONTACT_BODIES_STORE = "contact_bodies";
 
 export const NOTE_IMAGE_URI_PREFIX = "kanso-idb-image://";
 
@@ -181,6 +182,9 @@ function getDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(LIST_ITEM_BODIES_STORE)) {
         db.createObjectStore(LIST_ITEM_BODIES_STORE, { keyPath: "itemId" });
+      }
+      if (!db.objectStoreNames.contains(CONTACT_BODIES_STORE)) {
+        db.createObjectStore(CONTACT_BODIES_STORE, { keyPath: "contactId" });
       }
     };
     req.onsuccess = () => {
@@ -764,6 +768,7 @@ export const libraryDb = {
       AI_VAULT_STORE,
       NOTE_BODIES_STORE,
       LIST_ITEM_BODIES_STORE,
+      CONTACT_BODIES_STORE,
     ].filter((name) => db.objectStoreNames.contains(name));
 
     await new Promise<void>((resolve, reject) => {
@@ -1939,4 +1944,170 @@ export const listItemBodiesDb = {
     }
   },
 };
+
+export const CONTACT_BODY_CHANGE_EVENT = "kanso:contact-body-changed";
+
+function notifyContactBodyChanged(contactId?: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(CONTACT_BODY_CHANGE_EVENT, { detail: { contactId } }),
+    );
+  }
+}
+
+export const contactBodiesDb = {
+  async getBody(contactId: string): Promise<ContactBodyRecord | null> {
+    if (typeof indexedDB === "undefined" || !contactId) return null;
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(CONTACT_BODIES_STORE, "readonly");
+          const req = tx.objectStore(CONTACT_BODIES_STORE).get(contactId);
+          req.onsuccess = () =>
+            resolve((req.result as ContactBodyRecord | undefined) ?? null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    } catch {
+      return null;
+    }
+  },
+
+  async getAllBodies(): Promise<ContactBodyRecord[]> {
+    if (typeof indexedDB === "undefined") return [];
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(CONTACT_BODIES_STORE, "readonly");
+          const req = tx.objectStore(CONTACT_BODIES_STORE).getAll();
+          req.onsuccess = () =>
+            resolve((req.result as ContactBodyRecord[] | undefined) ?? []);
+          req.onerror = () => resolve([]);
+        } catch {
+          resolve([]);
+        }
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  async saveBody(record: ContactBodyRecord): Promise<void> {
+    if (typeof indexedDB === "undefined" || !record.contactId) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CONTACT_BODIES_STORE, "readwrite");
+      tx.objectStore(CONTACT_BODIES_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save contact bio"));
+    });
+    notifyContactBodyChanged(record.contactId);
+  },
+
+  async saveManyBodies(records: ContactBodyRecord[]): Promise<void> {
+    if (typeof indexedDB === "undefined" || records.length === 0) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CONTACT_BODIES_STORE, "readwrite");
+      const store = tx.objectStore(CONTACT_BODIES_STORE);
+      for (const rec of records) {
+        if (rec?.contactId) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save contact bios"));
+    });
+    notifyContactBodyChanged();
+  },
+
+  async replaceAllBodies(records: ContactBodyRecord[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CONTACT_BODIES_STORE, "readwrite");
+      const store = tx.objectStore(CONTACT_BODIES_STORE);
+      store.clear();
+      for (const rec of records) {
+        if (rec?.contactId) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to replace contact bios"));
+    });
+    notifyContactBodyChanged();
+  },
+
+  async deleteBody(contactId: string): Promise<void> {
+    await this.deleteBodies([contactId]);
+  },
+
+  async deleteBodies(contactIds: string[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const unique = Array.from(new Set(contactIds.filter(Boolean)));
+    if (unique.length === 0) return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(CONTACT_BODIES_STORE, "readwrite");
+        const store = tx.objectStore(CONTACT_BODIES_STORE);
+        for (const id of unique) store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of unique) notifyContactBodyChanged(id);
+    } catch {
+      // Ignore
+    }
+  },
+
+  async pruneBodies(validIds: Set<string>): Promise<string[]> {
+    if (typeof indexedDB === "undefined") return [];
+    const deleted: string[] = [];
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(CONTACT_BODIES_STORE, "readwrite");
+        const store = tx.objectStore(CONTACT_BODIES_STORE);
+        const keysReq = store.getAllKeys();
+        keysReq.onsuccess = () => {
+          for (const key of keysReq.result || []) {
+            const id = String(key);
+            if (!validIds.has(id)) {
+              store.delete(key);
+              deleted.push(id);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of deleted) notifyContactBodyChanged(id);
+    } catch {
+      // Ignore
+    }
+    return deleted;
+  },
+
+  async clearAllBodies(): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(CONTACT_BODIES_STORE, "readwrite");
+        tx.objectStore(CONTACT_BODIES_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      notifyContactBodyChanged();
+    } catch {
+      // Ignore
+    }
+  },
+};
+
 

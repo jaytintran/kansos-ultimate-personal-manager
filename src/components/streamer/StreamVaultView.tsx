@@ -40,6 +40,7 @@ import {
 import { useVaultChannelDrag } from '../../hooks/useVaultChannelDrag';
 import { useVaultStreamDrag } from '../../hooks/useVaultStreamDrag';
 import { StreamChannelMeta, StreamFolder, StreamItem } from '../../types';
+import { stripHtmlToText } from '../../utils/noteMarkdown';
 import { VIEW_PREFERENCE_SYNC_EVENT } from '../../utils/viewPreferences';
 import { DynamicIcon } from '../IconLibrary';
 import { FloatingStreamFolderDropDock } from './FloatingStreamFolderDropDock';
@@ -673,8 +674,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           s.customLabel,
           s.channel,
           s.category,
-          s.affirmations || '',
-          s.notes || '',
+          stripHtmlToText(s.affirmations || ''),
+          stripHtmlToText(s.notes || ''),
           ...s.tags,
         ]
           .join(' ')
@@ -812,8 +813,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           s.customLabel,
           s.channel,
           s.category,
-          s.affirmations || '',
-          s.notes || '',
+          stripHtmlToText(s.affirmations || ''),
+          stripHtmlToText(s.notes || ''),
           ...s.tags,
         ]
           .join(' ')
@@ -1729,14 +1730,19 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               </div>
             )}
 
-            {!isCompactDensity && (item.affirmations || item.notes) && (
-              <p
-                className="text-[11px] leading-relaxed line-clamp-2"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {item.affirmations || item.notes}
-              </p>
-            )}
+            {!isCompactDensity && (() => {
+              const previewText =
+                stripHtmlToText(item.affirmations || '') ||
+                stripHtmlToText(item.notes || '');
+              return previewText ? (
+                <p
+                  className="text-[11px] leading-relaxed line-clamp-2"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {previewText}
+                </p>
+              ) : null;
+            })()}
 
             {/* Rating + Listen Count Strip */}
             <div className="flex items-center justify-between gap-1.5 pt-0.5 mt-auto">
@@ -2182,14 +2188,19 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               >
                 {item.customLabel || item.title}
               </button>
-              {(item.affirmations || item.notes) && (
-                <div
-                  className="text-[11px] truncate max-w-[240px]"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {item.affirmations || item.notes}
-                </div>
-              )}
+              {(() => {
+                const previewText =
+                  stripHtmlToText(item.affirmations || '') ||
+                  stripHtmlToText(item.notes || '');
+                return previewText ? (
+                  <div
+                    className="text-[11px] truncate max-w-[240px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {previewText}
+                  </div>
+                ) : null;
+              })()}
             </div>
           </div>
         </td>

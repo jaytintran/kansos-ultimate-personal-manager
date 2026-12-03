@@ -14,6 +14,8 @@ import {
   AlertTriangle,
   Check,
   ChevronRight,
+  Columns2,
+  Columns3,
   Copy,
   ExternalLink,
   FileText,
@@ -24,6 +26,7 @@ import {
   Maximize2,
   Minimize2,
   Trash2,
+  UnfoldVertical,
   Zap,
 } from 'lucide-react';
 import {
@@ -1014,3 +1017,256 @@ export const WikiLinkNode = Node.create<Record<string, never>, WikiLinkStorage>(
     return ReactNodeViewRenderer(WikiLinkNodeView);
   },
 });
+
+// ============================================================================
+// 7. Multi-Column Layout Blocks (2–3 Columns)
+// ============================================================================
+
+export const ColumnNode = Node.create({
+  name: 'column',
+  content: 'block+',
+  isolating: true,
+  defining: true,
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="column"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return [
+      'div',
+      mergeAttributes(HTMLAttributes, {
+        'data-type': 'column',
+        class: 'kanso-column-cell',
+      }),
+      0,
+    ];
+  },
+});
+
+const ColumnsNodeView: React.FC<NodeViewProps> = ({
+  node,
+  editor,
+  getPos,
+  deleteNode,
+}) => {
+  const cols = Number(node.attrs.cols) === 3 ? 3 : 2;
+
+  const setColumnCount = (targetCols: 2 | 3) => {
+    if (!editor.isEditable || typeof getPos !== 'function') return;
+    const pos = getPos();
+    if (typeof pos !== 'number') return;
+    const { state, view } = editor;
+    const current = state.doc.nodeAt(pos);
+    if (!current || current.type.name !== 'columns') return;
+    const colType = state.schema.nodes.column;
+    const pType = state.schema.nodes.paragraph;
+    if (!colType || !pType) return;
+
+    if (targetCols === current.childCount) {
+      if (Number(current.attrs.cols) !== targetCols) {
+        view.dispatch(
+          state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, cols: targetCols }),
+        );
+      }
+      return;
+    }
+
+    let tr = state.tr.setNodeMarkup(pos, undefined, {
+      ...current.attrs,
+      cols: targetCols,
+    });
+
+    if (targetCols > current.childCount) {
+      let insertAt = pos + current.nodeSize - 1;
+      for (let i = current.childCount; i < targetCols; i++) {
+        const emptyCol = colType.create(null, pType.create());
+        tr = tr.insert(insertAt, emptyCol);
+        insertAt += emptyCol.nodeSize;
+      }
+    } else if (targetCols === 2 && current.childCount >= 3) {
+      // Preserve blocks from column 3 by appending non-empty ones into column 2 before removing column 3
+      const col0Size = current.child(0).nodeSize;
+      const col1 = current.child(1);
+      const col2 = current.child(2);
+      const col1Pos = pos + 1 + col0Size;
+      const col1EndInner = col1Pos + col1.nodeSize - 1;
+      const col2Pos = col1Pos + col1.nodeSize;
+      const col2End = col2Pos + col2.nodeSize;
+
+      const extraNodes = [];
+      for (let i = 0; i < col2.childCount; i++) {
+        const child = col2.child(i);
+        const isBlankPara =
+          child.type.name === 'paragraph' && child.content.size === 0;
+        if (!isBlankPara) {
+          extraNodes.push(child.copy(child.content));
+        }
+      }
+
+      tr = tr.delete(col2Pos, col2End);
+      if (extraNodes.length > 0) {
+        tr = tr.insert(col1EndInner, extraNodes);
+      }
+    }
+
+    view.dispatch(tr);
+    view.focus();
+  };
+
+  const unwrapColumns = () => {
+    if (!editor.isEditable || typeof getPos !== 'function') return;
+    const pos = getPos();
+    if (typeof pos !== 'number') return;
+    const { state, view } = editor;
+    const current = state.doc.nodeAt(pos);
+    if (!current || current.type.name !== 'columns') return;
+
+    const collected = [];
+    for (let c = 0; c < current.childCount; c++) {
+      const colNode = current.child(c);
+      for (let i = 0; i < colNode.childCount; i++) {
+        const block = colNode.child(i);
+        const isBlankPara =
+          block.type.name === 'paragraph' && block.content.size === 0;
+        if (!isBlankPara) {
+          collected.push(block.copy(block.content));
+        }
+      }
+    }
+    if (collected.length === 0 && state.schema.nodes.paragraph) {
+      collected.push(state.schema.nodes.paragraph.create());
+    }
+    const tr = state.tr.replaceWith(pos, pos + current.nodeSize, collected);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(pos + 1, tr.doc.content.size))));
+    view.dispatch(tr);
+    view.focus();
+  };
+
+  return (
+    <NodeViewWrapper
+      data-type="columns"
+      data-cols={cols}
+      className="my-3.5 group/cols relative"
+    >
+      {editor.isEditable && (
+        <div
+          contentEditable={false}
+          className="kanso-columns-header flex items-center justify-between gap-2 mb-1.5 px-1 opacity-0 group-hover/cols:opacity-100 focus-within:opacity-100 transition-opacity select-none"
+        >
+          <span
+            className="text-[10.5px] font-semibold uppercase tracking-wider"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {cols} Columns
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setColumnCount(2);
+              }}
+              title="2 Columns"
+              aria-label="Switch to 2 columns"
+              className="h-6 px-1.5 rounded-md border inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer transition-colors"
+              style={{
+                backgroundColor: cols === 2 ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                borderColor: cols === 2 ? 'var(--accent)' : 'var(--border-subtle)',
+                color: cols === 2 ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+            >
+              <Columns2 className="w-3 h-3" />
+              <span>2</span>
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setColumnCount(3);
+              }}
+              title="3 Columns"
+              aria-label="Switch to 3 columns"
+              className="h-6 px-1.5 rounded-md border inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer transition-colors"
+              style={{
+                backgroundColor: cols === 3 ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                borderColor: cols === 3 ? 'var(--accent)' : 'var(--border-subtle)',
+                color: cols === 3 ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+            >
+              <Columns3 className="w-3 h-3" />
+              <span>3</span>
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                unwrapColumns();
+              }}
+              title="Stack columns vertically"
+              aria-label="Stack columns vertically"
+              className="h-6 px-1.5 rounded-md border inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <UnfoldVertical className="w-3 h-3" />
+              <span className="hidden sm:inline">Stack</span>
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                deleteNode();
+              }}
+              title="Delete columns block"
+              aria-label="Delete columns block"
+              className="h-6 w-6 rounded-md border inline-flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--danger)',
+              }}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+      <NodeViewContent className="kanso-columns-grid" data-cols={cols} />
+    </NodeViewWrapper>
+  );
+};
+
+export const ColumnsNode = Node.create({
+  name: 'columns',
+  group: 'block',
+  content: 'column{2,3}',
+  isolating: true,
+  defining: true,
+
+  addAttributes() {
+    return {
+      cols: {
+        default: 2,
+        parseHTML: (el) => (Number(el.getAttribute('data-cols')) === 3 ? 3 : 2),
+        renderHTML: (attrs) => ({ 'data-cols': Number(attrs.cols) === 3 ? '3' : '2' }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="columns"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'columns' }), 0];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(ColumnsNodeView);
+  },
+});
+

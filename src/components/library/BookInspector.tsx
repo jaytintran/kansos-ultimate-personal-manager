@@ -34,6 +34,12 @@ import type {
   HighlightRecord,
   ReadingStatus,
 } from "../../types/library";
+import {
+  ensureRichHtml,
+  isEmptyRichHtml,
+  stripHtmlToText,
+} from "../../utils/noteMarkdown";
+import { RichContent } from "../RichContent";
 import { BookCover } from "./BookCover";
 import { CoverCustomizer } from "./CoverCustomizer";
 
@@ -390,14 +396,15 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
         </div>
 
         {/* Synopsis */}
-        {book.description && (
+        {book.description && !isEmptyRichHtml(book.description) && (
           <div className="pt-4 border-t border-[var(--border-subtle)] space-y-1.5">
             <span className="text-[11px] font-medium text-[var(--text-muted)]">
               Synopsis
             </span>
-            <p className="text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-line line-clamp-6">
-              {book.description}
-            </p>
+            <RichContent
+              html={ensureRichHtml(book.description)}
+              className="text-xs leading-relaxed text-[var(--text-secondary)] line-clamp-6"
+            />
           </div>
         )}
 
@@ -553,9 +560,9 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                     <p className="font-sans text-xs text-[var(--text-primary)] line-clamp-3 leading-relaxed">
                       &ldquo;{hl.selectedText}&rdquo;
                     </p>
-                    {hl.note && (
+                    {hl.note && !isEmptyRichHtml(hl.note) && (
                       <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
-                        {hl.note}
+                        {stripHtmlToText(hl.note)}
                       </p>
                     )}
                   </button>

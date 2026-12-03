@@ -31,7 +31,9 @@ import type {
   AudioTrackRecord,
 } from "../../types/audio";
 import type { CoverStyle } from "../../types/library";
+import { ensureRichHtml, isEmptyRichHtml } from "../../utils/noteMarkdown";
 import { CoverCustomizer } from "../library/CoverCustomizer";
+import { RichContent } from "../RichContent";
 import { AudioArtwork } from "./AudioArtwork";
 
 interface AudioInspectorProps {
@@ -323,14 +325,15 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
         </div>
 
         {/* Notes */}
-        {track.notes && (
+        {track.notes && !isEmptyRichHtml(track.notes) && (
           <div className="pt-4 border-t border-[var(--border-subtle)] space-y-1.5">
             <span className="text-[11px] font-medium text-[var(--text-muted)]">
               Track Notes
             </span>
-            <p className="text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-line">
-              {track.notes}
-            </p>
+            <RichContent
+              html={ensureRichHtml(track.notes)}
+              className="text-xs leading-relaxed text-[var(--text-secondary)]"
+            />
           </div>
         )}
 

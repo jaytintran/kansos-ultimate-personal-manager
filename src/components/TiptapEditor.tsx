@@ -26,7 +26,9 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
   BetweenHorizontalEnd,
   BetweenHorizontalStart,
   BetweenVerticalEnd,
@@ -39,15 +41,19 @@ import {
   ChevronRight,
   ChevronUp,
   Code,
+  Columns2,
+  Columns3,
   Copy,
   ExternalLink,
   FileText,
   Globe,
+  GripVertical,
   Heading1,
   Heading2,
   Heading3,
   Highlighter,
   Image as ImageIcon,
+  Indent,
   Italic,
   KeyboardOff,
   LayoutGrid,
@@ -56,12 +62,15 @@ import {
   List,
   ListOrdered,
   Minus,
+  Outdent,
   PanelLeft,
   PanelTop,
   Pencil,
+  Pilcrow,
   Plus,
   Quote,
   Redo2,
+  RefreshCw,
   Slash,
   Strikethrough,
   Table2,
@@ -77,9 +86,28 @@ import type { Entry } from '../types';
 import type { AiMarginAnnotationColor } from '../types/aiVault';
 import { emitSyncBodyDirty } from '../lib/bodyStore';
 import { noteImageDb } from '../lib/db';
+import { useEditorWikiLinks } from '../context/EditorWikiLinkContext';
+import {
+  computeDropTarget,
+  deleteBlockAt,
+  duplicateBlockAt,
+  executeBlockDrop,
+  indentBlock,
+  insertBlockBelow,
+  moveBlockByStep,
+  outdentBlock,
+  resolveActiveBlock,
+  resolveHoverBlock,
+  turnBlockIntoType,
+  type BlockTargetInfo,
+  type BlockTurnIntoType,
+  type DropTargetSpec,
+} from '../lib/editorBlockActions';
 import {
   BookmarkNode,
   CalloutNode,
+  ColumnNode,
+  ColumnsNode,
   ImageEmbedNode,
   ToggleNode,
   WikiLinkNode,
@@ -93,6 +121,17 @@ import {
   type TableCellMode,
   type TableViewMode,
 } from './notes/KansoTableExtension';
+
+function getMountedEditorDom(
+  editor: Editor | null | undefined,
+): HTMLElement | null {
+  if (!editor || editor.isDestroyed) return null;
+  try {
+    return editor.view?.dom ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export const CODE_LANGUAGES = [
   'plaintext',
@@ -430,6 +469,47 @@ const SLASH_ITEMS: SlashItem[] = [
       ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
   },
   {
+    id: 'col2',
+    label: '2 Columns',
+    description: 'Side-by-side two-column layout',
+    keywords: 'columns 2 two layout split grid side',
+    icon: Columns2,
+    action: (ed) =>
+      ed
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'columns',
+          attrs: { cols: 2 },
+          content: [
+            { type: 'column', content: [{ type: 'paragraph' }] },
+            { type: 'column', content: [{ type: 'paragraph' }] },
+          ],
+        })
+        .run(),
+  },
+  {
+    id: 'col3',
+    label: '3 Columns',
+    description: 'Three-column multi-panel layout',
+    keywords: 'columns 3 three layout split grid',
+    icon: Columns3,
+    action: (ed) =>
+      ed
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'columns',
+          attrs: { cols: 3 },
+          content: [
+            { type: 'column', content: [{ type: 'paragraph' }] },
+            { type: 'column', content: [{ type: 'paragraph' }] },
+            { type: 'column', content: [{ type: 'paragraph' }] },
+          ],
+        })
+        .run(),
+  },
+  {
     id: 'image',
     label: 'Image',
     description: 'Embed via URL or local upload',
@@ -468,6 +548,45 @@ const SLASH_ITEMS: SlashItem[] = [
     action: (ed) => ed.chain().focus().setHorizontalRule().run(),
   },
 ];
+
+const BLOCK_TURN_INTO_OPTIONS: Array<{
+  type: BlockTurnIntoType;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { type: 'paragraph', label: 'Text', icon: Pilcrow },
+  { type: 'h1', label: 'Heading 1', icon: Heading1 },
+  { type: 'h2', label: 'Heading 2', icon: Heading2 },
+  { type: 'h3', label: 'Heading 3', icon: Heading3 },
+  { type: 'bulletList', label: 'Bullet List', icon: List },
+  { type: 'orderedList', label: 'Numbered List', icon: ListOrdered },
+  { type: 'taskList', label: 'Checklist', icon: CheckSquare },
+  { type: 'blockquote', label: 'Quote', icon: Quote },
+  { type: 'callout', label: 'Callout', icon: Lightbulb },
+  { type: 'toggleBlock', label: 'Toggle List', icon: ChevronRight },
+  { type: 'codeBlock', label: 'Code Block', icon: Terminal },
+  { type: 'col2', label: '2 Columns', icon: Columns2 },
+  { type: 'col3', label: '3 Columns', icon: Columns3 },
+];
+
+const TabIndentExtension = Extension.create({
+  name: 'kansoTabIndent',
+  addKeyboardShortcuts() {
+    return {
+      Tab: () => {
+        if (this.editor.isActive('table')) return false;
+        if (this.editor.isActive('codeBlock')) {
+          return this.editor.chain().focus().insertContent('  ').run();
+        }
+        return indentBlock(this.editor);
+      },
+      'Shift-Tab': () => {
+        if (this.editor.isActive('table')) return false;
+        return outdentBlock(this.editor);
+      },
+    };
+  },
+});
 
 const OPEN_LINK_POPOVER_EVENT = 'kanso:open-link-popover';
 const OPEN_IMAGE_MODAL_EVENT = 'kanso:open-image-modal';
@@ -1230,6 +1349,8 @@ interface TiptapEditorProps {
   compact?: boolean;
   variant?: 'default' | 'borderless';
   hideBorderlessToolbar?: boolean;
+  blockHandles?: boolean;
+  autoFocus?: boolean;
   onEditorReady?: (editor: Editor | null) => void;
   onFocus?: (editor: Editor) => void;
   onBlur?: (editor: Editor) => void;
@@ -1272,6 +1393,8 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   compact = false,
   variant = 'default',
   hideBorderlessToolbar = false,
+  blockHandles = false,
+  autoFocus = false,
   onEditorReady,
   onFocus,
   onBlur,
@@ -1281,6 +1404,12 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   onTimestampLinkClick,
   onAnnotateSelection,
 }) => {
+  const wikiCtx = useEditorWikiLinks();
+  const effectiveAllNotes = allNotes ?? wikiCtx?.allNotes;
+  const effectiveOnOpenNote = onOpenNote ?? wikiCtx?.onOpenNote;
+  const effectiveOnCreateLinkedNote =
+    onCreateLinkedNote ?? wikiCtx?.onCreateLinkedNote;
+
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
   const [slashIndex, setSlashIndex] = useState(0);
@@ -1295,6 +1424,15 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const [linkTextDraft, setLinkTextDraft] = useState('');
   const [linkError, setLinkError] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
+  const [hoveredBlock, setHoveredBlock] = useState<BlockTargetInfo | null>(null);
+  const [blockMenuTarget, setBlockMenuTarget] = useState<{
+    block: BlockTargetInfo;
+    top: number;
+    left: number;
+    showTurnInto: boolean;
+  } | null>(null);
+  const [draggingBlock, setDraggingBlock] = useState<BlockTargetInfo | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTargetSpec | null>(null);
   const [imageModal, setImageModal] = useState<{
     open: boolean;
     url: string;
@@ -1321,18 +1459,19 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const linkPopoverRef = useRef<LinkPopoverState | null>(null);
   linkPopoverRef.current = linkPopover;
   const linkUrlInputRef = useRef<HTMLInputElement | null>(null);
-  const allNotesRef = useRef<Entry[] | undefined>(allNotes);
-  allNotesRef.current = allNotes;
-  const onOpenNoteRef = useRef(onOpenNote);
-  onOpenNoteRef.current = onOpenNote;
-  const onCreateLinkedNoteRef = useRef(onCreateLinkedNote);
-  onCreateLinkedNoteRef.current = onCreateLinkedNote;
+  const allNotesRef = useRef<Entry[] | undefined>(effectiveAllNotes);
+  allNotesRef.current = effectiveAllNotes;
+  const onOpenNoteRef = useRef(effectiveOnOpenNote);
+  onOpenNoteRef.current = effectiveOnOpenNote;
+  const onCreateLinkedNoteRef = useRef(effectiveOnCreateLinkedNote);
+  onCreateLinkedNoteRef.current = effectiveOnCreateLinkedNote;
   const onTimestampLinkClickRef = useRef(onTimestampLinkClick);
   onTimestampLinkClickRef.current = onTimestampLinkClick;
   const onAnnotateSelectionRef = useRef(onAnnotateSelection);
   onAnnotateSelectionRef.current = onAnnotateSelection;
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const hoverRafRef = useRef<number | null>(null);
   const editorRef = useRef<Editor | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -1344,7 +1483,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const prevDocIdRef = useRef<string>(docId);
 
   const allSlashItems = useMemo(() => {
-    if (!allNotes) return SLASH_ITEMS;
+    if (!effectiveAllNotes) return SLASH_ITEMS;
     const linkItem: SlashItem = {
       id: 'wikilink',
       label: 'Link to Note [[',
@@ -1356,7 +1495,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       },
     };
     return [...SLASH_ITEMS, linkItem];
-  }, [allNotes]);
+  }, [effectiveAllNotes]);
 
   const filteredSlash = useMemo(() => {
     const q = slashQuery.trim().toLowerCase();
@@ -1370,10 +1509,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   }, [slashQuery, allSlashItems]);
 
   const wikiCandidates = useMemo<WikiCandidate[]>(() => {
-    if (!allNotes) return [];
+    if (!effectiveAllNotes) return [];
     const q = wikiQuery.trim();
     const qLower = q.toLowerCase();
-    const matches = allNotes
+    const matches = effectiveAllNotes
       .filter((n) => n.id !== docId && !n.archived)
       .filter((n) => !qLower || (n.title || 'Untitled Note').toLowerCase().includes(qLower))
       .slice(0, 8)
@@ -1381,12 +1520,14 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
     const exactExists =
       qLower.length > 0 &&
-      allNotes.some((n) => !n.archived && (n.title || '').trim().toLowerCase() === qLower);
-    if (q && !exactExists && onCreateLinkedNote) {
+      effectiveAllNotes.some(
+        (n) => !n.archived && (n.title || '').trim().toLowerCase() === qLower
+      );
+    if (q && !exactExists && effectiveOnCreateLinkedNote) {
       matches.push({ kind: 'create', title: q });
     }
     return matches;
-  }, [allNotes, wikiQuery, docId, onCreateLinkedNote]);
+  }, [effectiveAllNotes, wikiQuery, docId, effectiveOnCreateLinkedNote]);
 
   slashOpenRef.current = slashOpen;
   slashIndexRef.current = slashIndex;
@@ -1397,10 +1538,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
   const updateSelectionToolbar = useCallback(
     (ed: Editor) => {
-      if (variant !== 'borderless') {
-        setSelectionBar(null);
-        return;
-      }
       const { from, to, empty } = ed.state.selection;
       if (empty || from === to || ed.isActive('codeBlock') || !ed.isFocused) {
         setSelectionBar(null);
@@ -1560,10 +1697,13 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       }),
       CalloutNode,
       ToggleNode,
+      ColumnsNode,
+      ColumnNode,
       ImageEmbedNode,
       BookmarkNode,
       WikiLinkNode,
       AiAnnotationMark,
+      TabIndentExtension,
     ],
     content: content || '',
     editorProps: {
@@ -1637,6 +1777,9 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         return true;
       },
       handleDrop: (view, event, _slice, moved) => {
+        if (event.dataTransfer?.types?.includes('application/x-kanso-block')) {
+          return false;
+        }
         if (moved) return false;
         const files = event.dataTransfer?.files;
         if (!files || files.length === 0) return false;
@@ -2015,6 +2158,16 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   }, [editor, onEditorReady]);
 
   useEffect(() => {
+    if (!autoFocus || !editor) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (!editor.isDestroyed && !editor.isFocused) {
+        editor.commands.focus('end');
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [autoFocus, editor]);
+
+  useEffect(() => {
     if (!editor) return;
     const docChanged = prevDocIdRef.current !== docId;
     prevDocIdRef.current = docId;
@@ -2045,8 +2198,8 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
   // Listen for custom open-popover / open-modal triggers from TiptapThumbToolbar
   useEffect(() => {
-    if (!editor) return;
-    const dom = editor.view.dom;
+    if (!editor || editor.isDestroyed) return;
+    let attachedDom: HTMLElement | null = null;
     const onOpenLink = () => {
       openLinkPopoverRef.current(editor, 'edit');
     };
@@ -2067,13 +2220,29 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         insertPos: editor.state.selection.from,
       });
     };
-    dom.addEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
-    dom.addEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
-    dom.addEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
+    const detach = () => {
+      if (!attachedDom) return;
+      attachedDom.removeEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
+      attachedDom.removeEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
+      attachedDom.removeEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
+      attachedDom = null;
+    };
+    const attach = () => {
+      const dom = getMountedEditorDom(editor);
+      if (!dom || dom === attachedDom) return;
+      detach();
+      attachedDom = dom;
+      dom.addEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
+      dom.addEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
+      dom.addEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
+    };
+    attach();
+    editor.on('mount', attach);
+    editor.on('unmount', detach);
     return () => {
-      dom.removeEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
-      dom.removeEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
-      dom.removeEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
+      editor.off('mount', attach);
+      editor.off('unmount', detach);
+      detach();
     };
   }, [editor]);
 
@@ -2086,7 +2255,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     const onMouseDown = (e: MouseEvent) => {
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest('.kanso-link-popover')) return;
-      if (targetEl?.closest('a[href]') && editor?.view.dom.contains(targetEl)) return;
+      if (targetEl?.closest('a[href]') && getMountedEditorDom(editor)?.contains(targetEl)) return;
       setLinkPopover(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2103,6 +2272,43 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [linkPopover, editor]);
+
+  // Dismiss block handle menu on outside click, Escape, or scroll
+  useEffect(() => {
+    if (!blockMenuTarget) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('.kanso-block-menu') || targetEl?.closest('.kanso-block-gutter')) {
+        return;
+      }
+      setBlockMenuTarget(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setBlockMenuTarget(null);
+        editor?.commands.focus();
+      }
+    };
+    const onScroll = () => setBlockMenuTarget(null);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [blockMenuTarget, editor]);
+
+  // Clear pending rAF on unmount
+  useEffect(() => {
+    return () => {
+      if (hoverRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverRafRef.current);
+      }
+    };
+  }, []);
 
   if (!editor) return null;
 
@@ -2281,8 +2487,8 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     let targetNote: Entry | null = null;
     if (candidate.kind === 'note') {
       targetNote = candidate.note;
-    } else if (onCreateLinkedNote) {
-      targetNote = onCreateLinkedNote(candidate.title);
+    } else if (effectiveOnCreateLinkedNote) {
+      targetNote = effectiveOnCreateLinkedNote(candidate.title);
     }
     if (targetNote) {
       const chain = editor.chain().focus();
@@ -2873,10 +3079,271 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     </div>
   );
 
+  const floatingSelectionBar = selectionBar ? (
+    <div
+      role="toolbar"
+      aria-label="Text formatting"
+      className="fixed z-[65] -translate-x-1/2 flex items-center gap-0.5 px-1.5 py-1 rounded-xl border max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar"
+      style={{
+        top: selectionBar.top,
+        left: selectionBar.left,
+        backgroundColor: 'var(--bg-elevated)',
+        borderColor: 'var(--border-strong)',
+        boxShadow: 'var(--shadow-popover)',
+      }}
+    >
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('heading', { level: 1 })}
+        onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
+        label="Heading 1"
+      >
+        <Heading1 className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('heading', { level: 2 })}
+        onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+        label="Heading 2"
+      >
+        <Heading2 className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('heading', { level: 3 })}
+        onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+        label="Heading 3"
+      >
+        <Heading3 className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+
+      <span
+        className="mx-0.5 h-4 w-px shrink-0"
+        style={{ backgroundColor: 'var(--border-subtle)' }}
+        aria-hidden="true"
+      />
+
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('bold')}
+        onClick={() => editor.chain().focus().toggleBold().run()}
+        label="Bold"
+      >
+        <Bold className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('italic')}
+        onClick={() => editor.chain().focus().toggleItalic().run()}
+        label="Italic"
+      >
+        <Italic className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('strike')}
+        onClick={() => editor.chain().focus().toggleStrike().run()}
+        label="Strikethrough"
+      >
+        <Strikethrough className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('code')}
+        onClick={() => editor.chain().focus().toggleCode().run()}
+        label="Inline code"
+      >
+        <Code className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('link')}
+        onClick={() => openLinkPopoverForEditor(editor, 'edit')}
+        label="Insert or edit web link"
+      >
+        <Link2 className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+
+      <span
+        className="mx-0.5 h-4 w-px shrink-0"
+        style={{ backgroundColor: 'var(--border-subtle)' }}
+        aria-hidden="true"
+      />
+
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('blockquote')}
+        onClick={() => editor.chain().focus().toggleBlockquote().run()}
+        label="Quote"
+      >
+        <Quote className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('bulletList')}
+        onClick={() => editor.chain().focus().toggleBulletList().run()}
+        label="Bullet list"
+      >
+        <List className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+      <ToolbarBtn
+        size="sm"
+        active={editor.isActive('taskList')}
+        onClick={() => editor.chain().focus().toggleTaskList().run()}
+        label="Checklist"
+      >
+        <CheckSquare className="w-3.5 h-3.5" />
+      </ToolbarBtn>
+
+      {effectiveAllNotes && effectiveOnCreateLinkedNote && (
+        <>
+          <span
+            className="mx-0.5 h-4 w-px shrink-0"
+            style={{ backgroundColor: 'var(--border-subtle)' }}
+            aria-hidden="true"
+          />
+          <ToolbarBtn
+            size="sm"
+            onClick={() => {
+              const { from, to } = editor.state.selection;
+              if (from >= to) return;
+              const selectedText = editor.state.doc
+                .textBetween(from, to, ' ')
+                .trim();
+              if (!selectedText) return;
+              const existing = effectiveAllNotes.find(
+                (n) =>
+                  !n.archived &&
+                  (n.title || '').trim().toLowerCase() ===
+                    selectedText.toLowerCase(),
+              );
+              const target = existing || effectiveOnCreateLinkedNote(selectedText);
+              editor
+                .chain()
+                .focus()
+                .deleteRange({ from, to })
+                .insertContent([
+                  {
+                    type: 'wikiLink',
+                    attrs: {
+                      noteId: target.id,
+                      title: target.title || selectedText,
+                    },
+                  },
+                  { type: 'text', text: ' ' },
+                ])
+                .run();
+              setSelectionBar(null);
+            }}
+            label="Turn selection into [[Wiki Link]]"
+          >
+            <FileText className="w-3.5 h-3.5" />
+          </ToolbarBtn>
+        </>
+      )}
+
+      {onAnnotateSelection && (
+        <>
+          <span
+            className="mx-0.5 h-4 w-px shrink-0"
+            style={{ backgroundColor: 'var(--border-subtle)' }}
+            aria-hidden="true"
+          />
+          <ToolbarBtn
+            size="sm"
+            active={editor.isActive('aiAnnotation')}
+            onClick={() => {
+              const { from, to } = editor.state.selection;
+              if (from >= to) return;
+              const quoteText = editor.state.doc.textBetween(from, to, ' ').trim();
+              if (!quoteText) return;
+              onAnnotateSelectionRef.current?.({
+                quoteText,
+                applyMark: (annotationId, color) => {
+                  editor
+                    .chain()
+                    .focus()
+                    .setTextSelection({ from, to })
+                    .setMark('aiAnnotation', { annotationId, highlightColor: color })
+                    .run();
+                },
+              });
+              setSelectionBar(null);
+            }}
+            label="Highlight & Add Margin Note"
+          >
+            <Highlighter className="w-3.5 h-3.5" />
+          </ToolbarBtn>
+        </>
+      )}
+    </div>
+  ) : null;
+
   // ================= BORDERLESS CANVAS VARIANT =================
   if (variant === 'borderless') {
+    const activeHandleTarget = blockMenuTarget?.block ?? hoveredBlock;
+
+    const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!blockHandles || blockMenuTarget || draggingBlock || !wrapperRef.current) return;
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      if (hoverRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverRafRef.current);
+      }
+      hoverRafRef.current = window.requestAnimationFrame(() => {
+        hoverRafRef.current = null;
+        if (!wrapperRef.current || !editor || editor.isDestroyed) return;
+        const resolved = resolveHoverBlock(editor, clientX, clientY, wrapperRef.current);
+        setHoveredBlock((prev) => {
+          if (!resolved && !prev) return prev;
+          if (
+            resolved &&
+            prev &&
+            resolved.pos === prev.pos &&
+            Math.abs(resolved.top - prev.top) < 2 &&
+            Math.abs(resolved.left - prev.left) < 2
+          ) {
+            return prev;
+          }
+          return resolved;
+        });
+      });
+    };
+
     return (
-      <div ref={wrapperRef} className="relative">
+      <div
+        ref={wrapperRef}
+        className="relative"
+        onMouseMove={blockHandles ? handleCanvasMouseMove : undefined}
+        onMouseLeave={() => {
+          if (blockHandles && !blockMenuTarget && !draggingBlock) {
+            setHoveredBlock(null);
+          }
+        }}
+        onDragOver={(e) => {
+          if (!blockHandles || !draggingBlock || !wrapperRef.current) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          const next = computeDropTarget(
+            editor,
+            e.clientX,
+            e.clientY,
+            draggingBlock,
+            wrapperRef.current,
+          );
+          setDropTarget(next);
+        }}
+        onDrop={(e) => {
+          if (!blockHandles || !draggingBlock) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (dropTarget) {
+            executeBlockDrop(editor, draggingBlock, dropTarget);
+          }
+          setDraggingBlock(null);
+          setDropTarget(null);
+        }}
+      >
         {/* Subtle Desktop Editorial Toolbar for DetailSheet */}
         {!hideBorderlessToolbar && (
         <div
@@ -3077,209 +3544,105 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         {tableControlsBar}
 
         {/* Floating Selection Toolbar (appears above highlighted text on desktop & touch) */}
-        {selectionBar && (
+        {floatingSelectionBar}
+
+        {/* Desktop Hover Block Gutter (+ Insert & Drag/Action Grip) */}
+        {blockHandles && editor.isEditable && activeHandleTarget && (
           <div
-            role="toolbar"
-            aria-label="Text formatting"
-            className="fixed z-[65] -translate-x-1/2 flex items-center gap-0.5 px-1.5 py-1 rounded-xl border max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar"
+            className="kanso-block-gutter hidden lg:flex items-center gap-0.5 absolute z-30 select-none transition-[top,left] duration-75"
             style={{
-              top: selectionBar.top,
-              left: selectionBar.left,
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-              boxShadow: 'var(--shadow-popover)',
+              top: Math.max(0, activeHandleTarget.top + 2),
+              left: Math.max(0, activeHandleTarget.left - 44),
             }}
+            contentEditable={false}
           >
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('heading', { level: 1 })}
-              onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}
-              label="Heading 1"
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                insertBlockBelow(editor, activeHandleTarget.endPos, true);
+                setBlockMenuTarget(null);
+              }}
+              title="Insert block below"
+              aria-label="Insert block below"
+              className="h-5 w-5 rounded flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: 'var(--text-muted)' }}
             >
-              <Heading1 className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('heading', { level: 2 })}
-              onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-              label="Heading 2"
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData(
+                  'application/x-kanso-block',
+                  String(activeHandleTarget.pos),
+                );
+                e.dataTransfer.effectAllowed = 'move';
+                setDraggingBlock(activeHandleTarget);
+                setBlockMenuTarget(null);
+              }}
+              onDragEnd={() => {
+                setDraggingBlock(null);
+                setDropTarget(null);
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (blockMenuTarget?.block.pos === activeHandleTarget.pos) {
+                  setBlockMenuTarget(null);
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                const menuW = 216;
+                const menuH = 260;
+                const clampedLeft = Math.max(
+                  12,
+                  Math.min(window.innerWidth - menuW - 12, rect.left),
+                );
+                const openAbove =
+                  rect.bottom + menuH > window.innerHeight - 24 && rect.top > menuH + 16;
+                setBlockMenuTarget({
+                  block: activeHandleTarget,
+                  top: openAbove ? Math.max(12, rect.top - menuH - 6) : rect.bottom + 6,
+                  left: clampedLeft,
+                  showTurnInto: false,
+                });
+              }}
+              title="Drag to move or click for block actions"
+              aria-label="Block actions"
+              className="h-5 w-5 rounded flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing"
+              style={{
+                backgroundColor:
+                  blockMenuTarget?.block.pos === activeHandleTarget.pos
+                    ? 'var(--accent-soft)'
+                    : 'transparent',
+                color:
+                  blockMenuTarget?.block.pos === activeHandleTarget.pos
+                    ? 'var(--accent)'
+                    : 'var(--text-muted)',
+              }}
             >
-              <Heading2 className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('heading', { level: 3 })}
-              onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-              label="Heading 3"
-            >
-              <Heading3 className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-
-            <span
-              className="mx-0.5 h-4 w-px shrink-0"
-              style={{ backgroundColor: 'var(--border-subtle)' }}
-              aria-hidden="true"
-            />
-
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('bold')}
-              onClick={() => editor.chain().focus().toggleBold().run()}
-              label="Bold"
-            >
-              <Bold className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('italic')}
-              onClick={() => editor.chain().focus().toggleItalic().run()}
-              label="Italic"
-            >
-              <Italic className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('strike')}
-              onClick={() => editor.chain().focus().toggleStrike().run()}
-              label="Strikethrough"
-            >
-              <Strikethrough className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('code')}
-              onClick={() => editor.chain().focus().toggleCode().run()}
-              label="Inline code"
-            >
-              <Code className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('link')}
-              onClick={() => openLinkPopoverForEditor(editor, 'edit')}
-              label="Insert or edit web link"
-            >
-              <Link2 className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-
-            <span
-              className="mx-0.5 h-4 w-px shrink-0"
-              style={{ backgroundColor: 'var(--border-subtle)' }}
-              aria-hidden="true"
-            />
-
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('blockquote')}
-              onClick={() => editor.chain().focus().toggleBlockquote().run()}
-              label="Quote"
-            >
-              <Quote className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('bulletList')}
-              onClick={() => editor.chain().focus().toggleBulletList().run()}
-              label="Bullet list"
-            >
-              <List className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-            <ToolbarBtn
-              size="sm"
-              active={editor.isActive('taskList')}
-              onClick={() => editor.chain().focus().toggleTaskList().run()}
-              label="Checklist"
-            >
-              <CheckSquare className="w-3.5 h-3.5" />
-            </ToolbarBtn>
-
-            {allNotes && onCreateLinkedNote && (
-              <>
-                <span
-                  className="mx-0.5 h-4 w-px shrink-0"
-                  style={{ backgroundColor: 'var(--border-subtle)' }}
-                  aria-hidden="true"
-                />
-                <ToolbarBtn
-                  size="sm"
-                  onClick={() => {
-                    const { from, to } = editor.state.selection;
-                    if (from >= to) return;
-                    const selectedText = editor.state.doc
-                      .textBetween(from, to, ' ')
-                      .trim();
-                    if (!selectedText) return;
-                    const existing = allNotes.find(
-                      (n) =>
-                        !n.archived &&
-                        (n.title || '').trim().toLowerCase() ===
-                          selectedText.toLowerCase(),
-                    );
-                    const target = existing || onCreateLinkedNote(selectedText);
-                    editor
-                      .chain()
-                      .focus()
-                      .deleteRange({ from, to })
-                      .insertContent([
-                        {
-                          type: 'wikiLink',
-                          attrs: {
-                            noteId: target.id,
-                            title: target.title || selectedText,
-                          },
-                        },
-                        { type: 'text', text: ' ' },
-                      ])
-                      .run();
-                    setSelectionBar(null);
-                  }}
-                  label="Turn selection into [[Wiki Link]]"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                </ToolbarBtn>
-              </>
-            )}
-
-            {onAnnotateSelection && (
-              <>
-                <span
-                  className="mx-0.5 h-4 w-px shrink-0"
-                  style={{ backgroundColor: 'var(--border-subtle)' }}
-                  aria-hidden="true"
-                />
-                <ToolbarBtn
-                  size="sm"
-                  active={editor.isActive('aiAnnotation')}
-                  onClick={() => {
-                    const { from, to } = editor.state.selection;
-                    if (from >= to) return;
-                    const quoteText = editor.state.doc.textBetween(from, to, ' ').trim();
-                    if (!quoteText) return;
-                    onAnnotateSelectionRef.current?.({
-                      quoteText,
-                      applyMark: (annotationId, color) => {
-                        editor
-                          .chain()
-                          .focus()
-                          .setTextSelection({ from, to })
-                          .setMark('aiAnnotation', { annotationId, highlightColor: color })
-                          .run();
-                      },
-                    });
-                    setSelectionBar(null);
-                  }}
-                  label="Highlight & Add Margin Note"
-                >
-                  <Highlighter className="w-3.5 h-3.5" />
-                </ToolbarBtn>
-              </>
-            )}
+              <GripVertical className="w-3.5 h-3.5" />
+            </button>
           </div>
+        )}
+
+        {/* Drag-and-drop insertion line */}
+        {blockHandles && draggingBlock && dropTarget && (
+          <div
+            className="kanso-block-drop-line"
+            style={{
+              top: dropTarget.lineTop,
+              left: dropTarget.lineLeft,
+              width: dropTarget.lineWidth,
+            }}
+          />
         )}
 
         {/* Pure Borderless Writing Canvas */}
         <div
-          className={`kanso-tiptap kanso-notion-editor cursor-text${compact ? ' kanso-tiptap-compact' : ''}`}
+          className={`kanso-tiptap kanso-notion-editor cursor-text${compact ? ' kanso-tiptap-compact' : ''}${blockHandles ? ' kanso-tiptap-handles' : ''}`}
           style={compact ? undefined : { minHeight }}
           onClick={() => {
             if (!editor.isFocused) editor.commands.focus();
@@ -3287,6 +3650,146 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         >
           <EditorContent editor={editor} />
         </div>
+
+        {/* Desktop Block Handle Action Menu */}
+        {blockHandles && blockMenuTarget && (
+          <div
+            className="kanso-block-menu fixed z-[75] w-54 rounded-xl border p-1.5 space-y-0.5 max-h-[340px] overflow-y-auto"
+            style={{
+              top: blockMenuTarget.top,
+              left: blockMenuTarget.left,
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-popover)',
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider flex items-center justify-between"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <span>{blockMenuTarget.block.label}</span>
+              {blockMenuTarget.showTurnInto && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBlockMenuTarget((prev) =>
+                      prev ? { ...prev, showTurnInto: false } : null,
+                    )
+                  }
+                  className="text-[10px] font-medium hover:underline cursor-pointer"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  Back
+                </button>
+              )}
+            </div>
+
+            {blockMenuTarget.showTurnInto ? (
+              <div className="space-y-0.5">
+                {BLOCK_TURN_INTO_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  return (
+                    <button
+                      key={opt.type}
+                      type="button"
+                      onClick={() => {
+                        turnBlockIntoType(
+                          editor,
+                          blockMenuTarget.block.pos,
+                          opt.type,
+                          markPendingToggleHeadingFocus,
+                        );
+                        setBlockMenuTarget(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBlockMenuTarget((prev) =>
+                      prev ? { ...prev, showTurnInto: true } : null,
+                    )
+                  }
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 opacity-80" />
+                    <span>Turn into</span>
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+                </button>
+                <button
+                  type="button"
+                  disabled={blockMenuTarget.block.indexInParent <= 0}
+                  onClick={() => {
+                    moveBlockByStep(editor, blockMenuTarget.block.pos, -1);
+                    setBlockMenuTarget(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <ArrowUp className="w-3.5 h-3.5 opacity-80" />
+                  <span>Move up</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    blockMenuTarget.block.indexInParent >=
+                    blockMenuTarget.block.childCountInParent - 1
+                  }
+                  onClick={() => {
+                    moveBlockByStep(editor, blockMenuTarget.block.pos, 1);
+                    setBlockMenuTarget(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <ArrowDown className="w-3.5 h-3.5 opacity-80" />
+                  <span>Move down</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    duplicateBlockAt(editor, blockMenuTarget.block.pos);
+                    setBlockMenuTarget(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Copy className="w-3.5 h-3.5 opacity-80" />
+                  <span>Duplicate block</span>
+                </button>
+                <div
+                  className="my-1 h-px"
+                  style={{ backgroundColor: 'var(--border-subtle)' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteBlockAt(editor, blockMenuTarget.block.pos);
+                    setBlockMenuTarget(null);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: 'var(--danger)' }}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete block</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
         {slashMenu}
         {wikiMenu}
@@ -3729,10 +4232,20 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         </div>
       )}
 
-      <div className="kanso-tiptap px-4 py-3" style={{ minHeight }}>
+      <div
+        className={`kanso-tiptap cursor-text ${compact ? 'px-3 py-2.5' : 'px-4 py-3'}`}
+        style={{
+          minHeight,
+          ['--kanso-tiptap-min-h' as string]: `${minHeight}px`,
+        } as React.CSSProperties}
+        onClick={() => {
+          if (!editor.isFocused) editor.commands.focus();
+        }}
+      >
         <EditorContent editor={editor} />
       </div>
 
+      {floatingSelectionBar}
       {slashMenu}
       {wikiMenu}
       {linkPopoverNode}
@@ -3741,21 +4254,24 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 };
 
 /* ============================================================================
-   Mobile Thumb-Zone Formatting Toolbar (Pinned at bottom of mobile DetailSheet)
+   Mobile Thumb-Zone Formatting & Active-Block Toolbar (Pinned at bottom)
    ============================================================================ */
 
 interface TiptapThumbToolbarProps {
   editor: Editor | null;
   onDone: () => void;
   dismissMode?: 'done' | 'keyboard';
+  showBlockActions?: boolean;
 }
 
 export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
   editor,
   onDone,
   dismissMode = 'done',
+  showBlockActions = true,
 }) => {
   const [, bump] = useState(0);
+  const [turnMenuOpen, setTurnMenuOpen] = useState(false);
 
   useEffect(() => {
     if (!editor) return;
@@ -3768,13 +4284,19 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
     };
   }, [editor]);
 
+  const activeBlock =
+    showBlockActions && editor && !editor.isDestroyed
+      ? resolveActiveBlock(editor)
+      : null;
+
   const ThumbBtn: React.FC<{
     active?: boolean;
     disabled?: boolean;
+    danger?: boolean;
     onAction: () => void;
     label: string;
     children: React.ReactNode;
-  }> = ({ active, disabled, onAction, label, children }) => (
+  }> = ({ active, disabled, danger, onAction, label, children }) => (
     <button
       type="button"
       disabled={disabled || !editor}
@@ -3784,10 +4306,14 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
       }}
       title={label}
       aria-label={label}
-      className="h-10 w-10 shrink-0 flex items-center justify-center rounded-lg transition-colors disabled:opacity-35"
+      className="h-11 min-w-[44px] px-1.5 shrink-0 flex items-center justify-center rounded-lg transition-colors disabled:opacity-35"
       style={{
         backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-        color: active ? 'var(--accent)' : 'var(--text-secondary)',
+        color: danger
+          ? 'var(--danger)'
+          : active
+            ? 'var(--accent)'
+            : 'var(--text-secondary)',
       }}
     >
       {children}
@@ -3796,13 +4322,133 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
 
   return (
     <div
-      className="lg:hidden shrink-0 border-t pb-safe"
+      className="lg:hidden relative shrink-0 border-t pb-safe"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
       }}
     >
-      <div className="flex items-center gap-1 px-2 py-1.5">
+      {showBlockActions && editor && turnMenuOpen && activeBlock && (
+        <div
+          className="absolute bottom-full left-2 right-2 mb-1.5 z-[75] rounded-xl border p-1.5 max-h-[220px] overflow-y-auto grid grid-cols-2 gap-1"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-strong)',
+            boxShadow: 'var(--shadow-popover)',
+          }}
+        >
+          {BLOCK_TURN_INTO_OPTIONS.map((opt) => {
+            const Icon = opt.icon;
+            return (
+              <button
+                key={opt.type}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  turnBlockIntoType(
+                    editor,
+                    activeBlock.pos,
+                    opt.type,
+                    markPendingToggleHeadingFocus,
+                  );
+                  setTurnMenuOpen(false);
+                }}
+                className="min-h-[44px] flex items-center gap-2 px-2.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-hover)]"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                <span className="truncate">{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {showBlockActions && editor && (
+        <div
+          className="flex items-center gap-0.5 px-1.5 py-0.5 border-b overflow-x-auto no-scrollbar"
+          style={{
+            backgroundColor: 'var(--bg-surface-subtle)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <span
+            className="px-2 text-[11px] font-semibold uppercase tracking-wider shrink-0"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {activeBlock?.label || 'Block'}
+          </span>
+          <ThumbBtn
+            disabled={!activeBlock || activeBlock.indexInParent <= 0}
+            onAction={() => {
+              if (activeBlock) moveBlockByStep(editor, activeBlock.pos, -1);
+            }}
+            label="Move block up"
+          >
+            <ArrowUp className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            disabled={
+              !activeBlock ||
+              activeBlock.indexInParent >= activeBlock.childCountInParent - 1
+            }
+            onAction={() => {
+              if (activeBlock) moveBlockByStep(editor, activeBlock.pos, 1);
+            }}
+            label="Move block down"
+          >
+            <ArrowDown className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            disabled={!editor || editor.isActive('table')}
+            onAction={() => {
+              outdentBlock(editor);
+            }}
+            label="Outdent block"
+          >
+            <Outdent className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            disabled={!editor || editor.isActive('table')}
+            onAction={() => {
+              indentBlock(editor);
+            }}
+            label="Indent / nest block"
+          >
+            <Indent className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            active={turnMenuOpen}
+            disabled={!activeBlock}
+            onAction={() => setTurnMenuOpen((v) => !v)}
+            label="Turn block into"
+          >
+            <RefreshCw className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            disabled={!activeBlock}
+            onAction={() => {
+              if (activeBlock) duplicateBlockAt(editor, activeBlock.pos);
+            }}
+            label="Duplicate block"
+          >
+            <Copy className="w-4 h-4" />
+          </ThumbBtn>
+          <ThumbBtn
+            danger
+            disabled={!activeBlock}
+            onAction={() => {
+              if (activeBlock) deleteBlockAt(editor, activeBlock.pos);
+              setTurnMenuOpen(false);
+            }}
+            label="Delete block"
+          >
+            <Trash2 className="w-4 h-4" />
+          </ThumbBtn>
+        </div>
+      )}
+
+      <div className="flex items-center gap-1 px-1.5 py-0.5">
         <div className="flex-1 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
           <ThumbBtn
             onAction={() => {
@@ -3851,7 +4497,7 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
           <ThumbBtn
             active={editor?.isActive('link')}
             onAction={() => {
-              editor?.view.dom.dispatchEvent(new CustomEvent(OPEN_LINK_POPOVER_EVENT));
+              getMountedEditorDom(editor)?.dispatchEvent(new CustomEvent(OPEN_LINK_POPOVER_EVENT));
             }}
             label="Insert or edit web link"
           >
@@ -3938,7 +4584,7 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
           </ThumbBtn>
           <ThumbBtn
             onAction={() => {
-              editor?.view.dom.dispatchEvent(new CustomEvent(OPEN_IMAGE_MODAL_EVENT));
+              getMountedEditorDom(editor)?.dispatchEvent(new CustomEvent(OPEN_IMAGE_MODAL_EVENT));
             }}
             label="Embed image"
           >
@@ -3946,7 +4592,7 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
           </ThumbBtn>
           <ThumbBtn
             onAction={() => {
-              editor?.view.dom.dispatchEvent(new CustomEvent(OPEN_BOOKMARK_MODAL_EVENT));
+              getMountedEditorDom(editor)?.dispatchEvent(new CustomEvent(OPEN_BOOKMARK_MODAL_EVENT));
             }}
             label="Web bookmark"
           >
@@ -3986,7 +4632,7 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
             }}
             title="Hide keyboard"
             aria-label="Hide keyboard"
-            className="h-9 w-9 rounded-lg flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+            className="h-11 w-11 rounded-lg flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
             style={{
               color: 'var(--text-secondary)',
             }}
@@ -3997,7 +4643,7 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
           <button
             type="button"
             onClick={onDone}
-            className="h-9 px-3.5 rounded-lg text-xs font-semibold shrink-0 transition-colors"
+            className="h-11 px-3.5 rounded-lg text-xs font-semibold shrink-0 transition-colors"
             style={{
               backgroundColor: 'var(--accent)',
               color: 'var(--accent-fg)',

@@ -649,7 +649,7 @@ export interface R2WorkspaceSyncConfig {
   syncAiChats?: boolean;
 }
 
-export type R2WorkspaceObjectKind = "note" | "li" | "img" | "ai";
+export type R2WorkspaceObjectKind = "note" | "li" | "img" | "ai" | "contact";
 
 export interface R2WorkspaceSectionManifestEntry {
   section: GistWorkspaceSectionKey;
@@ -719,6 +719,7 @@ export interface R2PayloadDiagnostics {
 
 import type {
   ContactAddress,
+  ContactBodyRecord,
   ContactCircle,
   ContactClosenessTier,
   ContactCustomField,
@@ -784,6 +785,7 @@ export type {
   AiTurnSource,
   AiVaultJumpRequest,
   ContactAddress,
+  ContactBodyRecord,
   ContactCircle,
   ContactClosenessTier,
   ContactCustomField,

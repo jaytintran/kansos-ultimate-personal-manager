@@ -45,6 +45,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { useBodyDraftSync } from "../hooks/useBodyDraftSync";
 import { useEntryContent, useListItemContent } from "../lib/bodyStore";
 import {
   getNoteAncestorChain,
@@ -333,7 +334,29 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     () => (isEntryMode ? initialEntrySrc?.icon : "") ?? "",
   );
   const [noteIconPickerOpen, setNoteIconPickerOpen] = useState(false);
-  const [content, setContent] = useState(() => resolvedAsyncContent);
+
+  const commitDetailBody = useCallback(
+    (id: string, nextContent: string) => {
+      if (isEntryMode) {
+        updateEntry(id, { content: nextContent });
+      } else if (target?.mode === "list_item") {
+        updateListItem(id, { content: nextContent });
+      }
+    },
+    [isEntryMode, target?.mode, updateEntry, updateListItem],
+  );
+
+  const {
+    draft: content,
+    setDraft: setContent,
+    flushNow: flushBodySave,
+  } = useBodyDraftSync({
+    entityId: activeId || "",
+    persistedContent: resolvedAsyncContent,
+    isLoading: isBodyLoading,
+    debounceMs: 350,
+    onCommit: commitDetailBody,
+  });
   const [tags, setTags] = useState<string[]>(
     () =>
       (isEntryMode
@@ -430,9 +453,6 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const debounceTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
-  const isBodyLoadingRef = useRef(isBodyLoading);
-  isBodyLoadingRef.current = isBodyLoading;
-  const wasBodyLoadingRef = useRef(isBodyLoading);
 
   // Auto-resize display title textarea
   useEffect(() => {
@@ -477,7 +497,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       setTitle(nextTitle);
       setNoteIcon(nextNoteIcon);
       setNoteIconPickerOpen(false);
-      setContent(nextContent);
+      if (!existingEntry) setContent(nextContent);
       setTags(nextTags);
       setPinned(nextPinned);
       setLocation(nextLocation);
@@ -493,7 +513,6 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       lastSavedSnapRef.current = JSON.stringify({
         title: nextTitle,
         noteIcon: nextNoteIcon,
-        content: nextContent,
         tags: nextTags,
         pinned: nextPinned,
         location: nextLocation,
@@ -555,7 +574,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       setListStatus(nextStatus);
       setListId(nextListId);
       setTags(nextTags);
-      setContent(nextContent);
+      if (!existingListItem) setContent(nextContent);
       setListDueDate(nextDue);
       setListUrl(nextUrl);
       setListCoverUrl(nextCoverUrl);
@@ -567,7 +586,6 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         listStatus: nextStatus,
         listId: nextListId,
         tags: nextTags,
-        content: nextContent,
         listDueDate: nextDue,
         listUrl: nextUrl,
         listCoverUrl: nextCoverUrl,
@@ -581,30 +599,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     (target?.draft as Partial<Entry> | undefined)?.parentId,
   ]);
 
-  // Sync async IndexedDB body hydration once loading completes
-  useEffect(() => {
-    if (isBodyLoading) {
-      wasBodyLoadingRef.current = true;
-      return;
-    }
-    if (!wasBodyLoadingRef.current) return;
-    wasBodyLoadingRef.current = false;
-
-    setContent(resolvedAsyncContent);
-    if (lastSavedSnapRef.current) {
-      try {
-        const parsed = JSON.parse(lastSavedSnapRef.current);
-        parsed.content = resolvedAsyncContent;
-        lastSavedSnapRef.current = JSON.stringify(parsed);
-      } catch {
-        // Ignore parse fallback
-      }
-    }
-  }, [isBodyLoading, resolvedAsyncContent]);
-
   // Flush save routine with snapshot deduplication
   const flushSave = useCallback(() => {
-    if (!target || isBodyLoadingRef.current) return;
+    if (!target) return;
 
     const liveHtml =
       editorInstance && !editorInstance.isDestroyed
@@ -613,11 +610,17 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     const effectiveContent =
       liveHtml !== null ? (liveHtml === "<p></p>" ? "" : liveHtml) : content;
 
+    if (activeId) {
+      if (effectiveContent !== content) {
+        setContent(effectiveContent);
+      }
+      flushBodySave();
+    }
+
     if (isEntryMode) {
       const snapObj = {
         title,
         noteIcon,
-        content: effectiveContent,
         tags,
         pinned,
         location,
@@ -631,47 +634,67 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         listItemLinks,
       };
       const snap = JSON.stringify(snapObj);
-      if (snap === lastSavedSnapRef.current) return;
-
-      const patch: Partial<Entry> = {
-        title:
-          title.trim() ||
-          (target.mode === "note" ? "Untitled Note" : "Untitled"),
-        icon:
-          target.mode === "note" || target.mode === "event"
-            ? noteIcon || ""
-            : undefined,
-        content: effectiveContent,
-        tags,
-        pinned,
-        location,
-        eventCategory: target.mode === "event" ? eventCategory : undefined,
-        attendance: target.mode === "event" ? attendance : undefined,
-        listIds,
-        syncToTimeline: target.mode === "note" ? syncToTimeline : undefined,
-        notebookId: target.mode === "note" ? notebookId : undefined,
-        parentId: target.mode === "note" ? parentId : undefined,
-        bookLink: target.mode === "note" ? bookLink : undefined,
-        listItemLinks:
-          target.mode === "note"
-            ? listItemLinks.length > 0
-              ? listItemLinks
-              : undefined
-            : undefined,
-      };
 
       if (activeId) {
-        updateEntry(activeId, patch);
+        if (snap === lastSavedSnapRef.current) return;
+        updateEntry(activeId, {
+          title:
+            title.trim() ||
+            (target.mode === "note" ? "Untitled Note" : "Untitled"),
+          icon:
+            target.mode === "note" || target.mode === "event"
+              ? noteIcon || ""
+              : undefined,
+          tags,
+          pinned,
+          location,
+          eventCategory: target.mode === "event" ? eventCategory : undefined,
+          attendance: target.mode === "event" ? attendance : undefined,
+          listIds,
+          syncToTimeline: target.mode === "note" ? syncToTimeline : undefined,
+          notebookId: target.mode === "note" ? notebookId : undefined,
+          parentId: target.mode === "note" ? parentId : undefined,
+          bookLink: target.mode === "note" ? bookLink : undefined,
+          listItemLinks:
+            target.mode === "note"
+              ? listItemLinks.length > 0
+                ? listItemLinks
+                : undefined
+              : undefined,
+        });
+        lastSavedSnapRef.current = snap;
       } else if (title.trim() || effectiveContent.trim()) {
         const created = createEntry({
           ...(target.draft as Partial<Entry>),
           type: target.mode as Entry["type"],
-          ...patch,
+          title:
+            title.trim() ||
+            (target.mode === "note" ? "Untitled Note" : "Untitled"),
+          icon:
+            target.mode === "note" || target.mode === "event"
+              ? noteIcon || ""
+              : undefined,
+          content: effectiveContent,
+          tags,
+          pinned,
+          location,
+          eventCategory: target.mode === "event" ? eventCategory : undefined,
+          attendance: target.mode === "event" ? attendance : undefined,
+          listIds,
+          syncToTimeline: target.mode === "note" ? syncToTimeline : undefined,
+          notebookId: target.mode === "note" ? notebookId : undefined,
+          parentId: target.mode === "note" ? parentId : undefined,
+          bookLink: target.mode === "note" ? bookLink : undefined,
+          listItemLinks:
+            target.mode === "note"
+              ? listItemLinks.length > 0
+                ? listItemLinks
+                : undefined
+              : undefined,
         });
         setCreatedId(created.id);
+        lastSavedSnapRef.current = snap;
       }
-      if (effectiveContent !== content) setContent(effectiveContent);
-      lastSavedSnapRef.current = snap;
     } else if (target.mode === "habit") {
       const snapObj = {
         title,
@@ -706,18 +729,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         listStatus,
         listId,
         tags,
-        content: effectiveContent,
         listDueDate,
         listUrl,
         listCoverUrl,
       };
       const snap = JSON.stringify(snapObj);
-      if (snap === lastSavedSnapRef.current) {
-        if (activeId) {
-          setListItemBookLink(activeId, listBookLink);
-        }
-        return;
-      }
 
       const scheduledAt = listDueDate
         ? new Date(`${listDueDate}T12:00:00`).toISOString()
@@ -730,22 +746,21 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const normalizedCoverUrl = trimmedCoverUrl
         ? normalizeExternalUrl(trimmedCoverUrl) || trimmedCoverUrl
         : undefined;
-      const patch: Partial<ListItem> = {
+      const metaPatch: Partial<ListItem> = {
         title: title.trim() || "Untitled Item",
         subtitle: listSubtitle.trim(),
         status: listStatus,
         listId,
         tags,
-        content: effectiveContent,
         url: normalizedUrl,
         coverUrl: normalizedCoverUrl,
         scheduledAt,
       };
 
       if (activeId) {
-        updateListItem(activeId, patch);
         setListItemBookLink(activeId, listBookLink);
-        if (effectiveContent !== content) setContent(effectiveContent);
+        if (snap === lastSavedSnapRef.current) return;
+        updateListItem(activeId, metaPatch);
         lastSavedSnapRef.current = snap;
       } else if (
         (title.trim() || effectiveContent.trim() || trimmedUrl) &&
@@ -757,10 +772,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
           listStatus,
         );
         if (created) {
-          updateListItem(created.id, patch);
+          updateListItem(created.id, { ...metaPatch, content: effectiveContent });
           setListItemBookLink(created.id, listBookLink);
           setCreatedId(created.id);
-          if (effectiveContent !== content) setContent(effectiveContent);
           lastSavedSnapRef.current = snap;
         }
       }
@@ -773,6 +787,8 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     title,
     noteIcon,
     content,
+    setContent,
+    flushBodySave,
     tags,
     pinned,
     location,
@@ -804,19 +820,19 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     addListItem,
   ]);
 
-  // Debounced 500ms autosave
+  // Debounced 350ms autosave for metadata & create-mode creation
   useEffect(() => {
     if (!target || isBodyLoading) return;
     if (target.mode === "habit" && !activeId) return;
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
-      if (!isBodyLoadingRef.current) flushSave();
-    }, 500);
+      flushSave();
+    }, 350);
     return () => {
       if (debounceTimerRef.current)
         window.clearTimeout(debounceTimerRef.current);
     };
-  }, [target, activeId, flushSave]);
+  }, [target, activeId, isBodyLoading, flushSave]);
 
   const handleClose = useCallback(() => {
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
@@ -2693,7 +2709,14 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                     docId={target.id || sessionDraftDocIdRef.current}
                     content={content}
                     onChange={setContent}
+                    onBlur={(ed) => {
+                      const html = ed.getHTML();
+                      const normalized = html === "<p></p>" ? "" : html;
+                      if (normalized !== content) setContent(normalized);
+                      flushBodySave();
+                    }}
                     variant="borderless"
+                    blockHandles
                     placeholder={
                       target.mode === "list_item"
                         ? "Write notes, highlights, or type / for blocks..."
@@ -3068,7 +3091,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
         {/* MOBILE THUMB-ZONE BOTTOM TOOLBAR */}
         {hasRichEditor && (
-          <TiptapThumbToolbar editor={editorInstance} onDone={handleClose} />
+          <TiptapThumbToolbar
+            editor={editorInstance}
+            showBlockActions
+            onDone={handleClose}
+          />
         )}
 
         {/* Mobile Habit Create CTA in thumb-zone */}

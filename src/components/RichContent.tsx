@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { common, createLowlight } from 'lowlight';
+import { useEditorWikiLinks } from '../context/EditorWikiLinkContext';
 
 const lowlight = createLowlight(common);
 
@@ -315,6 +316,7 @@ export const RichContent: React.FC<RichContentProps> = ({
   fade = false,
   onTimestampClick,
 }) => {
+  const wikiCtx = useEditorWikiLinks();
   const { html: processed, hasTable } = useMemo(() => processRichHtml(html), [html]);
   if (!processed) return null;
 
@@ -327,6 +329,18 @@ export const RichContent: React.FC<RichContentProps> = ({
       onClick={(e) => {
         const target = e.target as HTMLElement | null;
         if (!fade) {
+          const wikiEl = target?.closest('span[data-wiki-link]') as HTMLElement | null;
+          if (wikiEl && wikiCtx) {
+            e.preventDefault();
+            e.stopPropagation();
+            const noteId = wikiEl.getAttribute('data-note-id') || '';
+            const rawAttr = wikiEl.getAttribute('data-note-title') || '';
+            const textTitle = (wikiEl.textContent || '').replace(/^\[\[|\]\]$/g, '').trim();
+            wikiCtx.onOpenNote(noteId, rawAttr || textTitle, {
+              newTab: e.ctrlKey || e.metaKey,
+            });
+            return;
+          }
           const toggleSummary = target?.closest('.kanso-rich-toggle-summary') as HTMLElement | null;
           if (toggleSummary) {
             const toggleEl = toggleSummary.closest('div[data-type="toggle"]') as HTMLElement | null;

@@ -81,8 +81,14 @@ import {
   extractAudioMetadataFromAndroidUri,
   extractAudioMetadataFromBuffer,
 } from "../lib/audioMetadata";
+import {
+  consumePendingDomainJump,
+  DOMAIN_JUMP_EVENT,
+  type DomainJumpPayload,
+} from "../lib/crossViewBacklinks";
 import { audioDb } from "../lib/db";
 import { getFolderDescendantIds } from "../lib/formatters";
+import { stripHtmlToText } from "../utils/noteMarkdown";
 import { DEFAULT_AUDIO_STATE } from "../data/seedData";
 import type {
   AudioFormat,
@@ -210,6 +216,22 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       null,
     );
     const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+
+    useEffect(() => {
+      const applyJump = (payload: DomainJumpPayload | null) => {
+        if (!payload || payload.viewId !== "audio") return;
+        const target = tracks.find((t) => t.id === payload.sourceId);
+        if (target) {
+          setInspectedTrackId(target.id);
+          setInspectorOpen(true);
+          setEditingTrackId(target.id);
+        }
+      };
+      applyJump(consumePendingDomainJump("audio"));
+      const onJump = () => applyJump(consumePendingDomainJump("audio"));
+      window.addEventListener(DOMAIN_JUMP_EVENT, onJump);
+      return () => window.removeEventListener(DOMAIN_JUMP_EVENT, onJump);
+    }, [tracks]);
     const [tracksPendingDelete, setTracksPendingDelete] = useState<
       AudioTrackRecord[]
     >([]);
@@ -432,6 +454,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
             t.artist.toLowerCase().includes(q) ||
             (t.album || "").toLowerCase().includes(q) ||
             (t.genre || "").toLowerCase().includes(q) ||
+            stripHtmlToText(t.notes || "").toLowerCase().includes(q) ||
             t.tags.some((tag) => tag.toLowerCase().includes(q)),
         );
       }

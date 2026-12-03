@@ -18,7 +18,11 @@ import type {
   HighlightColor,
   HighlightRecord,
 } from "../../types/library";
-import { stripHtmlToText } from "../../utils/noteMarkdown";
+import {
+  ensureRichHtml,
+  isEmptyRichHtml,
+  stripHtmlToText,
+} from "../../utils/noteMarkdown";
 import { getEffectiveEntryContent } from "../../lib/bodyStore";
 import { RichContent } from "../RichContent";
 import { TiptapEditor } from "../TiptapEditor";
@@ -118,7 +122,7 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
   const filteredHighlights = useMemo(() => {
     return highlights.filter((item) => {
       if (filter === "all") return true;
-      if (filter === "notes") return item.note.trim().length > 0;
+      if (filter === "notes") return !isEmptyRichHtml(item.note);
       return item.color === filter;
     });
   }, [highlights, filter]);
@@ -301,14 +305,15 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
                 className="w-full px-2.5 py-1.5 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
               />
 
-              <div className="max-h-[240px] overflow-y-auto text-xs">
+              <div className="max-h-[300px] overflow-y-auto text-xs">
                 <TiptapEditor
                   docId={`study-draft-${book.id}-${draftNonce}`}
                   content={draftContent}
                   onChange={setDraftContent}
-                  placeholder="Write Markdown notes, checklists, or type /table..."
+                  placeholder="Write Markdown notes, checklists, [[WikiLinks]], or type /table..."
                   variant="default"
-                  minHeight={116}
+                  compact
+                  minHeight={160}
                 />
               </div>
 
@@ -625,11 +630,10 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
                                   format === "pdf"
                                     ? `Page ${hl.unitIndex}`
                                     : `Section ${hl.unitIndex + 1}`;
+                                const notePlain = stripHtmlToText(hl.note);
                                 const body = [
                                   hl.selectedText,
-                                  hl.note.trim()
-                                    ? `Note: ${hl.note.trim()}`
-                                    : "",
+                                  notePlain ? `Note: ${notePlain}` : "",
                                 ]
                                   .filter(Boolean)
                                   .join("\n\n");
@@ -666,13 +670,14 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
 
                       {isEditing ? (
                         <div className="space-y-2 pt-0.5">
-                          <textarea
-                            rows={3}
+                          <TiptapEditor
+                            docId={`study-hl-${hl.id}`}
+                            content={editDraft}
+                            onChange={setEditDraft}
+                            compact
                             autoFocus
-                            value={editDraft}
-                            onChange={(e) => setEditDraft(e.target.value)}
-                            placeholder="Write your note..."
-                            className="w-full px-2.5 py-2 text-xs rounded border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
+                            minHeight={150}
+                            placeholder="Write your reflection or link [[Notes]]..."
                           />
                           <div className="flex justify-end gap-2">
                             <button
@@ -687,7 +692,9 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
                               onClick={() => {
                                 onUpdateHighlight({
                                   ...hl,
-                                  note: editDraft.trim(),
+                                  note: isEmptyRichHtml(editDraft)
+                                    ? ""
+                                    : editDraft,
                                 });
                                 setEditingId(null);
                               }}
@@ -697,16 +704,17 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
                             </button>
                           </div>
                         </div>
-                      ) : hl.note ? (
+                      ) : !isEmptyRichHtml(hl.note) ? (
                         <div className="space-y-1">
-                          <p className="text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
-                            {hl.note}
-                          </p>
+                          <RichContent
+                            html={ensureRichHtml(hl.note)}
+                            className="text-xs text-[var(--text-secondary)] leading-relaxed"
+                          />
                           <button
                             type="button"
                             onClick={() => {
                               setEditingId(hl.id);
-                              setEditDraft(hl.note);
+                              setEditDraft(ensureRichHtml(hl.note));
                             }}
                             className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
                           >
@@ -741,7 +749,7 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
       {/* Desktop Docked Split Study Pane (lg+) */}
       <aside
         aria-label="Side-by-side notes and highlights study pane"
-        className={`hidden lg:flex lg:w-[368px] xl:w-[396px] h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] flex-col shrink-0 transition-[padding] duration-180 ${
+        className={`hidden lg:flex lg:w-[390px] xl:w-[430px] h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] flex-col shrink-0 transition-[padding] duration-180 ${
           topOverlayActive ? "lg:pt-[84px]" : "lg:pt-0"
         } ${bottomOverlayActive ? "lg:pb-[52px]" : "lg:pb-0"}`}
       >

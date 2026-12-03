@@ -208,15 +208,24 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
     updateScrollState();
     const el = scrollerRef.current;
     if (!el) return;
+    let rafId = 0;
+    const scheduleUpdate = () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        updateScrollState();
+      });
+    };
     const ro =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(updateScrollState)
+        ? new ResizeObserver(scheduleUpdate)
         : null;
     ro?.observe(el);
-    window.addEventListener("resize", updateScrollState);
+    window.addEventListener("resize", scheduleUpdate);
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       ro?.disconnect();
-      window.removeEventListener("resize", updateScrollState);
+      window.removeEventListener("resize", scheduleUpdate);
     };
   }, [updateScrollState, pinnedScopes.length, openChats.length]);
 
