@@ -189,7 +189,12 @@ function unauthorized() {
 }
 
 function getDirectR2Config(env) {
-  const accountId = (env.R2_ACCOUNT_ID || "").trim();
+  const rawAccount = (env.R2_ACCOUNT_ID || "").trim();
+  const accountId = rawAccount
+    .replace(/^https?:\\/\\//i, "")
+    .split("/")[0]
+    .split(".")[0]
+    .trim();
   const bucketName = (env.R2_BUCKET_NAME || "").trim();
   const accessKeyId = (env.R2_ACCESS_KEY_ID || "").trim();
   const secretAccessKey = (env.R2_SECRET_ACCESS_KEY || "").trim();
@@ -303,6 +308,8 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
+
+    try {
 
     const expectedToken = (env.AUTH_TOKEN || "").trim();
     const authHeader = request.headers.get("Authorization") || "";
@@ -420,13 +427,78 @@ export default {
       ) {
         return withCors(Response.json({ error: "Invalid multipart complete payload" }, { status: 400 }));
       }
-      const mp = env.BOOKS_BUCKET.resumeMultipartUpload(\`files/\${hash}\`, uploadId);
-      const normalizedParts = parts.map((p) => ({
-        partNumber: Number(p.partNumber),
-        etag: String(p.etag),
+      const objectKey = \`files/\${hash}\`;
+      const normalizedParts = parts
+        .map((p) => ({
+          partNumber: Number(p.partNumber),
+          etag: String(p.etag || "").trim(),
+        }))
+        .sort((a, b) => a.partNumber - b.partNumber);
+      const unquotedParts = normalizedParts.map((p) => ({
+        partNumber: p.partNumber,
+        etag: p.etag.replace(/^W\\//i, "").replace(/^"+|"+$/g, ""),
       }));
-      await mp.complete(normalizedParts);
-      return withCors(Response.json({ ok: true, key: \`files/\${hash}\` }));
+
+      const mp = env.BOOKS_BUCKET.resumeMultipartUpload(objectKey, uploadId);
+      let lastErr = null;
+
+      // 1. Try Workers R2 binding with unquoted ETags (native R2UploadedPart format)
+      try {
+        await mp.complete(unquotedParts);
+        return withCors(Response.json({ ok: true, key: objectKey }));
+      } catch (err1) {
+        lastErr = err1;
+      }
+
+      // 2. Try Workers R2 binding with original ETags
+      try {
+        await mp.complete(normalizedParts);
+        return withCors(Response.json({ ok: true, key: objectKey }));
+      } catch (err2) {
+        lastErr = err2;
+      }
+
+      // 3. Fallback: complete via S3 CompleteMultipartUpload XML API
+      const directCfg = getDirectR2Config(env);
+      if (directCfg) {
+        const s3Url = await signR2PresignedUrl(directCfg, {
+          method: "POST",
+          objectKey,
+          expiresIn: 600,
+          extraQuery: { uploadId },
+        });
+        const xmlParts = unquotedParts
+          .map(
+            (p) =>
+              \`<Part><PartNumber>\${p.partNumber}</PartNumber><ETag>"\${p.etag}"</ETag></Part>\`
+          )
+          .join("");
+        const xmlBody = \`<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>\${xmlParts}</CompleteMultipartUpload>\`;
+        const s3Res = await fetch(s3Url, {
+          method: "POST",
+          headers: { "Content-Type": "application/xml" },
+          body: xmlBody,
+        });
+        const s3Text = await s3Res.text();
+        if (s3Res.ok && !s3Text.includes("<Error>")) {
+          return withCors(Response.json({ ok: true, key: objectKey }));
+        }
+        return withCors(
+          Response.json(
+            {
+              error: \`S3 CompleteMultipartUpload failed (\${s3Res.status}): \${s3Text.slice(0, 300)}\`,
+            },
+            { status: 502 }
+          )
+        );
+      }
+
+      return withCors(
+        Response.json(
+          { error: lastErr?.message || "Failed to complete multipart upload" },
+          { status: 500 }
+        )
+      );
     }
 
     if (path === "/multipart/abort" && request.method === "POST") {
@@ -549,6 +621,14 @@ export default {
     }
 
     return withCors(Response.json({ error: "Method not allowed" }, { status: 405 }));
+    } catch (err) {
+      return withCors(
+        Response.json(
+          { error: err && err.message ? err.message : String(err || "Internal Worker error") },
+          { status: 500 }
+        )
+      );
+    }
   },
 };
 `;
@@ -1209,7 +1289,13 @@ async function uploadBookMultipartDirect(
       signal,
     });
     if (!completeRes.ok) {
-      throw new Error(`Failed to complete R2 multipart upload (${completeRes.status}).`);
+      const errBody = (await completeRes.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      const detail = errBody?.error ? `: ${errBody.error}` : "";
+      throw new Error(
+        `Failed to complete R2 multipart upload (${completeRes.status})${detail}`,
+      );
     }
     onProgress(totalBytes);
   } catch (err) {
