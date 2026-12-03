@@ -13,7 +13,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
-        if (MainActivity.backgroundVideoSpoofActive && visibility != View.VISIBLE) {
+        if (MainActivity.backgroundAudioActive && visibility != View.VISIBLE) {
             super.onWindowVisibilityChanged(View.VISIBLE);
             return;
         }
@@ -22,7 +22,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     public void dispatchWindowVisibilityChanged(int visibility) {
-        if (MainActivity.backgroundVideoSpoofActive && visibility != View.VISIBLE) {
+        if (MainActivity.backgroundAudioActive && visibility != View.VISIBLE) {
             super.dispatchWindowVisibilityChanged(View.VISIBLE);
             return;
         }
@@ -31,7 +31,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     protected void onVisibilityChanged(View changedView, int visibility) {
-        if (MainActivity.backgroundVideoSpoofActive && visibility != View.VISIBLE) {
+        if (MainActivity.backgroundAudioActive && visibility != View.VISIBLE) {
             super.onVisibilityChanged(changedView, View.VISIBLE);
             return;
         }
@@ -40,7 +40,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     public int getWindowVisibility() {
-        if (MainActivity.backgroundVideoSpoofActive) {
+        if (MainActivity.backgroundAudioActive) {
             return View.VISIBLE;
         }
         return super.getWindowVisibility();
@@ -48,7 +48,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     public boolean isShown() {
-        if (MainActivity.backgroundVideoSpoofActive) {
+        if (MainActivity.backgroundAudioActive) {
             return true;
         }
         return super.isShown();

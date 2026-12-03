@@ -29,6 +29,9 @@ const config: CapacitorConfig = {
       style: 'LIGHT',
       backgroundColor: '#ffffff',
     },
+    CapacitorHttp: {
+      enabled: true,
+    }
   },
 };
 

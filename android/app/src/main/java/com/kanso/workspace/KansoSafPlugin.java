@@ -25,10 +25,8 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
@@ -37,7 +35,6 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -52,49 +49,11 @@ public class KansoSafPlugin extends Plugin {
     public void load() {
         super.load();
         final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-        KansoMediaPlaybackService.setControlListener((action, source) ->
+        KansoMediaPlaybackService.setControlListener(action ->
             mainHandler.post(() -> {
                 JSObject payload = new JSObject();
                 payload.put("action", action);
-                if (source != null) {
-                    payload.put("source", source);
-                }
                 notifyListeners("mediaControlAction", payload);
-            })
-        );
-        KansoMediaPlaybackService.setSleepTimerListener(new KansoMediaPlaybackService.SleepTimerListener() {
-            @Override
-            public void onSleepTimerState(String source, int remainingSeconds, boolean active) {
-                mainHandler.post(() -> {
-                    JSObject payload = new JSObject();
-                    payload.put("source", source);
-                    payload.put("remainingSeconds", remainingSeconds);
-                    payload.put("active", active);
-                    payload.put("ended", false);
-                    notifyListeners("sleepTimerState", payload);
-                });
-            }
-
-            @Override
-            public void onSleepTimerEnded(String source) {
-                mainHandler.post(() -> {
-                    JSObject payload = new JSObject();
-                    payload.put("source", source);
-                    payload.put("remainingSeconds", 0);
-                    payload.put("active", false);
-                    payload.put("ended", true);
-                    notifyListeners("sleepTimerState", payload);
-                });
-            }
-        });
-        KansoMediaPlaybackService.setOvernightNoticeListener((reason, source, title, timestamp) ->
-            mainHandler.post(() -> {
-                JSObject payload = new JSObject();
-                payload.put("reason", reason);
-                payload.put("source", source);
-                payload.put("title", title);
-                payload.put("timestamp", timestamp);
-                notifyListeners("overnightPauseNotice", payload);
             })
         );
     }
@@ -102,8 +61,6 @@ public class KansoSafPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         KansoMediaPlaybackService.setControlListener(null);
-        KansoMediaPlaybackService.setSleepTimerListener(null);
-        KansoMediaPlaybackService.setOvernightNoticeListener(null);
         super.handleOnDestroy();
     }
 
@@ -138,19 +95,6 @@ public class KansoSafPlugin extends Plugin {
             );
         } catch (SecurityException ignored) {
             // Some providers grant transient read access only; ignore safely
-        }
-    }
-
-    private void persistReadWritePermission(Uri uri) {
-        if (uri == null) return;
-        ContentResolver cr = getContext().getContentResolver();
-        try {
-            cr.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            );
-        } catch (SecurityException ignored) {
-            persistReadPermission(uri);
         }
     }
 
@@ -270,7 +214,6 @@ public class KansoSafPlugin extends Plugin {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(
             Intent.FLAG_GRANT_READ_URI_PERMISSION |
-            Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         );
         startActivityForResult(call, intent, "handlePickDirectoryResult");
@@ -287,7 +230,7 @@ public class KansoSafPlugin extends Plugin {
         }
 
         Uri treeUri = result.getData().getData();
-        persistReadWritePermission(treeUri);
+        persistReadPermission(treeUri);
 
         String displayName = "Device Folder";
         try {
@@ -507,198 +450,6 @@ public class KansoSafPlugin extends Plugin {
                 }
             } catch (Exception e) {
                 call.reject("Could not read device file: " + e.getMessage(), e);
-            }
-        });
-    }
-
-    private File getSafStagingDir() {
-        File dir = new File(getContext().getCacheDir(), "kanso_saf_staging");
-        if (!dir.exists()) {
-            dir.mkdirs();
-        }
-        return dir;
-    }
-
-    private static String sanitizeSafStageId(String stageId) {
-        if (stageId == null) return "";
-        return stageId.replaceAll("[^a-zA-Z0-9_-]", "");
-    }
-
-    private static String sanitizeSafFileName(String rawName) {
-        String name = rawName != null ? rawName.trim() : "";
-        name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
-        if (name.isEmpty()) {
-            return "book.epub";
-        }
-        return name;
-    }
-
-    @PluginMethod
-    public void beginStagedWrite(PluginCall call) {
-        executor.execute(() -> {
-            try {
-                File dir = getSafStagingDir();
-                String stageId = UUID.randomUUID().toString();
-                File tmp = new File(dir, stageId + ".tmp");
-                if (tmp.exists()) {
-                    tmp.delete();
-                }
-                if (!tmp.createNewFile()) {
-                    call.reject("Could not allocate temporary staging file");
-                    return;
-                }
-                JSObject res = new JSObject();
-                res.put("stageId", stageId);
-                call.resolve(res);
-            } catch (Exception e) {
-                call.reject("Failed to start staged write: " + e.getMessage(), e);
-            }
-        });
-    }
-
-    @PluginMethod
-    public void appendStagedWrite(PluginCall call) {
-        String stageId = sanitizeSafStageId(call.getString("stageId"));
-        String base64 = call.getString("base64");
-        if (stageId.isEmpty() || base64 == null) {
-            call.reject("Missing stageId or base64 payload");
-            return;
-        }
-        executor.execute(() -> {
-            try {
-                File tmp = new File(getSafStagingDir(), stageId + ".tmp");
-                if (!tmp.exists()) {
-                    call.reject("Staged write session not found");
-                    return;
-                }
-                byte[] decoded = Base64.decode(base64, Base64.DEFAULT);
-                try (FileOutputStream fos = new FileOutputStream(tmp, true)) {
-                    fos.write(decoded);
-                }
-                JSObject res = new JSObject();
-                res.put("written", decoded.length);
-                call.resolve(res);
-            } catch (Exception e) {
-                call.reject("Failed to append staged chunk: " + e.getMessage(), e);
-            }
-        });
-    }
-
-    @PluginMethod
-    public void abortStagedWrite(PluginCall call) {
-        String stageId = sanitizeSafStageId(call.getString("stageId"));
-        if (!stageId.isEmpty()) {
-            File tmp = new File(getSafStagingDir(), stageId + ".tmp");
-            if (tmp.exists()) {
-                tmp.delete();
-            }
-        }
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void commitStagedWriteToTree(PluginCall call) {
-        String stageId = sanitizeSafStageId(call.getString("stageId"));
-        String treeUriStr = call.getString("treeUri");
-        String rawFileName = call.getString("fileName");
-        String mimeType = call.getString("mimeType", "application/octet-stream");
-        if (stageId.isEmpty() || treeUriStr == null || treeUriStr.trim().isEmpty()) {
-            call.reject("Missing stageId or treeUri");
-            return;
-        }
-
-        executor.execute(() -> {
-            File tmp = new File(getSafStagingDir(), stageId + ".tmp");
-            if (!tmp.exists()) {
-                call.reject("Staged file not found");
-                return;
-            }
-            try {
-                Uri treeUri = Uri.parse(treeUriStr);
-                ContentResolver cr = getContext().getContentResolver();
-                String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
-                Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId);
-                String safeName = sanitizeSafFileName(rawFileName);
-                String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty())
-                    ? mimeType.trim()
-                    : "application/octet-stream";
-
-                Uri targetDocUri = null;
-                Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocId);
-                try (Cursor cursor = cr.query(
-                    childrenUri,
-                    new String[] {
-                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                        DocumentsContract.Document.COLUMN_MIME_TYPE
-                    },
-                    null,
-                    null,
-                    null
-                )) {
-                    if (cursor != null) {
-                        int idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
-                        int nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
-                        int mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
-                        while (cursor.moveToNext()) {
-                            String cid = idCol >= 0 ? cursor.getString(idCol) : null;
-                            String cname = nameCol >= 0 ? cursor.getString(nameCol) : null;
-                            String cmime = mimeCol >= 0 ? cursor.getString(mimeCol) : null;
-                            if (
-                                cid != null &&
-                                cname != null &&
-                                cname.equalsIgnoreCase(safeName) &&
-                                !DocumentsContract.Document.MIME_TYPE_DIR.equals(cmime)
-                            ) {
-                                targetDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cid);
-                                break;
-                            }
-                        }
-                    }
-                } catch (Exception ignored) {
-                    // Fallback to creating a new document
-                }
-
-                if (targetDocUri == null) {
-                    targetDocUri = DocumentsContract.createDocument(cr, parentDocUri, resolvedMime, safeName);
-                }
-                if (targetDocUri == null) {
-                    call.reject("Folder is not writable. Re-select folder to grant write access.");
-                    return;
-                }
-
-                long totalWritten = 0L;
-                try (
-                    InputStream fis = new FileInputStream(tmp);
-                    OutputStream os = cr.openOutputStream(targetDocUri, "wt")
-                ) {
-                    if (os == null) {
-                        call.reject("Could not open output stream in chosen folder");
-                        return;
-                    }
-                    byte[] buf = new byte[65536];
-                    int read;
-                    while ((read = fis.read(buf)) != -1) {
-                        os.write(buf, 0, read);
-                        totalWritten += read;
-                    }
-                    os.flush();
-                }
-
-                persistReadPermission(targetDocUri);
-                JSObject info = inspectDocumentUri(targetDocUri);
-                if (info.optLong("size", 0L) <= 0L) {
-                    info.put("size", totalWritten);
-                }
-                call.resolve(info);
-            } catch (SecurityException se) {
-                call.reject("Write permission denied for folder. Please re-select the Android folder.", se);
-            } catch (Exception e) {
-                call.reject("Failed to save book into Android folder: " + e.getMessage(), e);
-            } finally {
-                if (tmp.exists()) {
-                    tmp.delete();
-                }
             }
         });
     }
@@ -935,31 +686,25 @@ public class KansoSafPlugin extends Plugin {
         boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
         boolean keepServiceAlive = Boolean.TRUE.equals(call.getBoolean("keepServiceAlive", false));
         boolean showTrackControls = Boolean.TRUE.equals(call.getBoolean("showTrackControls", false));
-        String source = call.getString("source", "streamer");
         String title = call.getString("title", "Kanso Media");
         String subtitle = call.getString("subtitle", playing ? "Playing in background" : "Paused");
 
         Context ctx = getContext();
         Activity activity = getActivity();
         MainActivity.backgroundAudioActive = playing;
-        MainActivity.backgroundVideoSpoofActive = playing && !"audio".equals(source);
 
         if (playing || keepServiceAlive) {
             if (playing && activity != null && this.bridge != null && this.bridge.getWebView() != null) {
                 final android.webkit.WebView webView = this.bridge.getWebView();
-                final boolean spoofVideo = MainActivity.backgroundVideoSpoofActive;
                 activity.runOnUiThread(() -> {
                     webView.onResume();
                     webView.resumeTimers();
-                    if (spoofVideo) {
-                        webView.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
-                    }
+                    webView.dispatchWindowVisibilityChanged(android.view.View.VISIBLE);
                 });
             }
             try {
                 Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
                 serviceIntent.setAction(KansoMediaPlaybackService.ACTION_START_OR_UPDATE);
-                serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SOURCE, source);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_TITLE, title);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SUBTITLE, subtitle);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_PLAYING, playing);
@@ -991,94 +736,5 @@ public class KansoSafPlugin extends Plugin {
         }
 
         call.resolve();
-    }
-
-    @PluginMethod
-    public void setSleepTimer(PluginCall call) {
-        int durationSeconds = Math.max(0, call.getInt("durationSeconds", 0));
-        String source = call.getString("source", "streamer");
-        String title = call.getString("title", "Kanso Media");
-        Context ctx = getContext();
-        try {
-            Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
-            serviceIntent.setAction(
-                durationSeconds > 0
-                    ? KansoMediaPlaybackService.ACTION_SET_SLEEP_TIMER
-                    : KansoMediaPlaybackService.ACTION_CANCEL_SLEEP_TIMER
-            );
-            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_DURATION_SECONDS, durationSeconds);
-            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SOURCE, source);
-            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_TITLE, title);
-            if (durationSeconds > 0) {
-                ContextCompat.startForegroundService(ctx, serviceIntent);
-            } else {
-                ctx.startService(serviceIntent);
-            }
-        } catch (Exception ignored) {
-            // Safe no-op if service cannot be started
-        }
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void cancelSleepTimer(PluginCall call) {
-        Context ctx = getContext();
-        try {
-            Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
-            serviceIntent.setAction(KansoMediaPlaybackService.ACTION_CANCEL_SLEEP_TIMER);
-            ctx.startService(serviceIntent);
-        } catch (Exception ignored) {
-            // Safe no-op if service is not running
-        }
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void reportBackgroundPauseNotice(PluginCall call) {
-        String reason = call.getString("reason", "recovery_halted");
-        String source = call.getString("source", "streamer");
-        String title = call.getString("title", "Kanso Media");
-        Context ctx = getContext();
-        try {
-            Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
-            serviceIntent.setAction(KansoMediaPlaybackService.ACTION_REPORT_PAUSE_NOTICE);
-            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_REASON, reason);
-            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SOURCE, source);
-            serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_TITLE, title);
-            ctx.startService(serviceIntent);
-        } catch (Exception ignored) {
-            KansoMediaPlaybackService.saveOvernightNotice(ctx, reason, source, title, System.currentTimeMillis());
-        }
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void getPendingOvernightNotice(PluginCall call) {
-        KansoMediaPlaybackService.OvernightNotice notice = KansoMediaPlaybackService.getOvernightNotice(getContext());
-        JSObject res = new JSObject();
-        if (notice == null) {
-            res.put("notice", JSObject.NULL);
-        } else {
-            JSObject obj = new JSObject();
-            obj.put("reason", notice.reason);
-            obj.put("source", notice.source);
-            obj.put("title", notice.title);
-            obj.put("timestamp", notice.timestamp);
-            res.put("notice", obj);
-        }
-        call.resolve(res);
-    }
-
-    @PluginMethod
-    public void clearPendingOvernightNotice(PluginCall call) {
-        KansoMediaPlaybackService.clearOvernightNotice(getContext());
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void getBackgroundState(PluginCall call) {
-        JSObject res = new JSObject();
-        res.put("backgrounded", MainActivity.isAppBackgrounded);
-        call.resolve(res);
     }
 }

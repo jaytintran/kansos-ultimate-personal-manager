@@ -7,32 +7,20 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.PowerManager;
-import android.os.SystemClock;
 import androidx.annotation.Nullable;
-import java.text.DateFormat;
-import java.util.Date;
 
 public class KansoMediaPlaybackService extends Service {
 
     public static final String CHANNEL_ID = "kanso_streamer_media";
     public static final int NOTIFICATION_ID = 4207;
-
-    public static final String PREFS_NAME = "kanso_media_prefs";
-    private static final String KEY_NOTICE_REASON = "notice_reason";
-    private static final String KEY_NOTICE_SOURCE = "notice_source";
-    private static final String KEY_NOTICE_TITLE = "notice_title";
-    private static final String KEY_NOTICE_TS = "notice_ts";
 
     public static final String ACTION_START_OR_UPDATE = "com.kanso.workspace.MEDIA_START_OR_UPDATE";
     public static final String ACTION_STOP_SERVICE = "com.kanso.workspace.MEDIA_STOP_SERVICE";
@@ -41,128 +29,27 @@ public class KansoMediaPlaybackService extends Service {
     public static final String ACTION_NOTIFY_NEXT = "com.kanso.workspace.MEDIA_NOTIFY_NEXT";
     public static final String ACTION_NOTIFY_PREV = "com.kanso.workspace.MEDIA_NOTIFY_PREV";
     public static final String ACTION_NOTIFY_STOP = "com.kanso.workspace.MEDIA_NOTIFY_STOP";
-    public static final String ACTION_SET_SLEEP_TIMER = "com.kanso.workspace.MEDIA_SET_SLEEP_TIMER";
-    public static final String ACTION_CANCEL_SLEEP_TIMER = "com.kanso.workspace.MEDIA_CANCEL_SLEEP_TIMER";
-    public static final String ACTION_REPORT_PAUSE_NOTICE = "com.kanso.workspace.MEDIA_REPORT_PAUSE_NOTICE";
 
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_SUBTITLE = "subtitle";
     public static final String EXTRA_PLAYING = "playing";
     public static final String EXTRA_SHOW_TRACK_CONTROLS = "showTrackControls";
-    public static final String EXTRA_SOURCE = "source";
-    public static final String EXTRA_DURATION_SECONDS = "durationSeconds";
-    public static final String EXTRA_REASON = "reason";
 
     public interface ControlListener {
-        void onMediaControl(String action, String source);
-    }
-
-    public interface SleepTimerListener {
-        void onSleepTimerState(String source, int remainingSeconds, boolean active);
-        void onSleepTimerEnded(String source);
-    }
-
-    public interface OvernightNoticeListener {
-        void onOvernightPauseNotice(String reason, String source, String title, long timestamp);
-    }
-
-    public static class OvernightNotice {
-        public final String reason;
-        public final String source;
-        public final String title;
-        public final long timestamp;
-
-        public OvernightNotice(String reason, String source, String title, long timestamp) {
-            this.reason = reason;
-            this.source = source;
-            this.title = title;
-            this.timestamp = timestamp;
-        }
+        void onMediaControl(String action);
     }
 
     private static volatile ControlListener controlListener;
-    private static volatile SleepTimerListener sleepTimerListener;
-    private static volatile OvernightNoticeListener overnightNoticeListener;
 
     public static void setControlListener(ControlListener listener) {
         controlListener = listener;
-    }
-
-    public static void setSleepTimerListener(SleepTimerListener listener) {
-        sleepTimerListener = listener;
-    }
-
-    public static void setOvernightNoticeListener(OvernightNoticeListener listener) {
-        overnightNoticeListener = listener;
-    }
-
-    public static void saveOvernightNotice(Context ctx, String reason, String source, String title, long timestamp) {
-        if (ctx == null) return;
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_NOTICE_REASON, reason)
-            .putString(KEY_NOTICE_SOURCE, source)
-            .putString(KEY_NOTICE_TITLE, title)
-            .putLong(KEY_NOTICE_TS, timestamp)
-            .apply();
-    }
-
-    @Nullable
-    public static OvernightNotice getOvernightNotice(Context ctx) {
-        if (ctx == null) return null;
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String reason = prefs.getString(KEY_NOTICE_REASON, null);
-        if (reason == null || reason.isEmpty()) return null;
-        String source = prefs.getString(KEY_NOTICE_SOURCE, "streamer");
-        String title = prefs.getString(KEY_NOTICE_TITLE, "Kanso Media");
-        long ts = prefs.getLong(KEY_NOTICE_TS, 0L);
-        return new OvernightNotice(reason, source, title, ts);
-    }
-
-    public static void clearOvernightNotice(Context ctx) {
-        if (ctx == null) return;
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .remove(KEY_NOTICE_REASON)
-            .remove(KEY_NOTICE_SOURCE)
-            .remove(KEY_NOTICE_TITLE)
-            .remove(KEY_NOTICE_TS)
-            .apply();
     }
 
     private PowerManager.WakeLock wakeLock;
     private MediaSession mediaSession;
     private String lastTitle = "Kanso Media";
     private String lastSubtitle = "Playing in background";
-    private String lastSource = "streamer";
     private boolean lastShowTrackControls = false;
-
-    private final Handler sleepHandler = new Handler(Looper.getMainLooper());
-    private long sleepDeadlineElapsedMs = 0L;
-    private boolean sleepTimerActive = false;
-    private String sleepTimerSource = "streamer";
-
-    private final Runnable sleepTickRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!sleepTimerActive) return;
-            long remainingMs = sleepDeadlineElapsedMs - SystemClock.elapsedRealtime();
-            if (remainingMs <= 0L) {
-                handleNativeSleepTimerEnded();
-                return;
-            }
-            int remainingSec = (int) Math.ceil(remainingMs / 1000.0);
-            SleepTimerListener sl = sleepTimerListener;
-            if (sl != null && (!MainActivity.isAppBackgrounded || remainingSec <= 16)) {
-                sl.onSleepTimerState(sleepTimerSource, remainingSec, true);
-            }
-            long nextDelay = MainActivity.isAppBackgrounded && remainingSec > 20 ? 5000L : 1000L;
-            if (MainActivity.isAppBackgrounded && remainingMs > 20_000L && remainingMs - nextDelay < 18_000L) {
-                nextDelay = Math.max(500L, remainingMs - 18_000L);
-            }
-            sleepHandler.postDelayed(this, nextDelay);
-        }
-    };
 
     @Override
     public void onCreate() {
@@ -181,55 +68,16 @@ public class KansoMediaPlaybackService extends Service {
         String action = intent != null ? intent.getAction() : ACTION_START_OR_UPDATE;
 
         if (ACTION_STOP_SERVICE.equals(action)) {
-            cancelSleepTimerInternal(false);
             stopPlaybackService();
             return START_NOT_STICKY;
         }
 
-        if (ACTION_SET_SLEEP_TIMER.equals(action)) {
-            int durationSeconds = intent != null ? intent.getIntExtra(EXTRA_DURATION_SECONDS, 0) : 0;
-            String source = intent != null ? intent.getStringExtra(EXTRA_SOURCE) : null;
-            String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : null;
-            if (source != null && !source.trim().isEmpty()) {
-                sleepTimerSource = source;
-                lastSource = source;
-            }
-            if (title != null && !title.trim().isEmpty()) {
-                lastTitle = title;
-            }
-            if (durationSeconds > 0) {
-                startSleepTimerInternal(durationSeconds);
-            } else {
-                cancelSleepTimerInternal(true);
-            }
-            return START_NOT_STICKY;
-        }
-
-        if (ACTION_CANCEL_SLEEP_TIMER.equals(action)) {
-            cancelSleepTimerInternal(true);
-            return START_NOT_STICKY;
-        }
-
-        if (ACTION_REPORT_PAUSE_NOTICE.equals(action)) {
-            String reason = intent != null ? intent.getStringExtra(EXTRA_REASON) : "recovery_halted";
-            String source = intent != null ? intent.getStringExtra(EXTRA_SOURCE) : lastSource;
-            String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : lastTitle;
-            if (source == null || source.isEmpty()) source = "streamer";
-            if (title == null || title.isEmpty()) title = lastTitle;
-            lastSource = source;
-            lastTitle = title;
-            applyPausedWithNotice(reason != null ? reason : "recovery_halted", source, title);
-            return START_NOT_STICKY;
-        }
-
         if (ACTION_NOTIFY_PLAY.equals(action)) {
-            clearOvernightNotice(this);
             ControlListener listener = controlListener;
             if (listener != null) {
-                listener.onMediaControl("play", lastSource);
+                listener.onMediaControl("play");
             }
             MainActivity.backgroundAudioActive = true;
-            MainActivity.backgroundVideoSpoofActive = !"audio".equals(lastSource);
             acquireWakeLock();
             updateMediaSession(lastTitle, lastSubtitle, true);
             startServiceForeground(buildNotification(lastTitle, lastSubtitle, true, lastShowTrackControls));
@@ -239,16 +87,14 @@ public class KansoMediaPlaybackService extends Service {
         if (ACTION_NOTIFY_PAUSE.equals(action)) {
             ControlListener listener = controlListener;
             if (listener != null) {
-                listener.onMediaControl("pause", lastSource);
+                listener.onMediaControl("pause");
             }
-            MainActivity.backgroundAudioActive = false;
-            MainActivity.backgroundVideoSpoofActive = false;
             if (lastShowTrackControls) {
+                MainActivity.backgroundAudioActive = false;
                 releaseWakeLock();
-                updateMediaSession(lastTitle, "Paused", false);
-                startServiceForeground(buildNotification(lastTitle, "Paused", false, true));
+                updateMediaSession(lastTitle, lastSubtitle, false);
+                startServiceForeground(buildNotification(lastTitle, lastSubtitle, false, true));
             } else {
-                cancelSleepTimerInternal(false);
                 stopPlaybackService();
             }
             return START_NOT_STICKY;
@@ -257,7 +103,7 @@ public class KansoMediaPlaybackService extends Service {
         if (ACTION_NOTIFY_NEXT.equals(action)) {
             ControlListener listener = controlListener;
             if (listener != null) {
-                listener.onMediaControl("next", lastSource);
+                listener.onMediaControl("next");
             }
             return START_NOT_STICKY;
         }
@@ -265,7 +111,7 @@ public class KansoMediaPlaybackService extends Service {
         if (ACTION_NOTIFY_PREV.equals(action)) {
             ControlListener listener = controlListener;
             if (listener != null) {
-                listener.onMediaControl("previous", lastSource);
+                listener.onMediaControl("previous");
             }
             return START_NOT_STICKY;
         }
@@ -273,16 +119,14 @@ public class KansoMediaPlaybackService extends Service {
         if (ACTION_NOTIFY_STOP.equals(action)) {
             ControlListener listener = controlListener;
             if (listener != null) {
-                listener.onMediaControl("stop", lastSource);
+                listener.onMediaControl("stop");
             }
-            cancelSleepTimerInternal(false);
             stopPlaybackService();
             return START_NOT_STICKY;
         }
 
         String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : null;
         String subtitle = intent != null ? intent.getStringExtra(EXTRA_SUBTITLE) : null;
-        String source = intent != null ? intent.getStringExtra(EXTRA_SOURCE) : null;
         boolean playing = intent == null || intent.getBooleanExtra(EXTRA_PLAYING, true);
         boolean showTrackControls = intent != null && intent.getBooleanExtra(EXTRA_SHOW_TRACK_CONTROLS, false);
 
@@ -292,15 +136,11 @@ public class KansoMediaPlaybackService extends Service {
         if (subtitle == null || subtitle.trim().isEmpty()) {
             subtitle = playing ? "Playing in background" : "Paused";
         }
-        if (source != null && !source.trim().isEmpty()) {
-            lastSource = source;
-        }
         lastTitle = title;
         lastSubtitle = subtitle;
         lastShowTrackControls = showTrackControls;
 
         if (playing) {
-            clearOvernightNotice(this);
             acquireWakeLock();
         } else {
             releaseWakeLock();
@@ -309,69 +149,6 @@ public class KansoMediaPlaybackService extends Service {
         startServiceForeground(buildNotification(title, subtitle, playing, showTrackControls));
 
         return START_NOT_STICKY;
-    }
-
-    private void startSleepTimerInternal(int durationSeconds) {
-        sleepHandler.removeCallbacks(sleepTickRunnable);
-        sleepDeadlineElapsedMs = SystemClock.elapsedRealtime() + (durationSeconds * 1000L);
-        sleepTimerActive = true;
-        SleepTimerListener sl = sleepTimerListener;
-        if (sl != null) {
-            sl.onSleepTimerState(sleepTimerSource, durationSeconds, true);
-        }
-        sleepHandler.postDelayed(sleepTickRunnable, 1000L);
-    }
-
-    private void cancelSleepTimerInternal(boolean notifyJs) {
-        sleepHandler.removeCallbacks(sleepTickRunnable);
-        boolean wasActive = sleepTimerActive;
-        sleepTimerActive = false;
-        sleepDeadlineElapsedMs = 0L;
-        if (notifyJs && wasActive) {
-            SleepTimerListener sl = sleepTimerListener;
-            if (sl != null) {
-                sl.onSleepTimerState(sleepTimerSource, 0, false);
-            }
-        }
-    }
-
-    private void handleNativeSleepTimerEnded() {
-        sleepHandler.removeCallbacks(sleepTickRunnable);
-        sleepTimerActive = false;
-        sleepDeadlineElapsedMs = 0L;
-
-        SleepTimerListener sl = sleepTimerListener;
-        if (sl != null) {
-            sl.onSleepTimerEnded(sleepTimerSource);
-        }
-        ControlListener cl = controlListener;
-        if (cl != null) {
-            cl.onMediaControl("pause", sleepTimerSource);
-        }
-
-        applyPausedWithNotice("sleep_timer", sleepTimerSource, lastTitle);
-    }
-
-    private void applyPausedWithNotice(String reason, String source, String title) {
-        long now = System.currentTimeMillis();
-        MainActivity.backgroundAudioActive = false;
-        MainActivity.backgroundVideoSpoofActive = false;
-        releaseWakeLock();
-
-        saveOvernightNotice(this, reason, source, title, now);
-        OvernightNoticeListener nl = overnightNoticeListener;
-        if (nl != null) {
-            nl.onOvernightPauseNotice(reason, source, title, now);
-        }
-
-        String formattedTime = DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(now));
-        String reasonSubtitle = "sleep_timer".equals(reason)
-            ? "Paused · Sleep timer ended at " + formattedTime
-            : "Paused · Background stream stopped at " + formattedTime;
-
-        lastSubtitle = reasonSubtitle;
-        updateMediaSession(title, reasonSubtitle, false);
-        startServiceForeground(buildNotification(title, reasonSubtitle, false, lastShowTrackControls));
     }
 
     private void startServiceForeground(Notification notification) {
@@ -384,14 +161,12 @@ public class KansoMediaPlaybackService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        cancelSleepTimerInternal(false);
         stopPlaybackService();
         super.onTaskRemoved(rootIntent);
     }
 
     @Override
     public void onDestroy() {
-        sleepHandler.removeCallbacks(sleepTickRunnable);
         releaseWakeLock();
         if (mediaSession != null) {
             try {
@@ -417,13 +192,11 @@ public class KansoMediaPlaybackService extends Service {
             mediaSession.setCallback(new MediaSession.Callback() {
                 @Override
                 public void onPlay() {
-                    clearOvernightNotice(KansoMediaPlaybackService.this);
                     ControlListener listener = controlListener;
                     if (listener != null) {
-                        listener.onMediaControl("play", lastSource);
+                        listener.onMediaControl("play");
                     }
                     MainActivity.backgroundAudioActive = true;
-                    MainActivity.backgroundVideoSpoofActive = !"audio".equals(lastSource);
                     acquireWakeLock();
                     updateMediaSession(lastTitle, lastSubtitle, true);
                     startServiceForeground(buildNotification(lastTitle, lastSubtitle, true, lastShowTrackControls));
@@ -433,16 +206,14 @@ public class KansoMediaPlaybackService extends Service {
                 public void onPause() {
                     ControlListener listener = controlListener;
                     if (listener != null) {
-                        listener.onMediaControl("pause", lastSource);
+                        listener.onMediaControl("pause");
                     }
-                    MainActivity.backgroundAudioActive = false;
-                    MainActivity.backgroundVideoSpoofActive = false;
                     if (lastShowTrackControls) {
+                        MainActivity.backgroundAudioActive = false;
                         releaseWakeLock();
-                        updateMediaSession(lastTitle, "Paused", false);
-                        startServiceForeground(buildNotification(lastTitle, "Paused", false, true));
+                        updateMediaSession(lastTitle, lastSubtitle, false);
+                        startServiceForeground(buildNotification(lastTitle, lastSubtitle, false, true));
                     } else {
-                        cancelSleepTimerInternal(false);
                         stopPlaybackService();
                     }
                 }
@@ -451,7 +222,7 @@ public class KansoMediaPlaybackService extends Service {
                 public void onSkipToNext() {
                     ControlListener listener = controlListener;
                     if (listener != null) {
-                        listener.onMediaControl("next", lastSource);
+                        listener.onMediaControl("next");
                     }
                 }
 
@@ -459,7 +230,7 @@ public class KansoMediaPlaybackService extends Service {
                 public void onSkipToPrevious() {
                     ControlListener listener = controlListener;
                     if (listener != null) {
-                        listener.onMediaControl("previous", lastSource);
+                        listener.onMediaControl("previous");
                     }
                 }
 
@@ -467,9 +238,8 @@ public class KansoMediaPlaybackService extends Service {
                 public void onStop() {
                     ControlListener listener = controlListener;
                     if (listener != null) {
-                        listener.onMediaControl("stop", lastSource);
+                        listener.onMediaControl("stop");
                     }
-                    cancelSleepTimerInternal(false);
                     stopPlaybackService();
                 }
             });
@@ -508,7 +278,6 @@ public class KansoMediaPlaybackService extends Service {
 
     private void stopPlaybackService() {
         MainActivity.backgroundAudioActive = false;
-        MainActivity.backgroundVideoSpoofActive = false;
         updateMediaSession(lastTitle, "Paused", false);
         releaseWakeLock();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
