@@ -1,6 +1,9 @@
 import { CloudDownload, CloudUpload, Loader2, X } from "lucide-react";
 import React from "react";
-import { useBookSync } from "../../context/BookSyncContext";
+import {
+  useBookSync,
+  useBookSyncProgress,
+} from "../../context/BookSyncContext";
 import { formatFileSize } from "../../lib/formatters";
 
 interface BookSyncProgressBannerProps {
@@ -12,7 +15,8 @@ export const BookSyncProgressBanner: React.FC<BookSyncProgressBannerProps> = ({
   compact = false,
   className = "",
 }) => {
-  const { syncProgress, cancelSync } = useBookSync();
+  const { cancelSync } = useBookSync();
+  const syncProgress = useBookSyncProgress();
   if (!syncProgress) return null;
 
   const pct =

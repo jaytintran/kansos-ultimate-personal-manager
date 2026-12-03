@@ -1887,7 +1887,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                               ? r2TestResult.error || "Connection failed."
                               : !r2TestResult.workerSupportsWorkspace
                                 ? `Worker reachable (${r2TestResult.bookFilesCount} books), but it is missing Workspace Sync routes. Update your Worker with the template below and click Deploy.`
-                                : `Connected · ${r2TestResult.hasWorkspaceSnapshot ? `Workspace snapshot (${r2TestResult.workspaceSectionCount} sections, ${r2TestResult.workspaceObjectCount} objects)` : "No workspace snapshot pushed yet"} · ${r2TestResult.bookFilesCount} book ${r2TestResult.bookFilesCount === 1 ? "file" : "files"}`}
+                                : `Connected · ${r2TestResult.directR2 ? "Direct-to-R2 active" : "Worker-proxied"} · ${r2TestResult.hasWorkspaceSnapshot ? `Workspace snapshot (${r2TestResult.workspaceSectionCount} sections, ${r2TestResult.workspaceObjectCount} objects)` : "No workspace snapshot pushed yet"} · ${r2TestResult.bookFilesCount} book ${r2TestResult.bookFilesCount === 1 ? "file" : "files"}`}
                           </span>
                         </div>
                       </div>
@@ -2444,6 +2444,17 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                             below, copy the script, paste it in your Worker&apos;s{" "}
                             <span className="font-medium">Edit code</span> view, and click{" "}
                             <span className="font-medium">Deploy</span>.
+                          </li>
+                          <li>
+                            For Direct-to-R2 fast book transfers without a custom
+                            domain, create an R2 API Token (Object Read &amp; Write),
+                            add <code className="font-mono">R2_ACCOUNT_ID</code>,{" "}
+                            <code className="font-mono">R2_BUCKET_NAME</code>,{" "}
+                            <code className="font-mono">R2_ACCESS_KEY_ID</code>, and{" "}
+                            <code className="font-mono">R2_SECRET_ACCESS_KEY</code>{" "}
+                            to your Worker, and add your app origin +{" "}
+                            <code className="font-mono">ExposeHeaders: [&quot;ETag&quot;]</code>{" "}
+                            to the bucket&apos;s CORS Policy.
                           </li>
                           <li>
                             Paste your Worker URL and Bearer Token above on each device,

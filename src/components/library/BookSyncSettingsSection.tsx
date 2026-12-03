@@ -64,7 +64,7 @@ export const BookSyncSettingsSection: React.FC<
       const info = await testR2BookSyncConnection(bookSyncConfig);
       setTestResult({
         ok: true,
-        message: `Connected · ${info.fileCount} ${info.fileCount === 1 ? "book file" : "book files"} in R2${info.hasLibrarySnapshot ? " · metadata snapshot found" : ""}`,
+        message: `Connected · ${info.directR2 ? "Direct-to-R2 + Multipart active" : "Worker-proxied mode"} · ${info.fileCount} ${info.fileCount === 1 ? "book file" : "book files"} in R2${info.hasLibrarySnapshot ? " · metadata snapshot found" : ""}`,
       });
     } catch (err) {
       setTestResult({
@@ -600,6 +600,23 @@ export const BookSyncSettingsSection: React.FC<
               </li>
               <li>
                 <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                  Enable Direct-to-R2 Presigned &amp; Multipart Transfers (Recommended, $0):
+                </span>{" "}
+                In Cloudflare R2 → <span className="font-medium">Manage R2 API Tokens</span>, create an{" "}
+                <span className="font-medium">Object Read &amp; Write</span> API token for your bucket. Add 4 variables/secrets to your Worker under{" "}
+                <span className="font-medium">Settings → Variables and Secrets</span>:{" "}
+                <code className="font-mono">R2_ACCOUNT_ID</code>,{" "}
+                <code className="font-mono">R2_BUCKET_NAME</code>,{" "}
+                <code className="font-mono">R2_ACCESS_KEY_ID</code>, and{" "}
+                <code className="font-mono">R2_SECRET_ACCESS_KEY</code>. Then in your R2 bucket&apos;s{" "}
+                <span className="font-medium">Settings → CORS Policy</span>, allow your app origin (e.g.{" "}
+                <code className="font-mono">https://your-app.vercel.app</code>) with methods{" "}
+                <code className="font-mono">GET, PUT, HEAD</code>, allowed header{" "}
+                <code className="font-mono">Content-Type</code>, and exposed header{" "}
+                <code className="font-mono">ETag</code>.
+              </li>
+              <li>
+                <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
                   Connect your devices:
                 </span>{" "}
                 Copy the Worker URL (e.g.{" "}
@@ -616,9 +633,7 @@ export const BookSyncSettingsSection: React.FC<
                   Sync folders, metadata, covers &amp; annotations via R2
                 </span>
                 . Click <span className="font-medium">Push Books</span> on your primary device, then{" "}
-                <span className="font-medium">Pull Books</span> on your other device (if{" "}
-                <code className="font-mono">workers.dev</code> is blocked on a network, attach a
-                custom domain under Worker <span className="font-medium">Triggers</span>).
+                <span className="font-medium">Pull Books</span> on your other device.
               </li>
             </ol>
           </div>

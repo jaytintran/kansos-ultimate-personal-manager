@@ -5,6 +5,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   R2PushConflictModal,
@@ -34,7 +35,6 @@ interface BookSyncContextValue {
   bookSyncConfig: BookSyncConfig;
   isConfigured: boolean;
   updateBookSyncConfig: (patch: Partial<BookSyncConfig>) => void;
-  syncProgress: BookSyncProgress | null;
   syncBusy: "push" | "pull" | "download" | null;
   downloadingBookIds: Set<string>;
   syncError: string | null;
@@ -47,6 +47,41 @@ interface BookSyncContextValue {
 }
 
 const BookSyncContext = createContext<BookSyncContextValue | null>(null);
+
+let currentSyncProgress: BookSyncProgress | null = null;
+const syncProgressListeners = new Set<() => void>();
+
+function setSharedSyncProgress(
+  next:
+    | BookSyncProgress
+    | null
+    | ((prev: BookSyncProgress | null) => BookSyncProgress | null),
+) {
+  currentSyncProgress =
+    typeof next === "function" ? next(currentSyncProgress) : next;
+  for (const listener of syncProgressListeners) {
+    listener();
+  }
+}
+
+function subscribeSyncProgress(listener: () => void) {
+  syncProgressListeners.add(listener);
+  return () => {
+    syncProgressListeners.delete(listener);
+  };
+}
+
+function getSyncProgressSnapshot() {
+  return currentSyncProgress;
+}
+
+export function useBookSyncProgress(): BookSyncProgress | null {
+  return useSyncExternalStore(
+    subscribeSyncProgress,
+    getSyncProgressSnapshot,
+    getSyncProgressSnapshot,
+  );
+}
 
 interface PendingPullPrompt {
   bookTitle?: string;
@@ -75,9 +110,7 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
   const [bookSyncConfig, setBookSyncConfig] = useState<BookSyncConfig>(() =>
     loadBookSyncConfig(),
   );
-  const [syncProgress, setSyncProgress] = useState<BookSyncProgress | null>(
-    null,
-  );
+  const setSyncProgress = setSharedSyncProgress;
   const [syncBusy, setSyncBusy] = useState<
     "push" | "pull" | "download" | null
   >(null);
@@ -116,7 +149,7 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
   const cancelSync = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
-      setSyncProgress((prev) =>
+      setSharedSyncProgress((prev) =>
         prev
           ? { ...prev, phase: "cancelling", message: "Cancelling sync..." }
           : null,
@@ -630,7 +663,6 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       bookSyncConfig,
       isConfigured,
       updateBookSyncConfig,
-      syncProgress,
       syncBusy,
       downloadingBookIds,
       syncError,
@@ -645,7 +677,6 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       bookSyncConfig,
       isConfigured,
       updateBookSyncConfig,
-      syncProgress,
       syncBusy,
       downloadingBookIds,
       syncError,

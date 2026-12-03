@@ -151,16 +151,24 @@ export const DEFAULT_BOOK_SYNC_CONFIG: BookSyncConfig = {
 };
 
 export const CLOUDFLARE_R2_WORKER_TEMPLATE = `// Cloudflare Worker for Kanso Sync (Workspace + Library Books via R2)
-// Bind an R2 bucket as BOOKS_BUCKET and set an AUTH_TOKEN secret.
+// Required:
+//   - R2 Bucket binding: BOOKS_BUCKET
+//   - Secret: AUTH_TOKEN
+// Optional (for ultra-fast Direct-to-R2 presigned & multipart book transfers):
+//   - Variable/Secret: R2_ACCOUNT_ID
+//   - Variable/Secret: R2_BUCKET_NAME
+//   - Secret: R2_ACCESS_KEY_ID
+//   - Secret: R2_SECRET_ACCESS_KEY
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, PUT, DELETE, HEAD, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, HEAD, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
   "Access-Control-Max-Age": "86400",
 };
 
 const WORKSPACE_KINDS = new Set(["note", "li", "img", "ai", "contact"]);
+const TEXT_ENCODER = new TextEncoder();
 
 function withCors(response) {
   const headers = new Headers(response.headers);
@@ -178,6 +186,116 @@ function unauthorized() {
   return withCors(
     Response.json({ error: "Unauthorized" }, { status: 401 })
   );
+}
+
+function getDirectR2Config(env) {
+  const accountId = (env.R2_ACCOUNT_ID || "").trim();
+  const bucketName = (env.R2_BUCKET_NAME || "").trim();
+  const accessKeyId = (env.R2_ACCESS_KEY_ID || "").trim();
+  const secretAccessKey = (env.R2_SECRET_ACCESS_KEY || "").trim();
+  if (!accountId || !bucketName || !accessKeyId || !secretAccessKey) {
+    return null;
+  }
+  return { accountId, bucketName, accessKeyId, secretAccessKey };
+}
+
+function toHex(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+async function sha256Hex(str) {
+  const digest = await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(str));
+  return toHex(digest);
+}
+
+async function hmacSha256(keyBytes, message) {
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    keyBytes,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return new Uint8Array(
+    await crypto.subtle.sign("HMAC", cryptoKey, TEXT_ENCODER.encode(message))
+  );
+}
+
+function encodeRfc3986(str) {
+  return encodeURIComponent(str).replace(
+    /[!'()*]/g,
+    (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()
+  );
+}
+
+async function signR2PresignedUrl(cfg, { method, objectKey, expiresIn = 3600, extraQuery = {} }) {
+  const now = new Date();
+  const iso = now.toISOString().replace(/[:-]|\\.\\d{3}/g, "");
+  const amzDate = iso.slice(0, 15) + "Z";
+  const dateStamp = amzDate.slice(0, 8);
+  const host = \`\${cfg.accountId}.r2.cloudflarestorage.com\`;
+  const credentialScope = \`\${dateStamp}/auto/s3/aws4_request\`;
+  const canonicalUri =
+    "/" +
+    [cfg.bucketName, ...objectKey.split("/")]
+      .map((seg) => encodeRfc3986(seg))
+      .join("/");
+
+  const queryParams = [
+    ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
+    ["X-Amz-Credential", \`\${cfg.accessKeyId}/\${credentialScope}\`],
+    ["X-Amz-Date", amzDate],
+    ["X-Amz-Expires", String(Math.min(604800, Math.max(60, expiresIn)))],
+    ["X-Amz-SignedHeaders", "host"],
+  ];
+  for (const [k, v] of Object.entries(extraQuery)) {
+    queryParams.push([k, String(v)]);
+  }
+  queryParams.sort((a, b) =>
+    a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0
+  );
+
+  const canonicalQuery = queryParams
+    .map(([k, v]) => \`\${encodeRfc3986(k)}=\${encodeRfc3986(v)}\`)
+    .join("&");
+
+  const canonicalRequest = [
+    method.toUpperCase(),
+    canonicalUri,
+    canonicalQuery,
+    \`host:\${host}\\n\`,
+    "host",
+    "UNSIGNED-PAYLOAD",
+  ].join("\\n");
+
+  const stringToSign = [
+    "AWS4-HMAC-SHA256",
+    amzDate,
+    credentialScope,
+    await sha256Hex(canonicalRequest),
+  ].join("\\n");
+
+  const kDate = await hmacSha256(TEXT_ENCODER.encode("AWS4" + cfg.secretAccessKey), dateStamp);
+  const kRegion = await hmacSha256(kDate, "auto");
+  const kService = await hmacSha256(kRegion, "s3");
+  const kSigning = await hmacSha256(kService, "aws4_request");
+  const signature = toHex(await hmacSha256(kSigning, stringToSign));
+
+  return \`https://\${host}\${canonicalUri}?\${canonicalQuery}&X-Amz-Signature=\${signature}\`;
+}
+
+function resolvePresignObjectKey(target, rawKey) {
+  if (typeof rawKey !== "string" || !/^[a-zA-Z0-9_-]{8,128}$/.test(rawKey)) {
+    return null;
+  }
+  if (target === "file") return \`files/\${rawKey}\`;
+  if (target === "cover") return \`covers/\${rawKey}\`;
+  return null;
 }
 
 export default {
@@ -200,7 +318,132 @@ export default {
     const path = url.pathname.replace(/\\/+$/, "") || "/";
 
     if (path === "/health") {
-      return withCors(Response.json({ ok: true, workspaceV1: true }));
+      const directCfg = getDirectR2Config(env);
+      return withCors(
+        Response.json({
+          ok: true,
+          workspaceV1: true,
+          directR2: Boolean(directCfg),
+          multipart: Boolean(directCfg),
+        })
+      );
+    }
+
+    // Batch presign URLs for direct-to-R2 browser transfers
+    if (path === "/presign" && request.method === "POST") {
+      const directCfg = getDirectR2Config(env);
+      if (!directCfg) {
+        return withCors(
+          Response.json({ error: "Direct R2 signing is not configured on this Worker." }, { status: 501 })
+        );
+      }
+      const body = await request.json().catch(() => null);
+      const items = Array.isArray(body?.items) ? body.items : null;
+      if (!items || items.length === 0 || items.length > 100) {
+        return withCors(Response.json({ error: "Invalid presign batch" }, { status: 400 }));
+      }
+      const urls = [];
+      for (const item of items) {
+        const method = item?.method === "GET" ? "GET" : item?.method === "PUT" ? "PUT" : null;
+        const objectKey = resolvePresignObjectKey(item?.target, item?.key);
+        if (!method || !objectKey) {
+          return withCors(Response.json({ error: "Invalid presign item" }, { status: 400 }));
+        }
+        urls.push(
+          await signR2PresignedUrl(directCfg, {
+            method,
+            objectKey,
+            expiresIn: typeof item?.expiresIn === "number" ? item.expiresIn : 3600,
+          })
+        );
+      }
+      return withCors(Response.json({ urls }));
+    }
+
+    // Native R2 multipart coordination + presigned part URLs
+    if (path === "/multipart/create" && request.method === "POST") {
+      const directCfg = getDirectR2Config(env);
+      if (!directCfg) {
+        return withCors(
+          Response.json({ error: "Direct R2 multipart is not configured on this Worker." }, { status: 501 })
+        );
+      }
+      const body = await request.json().catch(() => null);
+      const hash = body?.hash;
+      const partCount = Number(body?.partCount);
+      if (
+        typeof hash !== "string" ||
+        !/^[a-zA-Z0-9_-]{8,128}$/.test(hash) ||
+        !Number.isInteger(partCount) ||
+        partCount < 1 ||
+        partCount > 1000
+      ) {
+        return withCors(Response.json({ error: "Invalid multipart create payload" }, { status: 400 }));
+      }
+      const objectKey = \`files/\${hash}\`;
+      const contentType =
+        typeof body?.contentType === "string" && body.contentType
+          ? body.contentType
+          : "application/octet-stream";
+      const mp = await env.BOOKS_BUCKET.createMultipartUpload(objectKey, {
+        httpMetadata: { contentType },
+      });
+      const partUrls = [];
+      for (let partNumber = 1; partNumber <= partCount; partNumber++) {
+        partUrls.push(
+          await signR2PresignedUrl(directCfg, {
+            method: "PUT",
+            objectKey,
+            expiresIn: 3600,
+            extraQuery: {
+              partNumber: String(partNumber),
+              uploadId: mp.uploadId,
+            },
+          })
+        );
+      }
+      return withCors(Response.json({ uploadId: mp.uploadId, key: mp.key, partUrls }));
+    }
+
+    if (path === "/multipart/complete" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      const hash = body?.hash;
+      const uploadId = body?.uploadId;
+      const parts = Array.isArray(body?.parts) ? body.parts : null;
+      if (
+        typeof hash !== "string" ||
+        !/^[a-zA-Z0-9_-]{8,128}$/.test(hash) ||
+        typeof uploadId !== "string" ||
+        !uploadId ||
+        !parts ||
+        parts.length === 0
+      ) {
+        return withCors(Response.json({ error: "Invalid multipart complete payload" }, { status: 400 }));
+      }
+      const mp = env.BOOKS_BUCKET.resumeMultipartUpload(\`files/\${hash}\`, uploadId);
+      const normalizedParts = parts.map((p) => ({
+        partNumber: Number(p.partNumber),
+        etag: String(p.etag),
+      }));
+      await mp.complete(normalizedParts);
+      return withCors(Response.json({ ok: true, key: \`files/\${hash}\` }));
+    }
+
+    if (path === "/multipart/abort" && request.method === "POST") {
+      const body = await request.json().catch(() => null);
+      const hash = body?.hash;
+      const uploadId = body?.uploadId;
+      if (
+        typeof hash !== "string" ||
+        !/^[a-zA-Z0-9_-]{8,128}$/.test(hash) ||
+        typeof uploadId !== "string" ||
+        !uploadId
+      ) {
+        return withCors(Response.json({ error: "Invalid multipart abort payload" }, { status: 400 }));
+      }
+      const mp = env.BOOKS_BUCKET.resumeMultipartUpload(\`files/\${hash}\`, uploadId);
+      await mp.abort();
+      return withCors(Response.json({ ok: true }));
     }
 
     // List workspace objects in R2 for orphan cleanup
@@ -440,14 +683,140 @@ function createEmptyManifest(): R2Manifest {
   };
 }
 
+export interface WorkerCapabilities {
+  ok: boolean;
+  workspaceV1: boolean;
+  directR2: boolean;
+  multipart: boolean;
+}
+
+async function readStreamBytes(
+  stream: ReadableStream<Uint8Array>,
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return merged;
+}
+
+async function compressManifestJson(jsonText: string): Promise<{
+  body: Blob;
+  contentType: string;
+}> {
+  const rawBytes = new TextEncoder().encode(jsonText);
+  if (typeof CompressionStream !== "undefined") {
+    try {
+      const cs = new CompressionStream("gzip");
+      const readPromise = readStreamBytes(cs.readable);
+      const writer = cs.writable.getWriter();
+      const copy = new Uint8Array(rawBytes.byteLength);
+      copy.set(rawBytes);
+      await writer.write(copy);
+      await writer.close();
+      const compressed = await readPromise;
+      const outBuf = new Uint8Array(compressed.byteLength);
+      outBuf.set(compressed);
+      return {
+        body: new Blob([outBuf.buffer], { type: "application/gzip" }),
+        contentType: "application/gzip",
+      };
+    } catch {
+      // Fallback to raw JSON below
+    }
+  }
+  const rawBuf = new Uint8Array(rawBytes.byteLength);
+  rawBuf.set(rawBytes);
+  return {
+    body: new Blob([rawBuf.buffer], { type: "application/json" }),
+    contentType: "application/json",
+  };
+}
+
+async function decodeManifestResponse(res: Response): Promise<string> {
+  const buf = await res.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const contentType = (res.headers.get("Content-Type") || "").toLowerCase();
+  const isGzipMagic =
+    bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  if ((isGzipMagic || contentType.includes("gzip")) && typeof DecompressionStream !== "undefined") {
+    const ds = new DecompressionStream("gzip");
+    const readPromise = readStreamBytes(ds.readable);
+    const writer = ds.writable.getWriter();
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    await writer.write(copy);
+    await writer.close();
+    const out = await readPromise;
+    return new TextDecoder().decode(out);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export async function fetchWorkerCapabilities(
+  config: BookSyncConfig,
+  signal?: AbortSignal,
+): Promise<WorkerCapabilities> {
+  const { baseUrl, token } = assertConfigured(config);
+  try {
+    const res = await fetch(`${baseUrl}/health`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal,
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new Error("Cloudflare Worker rejected the token (401 Unauthorized).");
+    }
+    if (!res.ok) {
+      return { ok: true, workspaceV1: false, directR2: false, multipart: false };
+    }
+    const json = (await res.json()) as Partial<WorkerCapabilities> | null;
+    return {
+      ok: Boolean(json?.ok ?? true),
+      workspaceV1: Boolean(json?.workspaceV1),
+      directR2: Boolean(json?.directR2),
+      multipart: Boolean(json?.multipart),
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    if (err instanceof Error && err.message.includes("401")) throw err;
+    return { ok: true, workspaceV1: false, directR2: false, multipart: false };
+  }
+}
+
 export async function testR2BookSyncConnection(
   config: BookSyncConfig,
-): Promise<{ ok: true; fileCount: number; hasLibrarySnapshot: boolean }> {
-  const manifest = await fetchR2Manifest(config);
+): Promise<{
+  ok: true;
+  fileCount: number;
+  hasLibrarySnapshot: boolean;
+  directR2: boolean;
+  multipart: boolean;
+}> {
+  const [manifest, caps] = await Promise.all([
+    fetchR2Manifest(config),
+    fetchWorkerCapabilities(config),
+  ]);
   return {
     ok: true,
     fileCount: Object.keys(manifest.files).length,
     hasLibrarySnapshot: Boolean(manifest.library),
+    directR2: caps.directR2,
+    multipart: caps.multipart,
   };
 }
 
@@ -461,6 +830,7 @@ export async function fetchR2Manifest(
     headers: {
       Authorization: `Bearer ${token}`,
     },
+    cache: "no-store",
     signal,
   });
 
@@ -474,7 +844,8 @@ export async function fetchR2Manifest(
     throw new Error(`Failed to fetch R2 manifest (${res.status}).`);
   }
 
-  const parsed = (await res.json()) as Partial<R2Manifest> | null;
+  const text = await decodeManifestResponse(res);
+  const parsed = text ? (JSON.parse(text) as Partial<R2Manifest> | null) : null;
   if (!parsed || typeof parsed !== "object") {
     return createEmptyManifest();
   }
@@ -496,13 +867,14 @@ async function saveR2Manifest(
   signal?: AbortSignal,
 ): Promise<void> {
   const { baseUrl, token } = assertConfigured(config);
+  const compressed = await compressManifestJson(JSON.stringify(manifest));
   const res = await fetch(`${baseUrl}/manifest`, {
     method: "PUT",
     headers: {
       Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
+      "Content-Type": compressed.contentType,
     },
-    body: JSON.stringify(manifest),
+    body: compressed.body,
     signal,
   });
   if (res.status === 401 || res.status === 403) {
@@ -513,14 +885,61 @@ async function saveR2Manifest(
   }
 }
 
+interface PresignRequestItem {
+  target: "file" | "cover";
+  key: string;
+  method: "PUT" | "GET";
+  expiresIn?: number;
+}
+
+const PRESIGN_BATCH_LIMIT = 80;
+
+async function requestPresignedUrlsBatch(
+  config: BookSyncConfig,
+  items: PresignRequestItem[],
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (items.length === 0) return [];
+  const { baseUrl, token } = assertConfigured(config);
+  const urls: string[] = [];
+
+  for (let i = 0; i < items.length; i += PRESIGN_BATCH_LIMIT) {
+    assertNotAborted(signal);
+    const chunk = items.slice(i, i + PRESIGN_BATCH_LIMIT);
+    const res = await fetch(`${baseUrl}/presign`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ items: chunk }),
+      signal,
+    });
+    if (res.status === 401 || res.status === 403) {
+      throw new Error("Cloudflare Worker rejected the token (401 Unauthorized).");
+    }
+    if (!res.ok) {
+      throw new Error(`Failed to obtain presigned R2 URLs (${res.status}).`);
+    }
+    const parsed = (await res.json()) as { urls?: string[] };
+    if (!Array.isArray(parsed?.urls) || parsed.urls.length !== chunk.length) {
+      throw new Error("Worker returned an invalid presigned URL batch.");
+    }
+    urls.push(...parsed.urls);
+  }
+
+  return urls;
+}
+
 function uploadBinaryWithProgress(
   url: string,
-  token: string,
+  token: string | null,
   data: ArrayBuffer | Uint8Array,
-  contentType: string,
+  contentType: string | null,
   onProgress: (loadedBytes: number) => void,
   signal?: AbortSignal,
-): Promise<void> {
+  options?: { isDirectR2?: boolean },
+): Promise<{ etag: string | null }> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new DOMException("Sync cancelled by user.", "AbortError"));
@@ -529,8 +948,12 @@ function uploadBinaryWithProgress(
 
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url, true);
-    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-    xhr.setRequestHeader("Content-Type", contentType);
+    if (token) {
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    }
+    if (contentType) {
+      xhr.setRequestHeader("Content-Type", contentType);
+    }
 
     const onAbort = () => {
       try {
@@ -554,10 +977,16 @@ function uploadBinaryWithProgress(
       signal?.removeEventListener("abort", onAbort);
       if (xhr.status >= 200 && xhr.status < 300) {
         onProgress(data.byteLength);
-        resolve();
+        const etag =
+          xhr.getResponseHeader("ETag") || xhr.getResponseHeader("etag") || null;
+        resolve({ etag });
       } else if (xhr.status === 401 || xhr.status === 403) {
         reject(
-          new Error("Cloudflare Worker rejected the token (401 Unauthorized)."),
+          new Error(
+            options?.isDirectR2
+              ? "R2 rejected the presigned upload (401/403). Verify R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ACCOUNT_ID, and R2_BUCKET_NAME on your Worker."
+              : "Cloudflare Worker rejected the token (401 Unauthorized).",
+          ),
         );
       } else {
         reject(new Error(`Upload failed (${xhr.status}).`));
@@ -566,7 +995,15 @@ function uploadBinaryWithProgress(
 
     xhr.onerror = () => {
       signal?.removeEventListener("abort", onAbort);
-      reject(new Error("Network error while uploading book file to R2."));
+      if (options?.isDirectR2) {
+        reject(
+          new Error(
+            `Direct upload to R2 was blocked or dropped (check R2 Bucket CORS Policy allows origin ${typeof window !== "undefined" ? window.location.origin : "*"}, PUT/GET/HEAD, Content-Type header, and ExposeHeaders: ["ETag"]).`,
+          ),
+        );
+      } else {
+        reject(new Error("Network error while uploading book file to R2."));
+      }
     };
 
     xhr.onabort = () => {
@@ -575,17 +1012,20 @@ function uploadBinaryWithProgress(
     };
 
     const payloadBytes =
-      data instanceof ArrayBuffer ? data : new Uint8Array(data).buffer;
+      data instanceof ArrayBuffer
+        ? data
+        : new Uint8Array(data).buffer;
     xhr.send(payloadBytes);
   });
 }
 
 function downloadBinaryWithProgress(
   url: string,
-  token: string,
+  token: string | null,
   expectedSize: number,
   onProgress: (loadedBytes: number) => void,
   signal?: AbortSignal,
+  options?: { isDirectR2?: boolean },
 ): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -596,7 +1036,9 @@ function downloadBinaryWithProgress(
     const xhr = new XMLHttpRequest();
     xhr.open("GET", url, true);
     xhr.responseType = "arraybuffer";
-    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    if (token) {
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    }
 
     const onAbort = () => {
       try {
@@ -629,7 +1071,11 @@ function downloadBinaryWithProgress(
         reject(new Error("Book file not found in R2 bucket (404)."));
       } else if (xhr.status === 401 || xhr.status === 403) {
         reject(
-          new Error("Cloudflare Worker rejected the token (401 Unauthorized)."),
+          new Error(
+            options?.isDirectR2
+              ? "R2 rejected the presigned download (401/403). Verify R2 S3 credentials on your Worker."
+              : "Cloudflare Worker rejected the token (401 Unauthorized).",
+          ),
         );
       } else {
         reject(new Error(`Download failed (${xhr.status}).`));
@@ -638,7 +1084,15 @@ function downloadBinaryWithProgress(
 
     xhr.onerror = () => {
       signal?.removeEventListener("abort", onAbort);
-      reject(new Error("Network error while downloading book file from R2."));
+      if (options?.isDirectR2) {
+        reject(
+          new Error(
+            `Direct download from R2 was blocked or dropped (check R2 Bucket CORS Policy allows origin ${typeof window !== "undefined" ? window.location.origin : "*"} and GET/HEAD).`,
+          ),
+        );
+      } else {
+        reject(new Error("Network error while downloading book file from R2."));
+      }
     };
 
     xhr.onabort = () => {
@@ -650,12 +1104,149 @@ function downloadBinaryWithProgress(
   });
 }
 
+const MULTIPART_THRESHOLD_BYTES = 16 * 1024 * 1024;
+const MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024;
+const MULTIPART_PART_CONCURRENCY = 3;
+
+async function uploadBookMultipartDirect(
+  config: BookSyncConfig,
+  fileHash: string,
+  buffer: ArrayBuffer,
+  contentType: string,
+  onProgress: (loadedBytes: number) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { baseUrl, token } = assertConfigured(config);
+  const totalBytes = buffer.byteLength;
+  const partCount = Math.ceil(totalBytes / MULTIPART_PART_SIZE_BYTES);
+
+  const createRes = await fetch(`${baseUrl}/multipart/create`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      hash: fileHash,
+      contentType,
+      partCount,
+    }),
+    signal,
+  });
+
+  if (!createRes.ok) {
+    throw new Error(`Failed to initialize R2 multipart upload (${createRes.status}).`);
+  }
+
+  const created = (await createRes.json()) as {
+    uploadId?: string;
+    partUrls?: string[];
+  };
+  const uploadId = created.uploadId;
+  const partUrls = created.partUrls;
+  if (!uploadId || !Array.isArray(partUrls) || partUrls.length !== partCount) {
+    throw new Error("Worker returned invalid multipart upload initialization data.");
+  }
+
+  const partLoaded = new Array<number>(partCount).fill(0);
+  const uploadedParts: Array<{ partNumber: number; etag: string }> = [];
+
+  const emitSum = () => {
+    let sum = 0;
+    for (let i = 0; i < partLoaded.length; i++) sum += partLoaded[i];
+    onProgress(Math.min(sum, totalBytes));
+  };
+
+  try {
+    const partIndices = Array.from({ length: partCount }, (_, i) => i);
+    await runWithConcurrency(
+      partIndices,
+      MULTIPART_PART_CONCURRENCY,
+      signal,
+      async (partIdx, _poolIdx, workerSignal) => {
+        const start = partIdx * MULTIPART_PART_SIZE_BYTES;
+        const end = Math.min(start + MULTIPART_PART_SIZE_BYTES, totalBytes);
+        const slice = buffer.slice(start, end);
+        const partNumber = partIdx + 1;
+
+        const { etag } = await uploadBinaryWithProgress(
+          partUrls[partIdx],
+          null,
+          slice,
+          null,
+          (loaded) => {
+            partLoaded[partIdx] = Math.min(loaded, slice.byteLength);
+            emitSum();
+          },
+          workerSignal,
+          { isDirectR2: true },
+        );
+
+        if (!etag) {
+          throw new Error(
+            'R2 CORS policy must include "ExposeHeaders": ["ETag"] for multipart uploads.',
+          );
+        }
+
+        partLoaded[partIdx] = slice.byteLength;
+        emitSum();
+        uploadedParts.push({ partNumber, etag });
+      },
+    );
+
+    uploadedParts.sort((a, b) => a.partNumber - b.partNumber);
+    const completeRes = await fetch(`${baseUrl}/multipart/complete`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        hash: fileHash,
+        uploadId,
+        parts: uploadedParts,
+      }),
+      signal,
+    });
+    if (!completeRes.ok) {
+      throw new Error(`Failed to complete R2 multipart upload (${completeRes.status}).`);
+    }
+    onProgress(totalBytes);
+  } catch (err) {
+    void fetch(`${baseUrl}/multipart/abort`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ hash: fileHash, uploadId }),
+    }).catch(() => {});
+    throw err;
+  }
+}
+
 async function putCoverToR2(
   config: BookSyncConfig,
   coverKey: string,
   coverDataUrl: string,
   signal?: AbortSignal,
+  presignedPutUrl?: string,
 ): Promise<void> {
+  if (presignedPutUrl) {
+    const res = await fetch(presignedPutUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+      },
+      body: coverDataUrl,
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to upload cover directly to R2 (${res.status}).`);
+    }
+    return;
+  }
+
   const { baseUrl, token } = assertConfigured(config);
   const res = await fetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
     method: "PUT",
@@ -675,15 +1266,19 @@ async function getCoverFromR2(
   config: BookSyncConfig,
   coverKey: string,
   signal?: AbortSignal,
+  presignedGetUrl?: string,
 ): Promise<string | null> {
-  const { baseUrl, token } = assertConfigured(config);
-  const res = await fetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-    signal,
-  });
+  const res = presignedGetUrl
+    ? await fetch(presignedGetUrl, { method: "GET", signal })
+    : await (() => {
+        const { baseUrl, token } = assertConfigured(config);
+        return fetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}` },
+          signal,
+        });
+      })();
+
   if (res.status === 404) return null;
   if (!res.ok) {
     throw new Error(`Failed to download cover (${res.status}).`);
@@ -708,9 +1303,13 @@ async function deleteObjectFromR2(
   }
 }
 
-const BOOK_UPLOAD_CONCURRENCY = 4;
-const COVER_UPLOAD_CONCURRENCY = 8;
-const MANIFEST_CHECKPOINT_INTERVAL = 5;
+const BOOK_UPLOAD_CONCURRENCY_PROXY = 4;
+const BOOK_UPLOAD_CONCURRENCY_DIRECT = 6;
+const BOOK_DOWNLOAD_CONCURRENCY_DIRECT = 3;
+const COVER_UPLOAD_CONCURRENCY_PROXY = 8;
+const COVER_UPLOAD_CONCURRENCY_DIRECT = 12;
+const COVER_DOWNLOAD_CONCURRENCY_DIRECT = 10;
+const MANIFEST_CHECKPOINT_INTERVAL = 15;
 
 async function runWithConcurrency<T>(
   items: T[],
@@ -875,7 +1474,7 @@ export async function pushLibraryToR2(
     totalBytes: 0,
   });
 
-  const [manifest, availability] = await Promise.all([
+  const [manifest, availability, workerCaps] = await Promise.all([
     prefetchedManifest
       ? Promise.resolve({
           ...prefetchedManifest,
@@ -884,8 +1483,12 @@ export async function pushLibraryToR2(
         })
       : fetchR2Manifest(config, signal),
     auditLocalBookAvailability(snapshot.books),
+    fetchWorkerCapabilities(config, signal),
   ]);
   assertNotAborted(signal);
+
+  const useDirectR2 = workerCaps.directR2;
+  const useMultipart = workerCaps.directR2 && workerCaps.multipart;
 
   const nonSampleBooks = snapshot.books.filter((b) => !isBuiltInSampleBook(b));
   const resolvedFileHashes: Record<string, string> = {};
@@ -975,6 +1578,47 @@ export async function pushLibraryToR2(
   const totalItems =
     uploadJobs.length + queuedCovers.length + (config.syncMetadata ? 1 : 0);
 
+  // Batch-presign small known-hash book PUT URLs and cover PUT URLs in 1-2 fast calls
+  const presignedFilePutUrls = new Map<string, string>();
+  const presignedCoverPutUrls = new Map<string, string>();
+
+  if (useDirectR2) {
+    const presignItems: PresignRequestItem[] = [];
+    for (const job of uploadJobs) {
+      if (
+        job.kind === "known-hash" &&
+        job.estimatedSize <= MULTIPART_THRESHOLD_BYTES
+      ) {
+        presignItems.push({
+          target: "file",
+          key: job.fileHash,
+          method: "PUT",
+        });
+      }
+    }
+    for (const cov of queuedCovers) {
+      presignItems.push({
+        target: "cover",
+        key: cov.coverKey,
+        method: "PUT",
+      });
+    }
+    if (presignItems.length > 0) {
+      const signedUrls = await requestPresignedUrlsBatch(
+        config,
+        presignItems,
+        signal,
+      );
+      presignItems.forEach((item, idx) => {
+        if (item.target === "file") {
+          presignedFilePutUrls.set(item.key, signedUrls[idx]);
+        } else {
+          presignedCoverPutUrls.set(item.key, signedUrls[idx]);
+        }
+      });
+    }
+  }
+
   const jobProgress = uploadJobs.map((job) => ({
     loaded: 0,
     total: job.estimatedSize,
@@ -1058,7 +1702,7 @@ export async function pushLibraryToR2(
   try {
     await runWithConcurrency(
       uploadJobs,
-      BOOK_UPLOAD_CONCURRENCY,
+      useDirectR2 ? BOOK_UPLOAD_CONCURRENCY_DIRECT : BOOK_UPLOAD_CONCURRENCY_PROXY,
       signal,
       async (job, jobIdx, workerSignal) => {
         activeTitles.set(jobIdx, job.book.title);
@@ -1098,17 +1742,55 @@ export async function pushLibraryToR2(
           jobProgress[jobIdx] = { loaded: 0, total: byteLength };
           emitBookUploadProgress(job.book.title, true);
 
-          await uploadBinaryWithProgress(
-            `${baseUrl}/files/${encodeURIComponent(fileHash)}`,
-            token,
-            buffer,
-            getBookMimeType(job.book.format),
-            (loaded) => {
-              jobProgress[jobIdx].loaded = Math.min(loaded, byteLength);
-              emitBookUploadProgress(job.book.title, false);
-            },
-            workerSignal,
-          );
+          const mimeType = getBookMimeType(job.book.format);
+
+          if (useMultipart && byteLength > MULTIPART_THRESHOLD_BYTES) {
+            await uploadBookMultipartDirect(
+              config,
+              fileHash,
+              buffer,
+              mimeType,
+              (loaded) => {
+                jobProgress[jobIdx].loaded = Math.min(loaded, byteLength);
+                emitBookUploadProgress(job.book.title, false);
+              },
+              workerSignal,
+            );
+          } else if (useDirectR2) {
+            let directUrl = presignedFilePutUrls.get(fileHash);
+            if (!directUrl) {
+              const [signed] = await requestPresignedUrlsBatch(
+                config,
+                [{ target: "file", key: fileHash, method: "PUT" }],
+                workerSignal,
+              );
+              directUrl = signed;
+            }
+            await uploadBinaryWithProgress(
+              directUrl,
+              null,
+              buffer,
+              mimeType,
+              (loaded) => {
+                jobProgress[jobIdx].loaded = Math.min(loaded, byteLength);
+                emitBookUploadProgress(job.book.title, false);
+              },
+              workerSignal,
+              { isDirectR2: true },
+            );
+          } else {
+            await uploadBinaryWithProgress(
+              `${baseUrl}/files/${encodeURIComponent(fileHash)}`,
+              token,
+              buffer,
+              mimeType,
+              (loaded) => {
+                jobProgress[jobIdx].loaded = Math.min(loaded, byteLength);
+                emitBookUploadProgress(job.book.title, false);
+              },
+              workerSignal,
+            );
+          }
 
           buffer = null;
 
@@ -1126,7 +1808,10 @@ export async function pushLibraryToR2(
           activeTitles.delete(jobIdx);
           emitBookUploadProgress(job.book.title, true);
 
-          if (unsavedManifestFiles >= MANIFEST_CHECKPOINT_INTERVAL) {
+          if (
+            uploadJobs.length > MANIFEST_CHECKPOINT_INTERVAL &&
+            unsavedManifestFiles >= MANIFEST_CHECKPOINT_INTERVAL
+          ) {
             unsavedManifestFiles = 0;
             enqueueManifestCheckpoint();
           }
@@ -1172,10 +1857,16 @@ export async function pushLibraryToR2(
 
     await runWithConcurrency(
       queuedCovers,
-      COVER_UPLOAD_CONCURRENCY,
+      useDirectR2 ? COVER_UPLOAD_CONCURRENCY_DIRECT : COVER_UPLOAD_CONCURRENCY_PROXY,
       signal,
       async (cov, _idx, workerSignal) => {
-        await putCoverToR2(config, cov.coverKey, cov.coverDataUrl, workerSignal);
+        await putCoverToR2(
+          config,
+          cov.coverKey,
+          cov.coverDataUrl,
+          workerSignal,
+          presignedCoverPutUrls.get(cov.coverKey),
+        );
         manifest.covers[cov.coverKey] = {
           coverKey: cov.coverKey,
           size: cov.coverDataUrl.length,
@@ -1501,8 +2192,14 @@ export async function pullLibraryFromR2(
     totalBytes: 0,
   });
 
-  const manifest = prefetchedManifest ?? (await fetchR2Manifest(config, signal));
+  const [manifest, workerCaps] = await Promise.all([
+    prefetchedManifest
+      ? Promise.resolve(prefetchedManifest)
+      : fetchR2Manifest(config, signal),
+    fetchWorkerCapabilities(config, signal),
+  ]);
   assertNotAborted(signal);
+  const useDirectR2 = workerCaps.directR2;
 
   let workingSnapshot: BookSyncSnapshotInput = snapshot;
   let metadataMerged = false;
@@ -1524,25 +2221,49 @@ export async function pullLibraryFromR2(
       coversToFetch.push(item);
     }
 
+    const uniqueCoverKeys = Array.from(
+      new Set(coversToFetch.map((c) => c.coverKey)),
+    );
+    const presignedCoverGetUrls = new Map<string, string>();
+    if (useDirectR2 && uniqueCoverKeys.length > 0) {
+      const signed = await requestPresignedUrlsBatch(
+        config,
+        uniqueCoverKeys.map((key) => ({ target: "cover", key, method: "GET" })),
+        signal,
+      );
+      uniqueCoverKeys.forEach((key, idx) =>
+        presignedCoverGetUrls.set(key, signed[idx]),
+      );
+    }
+
     const coverCache = new Map<string, string | null>();
-    for (let i = 0; i < coversToFetch.length; i++) {
-      assertNotAborted(signal);
-      const { bookId, coverKey } = coversToFetch[i];
-      onProgress?.({
-        direction: "pull",
-        phase: "metadata",
-        message: `Fetching covers (${i + 1}/${coversToFetch.length})...`,
-        currentItem: i + 1,
-        totalItems: coversToFetch.length,
-        bytesTransferred: 0,
-        totalBytes: 0,
-      });
-      if (!coverCache.has(coverKey)) {
-        const fetched = await getCoverFromR2(config, coverKey, signal).catch(
-          () => null,
-        );
+    let completedCoverFetches = 0;
+    await runWithConcurrency(
+      uniqueCoverKeys,
+      useDirectR2 ? COVER_DOWNLOAD_CONCURRENCY_DIRECT : 4,
+      signal,
+      async (coverKey, _idx, workerSignal) => {
+        const fetched = await getCoverFromR2(
+          config,
+          coverKey,
+          workerSignal,
+          presignedCoverGetUrls.get(coverKey),
+        ).catch(() => null);
         coverCache.set(coverKey, fetched);
-      }
+        completedCoverFetches += 1;
+        onProgress?.({
+          direction: "pull",
+          phase: "metadata",
+          message: `Fetching covers (${completedCoverFetches}/${uniqueCoverKeys.length})...`,
+          currentItem: completedCoverFetches,
+          totalItems: uniqueCoverKeys.length,
+          bytesTransferred: 0,
+          totalBytes: 0,
+        });
+      },
+    );
+
+    for (const { bookId, coverKey } of coversToFetch) {
       const resolvedCover = coverCache.get(coverKey);
       if (resolvedCover) {
         coverByBookId.set(bookId, resolvedCover);
@@ -1602,44 +2323,82 @@ export async function pullLibraryFromR2(
     }
   }
 
-  const totalDownloadBytes = downloads.reduce((sum, d) => sum + d.size, 0);
-  let completedBytes = 0;
-  let downloadedFilesCount = 0;
-
-  for (let i = 0; i < downloads.length; i++) {
-    assertNotAborted(signal);
-    const item = downloads[i];
-    const buffer = await downloadBinaryWithProgress(
-      `${baseUrl}/files/${encodeURIComponent(item.fileHash)}`,
-      token,
-      item.size,
-      (loaded) => {
-        onProgress?.({
-          direction: "pull",
-          phase: "downloading",
-          message: `Downloading "${item.book.title}"...`,
-          currentItem: i + 1,
-          totalItems: downloads.length,
-          currentBookTitle: item.book.title,
-          bytesTransferred: completedBytes + loaded,
-          totalBytes: totalDownloadBytes,
-        });
-      },
+  const presignedFileGetUrls = new Map<string, string>();
+  if (useDirectR2 && downloads.length > 0) {
+    const uniqueHashes = Array.from(new Set(downloads.map((d) => d.fileHash)));
+    const signed = await requestPresignedUrlsBatch(
+      config,
+      uniqueHashes.map((key) => ({ target: "file", key, method: "GET" })),
       signal,
     );
-
-    assertNotAborted(signal);
-    const patch = await storeDownloadedBookBuffer(
-      item.book,
-      item.fileHash,
-      buffer,
-      destination,
+    uniqueHashes.forEach((key, idx) =>
+      presignedFileGetUrls.set(key, signed[idx]),
     );
-    updatedBookPatches.set(item.book.id, patch);
-
-    completedBytes += item.size > 0 ? item.size : buffer.byteLength;
-    downloadedFilesCount += 1;
   }
+
+  const totalDownloadBytes = downloads.reduce((sum, d) => sum + d.size, 0);
+  const downloadLoaded = downloads.map(() => 0);
+  let downloadedFilesCount = 0;
+  let lastPullProgressAt = 0;
+
+  const emitPullProgress = (latestTitle?: string, force = false) => {
+    if (!onProgress) return;
+    const now = Date.now();
+    if (!force && now - lastPullProgressAt < 80) return;
+    lastPullProgressAt = now;
+    let bytesTransferred = 0;
+    for (let i = 0; i < downloadLoaded.length; i++) {
+      bytesTransferred += downloadLoaded[i];
+    }
+    onProgress({
+      direction: "pull",
+      phase: "downloading",
+      message: latestTitle
+        ? `Downloading "${latestTitle}"...`
+        : `Downloading books (${downloadedFilesCount}/${downloads.length})...`,
+      currentItem: Math.min(downloads.length, downloadedFilesCount + 1),
+      totalItems: downloads.length,
+      currentBookTitle: latestTitle,
+      bytesTransferred,
+      totalBytes: totalDownloadBytes,
+    });
+  };
+
+  await runWithConcurrency(
+    downloads,
+    useDirectR2 ? BOOK_DOWNLOAD_CONCURRENCY_DIRECT : 1,
+    signal,
+    async (item, idx, workerSignal) => {
+      const directUrl = presignedFileGetUrls.get(item.fileHash);
+      const buffer = await downloadBinaryWithProgress(
+        directUrl || `${baseUrl}/files/${encodeURIComponent(item.fileHash)}`,
+        directUrl ? null : token,
+        item.size,
+        (loaded) => {
+          downloadLoaded[idx] = Math.min(
+            loaded,
+            item.size > 0 ? item.size : loaded,
+          );
+          emitPullProgress(item.book.title, false);
+        },
+        workerSignal,
+        { isDirectR2: Boolean(directUrl) },
+      );
+
+      assertNotAborted(workerSignal);
+      const patch = await storeDownloadedBookBuffer(
+        item.book,
+        item.fileHash,
+        buffer,
+        destination,
+      );
+      updatedBookPatches.set(item.book.id, patch);
+
+      downloadLoaded[idx] = item.size > 0 ? item.size : buffer.byteLength;
+      downloadedFilesCount += 1;
+      emitPullProgress(item.book.title, true);
+    },
+  );
 
   if (metadataMerged) {
     workingSnapshot = {
@@ -1697,7 +2456,10 @@ export async function downloadSingleBookFromR2(
     totalBytes: book.fileSize || 0,
   });
 
-  const manifest = await fetchR2Manifest(config, signal);
+  const [manifest, workerCaps] = await Promise.all([
+    fetchR2Manifest(config, signal),
+    fetchWorkerCapabilities(config, signal),
+  ]);
   assertNotAborted(signal);
 
   let resolvedHash = book.fileHash?.trim() || "";
@@ -1715,9 +2477,32 @@ export async function downloadSingleBookFromR2(
   const remoteFile = manifest.files[resolvedHash];
   const expectedSize = remoteFile?.size || book.fileSize || 0;
 
+  let directFileUrl: string | undefined;
+  let directCoverKey: string | undefined;
+  let directCoverUrl: string | undefined;
+
+  if (!book.coverDataUrl && manifest.library) {
+    const remoteMeta = manifest.library.books.find(
+      (rb) => rb.id === book.id || rb.fileHash === resolvedHash,
+    );
+    if (remoteMeta?.coverKey) directCoverKey = remoteMeta.coverKey;
+  }
+
+  if (workerCaps.directR2) {
+    const items: PresignRequestItem[] = [
+      { target: "file", key: resolvedHash, method: "GET" },
+    ];
+    if (directCoverKey) {
+      items.push({ target: "cover", key: directCoverKey, method: "GET" });
+    }
+    const signed = await requestPresignedUrlsBatch(config, items, signal);
+    directFileUrl = signed[0];
+    if (directCoverKey) directCoverUrl = signed[1];
+  }
+
   const buffer = await downloadBinaryWithProgress(
-    `${baseUrl}/files/${encodeURIComponent(resolvedHash)}`,
-    token,
+    directFileUrl || `${baseUrl}/files/${encodeURIComponent(resolvedHash)}`,
+    directFileUrl ? null : token,
     expectedSize,
     (loaded) => {
       onProgress?.({
@@ -1732,6 +2517,7 @@ export async function downloadSingleBookFromR2(
       });
     },
     signal,
+    { isDirectR2: Boolean(directFileUrl) },
   );
 
   assertNotAborted(signal);
@@ -1743,16 +2529,14 @@ export async function downloadSingleBookFromR2(
   );
 
   // Also pull cover if missing locally and present in remote library
-  if (!book.coverDataUrl && manifest.library) {
-    const remoteMeta = manifest.library.books.find(
-      (rb) => rb.id === book.id || rb.fileHash === resolvedHash,
-    );
-    if (remoteMeta?.coverKey) {
-      const cover = await getCoverFromR2(config, remoteMeta.coverKey, signal).catch(
-        () => null,
-      );
-      if (cover) patch.coverDataUrl = cover;
-    }
+  if (directCoverKey) {
+    const cover = await getCoverFromR2(
+      config,
+      directCoverKey,
+      signal,
+      directCoverUrl,
+    ).catch(() => null);
+    if (cover) patch.coverDataUrl = cover;
   }
 
   onProgress?.({

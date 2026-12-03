@@ -126,6 +126,7 @@ export interface R2PullPreview {
 export interface R2UnifiedConnectionResult {
   ok: boolean;
   workerSupportsWorkspace: boolean;
+  directR2?: boolean;
   bookFilesCount: number;
   bookCoversCount: number;
   hasWorkspaceSnapshot: boolean;
@@ -897,7 +898,7 @@ async function fetchRemoteWorkspaceManifest(
 async function checkWorkerHealth(
   baseUrl: string,
   token: string,
-): Promise<{ ok: boolean; workspaceV1: boolean }> {
+): Promise<{ ok: boolean; workspaceV1: boolean; directR2: boolean }> {
   const res = await r2Fetch(baseUrl, token, "/health");
   if (res.status === 401) {
     throw new Error("Worker rejected Bearer token (HTTP 401 Unauthorized).");
@@ -905,10 +906,15 @@ async function checkWorkerHealth(
   if (!res.ok) {
     throw new Error(`Worker health check failed: ${await parseErrorDetail(res)}`);
   }
-  const json = (await res.json()) as { ok?: boolean; workspaceV1?: boolean };
+  const json = (await res.json()) as {
+    ok?: boolean;
+    workspaceV1?: boolean;
+    directR2?: boolean;
+  };
   return {
     ok: Boolean(json?.ok),
     workspaceV1: Boolean(json?.workspaceV1),
+    directR2: Boolean(json?.directR2),
   };
 }
 
@@ -922,6 +928,7 @@ export async function testR2UnifiedConnection(
       return {
         ok: false,
         workerSupportsWorkspace: false,
+        directR2: false,
         bookFilesCount: 0,
         bookCoversCount: 0,
         hasWorkspaceSnapshot: false,
@@ -943,7 +950,12 @@ export async function testR2UnifiedConnection(
     let bookCoversCount = 0;
     if (bookManifestRes && bookManifestRes.ok) {
       try {
-        const bm = (await bookManifestRes.json()) as {
+        const rawBytes = new Uint8Array(await bookManifestRes.arrayBuffer());
+        const text = await decompressPayloadBytes(
+          rawBytes,
+          bookManifestRes.headers.get("Content-Type"),
+        );
+        const bm = JSON.parse(text) as {
           files?: Record<string, unknown>;
           covers?: Record<string, unknown>;
         };
@@ -957,6 +969,7 @@ export async function testR2UnifiedConnection(
     return {
       ok: true,
       workerSupportsWorkspace: health.workspaceV1,
+      directR2: health.directR2,
       bookFilesCount,
       bookCoversCount,
       hasWorkspaceSnapshot: Boolean(workspaceManifest),
@@ -972,6 +985,7 @@ export async function testR2UnifiedConnection(
     return {
       ok: false,
       workerSupportsWorkspace: false,
+      directR2: false,
       bookFilesCount: 0,
       bookCoversCount: 0,
       hasWorkspaceSnapshot: false,
