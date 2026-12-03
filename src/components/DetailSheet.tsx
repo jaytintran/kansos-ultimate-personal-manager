@@ -2716,7 +2716,6 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                       flushBodySave();
                     }}
                     variant="borderless"
-                    blockHandles
                     placeholder={
                       target.mode === "list_item"
                         ? "Write notes, highlights, or type / for blocks..."

@@ -1,4 +1,4 @@
-import { TextSelection, type EditorState } from "@tiptap/pm/state";
+import { TextSelection } from "@tiptap/pm/state";
 import type { Node as PmNode, ResolvedPos } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/react";
 import type { EditorView } from "@tiptap/pm/view";
@@ -8,7 +8,12 @@ const CONTAINER_TYPE_NAMES = new Set([
   "toggleBlock",
   "callout",
   "column",
+  "bulletList",
+  "orderedList",
+  "taskList",
 ]);
+
+const LIST_CONTAINER_NAMES = new Set(["bulletList", "orderedList", "taskList"]);
 
 export interface BlockTargetInfo {
   pos: number;
@@ -25,14 +30,6 @@ export interface BlockTargetInfo {
   left: number;
   width: number;
   height: number;
-}
-
-export interface DropTargetSpec {
-  insertPos: number;
-  parentType: string;
-  lineTop: number;
-  lineLeft: number;
-  lineWidth: number;
 }
 
 export type BlockTurnIntoType =
@@ -62,6 +59,10 @@ export function describeBlockType(node: PmNode): string {
       return "Numbered List";
     case "taskList":
       return "Checklist";
+    case "listItem":
+      return "List Item";
+    case "taskItem":
+      return "To-do Item";
     case "blockquote":
       return "Quote";
     case "codeBlock":
@@ -167,7 +168,6 @@ export function resolveActiveBlock(
     const info = buildBlockInfoFromDepth($from, d, view, wrapperRect);
     if (info) return info;
   }
-  // Atom node selection directly at root
   const nodeAtFrom = state.doc.nodeAt(state.selection.from);
   if (nodeAtFrom) {
     const metrics = measureBlockDom(view, state.selection.from, wrapperRect);
@@ -191,93 +191,6 @@ export function resolveActiveBlock(
   return null;
 }
 
-/**
- * Resolves the deepest movable block under (clientX, clientY), honoring nested Toggle, Callout, and Column children,
- * while targeting container headers when hovering the top chrome of Toggle or Columns.
- */
-export function resolveHoverBlock(
-  editor: Editor,
-  clientX: number,
-  clientY: number,
-  wrapperEl: HTMLElement,
-): BlockTargetInfo | null {
-  const { state, view } = editor;
-  const wrapperRect = wrapperEl.getBoundingClientRect();
-
-  // Check if pointer is hovering directly on a Toggle header bar or Columns header bar
-  const targetEl =
-    typeof document !== "undefined"
-      ? (document.elementFromPoint(clientX, clientY) as HTMLElement | null)
-      : null;
-
-  if (targetEl && wrapperEl.contains(targetEl)) {
-    const containerHeader = targetEl.closest(
-      '[data-type="toggle"] > div:first-child, .kanso-columns-header, [data-type="image-embed"], [data-type="bookmark"]',
-    ) as HTMLElement | null;
-    if (containerHeader) {
-      const wrapperNodeEl =
-        containerHeader.closest('[data-type="toggle"], [data-type="columns"], [data-type="image-embed"], [data-type="bookmark"]') as HTMLElement | null;
-      if (wrapperNodeEl) {
-        try {
-          const domPos = view.posAtDOM(wrapperNodeEl, 0);
-          const $pos = state.doc.resolve(Math.max(0, domPos));
-          for (let d = $pos.depth; d >= 1; d--) {
-            const n = $pos.node(d);
-            if (
-              n.type.name === "toggleBlock" ||
-              n.type.name === "columns" ||
-              n.type.name === "imageEmbed" ||
-              n.type.name === "bookmarkCard"
-            ) {
-              const info = buildBlockInfoFromDepth($pos, d, view, wrapperRect);
-              if (info) return info;
-            }
-          }
-        } catch {
-          // Continue to posAtCoords fallback
-        }
-      }
-    }
-  }
-
-  const coords = view.posAtCoords({ left: clientX, top: clientY });
-  if (coords) {
-    const $pos = state.doc.resolve(coords.pos);
-    for (let d = $pos.depth; d >= 1; d--) {
-      const info = buildBlockInfoFromDepth($pos, d, view, wrapperRect);
-      if (info) return info;
-    }
-  }
-
-  // Edge fallback when hovering the left gutter beside a top-level block
-  const relY = clientY - wrapperRect.top;
-  let offset = 0;
-  for (let i = 0; i < state.doc.childCount; i++) {
-    const child = state.doc.child(i);
-    const pos = offset;
-    const endPos = pos + child.nodeSize;
-    const metrics = measureBlockDom(view, pos, wrapperRect);
-    if (metrics && relY >= metrics.top - 4 && relY <= metrics.top + metrics.height + 4) {
-      return {
-        pos,
-        endPos,
-        parentPos: 0,
-        parentType: "doc",
-        indexInParent: i,
-        childCountInParent: state.doc.childCount,
-        depth: 1,
-        node: child,
-        typeName: child.type.name,
-        label: describeBlockType(child),
-        ...metrics,
-      };
-    }
-    offset = endPos;
-  }
-
-  return null;
-}
-
 export function moveBlockByStep(
   editor: Editor,
   pos: number,
@@ -285,7 +198,6 @@ export function moveBlockByStep(
 ): boolean {
   const { state, view } = editor;
   const $pos = state.doc.resolve(Math.min(pos + 1, state.doc.content.size));
-  // Locate the matching block starting exactly at `pos`
   let targetDepth = -1;
   for (let d = $pos.depth; d >= 1; d--) {
     if ($pos.before(d) === pos) {
@@ -294,7 +206,6 @@ export function moveBlockByStep(
     }
   }
   if (targetDepth < 1) {
-    // Handle atom nodes right at `pos`
     const atom = state.doc.nodeAt(pos);
     if (!atom) return false;
     const $atom = state.doc.resolve(pos);
@@ -372,7 +283,18 @@ export function deleteBlockAt(editor: Editor, pos: number): boolean {
   const paragraph = state.schema.nodes.paragraph;
 
   let tr = state.tr;
-  if (parent.childCount <= 1 && paragraph) {
+  if (parent.childCount <= 1 && LIST_CONTAINER_NAMES.has(parent.type.name) && $before.depth >= 1) {
+    const listPos = $before.before($before.depth);
+    const listEnd = $before.after($before.depth);
+    const grandparent = $before.node($before.depth - 1);
+    if (grandparent.childCount <= 1 && paragraph) {
+      tr = tr.replaceWith(listPos, listEnd, paragraph.create());
+      tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(listPos + 1, tr.doc.content.size))));
+    } else {
+      tr = tr.delete(listPos, listEnd);
+      tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(listPos, tr.doc.content.size))));
+    }
+  } else if (parent.childCount <= 1 && paragraph) {
     tr = tr.replaceWith(pos, endPos, paragraph.create());
     tr.setSelection(
       TextSelection.near(tr.doc.resolve(Math.min(pos + 1, tr.doc.content.size))),
@@ -388,25 +310,6 @@ export function deleteBlockAt(editor: Editor, pos: number): boolean {
   return true;
 }
 
-export function insertBlockBelow(
-  editor: Editor,
-  endPos: number,
-  openSlash = true,
-): void {
-  const { state, view } = editor;
-  const paragraph = state.schema.nodes.paragraph;
-  if (!paragraph) return;
-  const safeEnd = Math.min(endPos, state.doc.content.size);
-  const contentNode = openSlash
-    ? paragraph.create(null, state.schema.text("/"))
-    : paragraph.create();
-  const tr = state.tr.insert(safeEnd, contentNode);
-  const focusPos = Math.min(safeEnd + (openSlash ? 2 : 1), tr.doc.content.size);
-  tr.setSelection(TextSelection.near(tr.doc.resolve(focusPos)));
-  view.dispatch(tr);
-  view.focus();
-}
-
 export function turnBlockIntoType(
   editor: Editor,
   pos: number,
@@ -418,9 +321,25 @@ export function turnBlockIntoType(
   if (!block) return;
   const endPos = pos + block.nodeSize;
   const text = block.textContent || "";
-
-  // First ensure focus is inside the target block for standard formatting commands
   const innerPos = Math.min(pos + 1, state.doc.content.size);
+
+  if (
+    (block.type.name === "listItem" || block.type.name === "taskItem") &&
+    target !== "bulletList" &&
+    target !== "orderedList" &&
+    target !== "taskList"
+  ) {
+    editor.chain().focus(innerPos).run();
+    if (editor.can().liftListItem(block.type.name)) {
+      editor.chain().focus().liftListItem(block.type.name).run();
+      if (target === "paragraph") return;
+      const lifted = resolveActiveBlock(editor);
+      if (lifted && lifted.typeName !== "listItem" && lifted.typeName !== "taskItem") {
+        turnBlockIntoType(editor, lifted.pos, target, markToggleFocus);
+        return;
+      }
+    }
+  }
 
   switch (target) {
     case "paragraph":
@@ -563,8 +482,8 @@ export function indentBlock(editor: Editor): boolean {
     const block = $from.node(d);
     const blockPos = $from.before(d);
     const blockEnd = $from.after(d);
-    const prevSiblingEnd = blockPos; // right after prevSibling closing token
-    const targetInsertPos = prevSiblingEnd - 1; // inside prevSibling end
+    const prevSiblingEnd = blockPos;
+    const targetInsertPos = prevSiblingEnd - 1;
 
     let tr = state.tr;
     if (prevSibling.type.name === "toggleBlock" && prevSibling.attrs.open === false) {
@@ -628,132 +547,4 @@ export function outdentBlock(editor: Editor): boolean {
     return true;
   }
   return false;
-}
-
-/**
- * Computes drag-and-drop drop line and target insertion position across top-level AND Toggle/Callout/Column containers.
- */
-export function computeDropTarget(
-  editor: Editor,
-  clientX: number,
-  clientY: number,
-  draggingBlock: BlockTargetInfo,
-  wrapperEl: HTMLElement,
-): DropTargetSpec | null {
-  const { state, view } = editor;
-  const wrapperRect = wrapperEl.getBoundingClientRect();
-  const hover = resolveHoverBlock(editor, clientX, clientY, wrapperEl);
-  if (!hover) {
-    // Check bottom of document
-    const lastIdx = state.doc.childCount - 1;
-    if (lastIdx < 0) return null;
-    let lastPos = 0;
-    for (let i = 0; i < lastIdx; i++) lastPos += state.doc.child(i).nodeSize;
-    const metrics = measureBlockDom(view, lastPos, wrapperRect);
-    if (!metrics) return null;
-    return {
-      insertPos: state.doc.content.size,
-      parentType: "doc",
-      lineTop: metrics.top + metrics.height + 2,
-      lineLeft: metrics.left,
-      lineWidth: metrics.width,
-    };
-  }
-
-  // Prevent dropping inside itself
-  if (hover.pos >= draggingBlock.pos && hover.endPos <= draggingBlock.endPos) {
-    return null;
-  }
-
-  // Avoid nesting a Columns block inside another Column (keeps layout clean)
-  if (
-    draggingBlock.typeName === "columns" &&
-    hover.parentType === "column"
-  ) {
-    return null;
-  }
-
-  const relY = clientY - wrapperRect.top;
-  const isBefore = relY < hover.top + hover.height / 2;
-
-  // Allow dropping *into* a Toggle/Callout container body when hovering middle of a Callout/Toggle header/box
-  if (
-    (hover.typeName === "toggleBlock" || hover.typeName === "callout") &&
-    relY > hover.top + hover.height * 0.25 &&
-    relY < hover.top + hover.height * 0.75 &&
-    (hover.typeName !== "toggleBlock" || hover.node.attrs.open !== false)
-  ) {
-    const insideEnd = hover.endPos - 1;
-    return {
-      insertPos: insideEnd,
-      parentType: hover.typeName,
-      lineTop: hover.top + hover.height - 6,
-      lineLeft: hover.left + 18,
-      lineWidth: Math.max(80, hover.width - 28),
-    };
-  }
-
-  const insertPos = isBefore ? hover.pos : hover.endPos;
-  return {
-    insertPos,
-    parentType: hover.parentType,
-    lineTop: isBefore ? hover.top - 2 : hover.top + hover.height + 2,
-    lineLeft: hover.left,
-    lineWidth: hover.width,
-  };
-}
-
-export function executeBlockDrop(
-  editor: Editor,
-  draggingBlock: BlockTargetInfo,
-  dropTarget: DropTargetSpec,
-): boolean {
-  const { state, view } = editor;
-  if (
-    dropTarget.insertPos > draggingBlock.pos &&
-    dropTarget.insertPos < draggingBlock.endPos
-  ) {
-    return false;
-  }
-  if (
-    dropTarget.insertPos === draggingBlock.pos ||
-    dropTarget.insertPos === draggingBlock.endPos
-  ) {
-    return false;
-  }
-
-  const movingNode = state.doc.nodeAt(draggingBlock.pos);
-  if (!movingNode) return false;
-
-  const paragraph = state.schema.nodes.paragraph;
-  let tr = state.tr;
-
-  // Safeguard empty container rule (`block+`): replace single child with empty paragraph before insert
-  if (draggingBlock.childCountInParent <= 1 && paragraph) {
-    tr = tr.replaceWith(
-      draggingBlock.pos,
-      draggingBlock.endPos,
-      paragraph.create(),
-    );
-  } else {
-    tr = tr.delete(draggingBlock.pos, draggingBlock.endPos);
-  }
-
-  const mappedInsert = tr.mapping.map(dropTarget.insertPos);
-  const $dest = tr.doc.resolve(Math.min(mappedInsert, tr.doc.content.size));
-  const destParent = $dest.parent;
-  const destIdx = $dest.index();
-  if (!destParent.canReplaceWith(destIdx, destIdx, movingNode.type)) {
-    return false;
-  }
-
-  tr = tr.insert(mappedInsert, movingNode.copy(movingNode.content));
-  tr.setSelection(
-    TextSelection.near(
-      tr.doc.resolve(Math.min(mappedInsert + 1, tr.doc.content.size)),
-    ),
-  );
-  view.dispatch(tr);
-  view.focus();
-  return true;
 }

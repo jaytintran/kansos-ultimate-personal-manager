@@ -991,22 +991,6 @@ div[data-type="column"]:focus-within,
   }
 }
 
-@media (min-width: 1024px) {
-  .kanso-tiptap-handles .ProseMirror {
-    padding-left: 2.75rem;
-  }
-}
-
-.kanso-block-drop-line {
-  position: absolute;
-  height: 2px;
-  border-radius: 9999px;
-  background-color: var(--accent);
-  pointer-events: none;
-  z-index: 45;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
 /* ==========================================================================
    Kanso Built-In EPUB Reader Typography (Theme-Synced)
    ========================================================================== */

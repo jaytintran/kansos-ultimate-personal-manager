@@ -1410,7 +1410,6 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                 flushBodySave();
               }}
               variant="borderless"
-              blockHandles
               placeholder="Write notes, links, or type / for blocks..."
               minHeight={320}
               onEditorReady={setEditorInstance}

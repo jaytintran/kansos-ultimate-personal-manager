@@ -81,6 +81,7 @@ export default defineConfig(() => {
       },
     ],
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
@@ -89,6 +90,9 @@ export default defineConfig(() => {
       include: [
         'react',
         'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
         'lucide-react',
         'motion',
         'lowlight',
@@ -103,6 +107,7 @@ export default defineConfig(() => {
         '@tiptap/pm/model',
         '@tiptap/pm/state',
         '@tiptap/pm/tables',
+        '@tiptap/pm/view',
         'react-day-picker',
         'jszip',
       ],

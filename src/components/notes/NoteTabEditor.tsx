@@ -2374,7 +2374,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 flushBodySave();
               }}
               variant="borderless"
-              blockHandles
               placeholder="Write details, type [[ to link notes, or / for blocks..."
               minHeight={360}
               onEditorReady={setEditorInstance}

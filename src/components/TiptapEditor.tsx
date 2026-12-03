@@ -47,7 +47,6 @@ import {
   ExternalLink,
   FileText,
   Globe,
-  GripVertical,
   Heading1,
   Heading2,
   Heading3,
@@ -88,20 +87,14 @@ import { emitSyncBodyDirty } from '../lib/bodyStore';
 import { noteImageDb } from '../lib/db';
 import { useEditorWikiLinks } from '../context/EditorWikiLinkContext';
 import {
-  computeDropTarget,
   deleteBlockAt,
   duplicateBlockAt,
-  executeBlockDrop,
   indentBlock,
-  insertBlockBelow,
   moveBlockByStep,
   outdentBlock,
   resolveActiveBlock,
-  resolveHoverBlock,
   turnBlockIntoType,
-  type BlockTargetInfo,
   type BlockTurnIntoType,
-  type DropTargetSpec,
 } from '../lib/editorBlockActions';
 import {
   BookmarkNode,
@@ -1349,7 +1342,6 @@ interface TiptapEditorProps {
   compact?: boolean;
   variant?: 'default' | 'borderless';
   hideBorderlessToolbar?: boolean;
-  blockHandles?: boolean;
   autoFocus?: boolean;
   onEditorReady?: (editor: Editor | null) => void;
   onFocus?: (editor: Editor) => void;
@@ -1393,7 +1385,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   compact = false,
   variant = 'default',
   hideBorderlessToolbar = false,
-  blockHandles = false,
   autoFocus = false,
   onEditorReady,
   onFocus,
@@ -1424,15 +1415,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const [linkTextDraft, setLinkTextDraft] = useState('');
   const [linkError, setLinkError] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
-  const [hoveredBlock, setHoveredBlock] = useState<BlockTargetInfo | null>(null);
-  const [blockMenuTarget, setBlockMenuTarget] = useState<{
-    block: BlockTargetInfo;
-    top: number;
-    left: number;
-    showTurnInto: boolean;
-  } | null>(null);
-  const [draggingBlock, setDraggingBlock] = useState<BlockTargetInfo | null>(null);
-  const [dropTarget, setDropTarget] = useState<DropTargetSpec | null>(null);
   const [imageModal, setImageModal] = useState<{
     open: boolean;
     url: string;
@@ -1471,7 +1453,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   onAnnotateSelectionRef.current = onAnnotateSelection;
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const hoverRafRef = useRef<number | null>(null);
   const editorRef = useRef<Editor | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -2272,43 +2253,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [linkPopover, editor]);
-
-  // Dismiss block handle menu on outside click, Escape, or scroll
-  useEffect(() => {
-    if (!blockMenuTarget) return;
-    const onMouseDown = (e: MouseEvent) => {
-      const targetEl = e.target as HTMLElement | null;
-      if (targetEl?.closest('.kanso-block-menu') || targetEl?.closest('.kanso-block-gutter')) {
-        return;
-      }
-      setBlockMenuTarget(null);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setBlockMenuTarget(null);
-        editor?.commands.focus();
-      }
-    };
-    const onScroll = () => setBlockMenuTarget(null);
-    window.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('scroll', onScroll, true);
-    return () => {
-      window.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('scroll', onScroll, true);
-    };
-  }, [blockMenuTarget, editor]);
-
-  // Clear pending rAF on unmount
-  useEffect(() => {
-    return () => {
-      if (hoverRafRef.current !== null) {
-        window.cancelAnimationFrame(hoverRafRef.current);
-      }
-    };
-  }, []);
 
   if (!editor) return null;
 
@@ -3281,68 +3225,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
   // ================= BORDERLESS CANVAS VARIANT =================
   if (variant === 'borderless') {
-    const activeHandleTarget = blockMenuTarget?.block ?? hoveredBlock;
-
-    const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!blockHandles || blockMenuTarget || draggingBlock || !wrapperRef.current) return;
-      const clientX = e.clientX;
-      const clientY = e.clientY;
-      if (hoverRafRef.current !== null) {
-        window.cancelAnimationFrame(hoverRafRef.current);
-      }
-      hoverRafRef.current = window.requestAnimationFrame(() => {
-        hoverRafRef.current = null;
-        if (!wrapperRef.current || !editor || editor.isDestroyed) return;
-        const resolved = resolveHoverBlock(editor, clientX, clientY, wrapperRef.current);
-        setHoveredBlock((prev) => {
-          if (!resolved && !prev) return prev;
-          if (
-            resolved &&
-            prev &&
-            resolved.pos === prev.pos &&
-            Math.abs(resolved.top - prev.top) < 2 &&
-            Math.abs(resolved.left - prev.left) < 2
-          ) {
-            return prev;
-          }
-          return resolved;
-        });
-      });
-    };
-
     return (
       <div
         ref={wrapperRef}
         className="relative"
-        onMouseMove={blockHandles ? handleCanvasMouseMove : undefined}
-        onMouseLeave={() => {
-          if (blockHandles && !blockMenuTarget && !draggingBlock) {
-            setHoveredBlock(null);
-          }
-        }}
-        onDragOver={(e) => {
-          if (!blockHandles || !draggingBlock || !wrapperRef.current) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
-          const next = computeDropTarget(
-            editor,
-            e.clientX,
-            e.clientY,
-            draggingBlock,
-            wrapperRef.current,
-          );
-          setDropTarget(next);
-        }}
-        onDrop={(e) => {
-          if (!blockHandles || !draggingBlock) return;
-          e.preventDefault();
-          e.stopPropagation();
-          if (dropTarget) {
-            executeBlockDrop(editor, draggingBlock, dropTarget);
-          }
-          setDraggingBlock(null);
-          setDropTarget(null);
-        }}
       >
         {/* Subtle Desktop Editorial Toolbar for DetailSheet */}
         {!hideBorderlessToolbar && (
@@ -3546,250 +3432,18 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         {/* Floating Selection Toolbar (appears above highlighted text on desktop & touch) */}
         {floatingSelectionBar}
 
-        {/* Desktop Hover Block Gutter (+ Insert & Drag/Action Grip) */}
-        {blockHandles && editor.isEditable && activeHandleTarget && (
-          <div
-            className="kanso-block-gutter hidden lg:flex items-center gap-0.5 absolute z-30 select-none transition-[top,left] duration-75"
-            style={{
-              top: Math.max(0, activeHandleTarget.top + 2),
-              left: Math.max(0, activeHandleTarget.left - 44),
-            }}
-            contentEditable={false}
-          >
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                insertBlockBelow(editor, activeHandleTarget.endPos, true);
-                setBlockMenuTarget(null);
-              }}
-              title="Insert block below"
-              aria-label="Insert block below"
-              className="h-5 w-5 rounded flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData(
-                  'application/x-kanso-block',
-                  String(activeHandleTarget.pos),
-                );
-                e.dataTransfer.effectAllowed = 'move';
-                setDraggingBlock(activeHandleTarget);
-                setBlockMenuTarget(null);
-              }}
-              onDragEnd={() => {
-                setDraggingBlock(null);
-                setDropTarget(null);
-              }}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                if (blockMenuTarget?.block.pos === activeHandleTarget.pos) {
-                  setBlockMenuTarget(null);
-                  return;
-                }
-                const rect = e.currentTarget.getBoundingClientRect();
-                const menuW = 216;
-                const menuH = 260;
-                const clampedLeft = Math.max(
-                  12,
-                  Math.min(window.innerWidth - menuW - 12, rect.left),
-                );
-                const openAbove =
-                  rect.bottom + menuH > window.innerHeight - 24 && rect.top > menuH + 16;
-                setBlockMenuTarget({
-                  block: activeHandleTarget,
-                  top: openAbove ? Math.max(12, rect.top - menuH - 6) : rect.bottom + 6,
-                  left: clampedLeft,
-                  showTurnInto: false,
-                });
-              }}
-              title="Drag to move or click for block actions"
-              aria-label="Block actions"
-              className="h-5 w-5 rounded flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing"
-              style={{
-                backgroundColor:
-                  blockMenuTarget?.block.pos === activeHandleTarget.pos
-                    ? 'var(--accent-soft)'
-                    : 'transparent',
-                color:
-                  blockMenuTarget?.block.pos === activeHandleTarget.pos
-                    ? 'var(--accent)'
-                    : 'var(--text-muted)',
-              }}
-            >
-              <GripVertical className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Drag-and-drop insertion line */}
-        {blockHandles && draggingBlock && dropTarget && (
-          <div
-            className="kanso-block-drop-line"
-            style={{
-              top: dropTarget.lineTop,
-              left: dropTarget.lineLeft,
-              width: dropTarget.lineWidth,
-            }}
-          />
-        )}
-
         {/* Pure Borderless Writing Canvas */}
         <div
-          className={`kanso-tiptap kanso-notion-editor cursor-text${compact ? ' kanso-tiptap-compact' : ''}${blockHandles ? ' kanso-tiptap-handles' : ''}`}
+          className={`kanso-tiptap kanso-notion-editor cursor-text${compact ? ' kanso-tiptap-compact' : ''}`}
           style={compact ? undefined : { minHeight }}
           onClick={() => {
-            if (!editor.isFocused) editor.commands.focus();
+            if (!editor.isFocused) {
+              editor.commands.focus();
+            }
           }}
         >
           <EditorContent editor={editor} />
         </div>
-
-        {/* Desktop Block Handle Action Menu */}
-        {blockHandles && blockMenuTarget && (
-          <div
-            className="kanso-block-menu fixed z-[75] w-54 rounded-xl border p-1.5 space-y-0.5 max-h-[340px] overflow-y-auto"
-            style={{
-              top: blockMenuTarget.top,
-              left: blockMenuTarget.left,
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-              boxShadow: 'var(--shadow-popover)',
-            }}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div
-              className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider flex items-center justify-between"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <span>{blockMenuTarget.block.label}</span>
-              {blockMenuTarget.showTurnInto && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setBlockMenuTarget((prev) =>
-                      prev ? { ...prev, showTurnInto: false } : null,
-                    )
-                  }
-                  className="text-[10px] font-medium hover:underline cursor-pointer"
-                  style={{ color: 'var(--accent)' }}
-                >
-                  Back
-                </button>
-              )}
-            </div>
-
-            {blockMenuTarget.showTurnInto ? (
-              <div className="space-y-0.5">
-                {BLOCK_TURN_INTO_OPTIONS.map((opt) => {
-                  const Icon = opt.icon;
-                  return (
-                    <button
-                      key={opt.type}
-                      type="button"
-                      onClick={() => {
-                        turnBlockIntoType(
-                          editor,
-                          blockMenuTarget.block.pos,
-                          opt.type,
-                          markPendingToggleHeadingFocus,
-                        );
-                        setBlockMenuTarget(null);
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                      <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setBlockMenuTarget((prev) =>
-                      prev ? { ...prev, showTurnInto: true } : null,
-                    )
-                  }
-                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <RefreshCw className="w-3.5 h-3.5 opacity-80" />
-                    <span>Turn into</span>
-                  </span>
-                  <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                </button>
-                <button
-                  type="button"
-                  disabled={blockMenuTarget.block.indexInParent <= 0}
-                  onClick={() => {
-                    moveBlockByStep(editor, blockMenuTarget.block.pos, -1);
-                    setBlockMenuTarget(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <ArrowUp className="w-3.5 h-3.5 opacity-80" />
-                  <span>Move up</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    blockMenuTarget.block.indexInParent >=
-                    blockMenuTarget.block.childCountInParent - 1
-                  }
-                  onClick={() => {
-                    moveBlockByStep(editor, blockMenuTarget.block.pos, 1);
-                    setBlockMenuTarget(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <ArrowDown className="w-3.5 h-3.5 opacity-80" />
-                  <span>Move down</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    duplicateBlockAt(editor, blockMenuTarget.block.pos);
-                    setBlockMenuTarget(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  <Copy className="w-3.5 h-3.5 opacity-80" />
-                  <span>Duplicate block</span>
-                </button>
-                <div
-                  className="my-1 h-px"
-                  style={{ backgroundColor: 'var(--border-subtle)' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    deleteBlockAt(editor, blockMenuTarget.block.pos);
-                    setBlockMenuTarget(null);
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{ color: 'var(--danger)' }}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete block</span>
-                </button>
-              </>
-            )}
-          </div>
-        )}
 
         {slashMenu}
         {wikiMenu}
