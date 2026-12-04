@@ -79,6 +79,12 @@ interface StreamerLeftSidebarProps {
     >,
   ) => void;
   onMovePlaylistToFolder: (presetId: string, folderId: string | null) => void;
+  onReorderPlaylists?: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+    preserveFolder?: boolean,
+  ) => void;
   onDeletePreset: (presetId: string) => void;
   onAddPlaylistFolder: (
     name: string,
@@ -258,6 +264,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   onLayerPreset,
   onUpdatePreset,
   onMovePlaylistToFolder,
+  onReorderPlaylists,
   onDeletePreset,
   onAddPlaylistFolder,
   onUpdatePlaylistFolder,
@@ -323,6 +330,10 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   const [playlistFolderDropId, setPlaylistFolderDropId] = useState<
     string | null
   >(null); // folderId or "__unfiled__"
+  const [playlistRowDropTarget, setPlaylistRowDropTarget] = useState<{
+    presetId: string;
+    position: "before" | "after";
+  } | null>(null);
   const [slotDropRowKey, setSlotDropRowKey] = useState<string | null>(null);
 
   const handleSelectSection = (section: SidebarSectionTab) => {
@@ -388,6 +399,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     dragPlaylistIdRef.current = null;
     setFolderDropTarget(null);
     setPlaylistFolderDropId(null);
+    setPlaylistRowDropTarget(null);
     setSlotDropRowKey(null);
     onSlotDropHoverChange?.(null);
   };
@@ -588,7 +600,11 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     setCreatingSubfolderParentId(null);
   };
 
-  const renderPlaylistRow = (preset: StreamPreset, depth = 0) => {
+  const renderPlaylistRow = (
+    preset: StreamPreset,
+    depth = 0,
+    options?: { preserveFolder?: boolean },
+  ) => {
     const isActiveTab = activeTabKey === preset.id;
     const isOpenTab = openPresetSet.has(preset.id);
     const playingCount = playingCountByTab[preset.id] || 0;
@@ -600,6 +616,10 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     const isInfoOpen = infoPreview?.presetId === preset.id;
     const isSlotDropTarget =
       hoveredSlotDropTabKey === preset.id || slotDropRowKey === preset.id;
+    const rowDropPos =
+      playlistRowDropTarget?.presetId === preset.id
+        ? playlistRowDropTarget.position
+        : null;
 
     return (
       <div
@@ -612,12 +632,31 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             e.preventDefault();
             return;
           }
+          e.stopPropagation();
           e.dataTransfer.setData(PLAYLIST_DRAG_MIME, preset.id);
           e.dataTransfer.effectAllowed = "move";
           dragPlaylistIdRef.current = preset.id;
         }}
         onDragEnd={clearDragState}
         onDragOver={(e) => {
+          const types = Array.from(e.dataTransfer.types);
+          if (types.includes(PLAYLIST_DRAG_MIME) || dragPlaylistIdRef.current) {
+            const draggedId = dragPlaylistIdRef.current;
+            if (draggedId === preset.id) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "move";
+            const rect = e.currentTarget.getBoundingClientRect();
+            const position: "before" | "after" =
+              e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+            setPlaylistFolderDropId(null);
+            setPlaylistRowDropTarget((prev) =>
+              prev?.presetId === preset.id && prev.position === position
+                ? prev
+                : { presetId: preset.id, position },
+            );
+            return;
+          }
           if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
           if (activeSlotDrag?.sourceTabKey === preset.id) return;
           e.preventDefault();
@@ -632,11 +671,34 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
         }}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setPlaylistRowDropTarget((prev) =>
+              prev?.presetId === preset.id ? null : prev,
+            );
             setSlotDropRowKey((prev) => (prev === preset.id ? null : prev));
             onSlotDropHoverChange?.(null, preset.id);
           }
         }}
         onDrop={(e) => {
+          const types = Array.from(e.dataTransfer.types);
+          if (types.includes(PLAYLIST_DRAG_MIME) || dragPlaylistIdRef.current) {
+            const draggedId =
+              e.dataTransfer.getData(PLAYLIST_DRAG_MIME) ||
+              dragPlaylistIdRef.current;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const position: "before" | "after" =
+              e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+            clearDragState();
+            if (!draggedId || draggedId === preset.id) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onReorderPlaylists?.(
+              draggedId,
+              preset.id,
+              position,
+              options?.preserveFolder,
+            );
+            return;
+          }
           if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
           const payload = readStreamSlotDragPayload(
             e,
@@ -661,7 +723,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           borderColor:
             isSlotDropTarget || isActiveTab ? "var(--accent)" : "transparent",
         }}
-        className={`group flex items-center gap-1.5 pr-1.5 py-1.5 rounded-lg border transition-colors ${
+        className={`relative group flex items-center gap-1.5 pr-1.5 py-1.5 rounded-lg border transition-colors ${
           isSlotDropTarget
             ? "ring-1 ring-[var(--accent)]"
             : isActiveTab
@@ -669,6 +731,18 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               : "hover:bg-[var(--bg-surface-hover)]"
         }`}
       >
+        {rowDropPos === "before" && (
+          <div
+            className="absolute -top-px left-2 right-2 h-0.5 rounded-full pointer-events-none z-10"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
+        {rowDropPos === "after" && (
+          <div
+            className="absolute -bottom-px left-2 right-2 h-0.5 rounded-full pointer-events-none z-10"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
         {isRenaming ? (
           <form
             onSubmit={(e) => {
@@ -685,6 +759,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               type="text"
               value={renamePresetDraft}
               onChange={(e) => setRenamePresetDraft(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
               onBlur={() => {
                 const trimmed = renamePresetDraft.trim();
                 if (trimmed) {
@@ -707,14 +782,26 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             />
           </form>
         ) : (
-          <button
-            type="button"
+          <div
+            role="button"
+            tabIndex={0}
             onClick={() => handleOpenPlaylist(preset.id)}
-            className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setRenamingPresetId(preset.id);
+              setRenamePresetDraft(preset.name);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                handleOpenPlaylist(preset.id);
+              }
+            }}
+            className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer outline-none focus-visible:underline"
             title={
               isOpenTab
-                ? `Switch to "${preset.name}" tab`
-                : `Open "${preset.name}" as tab`
+                ? `Switch to "${preset.name}" tab · Double-click to rename`
+                : `Open "${preset.name}" as tab · Double-click to rename`
             }
           >
             {preset.pinned ? (
@@ -762,7 +849,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                   .join(" · ")}
               </div>
             </div>
-          </button>
+          </div>
         )}
 
         {!isRenaming && (
@@ -828,6 +915,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               e.preventDefault();
               return;
             }
+            e.stopPropagation();
             e.dataTransfer.setData(FOLDER_DRAG_MIME, folder.id);
             e.dataTransfer.effectAllowed = "move";
             dragFolderIdRef.current = folder.id;
@@ -837,7 +925,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             const types = Array.from(e.dataTransfer.types);
             if (types.includes(PLAYLIST_DRAG_MIME) || dragPlaylistIdRef.current) {
               e.preventDefault();
+              e.stopPropagation();
               e.dataTransfer.dropEffect = "move";
+              setPlaylistRowDropTarget(null);
               setPlaylistFolderDropId(folder.id);
               return;
             }
@@ -847,9 +937,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               const rect = e.currentTarget.getBoundingClientRect();
               const relY = e.clientY - rect.top;
               const mode: "before" | "after" | "inside" =
-                relY < rect.height * 0.25
+                relY < rect.height * 0.32
                   ? "before"
-                  : relY > rect.height * 0.75
+                  : relY > rect.height * 0.68
                     ? "after"
                     : "inside";
               const candidateParent =
@@ -858,6 +948,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                 return;
               }
               e.preventDefault();
+              e.stopPropagation();
               e.dataTransfer.dropEffect = "move";
               setFolderDropTarget({ folderId: folder.id, mode });
             }
@@ -881,6 +972,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               clearDragState();
               if (presetId) {
                 e.preventDefault();
+                e.stopPropagation();
                 onMovePlaylistToFolder(presetId, folder.id);
                 setExpandedFolders((prev) => ({ ...prev, [folder.id]: true }));
               }
@@ -893,9 +985,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               const rect = e.currentTarget.getBoundingClientRect();
               const relY = e.clientY - rect.top;
               const mode: "before" | "after" | "inside" =
-                relY < rect.height * 0.25
+                relY < rect.height * 0.32
                   ? "before"
-                  : relY > rect.height * 0.75
+                  : relY > rect.height * 0.68
                     ? "after"
                     : "inside";
               clearDragState();
@@ -906,6 +998,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                 return;
               }
               e.preventDefault();
+              e.stopPropagation();
               onReorderPlaylistFolders(draggedId, folder.id, mode);
               if (mode === "inside") {
                 setExpandedFolders((prev) => ({ ...prev, [folder.id]: true }));
@@ -1004,6 +1097,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                 type="text"
                 value={renameFolderDraft}
                 onChange={(e) => setRenameFolderDraft(e.target.value)}
+                onFocus={(e) => e.currentTarget.select()}
                 onBlur={() => {
                   const trimmed = renameFolderDraft.trim();
                   if (trimmed) {
@@ -1024,14 +1118,22 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               />
             </form>
           ) : (
-            <button
-              type="button"
+            <div
+              role="button"
+              tabIndex={0}
               onClick={() => toggleFolderExpand(folder.id)}
-              onDoubleClick={() => {
+              onDoubleClick={(e) => {
+                e.stopPropagation();
                 setRenamingFolderId(folder.id);
                 setRenameFolderDraft(folder.name);
               }}
-              className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  toggleFolderExpand(folder.id);
+                }
+              }}
+              className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer outline-none focus-visible:underline"
             >
               <span
                 className="text-xs font-semibold truncate"
@@ -1047,7 +1149,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                   {totalHere}
                 </span>
               )}
-            </button>
+            </div>
           )}
 
           {!isRenaming && (
@@ -1403,7 +1505,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               </div>
             ) : (
               <div className="space-y-0.5">
-                {matchingPinnedPlaylists.map((p) => renderPlaylistRow(p, 0))}
+                {matchingPinnedPlaylists.map((p) =>
+                  renderPlaylistRow(p, 0, { preserveFolder: true }),
+                )}
               </div>
             )}
           </section>
@@ -1547,7 +1651,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                 </div>
               ) : (
                 <div className="space-y-0.5">
-                  {matchingPlaylists.map((p) => renderPlaylistRow(p, 0))}
+                  {matchingPlaylists.map((p) =>
+                    renderPlaylistRow(p, 0, { preserveFolder: true }),
+                  )}
                 </div>
               )
             ) : (
@@ -1606,13 +1712,22 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     renderFolderNode(folder, 0),
                   )}
 
-                  {/* Unfiled Playlists Drop Zone */}
+                  {/* Unfiled Playlists & Root Folder Drop Zone */}
                   <div
                     onDragOver={(e) => {
                       const types = Array.from(e.dataTransfer.types);
                       if (
                         types.includes(PLAYLIST_DRAG_MIME) ||
                         dragPlaylistIdRef.current
+                      ) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        setPlaylistFolderDropId("__unfiled__");
+                        return;
+                      }
+                      if (
+                        types.includes(FOLDER_DRAG_MIME) ||
+                        dragFolderIdRef.current
                       ) {
                         e.preventDefault();
                         e.dataTransfer.dropEffect = "move";
@@ -1639,6 +1754,26 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                         if (presetId) {
                           e.preventDefault();
                           onMovePlaylistToFolder(presetId, null);
+                        }
+                        return;
+                      }
+                      if (
+                        types.includes(FOLDER_DRAG_MIME) ||
+                        dragFolderIdRef.current
+                      ) {
+                        const folderId =
+                          e.dataTransfer.getData(FOLDER_DRAG_MIME) ||
+                          dragFolderIdRef.current;
+                        clearDragState();
+                        if (folderId) {
+                          e.preventDefault();
+                          const rootFolders = (foldersByParent.get(null) ?? []).filter(
+                            (f) => f.id !== folderId,
+                          );
+                          onUpdatePlaylistFolder(folderId, {
+                            parentId: null,
+                            sortOrder: rootFolders.length,
+                          });
                         }
                       }
                     }}

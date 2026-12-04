@@ -152,6 +152,7 @@ export const StreamerView = forwardRef<
     saveStreamPreset,
     loadStreamPreset,
     updateStreamPreset,
+    reorderStreamPlaylistRow,
     deleteStreamPreset,
     pushToast,
   } = useWorkspace();
@@ -1322,6 +1323,7 @@ export const StreamerView = forwardRef<
             }}
             onUpdatePreset={updateStreamPreset}
             onMovePlaylistToFolder={moveStreamPlaylistToFolder}
+            onReorderPlaylists={reorderStreamPlaylistRow}
             onDeletePreset={deleteStreamPreset}
             onAddPlaylistFolder={addStreamPlaylistFolder}
             onUpdatePlaylistFolder={updateStreamPlaylistFolder}

@@ -1661,6 +1661,12 @@ interface WorkspaceContextValue {
   ) => void;
   updateStreamPresetMix: (presetId: string) => void;
   reorderStreamPresets: (orderedPresetIds: string[]) => void;
+  reorderStreamPlaylistRow: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+    preserveFolder?: boolean,
+  ) => void;
   deleteStreamPreset: (presetId: string) => void;
 
   // Audio Studio actions (device-local files + multi-track mixer)
@@ -7803,6 +7809,70 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const reorderStreamPlaylistRow = useCallback(
+    (
+      draggedId: string,
+      targetId: string,
+      position: "before" | "after",
+      preserveFolder = false,
+    ) => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      const comparePresets = (a: StreamPreset, b: StreamPreset) => {
+        const ao =
+          typeof a.sortOrder === "number" && Number.isFinite(a.sortOrder)
+            ? a.sortOrder
+            : null;
+        const bo =
+          typeof b.sortOrder === "number" && Number.isFinite(b.sortOrder)
+            ? b.sortOrder
+            : null;
+        if (ao !== null && bo !== null && ao !== bo) return ao - bo;
+        if (ao !== null && bo === null) return -1;
+        if (ao === null && bo !== null) return 1;
+        return a.name.localeCompare(b.name);
+      };
+
+      mutateWorkspace((prev) => {
+        const byId = new Map(prev.streamPresets.map((p) => [p.id, p]));
+        const dragged = byId.get(draggedId);
+        const target = byId.get(targetId);
+        if (!dragged || !target) return prev;
+
+        const nextFolderId = preserveFolder
+          ? (dragged.folderId ?? null)
+          : (target.folderId ?? null);
+
+        const updatedDragged: StreamPreset =
+          (dragged.folderId ?? null) === nextFolderId
+            ? dragged
+            : { ...dragged, folderId: nextFolderId };
+
+        const sortedOthers = prev.streamPresets
+          .filter((p) => p.id !== draggedId)
+          .sort(comparePresets);
+
+        const targetIdx = sortedOthers.findIndex((p) => p.id === targetId);
+        if (targetIdx === -1) return prev;
+
+        const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+        sortedOthers.splice(insertIdx, 0, updatedDragged);
+
+        const orderById = new Map<string, number>();
+        sortedOthers.forEach((p, idx) => orderById.set(p.id, idx));
+
+        return {
+          ...prev,
+          streamPresets: prev.streamPresets.map((p) => {
+            const base = p.id === draggedId ? updatedDragged : p;
+            const sortOrder = orderById.get(base.id);
+            return sortOrder !== undefined ? { ...base, sortOrder } : base;
+          }),
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
   const deleteStreamPreset = useCallback(
     (presetId: string) => {
       mutateWorkspace((prev) => {
@@ -10786,6 +10856,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStreamPreset,
       updateStreamPresetMix,
       reorderStreamPresets,
+      reorderStreamPlaylistRow,
       deleteStreamPreset,
       addAudioTrack,
       updateAudioTrack,
@@ -10994,6 +11065,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStreamPreset,
       updateStreamPresetMix,
       reorderStreamPresets,
+      reorderStreamPlaylistRow,
       deleteStreamPreset,
       addAudioTrack,
       updateAudioTrack,
