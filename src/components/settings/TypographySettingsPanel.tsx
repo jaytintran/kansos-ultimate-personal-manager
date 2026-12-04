@@ -27,6 +27,7 @@ import { WorkspaceSettings } from "../../types";
 interface TypographySettingsPanelProps {
   settings: WorkspaceSettings;
   onUpdateSettings: (patch: Partial<WorkspaceSettings>) => void;
+  embedded?: boolean;
 }
 
 type SubSectionKey = "display" | "notes" | "mono";
@@ -55,7 +56,7 @@ function FontOptionGrid<TId extends string>({
             key={opt.id}
             type="button"
             onClick={() => onSelect(opt.id)}
-            className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl border text-left transition-colors"
+            className="min-h-[44px] flex items-start justify-between gap-2.5 p-3 sm:p-2.5 rounded-xl border text-left transition-colors cursor-pointer"
             style={{
               backgroundColor: active
                 ? "var(--accent-soft)"
@@ -130,7 +131,7 @@ function FontOptionGrid<TId extends string>({
 
 export const TypographySettingsPanel: React.FC<
   TypographySettingsPanelProps
-> = ({ settings, onUpdateSettings }) => {
+> = ({ settings, onUpdateSettings, embedded = false }) => {
   const [openSection, setOpenSection] = useState<SubSectionKey | null>(
     "display",
   );
@@ -161,8 +162,10 @@ export const TypographySettingsPanel: React.FC<
 
   return (
     <div
-      className="space-y-4 pt-4 border-t"
-      style={{ borderColor: "var(--border-subtle)" }}
+      className={
+        embedded ? "space-y-4" : "space-y-4 pt-4 border-t"
+      }
+      style={embedded ? undefined : { borderColor: "var(--border-subtle)" }}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
@@ -180,7 +183,7 @@ export const TypographySettingsPanel: React.FC<
           <button
             type="button"
             onClick={handleReset}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium shrink-0 transition-colors hover:bg-[var(--bg-surface-subtle)]"
+            className="min-h-[36px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium shrink-0 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
             style={{
               borderColor: "var(--border-subtle)",
               color: "var(--text-secondary)",
@@ -248,21 +251,36 @@ export const TypographySettingsPanel: React.FC<
         </div>
       </div>
 
-      {/* Recommended Pairings */}
+      {/* Recommended Pairings — Clean Visual Pairing Cards */}
       <div className="space-y-2">
-        <div
-          className="text-xs font-semibold"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          Recommended Pairings
+        <div className="flex items-center justify-between gap-2">
+          <div
+            className="text-xs font-semibold"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Visual Font Pairings
+          </div>
+          <span
+            className="text-[11px]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            1-tap curated sets
+          </span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {FONT_PAIRING_PRESETS.map((preset) => {
             const active =
               resolved.fontBody === preset.fontBody &&
               resolved.fontDisplay === preset.fontDisplay &&
               resolved.fontNotes === preset.fontNotes &&
               resolved.fontMono === preset.fontMono;
+            const presetResolved = resolveWorkspaceFontStacks({
+              ...settings,
+              fontBody: preset.fontBody,
+              fontDisplay: preset.fontDisplay,
+              fontNotes: preset.fontNotes,
+              fontMono: preset.fontMono,
+            });
             return (
               <button
                 key={preset.id}
@@ -275,7 +293,7 @@ export const TypographySettingsPanel: React.FC<
                     fontMono: preset.fontMono,
                   })
                 }
-                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-colors"
+                className="min-h-[44px] flex flex-col justify-between gap-2 p-3 rounded-xl border text-left transition-colors cursor-pointer"
                 style={{
                   backgroundColor: active
                     ? "var(--accent-soft)"
@@ -285,21 +303,57 @@ export const TypographySettingsPanel: React.FC<
                     : "var(--border-subtle)",
                 }}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold">{preset.name}</span>
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="text-xs font-semibold">{preset.name}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="text-[10px] px-1.5 py-0.5 rounded border tabular-nums"
+                      style={{
+                        fontFamily: presetResolved.monoStack,
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      08:30
+                    </span>
                     {active && (
                       <Check
-                        className="w-3 h-3 shrink-0"
+                        className="w-3.5 h-3.5 shrink-0"
                         style={{ color: "var(--accent)" }}
                       />
                     )}
                   </div>
+                </div>
+
+                <div
+                  className="w-full rounded-lg border px-2.5 py-2 space-y-0.5"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
                   <div
-                    className="text-[10.5px] truncate mt-0.5"
-                    style={{ color: "var(--text-muted)" }}
+                    className="text-sm font-bold leading-tight truncate"
+                    style={{
+                      fontFamily: presetResolved.displayStack,
+                      color: "var(--text-primary)",
+                    }}
                   >
-                    {preset.tagline}
+                    Morning Focus &amp; Quiet Notes
+                  </div>
+                  <div
+                    className="text-[11px] leading-snug truncate"
+                    style={{
+                      fontFamily: presetResolved.bodyStack,
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {presetResolved.displayOption.label} ·{" "}
+                    {presetResolved.bodyOption.label} ·{" "}
+                    {presetResolved.notesOption.label}
                   </div>
                 </div>
               </button>
@@ -357,7 +411,7 @@ export const TypographySettingsPanel: React.FC<
           <button
             type="button"
             onClick={() => toggleSection("display")}
-            className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)]"
+            className="min-h-[48px] sm:min-h-0 w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <Heading1
@@ -428,7 +482,7 @@ export const TypographySettingsPanel: React.FC<
           <button
             type="button"
             onClick={() => toggleSection("notes")}
-            className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)]"
+            className="min-h-[48px] sm:min-h-0 w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <FileText
@@ -501,7 +555,7 @@ export const TypographySettingsPanel: React.FC<
           <button
             type="button"
             onClick={() => toggleSection("mono")}
-            className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)]"
+            className="min-h-[48px] sm:min-h-0 w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <Terminal
