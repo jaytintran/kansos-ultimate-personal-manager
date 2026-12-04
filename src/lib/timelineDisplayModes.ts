@@ -67,12 +67,31 @@ export type TimeOfDayBucket = "morning" | "afternoon" | "evening" | "night";
 export const TIME_OF_DAY_SECTIONS: {
   id: TimeOfDayBucket;
   label: string;
+  startHour: number;
+  endHour: number;
 }[] = [
-  { id: "morning", label: "Morning" },
-  { id: "afternoon", label: "Afternoon" },
-  { id: "evening", label: "Evening" },
-  { id: "night", label: "Night" },
+  { id: "morning", label: "Morning", startHour: 5, endHour: 12 },
+  { id: "afternoon", label: "Afternoon", startHour: 12, endHour: 17 },
+  { id: "evening", label: "Evening", startHour: 17, endHour: 21 },
+  { id: "night", label: "Night", startHour: 21, endHour: 5 },
 ];
+
+function formatHourBoundary(hour: number, timeFormat: "12h" | "24h"): string {
+  const h = ((hour % 24) + 24) % 24;
+  if (timeFormat === "24h") {
+    return `${String(h).padStart(2, "0")}:00`;
+  }
+  const suffix = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12} ${suffix}`;
+}
+
+export function formatTimeOfDayRange(
+  section: { startHour: number; endHour: number },
+  timeFormat: "12h" | "24h" = "12h",
+): string {
+  return `${formatHourBoundary(section.startHour, timeFormat)} – ${formatHourBoundary(section.endHour, timeFormat)}`;
+}
 
 export function getTimeOfDayBucket(timestampMs: number): TimeOfDayBucket {
   const hour = new Date(timestampMs).getHours();

@@ -43,6 +43,7 @@ import {
   useNoteBodiesSearchCache,
 } from "../lib/bodyStore";
 import {
+  formatTimeOfDayRange,
   getTimeOfDayBucket,
   normalizeTimelineDisplayMode,
   TIME_OF_DAY_SECTIONS,
@@ -893,9 +894,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             onOpenContextMenu({ kind: "entry", entry }, e);
           }}
           className={`group relative flex items-start gap-2 cursor-pointer ${
-            nested ? "py-0.5" : "py-1 border-b last:border-b-0"
+            nested ? "py-0.5" : "py-1"
           }`}
-          style={!nested ? { borderColor: "var(--border-subtle)" } : undefined}
         >
           <div className="relative z-10 shrink-0 mt-1">
             {renderSpineNode(entry, nested)}
@@ -997,9 +997,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             onOpenContextMenu({ kind: "entry", entry }, e);
           }}
           className={`group relative flex items-start gap-2.5 sm:gap-0 cursor-pointer ${
-            nested ? "py-1" : "py-1.5 border-b last:border-b-0"
+            nested ? "py-1" : "py-1.5"
           }`}
-          style={!nested ? { borderColor: "var(--border-subtle)" } : undefined}
         >
           {/* Desktop Left Timestamp Gutter; hidden on mobile so rows stack into single-column */}
           <div
@@ -1024,8 +1023,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           <div
             className={`flex-1 min-w-0 flex items-start gap-2.5 ${
               nested ? "sm:pl-2.5" : "sm:pl-3.5"
-            } sm:border-l`}
-            style={{ borderColor: "var(--border-subtle)" }}
+            }`}
           >
             <div className="relative z-10 shrink-0 mt-1">
               {renderSpineNode(entry, nested)}
@@ -1104,12 +1102,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         className={`group relative flex items-start gap-2.5 sm:gap-3 cursor-pointer ${
           displayMode === "compact" ? "py-0.5" : nested ? "py-1" : "py-1.5"
         } ${
-          (displayMode === "flat" || displayMode === "time-of-day") && !nested
-            ? "border-b last:border-b-0"
-            : ""
+          displayMode === "flat" && !nested ? "border-b last:border-b-0" : ""
         }`}
         style={
-          (displayMode === "flat" || displayMode === "time-of-day") && !nested
+          displayMode === "flat" && !nested
             ? { borderColor: "var(--border-subtle)" }
             : undefined
         }
@@ -1175,7 +1171,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             ? "ml-3.5"
             : displayMode === "compact"
               ? "ml-2.5"
-              : ""
+              : displayMode === "rail"
+                ? "sm:ml-[76px] sm:pl-3.5"
+                : ""
         }`}
       >
         <div
@@ -1277,6 +1275,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     aria-hidden="true"
                   />
                 )}
+                {displayMode === "rail" && (
+                  <div
+                    className="hidden sm:block absolute left-[64px] top-1.5 bottom-1.5 w-px pointer-events-none"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                    aria-hidden="true"
+                  />
+                )}
                 {children.map((child) =>
                   renderEntryRow(child, true, contextDayKey),
                 )}
@@ -1343,6 +1348,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     className="text-[11px] font-mono tabular-nums shrink-0"
                     style={{ color: "var(--text-muted)" }}
                   >
+                    {formatTimeOfDayRange(section, timeFormat)} ·{" "}
                     {sectionEntries.length}
                   </span>
                 </div>
@@ -1379,6 +1385,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           <div
             className={`absolute ${spineLeftClass} top-4 bottom-4 w-px`}
             style={{ backgroundColor: "var(--spine-line)" }}
+            aria-hidden="true"
+          />
+        )}
+        {displayMode === "rail" && topLevel.length > 0 && (
+          <div
+            className="hidden sm:block absolute left-[76px] top-1.5 bottom-1.5 w-px pointer-events-none"
+            style={{ backgroundColor: "var(--border-subtle)" }}
             aria-hidden="true"
           />
         )}
