@@ -184,6 +184,22 @@ import {
   setStreamerTabLocalLayout,
   type StreamerLocalTabLayout,
 } from "../utils/streamerLocalLayout";
+import {
+  DEFAULT_STREAMER_MASTER_VOLUME,
+  extractSlotAudioSettings,
+  loadStreamerLocalAudioPrefs,
+  loadStreamerLocalSidebarOpen,
+  removeStreamerLocalSlotsForTab,
+  resolveStreamerLocalMasterVolume,
+  resolveStreamerLocalSlotAudio,
+  seedStreamerLocalAudioPrefs,
+  setStreamerLocalMasterVolume,
+  setStreamerLocalSidebarOpen,
+  setStreamerLocalSlotAudio,
+  setStreamerLocalSlotsAudioBatch,
+  stripSlotToSyncDefaults,
+  type StreamerLocalAudioPrefs,
+} from "../utils/streamerLocalAudio";
 import { applySyncedViewPreferences } from "../utils/viewPreferences";
 
 const STORAGE_WORKSPACE_KEY = "kanso_workspace_v1";
@@ -562,6 +578,7 @@ function normalizeStreamerWorkspace(params: {
   validStreamIds: Set<string>;
   preserveSidebarOpen?: boolean;
   preserveLocalLayoutsByKey?: Record<string, Partial<StreamerLocalTabLayout>>;
+  preserveLocalAudioPrefs?: StreamerLocalAudioPrefs;
 }): {
   streamPlaylistFolders: StreamPlaylistFolder[];
   streamPresets: StreamPreset[];
@@ -574,6 +591,7 @@ function normalizeStreamerWorkspace(params: {
     validStreamIds,
     preserveSidebarOpen,
     preserveLocalLayoutsByKey,
+    preserveLocalAudioPrefs,
   } = params;
   const nowIso = new Date().toISOString();
 
@@ -615,11 +633,16 @@ function normalizeStreamerWorkspace(params: {
   const presets: StreamPreset[] = sourcePresets
     .filter((p) => p && typeof p.id === "string" && p.id.trim())
     .map((p) => {
-      const normalizedSlots = normalizeStackSlotsList(
+      const rawNormalizedSlots = normalizeStackSlotsList(
         p.slots,
         p.streamIds,
         validStreamIds,
       );
+      const normalizedSlots = preserveLocalAudioPrefs
+        ? rawNormalizedSlots.map((sl) =>
+            resolveStreamerLocalSlotAudio(p.id, sl, preserveLocalAudioPrefs),
+          )
+        : rawNormalizedSlots;
       let resolvedFolderId: string | null =
         typeof p.folderId === "string" && folderIdSet.has(p.folderId)
           ? p.folderId
@@ -690,11 +713,16 @@ function normalizeStreamerWorkspace(params: {
 
   // 3. Normalize Scratch Mix & Multi-Tab State
   const merged = { ...DEFAULT_STREAMER_STATE, ...(rawState || {}) };
-  const scratchSlots = normalizeStackSlotsList(
+  const rawScratchSlots = normalizeStackSlotsList(
     merged.activeSlots,
     merged.activeStreamIds,
     validStreamIds,
   );
+  const scratchSlots = preserveLocalAudioPrefs
+    ? rawScratchSlots.map((sl) =>
+        resolveStreamerLocalSlotAudio("scratch", sl, preserveLocalAudioPrefs),
+      )
+    : rawScratchSlots;
   const scratchStreamIds = scratchSlots.map((s) => s.streamId);
   const presetIdSet = new Set(presets.map((p) => p.id));
 
@@ -771,14 +799,18 @@ function normalizeStreamerWorkspace(params: {
         : merged.playerMode === "native"
           ? "native"
           : "clean",
-      masterVolume:
-        typeof merged.masterVolume === "number"
+      masterVolume: preserveLocalAudioPrefs
+        ? resolveStreamerLocalMasterVolume(
+            merged.masterVolume,
+            preserveLocalAudioPrefs,
+          )
+        : typeof merged.masterVolume === "number"
           ? Math.max(0, Math.min(100, Math.round(merged.masterVolume)))
-          : 100,
+          : DEFAULT_STREAMER_MASTER_VOLUME,
       sidebarOpen:
         preserveSidebarOpen !== undefined
           ? preserveSidebarOpen
-          : (merged.sidebarOpen ?? true),
+          : loadStreamerLocalSidebarOpen(merged.sidebarOpen ?? true),
       openPresetIds,
       activeTabKey,
       activePresetId,
@@ -3044,6 +3076,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         } else if (!hasUserMutatedRef.current && !snapshot?.workspace) {
           void enqueueIdbWorkspaceSave(effectiveWorkspace);
         }
+
+        seedStreamerLocalAudioPrefs(
+          effectiveWorkspace.streamerState,
+          effectiveWorkspace.streamPresets,
+        );
 
         // One-time compaction of any legacy uncompressed book covers (> 100 KB)
         const oversizedBooks = effectiveWorkspace.books.filter(
@@ -6322,11 +6359,28 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       overrides?: Partial<Omit<StackSlot, "slotId" | "streamId">>,
       targetTabKey?: string | null,
     ): StackSlot | null => {
-      const target = latestWorkspaceRef.current.streams.find(
-        (s) => s.id === streamId,
-      );
+      const currentWs = latestWorkspaceRef.current;
+      const target = currentWs.streams.find((s) => s.id === streamId);
       if (!target) return null;
-      const newSlot = createDefaultSlot(streamId, overrides);
+      const rawNewSlot = createDefaultSlot(streamId, overrides);
+      const syncNewSlot = stripSlotToSyncDefaults(rawNewSlot);
+      const presetIdx = resolveTargetPresetIndex(currentWs, targetTabKey);
+      const actualTabKey =
+        presetIdx !== -1 ? currentWs.streamPresets[presetIdx].id : "scratch";
+      if (
+        overrides &&
+        (overrides.volume !== undefined ||
+          overrides.muted !== undefined ||
+          overrides.loopMode !== undefined ||
+          overrides.loopCount !== undefined ||
+          overrides.playbackRate !== undefined)
+      ) {
+        setStreamerLocalSlotAudio(
+          actualTabKey,
+          rawNewSlot.slotId,
+          extractSlotAudioSettings(rawNewSlot),
+        );
+      }
       const nowIso = new Date().toISOString();
       mutateWorkspace((prev) => {
         const resolvedKey =
@@ -6348,14 +6402,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         return applySlotsUpdateToTab(
           withListen,
           resolvedKey,
-          (slots) => [...slots, newSlot],
+          (slots) => [...slots, syncNewSlot],
           {
             openScratchIfClosed: !resolvedKey || resolvedKey === "scratch",
             spotlightFallback: streamId,
           },
         );
       });
-      return newSlot;
+      return rawNewSlot;
     },
     [mutateWorkspace],
   );
@@ -6366,21 +6420,70 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       patch: Partial<StackSlot>,
       targetTabKey?: string | null,
     ) => {
-      mutateWorkspace((prev) => {
-        if (targetTabKey !== undefined) {
-          return applySlotsUpdateToTab(prev, targetTabKey, (slots) =>
-            slots.map((sl) => (sl.slotId === slotId ? { ...sl, ...patch } : sl)),
+      const ws = latestWorkspaceRef.current;
+      let resolvedKey: string;
+      let currentSlot: StackSlot | undefined;
+
+      if (targetTabKey !== undefined) {
+        const presetIdx = resolveTargetPresetIndex(ws, targetTabKey);
+        if (presetIdx !== -1) {
+          resolvedKey = ws.streamPresets[presetIdx].id;
+          currentSlot = (ws.streamPresets[presetIdx].slots ?? []).find(
+            (sl) => sl.slotId === slotId,
+          );
+        } else {
+          resolvedKey = "scratch";
+          currentSlot = (ws.streamerState.activeSlots ?? []).find(
+            (sl) => sl.slotId === slotId,
           );
         }
-        // Locate owning preset or scratch mix automatically by slotId
-        const ownerPreset = prev.streamPresets.find((p) =>
+      } else {
+        const ownerPreset = ws.streamPresets.find((p) =>
           (p.slots ?? []).some((sl) => sl.slotId === slotId),
         );
-        const resolvedKey = ownerPreset ? ownerPreset.id : "scratch";
-        return applySlotsUpdateToTab(prev, resolvedKey, (slots) =>
-          slots.map((sl) => (sl.slotId === slotId ? { ...sl, ...patch } : sl)),
+        if (ownerPreset) {
+          resolvedKey = ownerPreset.id;
+          currentSlot = (ownerPreset.slots ?? []).find(
+            (sl) => sl.slotId === slotId,
+          );
+        } else {
+          resolvedKey = "scratch";
+          currentSlot = (ws.streamerState.activeSlots ?? []).find(
+            (sl) => sl.slotId === slotId,
+          );
+        }
+      }
+
+      const { volume, muted, loopMode, loopCount, playbackRate, ...syncPatch } =
+        patch;
+      const localAudioPatch = {
+        ...(volume !== undefined ? { volume } : {}),
+        ...(muted !== undefined ? { muted } : {}),
+        ...(loopMode !== undefined ? { loopMode } : {}),
+        ...(loopCount !== undefined ? { loopCount } : {}),
+        ...(playbackRate !== undefined ? { playbackRate } : {}),
+      };
+
+      if (Object.keys(localAudioPatch).length > 0) {
+        setStreamerLocalSlotAudio(
+          resolvedKey,
+          slotId,
+          localAudioPatch,
+          currentSlot,
         );
-      });
+      }
+
+      if (Object.keys(syncPatch).length === 0) {
+        return;
+      }
+
+      mutateWorkspace((prev) =>
+        applySlotsUpdateToTab(prev, resolvedKey, (slots) =>
+          slots.map((sl) =>
+            sl.slotId === slotId ? { ...sl, ...syncPatch } : sl,
+          ),
+        ),
+      );
     },
     [mutateWorkspace],
   );
@@ -6390,8 +6493,68 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updater: (slot: StackSlot) => StackSlot,
       targetTabKey?: string | null,
     ) => {
+      const ws = latestWorkspaceRef.current;
+      const presetIdx = resolveTargetPresetIndex(ws, targetTabKey);
+      const resolvedKey =
+        presetIdx !== -1 ? ws.streamPresets[presetIdx].id : "scratch";
+      const rawSlots =
+        presetIdx !== -1
+          ? ws.streamPresets[presetIdx].slots ?? []
+          : ws.streamerState.activeSlots ?? [];
+      if (rawSlots.length === 0) return;
+
+      const localPrefs = loadStreamerLocalAudioPrefs();
+      const resolvedSlots = rawSlots.map((sl) =>
+        resolveStreamerLocalSlotAudio(resolvedKey, sl, localPrefs),
+      );
+      const nextResolved = resolvedSlots.map(updater);
+
+      const audioUpdates: Array<{
+        slotId: string;
+        patch: Partial<StackSlot>;
+        seed: StackSlot;
+      }> = [];
+      let structuralChanged = nextResolved.length !== resolvedSlots.length;
+
+      for (let i = 0; i < nextResolved.length; i++) {
+        const nextSl = nextResolved[i];
+        const prevSl = resolvedSlots[i];
+        if (!prevSl || prevSl.slotId !== nextSl.slotId || prevSl.streamId !== nextSl.streamId) {
+          structuralChanged = true;
+        }
+        if (
+          !prevSl ||
+          nextSl.volume !== prevSl.volume ||
+          nextSl.muted !== prevSl.muted ||
+          nextSl.loopMode !== prevSl.loopMode ||
+          nextSl.loopCount !== prevSl.loopCount ||
+          nextSl.playbackRate !== prevSl.playbackRate
+        ) {
+          audioUpdates.push({
+            slotId: nextSl.slotId,
+            patch: {
+              volume: nextSl.volume,
+              muted: nextSl.muted,
+              loopMode: nextSl.loopMode,
+              loopCount: nextSl.loopCount,
+              playbackRate: nextSl.playbackRate,
+            },
+            seed: prevSl ?? nextSl,
+          });
+        }
+      }
+
+      if (audioUpdates.length > 0) {
+        setStreamerLocalSlotsAudioBatch(resolvedKey, audioUpdates);
+      }
+
+      if (!structuralChanged) {
+        return;
+      }
+
+      const nextSyncSlots = nextResolved.map(stripSlotToSyncDefaults);
       mutateWorkspace((prev) =>
-        applySlotsUpdateToTab(prev, targetTabKey, (slots) => slots.map(updater)),
+        applySlotsUpdateToTab(prev, resolvedKey, () => nextSyncSlots),
       );
     },
     [mutateWorkspace],
@@ -6399,6 +6562,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const removeStreamSlot = useCallback(
     (slotId: string, targetTabKey?: string | null) => {
+      const ws = latestWorkspaceRef.current;
+      const resolvedKey =
+        targetTabKey !== undefined
+          ? resolveTargetPresetIndex(ws, targetTabKey) !== -1
+            ? ws.streamPresets[resolveTargetPresetIndex(ws, targetTabKey)].id
+            : "scratch"
+          : (ws.streamPresets.find((p) =>
+              (p.slots ?? []).some((sl) => sl.slotId === slotId),
+            )?.id ?? "scratch");
+      removeStreamerLocalSlotsForTab(resolvedKey, [slotId]);
+
       mutateWorkspace((prev) => {
         const ownerPreset =
           targetTabKey !== undefined
@@ -6406,13 +6580,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             : prev.streamPresets.find((p) =>
                 (p.slots ?? []).some((sl) => sl.slotId === slotId),
               );
-        const resolvedKey =
+        const targetKey =
           targetTabKey !== undefined
             ? targetTabKey
             : ownerPreset
               ? ownerPreset.id
               : "scratch";
-        return applySlotsUpdateToTab(prev, resolvedKey, (slots) =>
+        return applySlotsUpdateToTab(prev, targetKey, (slots) =>
           slots.filter((sl) => sl.slotId !== slotId),
         );
       });
@@ -6434,6 +6608,53 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }) => {
       if (!sourceTabKey || !targetTabKey || !slotId) return;
       if (mode === "move" && sourceTabKey === targetTabKey) return;
+
+      const currentWs = latestWorkspaceRef.current;
+      const resolvePresetSlotsSnapshot = (preset: StreamPreset): StackSlot[] =>
+        Array.isArray(preset.slots) && preset.slots.length > 0
+          ? preset.slots
+          : preset.streamIds.map((sid, idx) => ({
+              slotId: `${preset.id}-s-${idx}`,
+              streamId: sid,
+              volume: 100,
+              muted: false,
+              loopMode: "infinite" as const,
+              loopCount: 1,
+            }));
+      const sourcePresetSnapshot =
+        sourceTabKey !== "scratch"
+          ? currentWs.streamPresets.find((p) => p.id === sourceTabKey)
+          : null;
+      if (sourceTabKey !== "scratch" && !sourcePresetSnapshot) return;
+      if (
+        targetTabKey !== "scratch" &&
+        !currentWs.streamPresets.some((p) => p.id === targetTabKey)
+      ) {
+        return;
+      }
+
+      const sourceSlotsSnapshot =
+        sourceTabKey === "scratch"
+          ? currentWs.streamerState.activeSlots ?? []
+          : resolvePresetSlotsSnapshot(sourcePresetSnapshot!);
+      const rawSourceSlot = sourceSlotsSnapshot.find(
+        (sl) => sl.slotId === slotId,
+      );
+      if (!rawSourceSlot) return;
+
+      const resolvedSourceSlot = resolveStreamerLocalSlotAudio(
+        sourceTabKey,
+        rawSourceSlot,
+      );
+      const newSlotId = uid("slot");
+      setStreamerLocalSlotAudio(
+        targetTabKey,
+        newSlotId,
+        extractSlotAudioSettings(resolvedSourceSlot),
+      );
+      if (mode === "move") {
+        removeStreamerLocalSlotsForTab(sourceTabKey, [slotId]);
+      }
 
       mutateWorkspace((prev) => {
         const resolvePresetSlots = (preset: StreamPreset): StackSlot[] =>
@@ -6468,18 +6689,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const sourceSlot = sourceSlots.find((sl) => sl.slotId === slotId);
         if (!sourceSlot) return prev;
 
-        const clonedSlot = createDefaultSlot(sourceSlot.streamId, {
-          volume: sourceSlot.volume,
-          muted: sourceSlot.muted,
-          loopMode: sourceSlot.loopMode,
-          loopCount: sourceSlot.loopCount,
-          playbackRate: sourceSlot.playbackRate,
+        const clonedSlot = stripSlotToSyncDefaults({
+          ...createDefaultSlot(sourceSlot.streamId),
+          slotId: newSlotId,
         });
 
         let nextState = prev;
 
         if (mode === "move") {
-          const nextSourceSlots = sourceSlots.filter((sl) => sl.slotId !== slotId);
+          const nextSourceSlots = sourceSlots.filter(
+            (sl) => sl.slotId !== slotId,
+          );
           nextState = applySlotsUpdateToTab(
             nextState,
             sourceTabKey,
@@ -6512,6 +6732,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearStreamSlots = useCallback(
     (targetTabKey?: string | null) => {
+      const ws = latestWorkspaceRef.current;
+      const presetIdx = resolveTargetPresetIndex(ws, targetTabKey);
+      const resolvedKey =
+        presetIdx !== -1 ? ws.streamPresets[presetIdx].id : "scratch";
+      removeStreamerLocalSlotsForTab(resolvedKey);
       mutateWorkspace((prev) =>
         applySlotsUpdateToTab(prev, targetTabKey, () => []),
       );
@@ -7256,9 +7481,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateStreamerState = useCallback(
     (patch: Partial<StreamerState>) => {
+      const { masterVolume, sidebarOpen, ...syncPatch } = patch;
+      if (masterVolume !== undefined) {
+        setStreamerLocalMasterVolume(masterVolume);
+      }
+      if (sidebarOpen !== undefined) {
+        setStreamerLocalSidebarOpen(sidebarOpen);
+      }
+      if (Object.keys(syncPatch).length === 0) {
+        return;
+      }
       mutateWorkspace((prev) => ({
         ...prev,
-        streamerState: { ...prev.streamerState, ...patch },
+        streamerState: { ...prev.streamerState, ...syncPatch },
       }));
     },
     [mutateWorkspace],
@@ -7507,13 +7742,39 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const resolvedName =
         options?.name?.trim() || `Untitled Playlist ${baseNum}`;
       const scratch = ws.streamerState;
-      const sourceSlots = options?.fromScratch
-        ? (scratch.activeSlots ?? []).map((sl) => ({
-            ...sl,
-            slotId: uid("slot"),
-          }))
-        : [];
       const createdId = uid("preset");
+      const localAudio = loadStreamerLocalAudioPrefs();
+      const scratchSlots = options?.fromScratch
+        ? (scratch.activeSlots ?? []).map((sl) => {
+            const resolvedAudio = resolveStreamerLocalSlotAudio(
+              "scratch",
+              sl,
+              localAudio,
+            );
+            return {
+              newSlotId: uid("slot"),
+              resolvedAudio,
+              syncSlot: stripSlotToSyncDefaults({
+                ...sl,
+                slotId: "",
+              }),
+            };
+          })
+        : [];
+      const sourceSlots: StackSlot[] = scratchSlots.map((entry) => ({
+        ...entry.syncSlot,
+        slotId: entry.newSlotId,
+      }));
+      if (scratchSlots.length > 0) {
+        setStreamerLocalSlotsAudioBatch(
+          createdId,
+          scratchSlots.map((entry) => ({
+            slotId: entry.newSlotId,
+            patch: extractSlotAudioSettings(entry.resolvedAudio),
+          })),
+        );
+        removeStreamerLocalSlotsForTab("scratch");
+      }
       const scratchLocalLayout = options?.fromScratch
         ? resolveStreamerTabLocalLayout("scratch", scratch)
         : resolveStreamerTabLocalLayout(null);
@@ -7587,12 +7848,38 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           ? ws.streamPresets.find((p) => p.id === activeKey) ?? null
           : null;
 
-      const sourceSlots = activePreset
-        ? (activePreset.slots ?? []).map((sl) => ({ ...sl, slotId: uid("slot") }))
-        : (ws.streamerState.activeSlots ?? []).map((sl) => ({
-            ...sl,
-            slotId: uid("slot"),
-          }));
+      const sourceTabKey = activePreset ? activePreset.id : "scratch";
+      const localAudio = loadStreamerLocalAudioPrefs();
+      const rawSourceSlots = activePreset
+        ? activePreset.slots ?? []
+        : ws.streamerState.activeSlots ?? [];
+      const createdId = uid("preset");
+      const preparedSlots = rawSourceSlots.map((sl) => {
+        const newSlotId = uid("slot");
+        const resolvedAudio = resolveStreamerLocalSlotAudio(
+          sourceTabKey,
+          sl,
+          localAudio,
+        );
+        return {
+          newSlotId,
+          resolvedAudio,
+          syncSlot: stripSlotToSyncDefaults({ ...sl, slotId: newSlotId }),
+        };
+      });
+      const sourceSlots = preparedSlots.map((entry) => entry.syncSlot);
+      if (preparedSlots.length > 0) {
+        setStreamerLocalSlotsAudioBatch(
+          createdId,
+          preparedSlots.map((entry) => ({
+            slotId: entry.newSlotId,
+            patch: extractSlotAudioSettings(entry.resolvedAudio),
+          })),
+        );
+      }
+      if (!activePreset) {
+        removeStreamerLocalSlotsForTab("scratch");
+      }
 
       const trimmed = name.trim() || "Untitled Playlist";
       let resolvedFolderId: string | null = null;
@@ -7611,7 +7898,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         resolvedFolderId = activePreset.folderId ?? null;
       }
 
-      const createdId = uid("preset");
       const sourceLayout = resolveStreamerTabLocalLayout(
         activePreset ? activePreset.id : "scratch",
         activePreset ?? ws.streamerState,
@@ -7669,23 +7955,59 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const preset = currentWs.streamPresets.find((p) => p.id === presetId);
       if (!preset) return;
       const validIdsSet = new Set(currentWs.streams.map((s) => s.id));
-      const restoredSlots: StackSlot[] =
+      const localAudio = loadStreamerLocalAudioPrefs();
+      const preparedSlots =
         Array.isArray(preset.slots) && preset.slots.length > 0
           ? preset.slots
               .filter((sl) => validIdsSet.has(sl.streamId))
-              .map((sl) => ({
-                ...sl,
-                slotId: uid("slot"),
-              }))
+              .map((sl) => {
+                const newSlotId = uid("slot");
+                const resolvedAudio = resolveStreamerLocalSlotAudio(
+                  presetId,
+                  sl,
+                  localAudio,
+                );
+                return {
+                  newSlotId,
+                  resolvedAudio,
+                  syncSlot: stripSlotToSyncDefaults({ ...sl, slotId: newSlotId }),
+                };
+              })
           : preset.streamIds
               .filter((sid) => validIdsSet.has(sid))
-              .map((sid) => createDefaultSlot(sid));
+              .map((sid) => {
+                const syncSlot = stripSlotToSyncDefaults(createDefaultSlot(sid));
+                return {
+                  newSlotId: syncSlot.slotId,
+                  resolvedAudio: syncSlot,
+                  syncSlot,
+                };
+              });
+      const restoredSlots: StackSlot[] = preparedSlots.map(
+        (entry) => entry.syncSlot,
+      );
 
       if (mode === "append") {
         if (restoredSlots.length === 0) {
           pushToast(`"${preset.name}" has no saved tracks to layer`, "error");
           return;
         }
+        const activeKeySnapshot = currentWs.streamerState.activeTabKey ?? null;
+        const targetPresetIdx = resolveTargetPresetIndex(
+          currentWs,
+          activeKeySnapshot,
+        );
+        const targetLocalKey =
+          targetPresetIdx !== -1
+            ? currentWs.streamPresets[targetPresetIdx].id
+            : "scratch";
+        setStreamerLocalSlotsAudioBatch(
+          targetLocalKey,
+          preparedSlots.map((entry) => ({
+            slotId: entry.newSlotId,
+            patch: extractSlotAudioSettings(entry.resolvedAudio),
+          })),
+        );
         mutateWorkspace((prev) => {
           const activeKey = prev.streamerState.activeTabKey ?? null;
           return applySlotsUpdateToTab(
@@ -7754,17 +8076,41 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateStreamPresetMix = useCallback(
     (presetId: string) => {
-      const targetName = latestWorkspaceRef.current.streamPresets.find(
-        (p) => p.id === presetId,
-      )?.name;
+      const ws = latestWorkspaceRef.current;
+      const targetName = ws.streamPresets.find((p) => p.id === presetId)?.name;
       const scratchLocal = resolveStreamerTabLocalLayout(
         "scratch",
-        latestWorkspaceRef.current.streamerState,
+        ws.streamerState,
       );
       setStreamerTabLocalLayout(presetId, scratchLocal);
+      const localAudio = loadStreamerLocalAudioPrefs();
+      const scratchSlots = ws.streamerState.activeSlots ?? [];
+      const prepared = scratchSlots.map((sl) => {
+        const newSlotId = uid("slot");
+        const resolvedAudio = resolveStreamerLocalSlotAudio(
+          "scratch",
+          sl,
+          localAudio,
+        );
+        return {
+          newSlotId,
+          resolvedAudio,
+          syncSlot: stripSlotToSyncDefaults({ ...sl, slotId: newSlotId }),
+        };
+      });
+      removeStreamerLocalSlotsForTab(presetId);
+      if (prepared.length > 0) {
+        setStreamerLocalSlotsAudioBatch(
+          presetId,
+          prepared.map((entry) => ({
+            slotId: entry.newSlotId,
+            patch: extractSlotAudioSettings(entry.resolvedAudio),
+          })),
+        );
+      }
+      const nextSyncSlots = prepared.map((entry) => entry.syncSlot);
       mutateWorkspace((prev) => {
         const currentStreamer = prev.streamerState;
-        const currentSlots = currentStreamer.activeSlots ?? [];
         return {
           ...prev,
           streamPresets: prev.streamPresets.map((p) =>
@@ -7772,8 +8118,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               ? {
                   ...p,
                   ...scratchLocal,
-                  streamIds: currentSlots.map((sl) => sl.streamId),
-                  slots: currentSlots.map((sl) => ({ ...sl })),
+                  streamIds: nextSyncSlots.map((sl) => sl.streamId),
+                  slots: nextSyncSlots,
                   spotlightStreamId: currentStreamer.spotlightStreamId,
                 }
               : p,
@@ -7901,6 +8247,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       });
       removeStreamerTabLocalLayout(presetId);
+      removeStreamerLocalSlotsForTab(presetId);
       pushToast("Playlist deleted");
     },
     [mutateWorkspace, pushToast],
@@ -9661,6 +10008,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           prev.streamerState,
           prev.streamPresets,
         );
+        const preservedLocalAudio = seedStreamerLocalAudioPrefs(
+          prev.streamerState,
+          prev.streamPresets,
+        );
         const syncedStreamer = normalizeStreamerWorkspace({
           rawFolders: Array.isArray(cleanNext.streamPlaylistFolders)
             ? cleanNext.streamPlaylistFolders
@@ -9670,8 +10021,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             : [],
           rawState: cleanNext.streamerState,
           validStreamIds: validPulledStreamIds,
-          preserveSidebarOpen: prev.streamerState.sidebarOpen ?? true,
+          preserveSidebarOpen: loadStreamerLocalSidebarOpen(
+            prev.streamerState.sidebarOpen ?? true,
+          ),
           preserveLocalLayoutsByKey: preservedLocalLayouts,
+          preserveLocalAudioPrefs: preservedLocalAudio,
         });
 
         const nextEntriesRaw = migrateEntries(

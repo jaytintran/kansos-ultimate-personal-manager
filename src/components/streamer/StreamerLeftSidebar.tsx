@@ -31,6 +31,7 @@ import {
   StreamPreset,
 } from "../../types";
 import { resolveStreamerTabLocalLayout } from "../../utils/streamerLocalLayout";
+import { resolveStreamerLocalSlotAudio } from "../../utils/streamerLocalAudio";
 import {
   ActiveStreamSlotDrag,
   isStreamSlotDragEvent,
@@ -1961,7 +1962,11 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     className="space-y-1.5 pt-1.5 border-t"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
-                    {shown.map(({ slot, stream }, i) => {
+                    {shown.map(({ slot: rawSlot, stream }, i) => {
+                      const slot = resolveStreamerLocalSlotAudio(
+                        infoPreset.id,
+                        rawSlot,
+                      );
                       const title = stream
                         ? stream.customLabel || stream.title
                         : "Removed track";

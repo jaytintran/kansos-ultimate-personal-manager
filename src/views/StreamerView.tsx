@@ -61,6 +61,16 @@ import {
   type StreamerLocalTabLayout,
 } from "../utils/streamerLocalLayout";
 import {
+  loadStreamerLocalAudioPrefs,
+  loadStreamerLocalSidebarOpen,
+  resolveStreamerLocalMasterVolume,
+  resolveStreamerLocalSlotAudio,
+  seedStreamerLocalAudioPrefs,
+  setStreamerLocalSidebarOpen,
+  STREAMER_LOCAL_AUDIO_EVENT,
+  type StreamerLocalAudioPrefs,
+} from "../utils/streamerLocalAudio";
+import {
   ActiveStreamSlotDrag,
   StreamSlotDropHover,
 } from "../utils/streamerSlotDrag";
@@ -88,7 +98,6 @@ export interface StreamerViewProps {
 }
 
 const STREAMER_SIDEBAR_WIDTH_KEY = "kanso_streamer_left_sidebar_width_v1";
-const STREAMER_SIDEBAR_OPEN_KEY = "kanso_streamer_left_sidebar_open_v1";
 const MAX_MOUNTED_STREAMER_TABS = 6;
 
 interface TabCanvasDescriptor {
@@ -164,7 +173,19 @@ export const StreamerView = forwardRef<
   const streamTopicOrder = workspace.streamTopicOrder ?? [];
   const streamChannels = workspace.streamChannels ?? {};
 
-  const masterVolume: number = streamerState.masterVolume ?? 100;
+  const [localAudioPrefs, setLocalAudioPrefs] =
+    useState<StreamerLocalAudioPrefs>(() =>
+      seedStreamerLocalAudioPrefs(streamerState, streamPresets),
+    );
+
+  const masterVolume: number = useMemo(
+    () =>
+      resolveStreamerLocalMasterVolume(
+        streamerState.masterVolume,
+        localAudioPrefs,
+      ),
+    [streamerState.masterVolume, localAudioPrefs],
+  );
   const openPresetIds = streamerState.openPresetIds ?? [];
   const scratchTabOpen = Boolean(streamerState.scratchTabOpen);
   const activeTabKey = streamerState.activeTabKey ?? null;
@@ -184,17 +205,9 @@ export const StreamerView = forwardRef<
   const [subView, setSubView] = useState<StreamerSubView>("grid");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    try {
-      const saved = localStorage.getItem(STREAMER_SIDEBAR_OPEN_KEY);
-      if (saved === "true") return true;
-      if (saved === "false") return false;
-    } catch {
-      // ignore storage errors
-    }
-    return streamerState.sidebarOpen ?? true;
-  });
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() =>
+    loadStreamerLocalSidebarOpen(streamerState.sidebarOpen ?? true),
+  );
 
   const [localTabLayouts, setLocalTabLayouts] = useState<
     Record<string, Partial<StreamerLocalTabLayout>>
@@ -202,12 +215,21 @@ export const StreamerView = forwardRef<
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const refresh = () => setLocalTabLayouts(loadStreamerLocalTabLayouts());
-    window.addEventListener(STREAMER_LOCAL_LAYOUTS_EVENT, refresh);
-    window.addEventListener("storage", refresh);
+    const refreshLayouts = () =>
+      setLocalTabLayouts(loadStreamerLocalTabLayouts());
+    const refreshAudio = () =>
+      setLocalAudioPrefs(loadStreamerLocalAudioPrefs());
+    window.addEventListener(STREAMER_LOCAL_LAYOUTS_EVENT, refreshLayouts);
+    window.addEventListener(STREAMER_LOCAL_AUDIO_EVENT, refreshAudio);
+    const onStorage = () => {
+      refreshLayouts();
+      refreshAudio();
+    };
+    window.addEventListener("storage", onStorage);
     return () => {
-      window.removeEventListener(STREAMER_LOCAL_LAYOUTS_EVENT, refresh);
-      window.removeEventListener("storage", refresh);
+      window.removeEventListener(STREAMER_LOCAL_LAYOUTS_EVENT, refreshLayouts);
+      window.removeEventListener(STREAMER_LOCAL_AUDIO_EVENT, refreshAudio);
+      window.removeEventListener("storage", onStorage);
     };
   }, []);
 
@@ -451,9 +473,11 @@ export const StreamerView = forwardRef<
         return {
           tabKey: "scratch",
           tabLabel: "Scratch Mix",
-          slots: (streamerState.activeSlots ?? []).filter((sl) =>
-            streamById.has(sl.streamId),
-          ),
+          slots: (streamerState.activeSlots ?? [])
+            .filter((sl) => streamById.has(sl.streamId))
+            .map((sl) =>
+              resolveStreamerLocalSlotAudio("scratch", sl, localAudioPrefs),
+            ),
           viewMode: local.viewMode,
           layoutMode: local.layoutMode,
           customCols: local.customCols,
@@ -482,7 +506,11 @@ export const StreamerView = forwardRef<
       return {
         tabKey: preset.id,
         tabLabel: preset.name,
-        slots: rawSlots.filter((sl) => streamById.has(sl.streamId)),
+        slots: rawSlots
+          .filter((sl) => streamById.has(sl.streamId))
+          .map((sl) =>
+            resolveStreamerLocalSlotAudio(preset.id, sl, localAudioPrefs),
+          ),
         viewMode: local.viewMode,
         layoutMode: local.layoutMode,
         customCols: local.customCols,
@@ -494,6 +522,7 @@ export const StreamerView = forwardRef<
       scratchTabOpen,
       streamerState,
       localTabLayouts,
+      localAudioPrefs,
       presetById,
       streamById,
     ],
@@ -1055,11 +1084,7 @@ export const StreamerView = forwardRef<
     if (isLargeViewport) {
       setDesktopSidebarOpen((prev) => {
         const next = !prev;
-        try {
-          localStorage.setItem(STREAMER_SIDEBAR_OPEN_KEY, String(next));
-        } catch {
-          // ignore
-        }
+        setStreamerLocalSidebarOpen(next);
         return next;
       });
     } else {
@@ -1114,17 +1139,20 @@ export const StreamerView = forwardRef<
         name: `${source.name} (Copy)`,
         folderId: source.folderId ?? null,
       });
-      const sourceSlots: StackSlot[] =
+      const rawSourceSlots: StackSlot[] =
         Array.isArray(source.slots) && source.slots.length > 0
           ? source.slots
-          : source.streamIds.map((sid) => ({
-              slotId: "",
+          : source.streamIds.map((sid, idx) => ({
+              slotId: `${source.id}-s-${idx}`,
               streamId: sid,
               volume: 100,
               muted: false,
               loopMode: "infinite" as const,
               loopCount: 1,
             }));
+      const sourceSlots = rawSourceSlots.map((sl) =>
+        resolveStreamerLocalSlotAudio(source.id, sl, localAudioPrefs),
+      );
       for (const sl of sourceSlots) {
         addStreamSlot(
           sl.streamId,
@@ -1149,6 +1177,7 @@ export const StreamerView = forwardRef<
     [
       presetById,
       localTabLayouts,
+      localAudioPrefs,
       createNewStreamPlaylistTab,
       addStreamSlot,
       updateActiveTabSettings,

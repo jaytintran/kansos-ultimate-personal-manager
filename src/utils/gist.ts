@@ -38,6 +38,10 @@ import type {
   NoteBodyRecord,
 } from "../types";
 import { DEFAULT_STREAMER_TAB_LAYOUT } from "./streamerLocalLayout";
+import {
+  DEFAULT_STREAMER_MASTER_VOLUME,
+  stripSlotToSyncDefaults,
+} from "./streamerLocalAudio";
 import { collectSyncedViewPreferences } from "./viewPreferences";
 
 const SHARD_MAP_STORAGE_KEY = "kanso_gist_shard_map_v1";
@@ -589,13 +593,25 @@ export function buildWorkspaceSectionsData(params: {
     ? workspace.streamPresets.map((preset) => ({
         ...preset,
         ...DEFAULT_STREAMER_TAB_LAYOUT,
+        masterVolume: DEFAULT_STREAMER_MASTER_VOLUME,
+        ...(Array.isArray(preset.slots)
+          ? { slots: preset.slots.map(stripSlotToSyncDefaults) }
+          : {}),
       }))
     : [];
   const sanitizedStreamerState = workspace.streamerState
     ? {
         ...workspace.streamerState,
         ...DEFAULT_STREAMER_TAB_LAYOUT,
+        masterVolume: DEFAULT_STREAMER_MASTER_VOLUME,
         sidebarOpen: true,
+        ...(Array.isArray(workspace.streamerState.activeSlots)
+          ? {
+              activeSlots: workspace.streamerState.activeSlots.map(
+                stripSlotToSyncDefaults,
+              ),
+            }
+          : {}),
       }
     : workspace.streamerState;
 
