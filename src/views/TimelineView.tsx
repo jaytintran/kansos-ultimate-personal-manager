@@ -35,6 +35,7 @@ import {
 import { InlineTitleEdit } from "../components/InlineTitleEdit";
 import { NlpInputBar } from "../components/NlpInputBar";
 import { RichContent } from "../components/RichContent";
+import { JournalInlineBodyEditor } from "../components/timeline/JournalInlineBodyEditor";
 import { TimelineHabitStrip } from "../components/timeline/TimelineHabitStrip";
 import { TimestampFieldFocus } from "../components/TimestampsModal";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -219,6 +220,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<TimelineFilter>("all");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [editingBodyId, setEditingBodyId] = useState<string | null>(null);
   const [composerType, setComposerType] = useState<EntryType>(
     workspace.settings.defaultTimelineType || "task",
   );
@@ -236,6 +238,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     workspace.settings.timelineContentLength || "4";
   const logCreatedOnly =
     (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
+
+  useEffect(() => {
+    if (displayMode !== "journal") {
+      setEditingBodyId(null);
+    }
+  }, [displayMode]);
 
   useEffect(() => {
     try {
@@ -755,13 +763,18 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         </div>
       ) : null;
 
-    const renderTitleBlock = (titleClassName: string, singleLine = false) => (
+    const renderTitleBlock = (
+      titleClassName: string,
+      singleLine = false,
+      onContinueToBody?: () => void,
+    ) => (
       <div className="flex items-center gap-2 min-w-0">
         {allowInline && !singleLine ? (
           <InlineTitleEdit
             value={displayTitle}
             allowMobileEdit={false}
             onCommit={(next) => updateEntry(entry.id, { title: next })}
+            onContinueToBody={onContinueToBody}
             className={`${titleClassName} ${isCompletedTask ? "line-through" : ""}`}
             style={{
               color: isCompletedTask
@@ -771,7 +784,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           />
         ) : (
           <span
-            className={`${titleClassName} truncate ${
+            className={`${titleClassName} ${singleLine ? "" : "py-0.5"} truncate ${
               isCompletedTask ? "line-through" : ""
             }`}
             style={{
@@ -897,8 +910,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             nested ? "py-0.5" : "py-1"
           }`}
         >
-          <div className="relative z-10 shrink-0 mt-1">
-            {renderSpineNode(entry, nested)}
+          <div className="relative z-10 shrink-0 pt-0.5">
+            <div className="h-5 flex items-center justify-center">
+              {renderSpineNode(entry, nested)}
+            </div>
           </div>
           <div
             className={`flex-1 min-w-0 rounded-lg transition-colors ${
@@ -968,7 +983,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
-          <div className="relative z-10 shrink-0 mt-0.5">
+          <div className="relative z-10 shrink-0 h-6 flex items-center justify-center">
             {renderSpineNode(entry, nested)}
           </div>
           <div className="flex-1 min-w-0">
@@ -1004,20 +1019,22 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           <div
             className={`hidden sm:flex ${
               nested ? "w-[64px] pr-2.5" : "w-[76px] pr-3"
-            } shrink-0 justify-end pt-1.5`}
+            } shrink-0 justify-end pt-1`}
           >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenTimestamps(entry.id, primaryTimeField);
-              }}
-              className="text-[11px] font-mono tabular-nums hover:underline cursor-pointer text-right"
-              style={{ color: primaryTimeColor }}
-              title="Edit primary timestamp"
-            >
-              {primaryTimeLabel}
-            </button>
+            <div className="h-6 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenTimestamps(entry.id, primaryTimeField);
+                }}
+                className="text-[11px] font-mono tabular-nums hover:underline cursor-pointer text-right"
+                style={{ color: primaryTimeColor }}
+                title="Edit primary timestamp"
+              >
+                {primaryTimeLabel}
+              </button>
+            </div>
           </div>
 
           <div
@@ -1025,8 +1042,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               nested ? "sm:pl-2.5" : "sm:pl-3.5"
             }`}
           >
-            <div className="relative z-10 shrink-0 mt-1">
-              {renderSpineNode(entry, nested)}
+            <div className="relative z-10 shrink-0 pt-1">
+              <div className="h-6 flex items-center justify-center">
+                {renderSpineNode(entry, nested)}
+              </div>
             </div>
             <div
               className={`flex-1 min-w-0 rounded-xl transition-colors ${
@@ -1052,6 +1071,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
 
     if (displayMode === "journal") {
+      const isEditingThisBody = editingBodyId === entry.id;
       return (
         <div
           key={entry.id}
@@ -1064,8 +1084,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             nested ? "py-1.5" : "py-2.5 sm:py-3"
           }`}
         >
-          <div className="relative z-10 shrink-0 mt-1">
-            {renderSpineNode(entry, nested)}
+          <div
+            className={`relative z-10 shrink-0 ${
+              nested ? "pt-1" : "pt-1.5"
+            }`}
+          >
+            <div className="h-[26px] flex items-center justify-center">
+              {renderSpineNode(entry, nested)}
+            </div>
           </div>
           <div
             className={`flex-1 min-w-0 rounded-xl transition-colors ${
@@ -1078,9 +1104,44 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               <div className="flex-1 min-w-0">
                 {renderTitleBlock(
                   "font-display text-[15.5px] sm:text-base font-semibold tracking-tight leading-snug",
+                  false,
+                  () => setEditingBodyId(entry.id),
                 )}
                 {renderMetadataRow(false, "mt-1")}
-                {renderContentPreview("mt-2")}
+                {isEditingThisBody ? (
+                  <JournalInlineBodyEditor
+                    entry={entry}
+                    onSaveContent={(entryId, html) =>
+                      updateEntry(entryId, { content: html })
+                    }
+                    onClose={(entryId) =>
+                      setEditingBodyId((cur) => (cur === entryId ? null : cur))
+                    }
+                  />
+                ) : showContentPreview ? (
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingBodyId(entry.id);
+                    }}
+                    title="Click to write or edit note inline"
+                    className="mt-2 rounded-lg -mx-1.5 px-1.5 py-0.5 cursor-text transition-colors hover:bg-[var(--bg-surface-hover)]/55"
+                  >
+                    {renderContentPreview("mt-0")}
+                  </div>
+                ) : contentLength !== "hidden" ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingBodyId(entry.id);
+                    }}
+                    className="mt-2 block w-full text-left text-xs cursor-text rounded-lg -mx-1.5 px-1.5 py-0.5 opacity-55 sm:opacity-0 sm:group-hover:opacity-80 focus:opacity-95 transition-opacity hover:bg-[var(--bg-surface-hover)]/45"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Write a note...
+                  </button>
+                ) : null}
               </div>
               <div className="flex items-center shrink-0">
                 {renderAlwaysVisibleActions(entry)}
@@ -1110,13 +1171,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             : undefined
         }
       >
-        {/* Compact Quiet Spine Node */}
+        {/* Compact Quiet Spine Node aligned with row title */}
         <div
           className={`relative z-10 shrink-0 ${
-            displayMode === "compact" || nested ? "mt-1.5" : "mt-1"
+            displayMode === "compact" || nested ? "pt-1" : "pt-1.5"
           }`}
         >
-          {renderSpineNode(entry, nested)}
+          <div
+            className={`${
+              displayMode === "compact" ? "h-5" : "h-6"
+            } flex items-center justify-center`}
+          >
+            {renderSpineNode(entry, nested)}
+          </div>
         </div>
 
         {/* Restored Borderless-on-Canvas Entry Body */}
@@ -1129,13 +1196,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 : "px-2.5 py-1.5 hover:bg-[var(--bg-surface-subtle)]/75"
           }`}
         >
-          <div className="flex flex-row items-center justify-between gap-2 sm:gap-3">
+          <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
             {/* Title + Timestamps + Tags + Configured Content Preview */}
             <div className="flex-1 min-w-0">
               {renderTitleBlock(
                 displayMode === "compact"
                   ? "text-sm font-medium leading-snug"
                   : "text-[14.5px] font-medium leading-snug",
+                displayMode === "compact",
               )}
               {renderMetadataRow(false)}
               {renderContentPreview("mt-1.5")}

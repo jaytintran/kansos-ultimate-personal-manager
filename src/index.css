@@ -1161,6 +1161,30 @@ div[data-type="column"]:focus-within,
   max-height: 5.75rem;
 }
 
+.kanso-journal-inline-editor .kanso-notion-editor .ProseMirror {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  min-height: 1.5em;
+}
+
+.kanso-journal-inline-editor .kanso-notion-editor .ProseMirror p {
+  margin: 0 0 0.25rem;
+}
+
+.kanso-journal-inline-editor .kanso-notion-editor .ProseMirror > p:last-child {
+  margin-bottom: 0;
+}
+
+.kanso-journal-inline-editor .kanso-notion-editor .ProseMirror h1,
+.kanso-journal-inline-editor .kanso-notion-editor .ProseMirror h2,
+.kanso-journal-inline-editor .kanso-notion-editor .ProseMirror h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0.25rem 0 0.2rem;
+}
+
 /* ==========================================================================
    Library & Reader Studio Token Bridge (Synced to All 10 Kanso Themes)
    ========================================================================== */

@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 interface InlineTitleEditProps {
   value: string;
   onCommit: (nextTitle: string) => void;
+  onContinueToBody?: () => void;
   allowMobileEdit?: boolean;
   disabled?: boolean;
   className?: string;
@@ -13,6 +14,7 @@ interface InlineTitleEditProps {
 export const InlineTitleEdit: React.FC<InlineTitleEditProps> = ({
   value,
   onCommit,
+  onContinueToBody,
   allowMobileEdit = false,
   disabled = false,
   className = '',
@@ -88,7 +90,14 @@ export const InlineTitleEdit: React.FC<InlineTitleEditProps> = ({
           if (e.nativeEvent.isComposing) return;
           if (e.key === 'Enter') {
             e.preventDefault();
+            e.stopPropagation();
             commit();
+            onContinueToBody?.();
+          } else if (e.key === 'Tab' && !e.shiftKey && onContinueToBody) {
+            e.preventDefault();
+            e.stopPropagation();
+            commit();
+            onContinueToBody();
           } else if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
