@@ -13,6 +13,12 @@ import {
   X,
 } from "lucide-react";
 import type { StreamPreset } from "../../types";
+import {
+  ActiveStreamSlotDrag,
+  isStreamSlotDragEvent,
+  readStreamSlotDragPayload,
+  StreamSlotDropHover,
+} from "../../utils/streamerSlotDrag";
 
 export const STREAMER_TAB_DRAG_MIME = "application/x-kanso-stream-tab-id";
 
@@ -23,6 +29,17 @@ interface StreamerTabStripProps {
   activeTabKey: string | null;
   scratchSlotsCount: number;
   playingCountByTab: Record<string, number>;
+  activeSlotDrag?: ActiveStreamSlotDrag | null;
+  hoveredSlotDropTabKey?: string | null;
+  onSlotDropHoverChange?: (
+    hover: StreamSlotDropHover | null,
+    clearIfTabKey?: string,
+  ) => void;
+  onDropStreamSlotToTab?: (
+    drag: ActiveStreamSlotDrag,
+    targetTabKey: string,
+    mode: "move" | "copy",
+  ) => void;
   onSelectTab: (tabKey: string) => void;
   onCloseTab: (tabKey: string) => void;
   onCloseOtherTabs: (keepTabKey: string) => void;
@@ -46,6 +63,10 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
   activeTabKey,
   scratchSlotsCount,
   playingCountByTab,
+  activeSlotDrag = null,
+  hoveredSlotDropTabKey = null,
+  onSlotDropHoverChange,
+  onDropStreamSlotToTab,
   onSelectTab,
   onCloseTab,
   onCloseOtherTabs,
@@ -79,6 +100,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
     tabId: string;
     position: "before" | "after";
   } | null>(null);
+  const [slotDropTabKey, setSlotDropTabKey] = useState<string | null>(null);
 
   const [renamingPresetId, setRenamingPresetId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -159,7 +181,9 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
     activeDragTabIdRef.current = null;
     setDraggingTabId(null);
     setDropTarget(null);
-  }, []);
+    setSlotDropTabKey(null);
+    onSlotDropHoverChange?.(null);
+  }, [onSlotDropHoverChange]);
 
   useEffect(() => {
     if (!activeTabKey) return;
@@ -520,7 +544,11 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
             className="flex-1 min-w-0 h-full flex items-end gap-1 overflow-x-auto no-scrollbar"
           >
             {/* Optional Scratch Mix Tab */}
-            {scratchTabOpen && (
+            {scratchTabOpen && (() => {
+              const isScratchSlotDropTarget =
+                hoveredSlotDropTabKey === "scratch" ||
+                slotDropTabKey === "scratch";
+              return (
               <div
                 ref={(el) => {
                   if (el) tabRefs.current.set("scratch", el);
@@ -528,6 +556,41 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                 }}
                 role="tab"
                 aria-selected={activeTabKey === "scratch"}
+                data-stream-slot-drop-tab="scratch"
+                data-stream-slot-drop-label="Scratch Mix"
+                onDragOver={(e) => {
+                  if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
+                  if (activeSlotDrag?.sourceTabKey === "scratch") return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect =
+                    e.altKey || e.ctrlKey ? "copy" : "move";
+                  setSlotDropTabKey("scratch");
+                  onSlotDropHoverChange?.({
+                    targetTabKey: "scratch",
+                    targetLabel: "Scratch Mix",
+                  });
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setSlotDropTabKey((prev) =>
+                      prev === "scratch" ? null : prev,
+                    );
+                    onSlotDropHoverChange?.(null, "scratch");
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
+                  const payload = readStreamSlotDragPayload(
+                    e,
+                    activeSlotDrag ?? null,
+                  );
+                  const mode = e.altKey || e.ctrlKey ? "copy" : "move";
+                  clearDragState();
+                  if (!payload || payload.sourceTabKey === "scratch") return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onDropStreamSlotToTab?.(payload, "scratch", mode);
+                }}
                 onContextMenu={(e) => openContextMenuAt(e, "scratch")}
                 onMouseDown={(e) => {
                   if (e.button === 1) {
@@ -536,9 +599,11 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   }
                 }}
                 className={`relative group h-9 lg:h-8 max-w-[190px] min-w-[116px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
-                  activeTabKey === "scratch"
-                    ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
-                    : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                  isScratchSlotDropTarget
+                    ? "bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium border-[var(--accent)] ring-1 ring-[var(--accent)] z-10"
+                    : activeTabKey === "scratch"
+                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                      : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
                 }`}
               >
                 <button
@@ -581,7 +646,8 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   <X className="w-3 h-3" />
                 </button>
               </div>
-            )}
+              );
+            })()}
 
             {scratchTabOpen && openPresets.length > 0 && (
               <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
@@ -592,6 +658,9 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
               const isActive = activeTabKey === preset.id;
               const isBeingDragged = draggingTabId === preset.id;
               const isTarget = dropTarget?.tabId === preset.id;
+              const isSlotDropTarget =
+                hoveredSlotDropTabKey === preset.id ||
+                slotDropTabKey === preset.id;
               const isRenaming = renamingPresetId === preset.id;
               const playingCount = playingCountByTab[preset.id] || 0;
               const trackCount =
@@ -608,6 +677,8 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   }}
                   role="tab"
                   aria-selected={isActive}
+                  data-stream-slot-drop-tab={preset.id}
+                  data-stream-slot-drop-label={preset.name}
                   draggable={!isRenaming}
                   onDragStart={(e) => {
                     if (isRenaming) {
@@ -621,44 +692,75 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   }}
                   onDragEnd={clearDragState}
                   onDragOver={(e) => {
-                    if (!e.dataTransfer.types.includes(STREAMER_TAB_DRAG_MIME))
+                    if (e.dataTransfer.types.includes(STREAMER_TAB_DRAG_MIME)) {
+                      if (activeDragTabIdRef.current === preset.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const position: "before" | "after" =
+                        e.clientX < rect.left + rect.width / 2
+                          ? "before"
+                          : "after";
+                      setDropTarget((prev) =>
+                        prev?.tabId === preset.id && prev.position === position
+                          ? prev
+                          : { tabId: preset.id, position },
+                      );
                       return;
-                    if (activeDragTabIdRef.current === preset.id) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" =
-                      e.clientX < rect.left + rect.width / 2
-                        ? "before"
-                        : "after";
-                    setDropTarget((prev) =>
-                      prev?.tabId === preset.id && prev.position === position
-                        ? prev
-                        : { tabId: preset.id, position },
-                    );
+                    }
+                    if (isStreamSlotDragEvent(e) || activeSlotDrag) {
+                      if (activeSlotDrag?.sourceTabKey === preset.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect =
+                        e.altKey || e.ctrlKey ? "copy" : "move";
+                      setSlotDropTabKey(preset.id);
+                      onSlotDropHoverChange?.({
+                        targetTabKey: preset.id,
+                        targetLabel: preset.name,
+                      });
+                    }
                   }}
                   onDragLeave={(e) => {
                     if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                       setDropTarget((prev) =>
                         prev?.tabId === preset.id ? null : prev,
                       );
+                      setSlotDropTabKey((prev) =>
+                        prev === preset.id ? null : prev,
+                      );
+                      onSlotDropHoverChange?.(null, preset.id);
                     }
                   }}
                   onDrop={(e) => {
-                    if (!e.dataTransfer.types.includes(STREAMER_TAB_DRAG_MIME))
+                    if (e.dataTransfer.types.includes(STREAMER_TAB_DRAG_MIME)) {
+                      const draggedId =
+                        e.dataTransfer.getData(STREAMER_TAB_DRAG_MIME) ||
+                        activeDragTabIdRef.current;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const position: "before" | "after" =
+                        e.clientX < rect.left + rect.width / 2
+                          ? "before"
+                          : "after";
+                      clearDragState();
+                      if (!draggedId || draggedId === preset.id) return;
+                      e.preventDefault();
+                      onReorderTabs(draggedId, preset.id, position);
                       return;
-                    const draggedId =
-                      e.dataTransfer.getData(STREAMER_TAB_DRAG_MIME) ||
-                      activeDragTabIdRef.current;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" =
-                      e.clientX < rect.left + rect.width / 2
-                        ? "before"
-                        : "after";
-                    clearDragState();
-                    if (!draggedId || draggedId === preset.id) return;
-                    e.preventDefault();
-                    onReorderTabs(draggedId, preset.id, position);
+                    }
+                    if (isStreamSlotDragEvent(e) || activeSlotDrag) {
+                      const payload = readStreamSlotDragPayload(
+                        e,
+                        activeSlotDrag ?? null,
+                      );
+                      const mode = e.altKey || e.ctrlKey ? "copy" : "move";
+                      clearDragState();
+                      if (!payload || payload.sourceTabKey === preset.id) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onDropStreamSlotToTab?.(payload, preset.id, mode);
+                    }
                   }}
                   onContextMenu={(e) => openContextMenuAt(e, preset.id)}
                   onMouseDown={(e) => {
@@ -670,9 +772,11 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   className={`relative group h-9 lg:h-8 max-w-[220px] min-w-[116px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
                     isBeingDragged ? "opacity-45" : ""
                   } ${
-                    isActive
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
-                      : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                    isSlotDropTarget
+                      ? "bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium border-[var(--accent)] ring-1 ring-[var(--accent)] z-10"
+                      : isActive
+                        ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                        : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
                   }`}
                 >
                   {isTarget && (

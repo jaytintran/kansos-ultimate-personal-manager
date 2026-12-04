@@ -40,6 +40,7 @@ interface StreamSlotCardProps {
   dropPosition: 'before' | 'after' | null;
   singleColDropAxis: boolean;
   canReorder: boolean;
+  canDrag?: boolean;
   cardRef?: (el: HTMLElement | null) => void;
   iframeRef: (el: HTMLIFrameElement | null) => void;
   onIframeLoad: (iframe: HTMLIFrameElement | null) => void;
@@ -48,7 +49,7 @@ interface StreamSlotCardProps {
   onDragLeave: (e: React.DragEvent) => void;
   onDrop: (e: React.DragEvent) => void;
   onDragEnd: () => void;
-  onHeaderTouchDragStart: () => void;
+  onHeaderTouchDragStart: (clientX: number, clientY: number) => void;
   onHeaderTouchDragMove: (clientX: number, clientY: number) => void;
   onHeaderTouchDragEnd: (clientX: number, clientY: number) => void;
   onHeaderTouchDragCancel: () => void;
@@ -98,6 +99,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   dropPosition,
   singleColDropAxis,
   canReorder,
+  canDrag,
   cardRef,
   iframeRef,
   onIframeLoad,
@@ -283,8 +285,10 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     };
   }, []);
 
+  const allowSlotDrag = canDrag ?? canReorder;
+
   const handleHeaderTouchPointerDown = (e: React.PointerEvent<HTMLElement>) => {
-    if (!canReorder || e.pointerType === 'mouse') return;
+    if (!allowSlotDrag || e.pointerType === 'mouse') return;
     if (
       e.target instanceof Element &&
       e.target.closest('a, button, input, select, textarea')
@@ -315,7 +319,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       } catch {
         // ignore
       }
-      onHeaderTouchDragStart();
+      onHeaderTouchDragStart(startX, startY);
     }, 180);
 
     touchHoldRef.current = {
@@ -1031,7 +1035,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         lastCardPointerTypeRef.current = e.pointerType;
       }}
       onMouseDownCapture={(e) => {
-        if (!canReorder) {
+        if (!allowSlotDrag) {
           dragAllowedFromHeaderRef.current = false;
           e.currentTarget.draggable = false;
           return;
@@ -1050,7 +1054,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         e.currentTarget.draggable = false;
       }}
       onDragStart={(e) => {
-        if (!canReorder || !dragAllowedFromHeaderRef.current) {
+        if (!allowSlotDrag || !dragAllowedFromHeaderRef.current) {
           e.preventDefault();
           return;
         }
@@ -1395,9 +1399,15 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 }
               }}
               className={`col-start-2 row-start-1 min-w-0 select-none ${
-                canReorder ? 'cursor-grab active:cursor-grabbing' : ''
+                allowSlotDrag ? 'cursor-grab active:cursor-grabbing' : ''
               } ${isDragging ? 'touch-none' : ''}`}
-              title={canReorder ? `${displayTitle} · Drag to reorder` : displayTitle}
+              title={
+                allowSlotDrag
+                  ? canReorder
+                    ? `${displayTitle} · Drag to reorder or move to playlist`
+                    : `${displayTitle} · Drag to move to playlist`
+                  : displayTitle
+              }
             >
               <div className="text-[13px] font-medium leading-snug truncate">
                 {displayTitle}
@@ -1518,7 +1528,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   : `px-3 ${isTiles ? 'py-1.5' : 'py-2'} border-b flex items-center justify-between gap-2 select-none ${
                       isMixer ? '' : 'order-1'
                     }`
-              } ${canReorder ? 'cursor-grab active:cursor-grabbing' : ''} ${
+              } ${allowSlotDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${
                 isDragging ? 'touch-none' : ''
               }`}
               style={
@@ -1529,7 +1539,13 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       backgroundColor: 'var(--bg-surface-subtle)',
                     }
               }
-              title={canReorder ? 'Drag header to reorder' : undefined}
+              title={
+                allowSlotDrag
+                  ? canReorder
+                    ? 'Drag header to reorder or move to playlist'
+                    : 'Drag header to move to playlist'
+                  : undefined
+              }
             >
               <div className="min-w-0 flex-1">
                 <div

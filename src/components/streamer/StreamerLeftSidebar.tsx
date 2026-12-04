@@ -31,6 +31,12 @@ import {
   StreamPreset,
 } from "../../types";
 import { resolveStreamerTabLocalLayout } from "../../utils/streamerLocalLayout";
+import {
+  ActiveStreamSlotDrag,
+  isStreamSlotDragEvent,
+  readStreamSlotDragPayload,
+  StreamSlotDropHover,
+} from "../../utils/streamerSlotDrag";
 import { DynamicIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
 import { getDescendantFolderIds } from "./StreamVaultSidebar";
@@ -92,6 +98,17 @@ interface StreamerLeftSidebarProps {
   onStackStream: (streamId: string) => void;
   onEditStream?: (streamId: string) => void;
   onDeleteStream?: (streamId: string) => void;
+  activeSlotDrag?: ActiveStreamSlotDrag | null;
+  hoveredSlotDropTabKey?: string | null;
+  onSlotDropHoverChange?: (
+    hover: StreamSlotDropHover | null,
+    clearIfTabKey?: string,
+  ) => void;
+  onDropStreamSlotToTab?: (
+    drag: ActiveStreamSlotDrag,
+    targetTabKey: string,
+    mode: "move" | "copy",
+  ) => void;
 }
 
 function loadExpandedMap(): Record<string, boolean> {
@@ -249,6 +266,10 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   onStackStream,
   onEditStream,
   onDeleteStream,
+  activeSlotDrag = null,
+  hoveredSlotDropTabKey = null,
+  onSlotDropHoverChange,
+  onDropStreamSlotToTab,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSection, setActiveSection] =
@@ -302,6 +323,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   const [playlistFolderDropId, setPlaylistFolderDropId] = useState<
     string | null
   >(null); // folderId or "__unfiled__"
+  const [slotDropRowKey, setSlotDropRowKey] = useState<string | null>(null);
 
   const handleSelectSection = (section: SidebarSectionTab) => {
     setActiveSection(section);
@@ -366,6 +388,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     dragPlaylistIdRef.current = null;
     setFolderDropTarget(null);
     setPlaylistFolderDropId(null);
+    setSlotDropRowKey(null);
+    onSlotDropHoverChange?.(null);
   };
 
   useEffect(() => {
@@ -574,10 +598,14 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
         : preset.streamIds.length;
     const isRenaming = renamingPresetId === preset.id;
     const isInfoOpen = infoPreview?.presetId === preset.id;
+    const isSlotDropTarget =
+      hoveredSlotDropTabKey === preset.id || slotDropRowKey === preset.id;
 
     return (
       <div
         key={preset.id}
+        data-stream-slot-drop-tab={preset.id}
+        data-stream-slot-drop-label={preset.name}
         draggable={!isRenaming}
         onDragStart={(e) => {
           if (isRenaming) {
@@ -589,20 +617,56 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           dragPlaylistIdRef.current = preset.id;
         }}
         onDragEnd={clearDragState}
+        onDragOver={(e) => {
+          if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
+          if (activeSlotDrag?.sourceTabKey === preset.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect =
+            e.altKey || e.ctrlKey ? "copy" : "move";
+          setSlotDropRowKey(preset.id);
+          onSlotDropHoverChange?.({
+            targetTabKey: preset.id,
+            targetLabel: preset.name,
+          });
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setSlotDropRowKey((prev) => (prev === preset.id ? null : prev));
+            onSlotDropHoverChange?.(null, preset.id);
+          }
+        }}
+        onDrop={(e) => {
+          if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
+          const payload = readStreamSlotDragPayload(
+            e,
+            activeSlotDrag ?? null,
+          );
+          const mode = e.altKey || e.ctrlKey ? "copy" : "move";
+          clearDragState();
+          if (!payload || payload.sourceTabKey === preset.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onDropStreamSlotToTab?.(payload, preset.id, mode);
+        }}
         onContextMenu={(e) =>
           openPortalMenu(e, { kind: "playlist", presetId: preset.id })
         }
         style={{
           paddingLeft: `${8 + depth * 14}px`,
-          backgroundColor: isActiveTab
-            ? "var(--accent-soft)"
-            : "transparent",
-          borderColor: isActiveTab ? "var(--accent)" : "transparent",
+          backgroundColor:
+            isSlotDropTarget || isActiveTab
+              ? "var(--accent-soft)"
+              : "transparent",
+          borderColor:
+            isSlotDropTarget || isActiveTab ? "var(--accent)" : "transparent",
         }}
         className={`group flex items-center gap-1.5 pr-1.5 py-1.5 rounded-lg border transition-colors ${
-          isActiveTab
-            ? ""
-            : "hover:bg-[var(--bg-surface-hover)]"
+          isSlotDropTarget
+            ? "ring-1 ring-[var(--accent)]"
+            : isActiveTab
+              ? ""
+              : "hover:bg-[var(--bg-surface-hover)]"
         }`}
       >
         {isRenaming ? (
@@ -1347,26 +1411,68 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
 
         {activeSection === "playlists" && (
           <section className="space-y-2" aria-label="Playlists">
-            {!normalizedQuery && (
+            {!normalizedQuery && (() => {
+              const isScratchSlotDropTarget =
+                hoveredSlotDropTabKey === "scratch" ||
+                slotDropRowKey === "scratch";
+              return (
               <div>
                 <button
                   type="button"
+                  data-stream-slot-drop-tab="scratch"
+                  data-stream-slot-drop-label="Scratch Mix"
+                  onDragOver={(e) => {
+                    if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
+                    if (activeSlotDrag?.sourceTabKey === "scratch") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect =
+                      e.altKey || e.ctrlKey ? "copy" : "move";
+                    setSlotDropRowKey("scratch");
+                    onSlotDropHoverChange?.({
+                      targetTabKey: "scratch",
+                      targetLabel: "Scratch Mix",
+                    });
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setSlotDropRowKey((prev) =>
+                        prev === "scratch" ? null : prev,
+                      );
+                      onSlotDropHoverChange?.(null, "scratch");
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
+                    const payload = readStreamSlotDragPayload(
+                      e,
+                      activeSlotDrag ?? null,
+                    );
+                    const mode = e.altKey || e.ctrlKey ? "copy" : "move";
+                    clearDragState();
+                    if (!payload || payload.sourceTabKey === "scratch") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onDropStreamSlotToTab?.(payload, "scratch", mode);
+                  }}
                   onClick={() => {
                     onOpenScratchMixTab();
                     if (isMobileDrawer) onCloseMobile();
                   }}
-                  className="w-full px-2 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  className={`w-full px-2 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                    isScratchSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""
+                  }`}
                   style={{
                     backgroundColor:
-                      activeTabKey === "scratch"
+                      isScratchSlotDropTarget || activeTabKey === "scratch"
                         ? "var(--accent-soft)"
                         : "var(--bg-surface-subtle)",
                     borderColor:
-                      activeTabKey === "scratch"
+                      isScratchSlotDropTarget || activeTabKey === "scratch"
                         ? "var(--accent)"
                         : "var(--border-subtle)",
                     color:
-                      activeTabKey === "scratch"
+                      isScratchSlotDropTarget || activeTabKey === "scratch"
                         ? "var(--accent)"
                         : "var(--text-secondary)",
                   }}
@@ -1383,7 +1489,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                   </span>
                 </button>
               </div>
-            )}
+              );
+            })()}
 
             <div className="px-1 flex items-center justify-between gap-1">
               <span

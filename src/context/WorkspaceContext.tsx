@@ -1535,6 +1535,12 @@ interface WorkspaceContextValue {
     targetTabKey?: string | null,
   ) => void;
   removeStreamSlot: (slotId: string, targetTabKey?: string | null) => void;
+  transferStreamSlotBetweenTabs: (params: {
+    sourceTabKey: string;
+    slotId: string;
+    targetTabKey: string;
+    mode: "move" | "copy";
+  }) => void;
   clearStreamSlots: (targetTabKey?: string | null) => void;
   reorderActiveSlots: (
     fromIndex: number,
@@ -6408,6 +6414,96 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const transferStreamSlotBetweenTabs = useCallback(
+    ({
+      sourceTabKey,
+      slotId,
+      targetTabKey,
+      mode,
+    }: {
+      sourceTabKey: string;
+      slotId: string;
+      targetTabKey: string;
+      mode: "move" | "copy";
+    }) => {
+      if (!sourceTabKey || !targetTabKey || !slotId) return;
+      if (mode === "move" && sourceTabKey === targetTabKey) return;
+
+      mutateWorkspace((prev) => {
+        const resolvePresetSlots = (preset: StreamPreset): StackSlot[] =>
+          Array.isArray(preset.slots) && preset.slots.length > 0
+            ? preset.slots
+            : preset.streamIds.map((sid, idx) => ({
+                slotId: `${preset.id}-s-${idx}`,
+                streamId: sid,
+                volume: 100,
+                muted: false,
+                loopMode: "infinite" as const,
+                loopCount: 1,
+              }));
+
+        const sourcePreset =
+          sourceTabKey !== "scratch"
+            ? prev.streamPresets.find((p) => p.id === sourceTabKey)
+            : null;
+        if (sourceTabKey !== "scratch" && !sourcePreset) return prev;
+
+        const targetPreset =
+          targetTabKey !== "scratch"
+            ? prev.streamPresets.find((p) => p.id === targetTabKey)
+            : null;
+        if (targetTabKey !== "scratch" && !targetPreset) return prev;
+
+        const sourceSlots =
+          sourceTabKey === "scratch"
+            ? prev.streamerState.activeSlots ?? []
+            : resolvePresetSlots(sourcePreset!);
+
+        const sourceSlot = sourceSlots.find((sl) => sl.slotId === slotId);
+        if (!sourceSlot) return prev;
+
+        const clonedSlot = createDefaultSlot(sourceSlot.streamId, {
+          volume: sourceSlot.volume,
+          muted: sourceSlot.muted,
+          loopMode: sourceSlot.loopMode,
+          loopCount: sourceSlot.loopCount,
+          playbackRate: sourceSlot.playbackRate,
+        });
+
+        let nextState = prev;
+
+        if (mode === "move") {
+          const nextSourceSlots = sourceSlots.filter((sl) => sl.slotId !== slotId);
+          nextState = applySlotsUpdateToTab(
+            nextState,
+            sourceTabKey,
+            () => nextSourceSlots,
+          );
+        }
+
+        const latestTargetSlots =
+          targetTabKey === "scratch"
+            ? nextState.streamerState.activeSlots ?? []
+            : resolvePresetSlots(
+                nextState.streamPresets.find((p) => p.id === targetTabKey)!,
+              );
+
+        nextState = applySlotsUpdateToTab(
+          nextState,
+          targetTabKey,
+          () => [...latestTargetSlots, clonedSlot],
+          {
+            openScratchIfClosed: false,
+            spotlightFallback: sourceSlot.streamId,
+          },
+        );
+
+        return nextState;
+      });
+    },
+    [mutateWorkspace],
+  );
+
   const clearStreamSlots = useCallback(
     (targetTabKey?: string | null) => {
       mutateWorkspace((prev) =>
@@ -10652,6 +10748,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStreamSlot,
       updateAllStreamSlots,
       removeStreamSlot,
+      transferStreamSlotBetweenTabs,
       clearStreamSlots,
       reorderActiveSlots,
       incrementStreamListen,
@@ -10859,6 +10956,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStreamSlot,
       updateAllStreamSlots,
       removeStreamSlot,
+      transferStreamSlotBetweenTabs,
       clearStreamSlots,
       reorderActiveSlots,
       incrementStreamListen,

@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { Bookmark, FolderKanban, LayoutGrid, Plus, SlidersHorizontal } from "lucide-react";
 import { StreamEditorDrawer } from "../components/streamer/StreamEditorDrawer";
 import { StreamQuickEditModal } from "../components/streamer/StreamQuickEditModal";
@@ -59,6 +60,10 @@ import {
   STREAMER_LOCAL_LAYOUTS_EVENT,
   type StreamerLocalTabLayout,
 } from "../utils/streamerLocalLayout";
+import {
+  ActiveStreamSlotDrag,
+  StreamSlotDropHover,
+} from "../utils/streamerSlotDrag";
 import { fetchYouTubeMetadata, parseYouTubeUrl } from "../utils/youtube";
 
 export interface StreamerPlaybackSummary {
@@ -112,6 +117,7 @@ export const StreamerView = forwardRef<
     updateStreamSlot,
     updateAllStreamSlots,
     removeStreamSlot,
+    transferStreamSlotBetweenTabs,
     clearStreamSlots,
     reorderActiveSlots,
     reorderVaultStreams,
@@ -241,6 +247,108 @@ export const StreamerView = forwardRef<
   const [quickEditStreamId, setQuickEditStreamId] = useState<string | null>(
     null,
   );
+
+  // Drag-and-drop canvas stream slot -> playlist tab / sidebar row state
+  const [activeSlotDrag, setActiveSlotDrag] =
+    useState<ActiveStreamSlotDrag | null>(null);
+  const [slotDragPointer, setSlotDragPointer] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [slotDragCopyMode, setSlotDragCopyMode] = useState(false);
+  const [hoveredSlotTarget, setHoveredSlotTarget] =
+    useState<StreamSlotDropHover | null>(null);
+
+  const handleSlotDragStart = useCallback(
+    (
+      drag: ActiveStreamSlotDrag,
+      clientX: number,
+      clientY: number,
+      isCopyModifier: boolean,
+    ) => {
+      setActiveSlotDrag(drag);
+      setSlotDragPointer(
+        clientX || clientY ? { x: clientX, y: clientY } : null,
+      );
+      setSlotDragCopyMode(isCopyModifier);
+      setHoveredSlotTarget(null);
+    },
+    [],
+  );
+
+  const handleSlotDragEnd = useCallback(() => {
+    setActiveSlotDrag(null);
+    setSlotDragPointer(null);
+    setSlotDragCopyMode(false);
+    setHoveredSlotTarget(null);
+  }, []);
+
+  const handleSlotDropHoverChange = useCallback(
+    (hover: StreamSlotDropHover | null, clearIfTabKey?: string) => {
+      setHoveredSlotTarget((prev) => {
+        if (hover !== null) return hover;
+        if (clearIfTabKey && prev && prev.targetTabKey !== clearIfTabKey) {
+          return prev;
+        }
+        return null;
+      });
+    },
+    [],
+  );
+
+  const handleDropStreamSlotToTab = useCallback(
+    (
+      drag: ActiveStreamSlotDrag,
+      targetTabKey: string,
+      mode: "move" | "copy",
+    ) => {
+      transferStreamSlotBetweenTabs({
+        sourceTabKey: drag.sourceTabKey,
+        slotId: drag.slotId,
+        targetTabKey,
+        mode,
+      });
+      handleSlotDragEnd();
+    },
+    [transferStreamSlotBetweenTabs, handleSlotDragEnd],
+  );
+
+  const handleTouchSlotDragMove = useCallback(
+    (clientX: number, clientY: number, hover: StreamSlotDropHover | null) => {
+      setSlotDragPointer({ x: clientX, y: clientY });
+      setHoveredSlotTarget(hover);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!activeSlotDrag) return;
+    const onDragOverWindow = (e: DragEvent) => {
+      if (e.clientX || e.clientY) {
+        setSlotDragPointer({ x: e.clientX, y: e.clientY });
+      }
+      setSlotDragCopyMode(e.altKey || e.ctrlKey);
+    };
+    const onKeyModifier = (e: KeyboardEvent) => {
+      if (e.key === "Alt" || e.key === "Control") {
+        setSlotDragCopyMode(e.altKey || e.ctrlKey);
+      }
+    };
+    window.addEventListener("dragover", onDragOverWindow, true);
+    window.addEventListener("keydown", onKeyModifier, true);
+    window.addEventListener("keyup", onKeyModifier, true);
+    window.addEventListener("dragend", handleSlotDragEnd);
+    window.addEventListener("drop", handleSlotDragEnd);
+    window.addEventListener("blur", handleSlotDragEnd);
+    return () => {
+      window.removeEventListener("dragover", onDragOverWindow, true);
+      window.removeEventListener("keydown", onKeyModifier, true);
+      window.removeEventListener("keyup", onKeyModifier, true);
+      window.removeEventListener("dragend", handleSlotDragEnd);
+      window.removeEventListener("drop", handleSlotDragEnd);
+      window.removeEventListener("blur", handleSlotDragEnd);
+    };
+  }, [activeSlotDrag, handleSlotDragEnd]);
 
   useEffect(() => {
     const applyJump = (payload: DomainJumpPayload | null) => {
@@ -1225,6 +1333,10 @@ export const StreamerView = forwardRef<
               setEditingStreamId(streamId);
             }}
             onDeleteStream={deleteStream}
+            activeSlotDrag={activeSlotDrag}
+            hoveredSlotDropTabKey={hoveredSlotTarget?.targetTabKey ?? null}
+            onSlotDropHoverChange={handleSlotDropHoverChange}
+            onDropStreamSlotToTab={handleDropStreamSlotToTab}
           />
         )}
 
@@ -1246,6 +1358,10 @@ export const StreamerView = forwardRef<
               activeTabKey={activeTabKey}
               scratchSlotsCount={(streamerState.activeSlots ?? []).length}
               playingCountByTab={playingCountByTab}
+              activeSlotDrag={activeSlotDrag}
+              hoveredSlotDropTabKey={hoveredSlotTarget?.targetTabKey ?? null}
+              onSlotDropHoverChange={handleSlotDropHoverChange}
+              onDropStreamSlotToTab={handleDropStreamSlotToTab}
               onSelectTab={(tabKey) => {
                 if (tabKey === "scratch") openScratchMixTab();
                 else openStreamPlaylistTab(tabKey);
@@ -1340,6 +1456,12 @@ export const StreamerView = forwardRef<
                   );
                   pushToast("Balanced all layers to 50%", "success");
                 }}
+                onSlotDragStart={handleSlotDragStart}
+                onSlotDragEnd={handleSlotDragEnd}
+                onTouchSlotDragMove={handleTouchSlotDragMove}
+                onTouchDropSlotToTab={(drag, targetTabKey) =>
+                  handleDropStreamSlotToTab(drag, targetTabKey, "move")
+                }
               />
             ))}
 
@@ -1523,6 +1645,54 @@ export const StreamerView = forwardRef<
             }}
           />
         )}
+
+        {/* Mini Drag Tooltip for Move / Hold Alt or Ctrl to Copy */}
+        {activeSlotDrag &&
+          slotDragPointer &&
+          typeof document !== "undefined" &&
+          createPortal(
+            (() => {
+              const vw =
+                typeof window !== "undefined" ? window.innerWidth : 1024;
+              const vh =
+                typeof window !== "undefined" ? window.innerHeight : 768;
+              const left = Math.max(8, Math.min(vw - 260, slotDragPointer.x + 14));
+              const top =
+                slotDragPointer.y + 44 > vh
+                  ? Math.max(8, slotDragPointer.y - 30)
+                  : Math.max(8, slotDragPointer.y + 18);
+              const label = hoveredSlotTarget
+                ? slotDragCopyMode
+                  ? `Copy to "${hoveredSlotTarget.targetLabel}" (Alt/Ctrl)`
+                  : `Move to "${hoveredSlotTarget.targetLabel}" · Hold Alt/Ctrl to copy`
+                : slotDragCopyMode
+                  ? "Copy mode (Alt/Ctrl)"
+                  : "Move by default · Hold Alt or Ctrl to copy";
+              return (
+                <div
+                  aria-hidden="true"
+                  className="fixed z-[120] pointer-events-none select-none max-w-[250px] truncate px-2 py-1 rounded-md border text-[11px] font-medium leading-tight shadow-md"
+                  style={{
+                    left,
+                    top,
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor:
+                      hoveredSlotTarget || slotDragCopyMode
+                        ? "var(--accent)"
+                        : "var(--border-strong)",
+                    color:
+                      hoveredSlotTarget || slotDragCopyMode
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  {label}
+                </div>
+              );
+            })(),
+            document.body,
+          )}
       </div>
     </div>
   );

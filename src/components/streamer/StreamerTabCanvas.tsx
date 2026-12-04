@@ -23,6 +23,12 @@ import {
   registerYouTubeListener,
   sendYouTubeCommand,
 } from "../../utils/youtube";
+import {
+  ActiveStreamSlotDrag,
+  STREAM_SLOT_DRAG_MIME,
+  STREAM_SLOT_PAYLOAD_MIME,
+  StreamSlotDropHover,
+} from "../../utils/streamerSlotDrag";
 import { StreamCardContextMenu } from "./StreamCardContextMenu";
 import { StreamSlotCard } from "./StreamSlotCard";
 
@@ -84,6 +90,22 @@ interface StreamerTabCanvasProps {
   onChangeMasterVolume?: (vol: number) => void;
   onQuietLayer?: () => void;
   onBalanceAll?: () => void;
+  onSlotDragStart?: (
+    drag: ActiveStreamSlotDrag,
+    clientX: number,
+    clientY: number,
+    isCopyModifier: boolean,
+  ) => void;
+  onSlotDragEnd?: () => void;
+  onTouchSlotDragMove?: (
+    clientX: number,
+    clientY: number,
+    hover: StreamSlotDropHover | null,
+  ) => void;
+  onTouchDropSlotToTab?: (
+    drag: ActiveStreamSlotDrag,
+    targetTabKey: string,
+  ) => void;
 }
 
 function resolveGridColumns(
@@ -157,6 +179,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   onChangeMasterVolume,
   onQuietLayer,
   onBalanceAll,
+  onSlotDragStart,
+  onSlotDragEnd,
+  onTouchSlotDragMove,
+  onTouchDropSlotToTab,
 }) => {
   const masterSliderRef = useRef<HTMLDivElement | null>(null);
   const activeMasterPointerIdRef = useRef<number | null>(null);
@@ -293,7 +319,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     activeDragSlotIdRef.current = null;
     setDraggingSlotId(null);
     setSlotDropTarget(null);
-  }, []);
+    onSlotDragEnd?.();
+  }, [onSlotDragEnd]);
 
   useEffect(() => {
     window.addEventListener("dragend", clearSlotDragState);
@@ -1478,6 +1505,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       clientY: number,
       activeSlotId: string,
     ): { slotId: string; position: "before" | "after" } | null => {
+      if (activeSlots.length <= 1) return null;
       for (const slot of activeSlots) {
         if (slot.slotId === activeSlotId) continue;
         const el = slotElRefs.current.get(slot.slotId);
@@ -1502,6 +1530,26 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       return null;
     },
     [activeSlots, singleColDropAxis],
+  );
+
+  const resolveExternalTabTouchDrop = useCallback(
+    (clientX: number, clientY: number): StreamSlotDropHover | null => {
+      if (typeof document === "undefined") return null;
+      const elements = document.elementsFromPoint(clientX, clientY);
+      for (const el of elements) {
+        if (!(el instanceof HTMLElement)) continue;
+        const dropEl = el.closest<HTMLElement>("[data-stream-slot-drop-tab]");
+        if (!dropEl) continue;
+        const targetTabKey = dropEl.dataset.streamSlotDropTab || "";
+        if (!targetTabKey || targetTabKey === tabKey) continue;
+        return {
+          targetTabKey,
+          targetLabel: dropEl.dataset.streamSlotDropLabel || "Playlist",
+        };
+      }
+      return null;
+    },
+    [tabKey],
   );
 
   return (
@@ -1875,6 +1923,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 dropPosition={dropPosition}
                 singleColDropAxis={singleColDropAxis}
                 canReorder={activeSlots.length > 1}
+                canDrag={true}
                 cardRef={(el) => {
                   if (el) slotElRefs.current.set(slot.slotId, el);
                   else slotElRefs.current.delete(slot.slotId);
@@ -1884,17 +1933,27 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 }}
                 onIframeLoad={(el) => handleIframeLoad(slot, el)}
                 onDragStart={(e) => {
-                  if (activeSlots.length <= 1) {
-                    e.preventDefault();
-                    return;
-                  }
+                  const streamTitle = stream.customLabel || stream.title;
+                  const payload: ActiveStreamSlotDrag = {
+                    sourceTabKey: tabKey,
+                    slotId: slot.slotId,
+                    streamId: slot.streamId,
+                    title: streamTitle,
+                  };
+                  e.dataTransfer.setData(STREAM_SLOT_DRAG_MIME, slot.slotId);
                   e.dataTransfer.setData(
-                    "application/x-kanso-stream-slot-id",
-                    slot.slotId,
+                    STREAM_SLOT_PAYLOAD_MIME,
+                    JSON.stringify(payload),
                   );
-                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.effectAllowed = "copyMove";
                   activeDragSlotIdRef.current = slot.slotId;
                   setSlotDropTarget(null);
+                  onSlotDragStart?.(
+                    payload,
+                    e.clientX,
+                    e.clientY,
+                    e.altKey || e.ctrlKey,
+                  );
                   if (dragStartRafRef.current !== null) {
                     window.cancelAnimationFrame(dragStartRafRef.current);
                   }
@@ -1906,9 +1965,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   });
                 }}
                 onDragOver={(e) => {
+                  if (activeSlots.length <= 1) return;
                   const hasSlotType =
                     Array.from(e.dataTransfer.types).includes(
-                      "application/x-kanso-stream-slot-id",
+                      STREAM_SLOT_DRAG_MIME,
                     ) || Boolean(activeDragSlotIdRef.current);
                   if (!hasSlotType) return;
                   const activeId = activeDragSlotIdRef.current;
@@ -1937,15 +1997,15 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   }
                 }}
                 onDrop={(e) => {
+                  if (activeSlots.length <= 1) return;
                   const hasSlotType =
                     Array.from(e.dataTransfer.types).includes(
-                      "application/x-kanso-stream-slot-id",
+                      STREAM_SLOT_DRAG_MIME,
                     ) || Boolean(activeDragSlotIdRef.current);
                   if (!hasSlotType) return;
                   const draggedId =
-                    e.dataTransfer.getData(
-                      "application/x-kanso-stream-slot-id",
-                    ) || activeDragSlotIdRef.current;
+                    e.dataTransfer.getData(STREAM_SLOT_DRAG_MIME) ||
+                    activeDragSlotIdRef.current;
                   const rect = e.currentTarget.getBoundingClientRect();
                   const position: "before" | "after" = singleColDropAxis
                     ? e.clientY < rect.top + rect.height / 2
@@ -1960,20 +2020,58 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   handleReorderSlot(draggedId, slot.slotId, position);
                 }}
                 onDragEnd={clearSlotDragState}
-                onHeaderTouchDragStart={() => {
-                  if (activeSlots.length <= 1) return;
+                onHeaderTouchDragStart={(clientX, clientY) => {
+                  const streamTitle = stream.customLabel || stream.title;
                   activeDragSlotIdRef.current = slot.slotId;
                   setDraggingSlotId(slot.slotId);
                   setSlotDropTarget(null);
+                  onSlotDragStart?.(
+                    {
+                      sourceTabKey: tabKey,
+                      slotId: slot.slotId,
+                      streamId: slot.streamId,
+                      title: streamTitle,
+                    },
+                    clientX,
+                    clientY,
+                    false,
+                  );
                 }}
                 onHeaderTouchDragMove={(clientX, clientY) => {
                   if (activeDragSlotIdRef.current !== slot.slotId) return;
-                  setSlotDropTarget(
-                    resolveSlotTouchDrop(clientX, clientY, slot.slotId),
+                  const externalHover = resolveExternalTabTouchDrop(
+                    clientX,
+                    clientY,
                   );
+                  onTouchSlotDragMove?.(clientX, clientY, externalHover);
+                  if (externalHover) {
+                    setSlotDropTarget(null);
+                  } else {
+                    setSlotDropTarget(
+                      resolveSlotTouchDrop(clientX, clientY, slot.slotId),
+                    );
+                  }
                 }}
                 onHeaderTouchDragEnd={(clientX, clientY) => {
                   if (activeDragSlotIdRef.current === slot.slotId) {
+                    const externalHover = resolveExternalTabTouchDrop(
+                      clientX,
+                      clientY,
+                    );
+                    if (externalHover) {
+                      const payload: ActiveStreamSlotDrag = {
+                        sourceTabKey: tabKey,
+                        slotId: slot.slotId,
+                        streamId: slot.streamId,
+                        title: stream.customLabel || stream.title,
+                      };
+                      clearSlotDragState();
+                      onTouchDropSlotToTab?.(
+                        payload,
+                        externalHover.targetTabKey,
+                      );
+                      return;
+                    }
                     const target =
                       resolveSlotTouchDrop(clientX, clientY, slot.slotId) ??
                       slotDropTarget;
