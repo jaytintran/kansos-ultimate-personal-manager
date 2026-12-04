@@ -83,6 +83,7 @@ import {
 } from "../types";
 import { pruneBookVoicePreferences, pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
 import { getContactDisplayName, getDeterministicAvatarColor, getNextOccurrenceInfo } from "../lib/contactUtils";
+import { normalizeTimelineDisplayMode } from "../lib/timelineDisplayModes";
 import {
   aiVaultDb,
   audioDb,
@@ -1134,7 +1135,9 @@ function normalizeParsedWorkspace(
       ...empty.settings,
       ...parsed.settings,
       ...normalizeFontSettings(parsed.settings),
-      timelineDisplayMode: parsed.settings.timelineDisplayMode || "default",
+      timelineDisplayMode: normalizeTimelineDisplayMode(
+        parsed.settings.timelineDisplayMode,
+      ),
       timelineContentLength: parsed.settings.timelineContentLength || "4",
       logTimestampMode: parsed.settings.logTimestampMode || "created-only",
       epubPrefs: {
@@ -10283,8 +10286,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ...empty.settings,
             ...(cleanNext.settings || {}),
             ...normalizeFontSettings(cleanNext.settings),
-            timelineDisplayMode:
-              cleanNext.settings?.timelineDisplayMode || "default",
+            timelineDisplayMode: normalizeTimelineDisplayMode(
+              cleanNext.settings?.timelineDisplayMode,
+            ),
             timelineContentLength:
               cleanNext.settings?.timelineContentLength || "4",
             logTimestampMode:

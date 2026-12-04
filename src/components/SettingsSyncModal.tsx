@@ -57,6 +57,10 @@ import {
 import { resolveWorkspaceFontStacks } from "../lib/fonts";
 import { formatFileSize } from "../lib/formatters";
 import {
+  normalizeTimelineDisplayMode,
+  TIMELINE_DISPLAY_MODES,
+} from "../lib/timelineDisplayModes";
+import {
   AutoPullCheckMode,
   AutoPullIndicatorStyle,
   AutoPushIndicatorStyle,
@@ -65,7 +69,6 @@ import {
   LogTimestampMode,
   R2PayloadDiagnostics,
   TimelineContentLength,
-  TimelineDisplayMode,
   ViewId,
 } from "../types";
 import {
@@ -4379,41 +4382,59 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
 
               {/* Timeline Display Mode */}
               <div
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t"
+                className="flex flex-col gap-3 pt-4 border-t"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
-                <div>
-                  <div className="text-sm font-semibold">
-                    Timeline Display Mode
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                  <div>
+                    <div className="text-sm font-semibold">
+                      Timeline Display Mode
+                    </div>
+                    <div
+                      className="text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Choose row layout and density in Timeline view.
+                    </div>
                   </div>
                   <div
-                    className="text-xs"
+                    className="text-[11px]"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    Choose row density and spine presentation in Timeline view.
+                    {
+                      (
+                        TIMELINE_DISPLAY_MODES.find(
+                          (m) =>
+                            m.id ===
+                            normalizeTimelineDisplayMode(
+                              workspace.settings.timelineDisplayMode,
+                            ),
+                        ) ?? TIMELINE_DISPLAY_MODES[0]
+                      ).description
+                    }
                   </div>
                 </div>
                 <div
-                  className="grid grid-cols-3 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 rounded-lg border w-full sm:w-auto"
+                  className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl border w-full"
                   style={{
                     backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  {(
-                    ["default", "compact", "flat"] as TimelineDisplayMode[]
-                  ).map((mode) => {
+                  {TIMELINE_DISPLAY_MODES.map((mode) => {
                     const active =
-                      (workspace.settings.timelineDisplayMode || "default") ===
-                      mode;
+                      normalizeTimelineDisplayMode(
+                        workspace.settings.timelineDisplayMode,
+                      ) === mode.id;
                     return (
                       <button
-                        key={mode}
+                        key={mode.id}
                         type="button"
                         onClick={() =>
-                          updateSettings({ timelineDisplayMode: mode })
+                          updateSettings({ timelineDisplayMode: mode.id })
                         }
-                        className="min-h-[40px] sm:min-h-0 px-3 py-1.5 sm:py-1 rounded-md text-xs font-medium capitalize cursor-pointer"
+                        title={mode.description}
+                        className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors"
                         style={{
                           backgroundColor: active
                             ? "var(--bg-surface)"
@@ -4423,7 +4444,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                             : "var(--text-muted)",
                         }}
                       >
-                        {mode}
+                        {mode.label}
                       </button>
                     );
                   })}

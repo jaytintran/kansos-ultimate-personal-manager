@@ -16,7 +16,15 @@ export type ViewId =
 
 export type ThemeId = "paper" | "neon" | "cyberpunk" | "nordic" | "emerald";
 export type ColorMode = "light" | "dark";
-export type TimelineDisplayMode = "default" | "compact" | "flat";
+export type TimelineDisplayMode =
+  | "default"
+  | "compact"
+  | "flat"
+  | "cards"
+  | "rail"
+  | "journal"
+  | "time-of-day"
+  | "minimal";
 
 export type EntryType = "log" | "task" | "event" | "note" | "timeblock";
 export type FocusBucket = "anchor" | "x-active" | "completed" | null;

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  AlignLeft,
   ArrowRight,
+  BookOpen,
   Calendar,
   CalendarClock,
   CalendarDays,
@@ -12,13 +14,20 @@ import {
   ChevronRight,
   Circle,
   Clock,
+  Columns2,
   FileText,
   Flame,
   Layers,
+  LayoutGrid,
   ListFilter,
+  Minus,
+  Moon,
   MoreVertical,
   Search,
   Sparkles,
+  Sun,
+  Sunrise,
+  Sunset,
   Timer,
   Trophy,
   X,
@@ -34,12 +43,20 @@ import {
   useNoteBodiesSearchCache,
 } from "../lib/bodyStore";
 import {
+  getTimeOfDayBucket,
+  normalizeTimelineDisplayMode,
+  TIME_OF_DAY_SECTIONS,
+  TIMELINE_DISPLAY_MODES,
+  TimeOfDayBucket,
+} from "../lib/timelineDisplayModes";
+import {
   ContextMenuRecord,
   DetailSheetTarget,
   Entry,
   EntryType,
   Habit,
   TimelineContentLength,
+  TimelineDisplayMode,
 } from "../types";
 import {
   addDaysToKey,
@@ -110,6 +127,33 @@ const TIMELINE_CONTENT_CLAMP_CLASS: Record<TimelineContentLength, string> = {
   full: "",
 };
 
+const DISPLAY_MODE_ICONS: Record<
+  TimelineDisplayMode,
+  React.ComponentType<{ className?: string; style?: React.CSSProperties }>
+> = {
+  default: Layers,
+  compact: AlignLeft,
+  flat: Minus,
+  cards: LayoutGrid,
+  rail: Columns2,
+  journal: BookOpen,
+  "time-of-day": Sunrise,
+  minimal: Circle,
+};
+
+const TIME_OF_DAY_META: Record<
+  TimeOfDayBucket,
+  {
+    icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+    colorVar: string;
+  }
+> = {
+  morning: { icon: Sunrise, colorVar: "var(--warning)" },
+  afternoon: { icon: Sun, colorVar: "var(--accent)" },
+  evening: { icon: Sunset, colorVar: "var(--color-entity-violet)" },
+  night: { icon: Moon, colorVar: "var(--color-entity-blue)" },
+};
+
 function buildStructuredDayItems(entries: Entry[], logCreatedOnly: boolean) {
   const blocks = entries.filter(
     (e) => e.type === "timeblock" && e.scheduledAt && e.endAt,
@@ -153,6 +197,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     workspace,
     addTimelineEntry,
     updateEntry,
+    updateSettings,
     toggleEntryCompleted,
     moveEntryToDate,
     setHabitDayStatus,
@@ -172,6 +217,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<TimelineFilter>("all");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
   const [composerType, setComposerType] = useState<EntryType>(
     workspace.settings.defaultTimelineType || "task",
   );
@@ -179,8 +225,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  const displayMenuRef = useRef<HTMLDivElement | null>(null);
   const timeFormat = workspace.settings.timeFormat;
-  const displayMode = workspace.settings.timelineDisplayMode || "default";
+  const displayMode = normalizeTimelineDisplayMode(
+    workspace.settings.timelineDisplayMode,
+  );
+  const showSpineRail = displayMode === "default" || displayMode === "compact";
   const contentLength: TimelineContentLength =
     workspace.settings.timelineContentLength || "4";
   const logCreatedOnly =
@@ -195,18 +245,28 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   }, [subview]);
 
   useEffect(() => {
-    if (!filterMenuOpen) return;
+    if (!filterMenuOpen && !displayMenuOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node;
       if (
+        filterMenuOpen &&
         filterMenuRef.current &&
-        !filterMenuRef.current.contains(e.target as Node)
+        !filterMenuRef.current.contains(target)
       ) {
         setFilterMenuOpen(false);
+      }
+      if (
+        displayMenuOpen &&
+        displayMenuRef.current &&
+        !displayMenuRef.current.contains(target)
+      ) {
+        setDisplayMenuOpen(false);
       }
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setFilterMenuOpen(false);
+        setDisplayMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
@@ -217,7 +277,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       document.removeEventListener("touchstart", handlePointerDown);
       document.removeEventListener("keydown", handleKey);
     };
-  }, [filterMenuOpen]);
+  }, [filterMenuOpen, displayMenuOpen]);
 
   // Keyboard shortcuts: Cmd/Ctrl+K or '/' focuses search, Escape clears, A/D steps days
   useEffect(() => {
@@ -468,11 +528,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     onOpenDetail({ mode, id: entry.id });
   };
 
-  /* Restored quiet Kanso circular spine node (compact 28px in default, 20px in compact/flat) */
+  /* Restored quiet Kanso circular spine node (28px in default, 20px in compact/flat/other modes) */
   const renderSpineNode = (entry: Entry, nested = false) => {
     const isHabit = entry.source === "habit" || Boolean(entry.habitId);
-    const isCompact = displayMode === "compact" || nested;
-    const nodeBg = nested ? "transparent" : "var(--bg-canvas)";
+    const isCompact = displayMode !== "default" || nested;
+    const nodeBg =
+      showSpineRail && !nested ? "var(--bg-canvas)" : "transparent";
 
     if (entry.type === "task") {
       return (
@@ -632,7 +693,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     const isLogOnly = entry.type === "log" && logCreatedOnly;
     const displayTitle = isHabit ? getCleanTitle(entry) : entry.title;
     const isCompletedTask = entry.type === "task" && entry.completed;
-    const allowInline = displayMode !== "compact" && !isHabit;
+    const allowInline =
+      displayMode !== "compact" && displayMode !== "minimal" && !isHabit;
     const cachedHtml = getEffectiveEntryContent(entry);
     const hasRichHtml = Boolean(cachedHtml && stripHtmlToText(cachedHtml));
     const hasPlainPreview = Boolean(entry.contentPreview?.trim());
@@ -657,6 +719,380 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ? formatTime(entry.completedAt, timeFormat)
         : null;
 
+    const primaryTimeLabel = completedLabel || scheduledLabel || createdLabel;
+    const primaryTimeField: TimestampFieldFocus = completedLabel
+      ? "completed"
+      : scheduledLabel
+        ? "scheduled"
+        : "created";
+    const primaryTimeColor = completedLabel
+      ? "var(--success)"
+      : scheduledLabel
+        ? "var(--color-entity-blue)"
+        : "var(--text-muted)";
+
+    const renderContentPreview = (topMarginClass = "mt-1.5") =>
+      showContentPreview ? (
+        <div className={topMarginClass}>
+          {hasRichHtml ? (
+            <RichContent
+              html={cachedHtml}
+              className={
+                clampClass
+                  ? `kanso-timeline-preview ${clampClass}`
+                  : "kanso-timeline-preview"
+              }
+            />
+          ) : (
+            <p
+              className={`text-xs leading-relaxed ${clampClass}`}
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {entry.contentPreview}
+            </p>
+          )}
+        </div>
+      ) : null;
+
+    const renderTitleBlock = (titleClassName: string, singleLine = false) => (
+      <div className="flex items-center gap-2 min-w-0">
+        {allowInline && !singleLine ? (
+          <InlineTitleEdit
+            value={displayTitle}
+            allowMobileEdit={false}
+            onCommit={(next) => updateEntry(entry.id, { title: next })}
+            className={`${titleClassName} ${isCompletedTask ? "line-through" : ""}`}
+            style={{
+              color: isCompletedTask
+                ? "var(--text-muted)"
+                : "var(--text-primary)",
+            }}
+          />
+        ) : (
+          <span
+            className={`${titleClassName} truncate ${
+              isCompletedTask ? "line-through" : ""
+            }`}
+            style={{
+              color: isCompletedTask
+                ? "var(--text-muted)"
+                : "var(--text-primary)",
+            }}
+          >
+            {displayTitle}
+          </span>
+        )}
+
+        {entry.isAchievement && (
+          <Trophy
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--warning)" }}
+          />
+        )}
+      </div>
+    );
+
+    const hasSecondaryMeta =
+      !hideDateChip ||
+      entry.tags.length > 0 ||
+      primaryTimeField !== "created";
+
+    const renderMetadataRow = (hidePrimaryOnDesktop = false, topMargin = "mt-0.5") => (
+      <div
+        className={`${topMargin} flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums ${
+          hidePrimaryOnDesktop && !hasSecondaryMeta ? "sm:hidden" : ""
+        }`}
+        style={{ color: "var(--text-muted)" }}
+      >
+        {!hideDateChip && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenTimestamps(entry.id, "date");
+            }}
+            className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+            title="Edit date"
+          >
+            <Calendar className="w-3 h-3 opacity-75" />
+            <span>{dateLabel}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenTimestamps(entry.id, "created");
+          }}
+          className={`${
+            hidePrimaryOnDesktop && primaryTimeField === "created"
+              ? "inline-flex sm:hidden"
+              : "inline-flex"
+          } items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer`}
+          title="Edit created time"
+        >
+          <span>{createdLabel}</span>
+        </button>
+
+        {scheduledLabel && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenTimestamps(entry.id, "scheduled");
+            }}
+            className={`${
+              hidePrimaryOnDesktop && primaryTimeField === "scheduled"
+                ? "inline-flex sm:hidden"
+                : "inline-flex"
+            } items-center gap-1 hover:underline cursor-pointer`}
+            style={{ color: "var(--color-entity-blue)" }}
+            title="Edit scheduled time"
+          >
+            <CalendarClock className="w-3 h-3" />
+            <span>{scheduledLabel}</span>
+          </button>
+        )}
+
+        {completedLabel && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenTimestamps(entry.id, "completed");
+            }}
+            className={`${
+              hidePrimaryOnDesktop && primaryTimeField === "completed"
+                ? "inline-flex sm:hidden"
+                : "inline-flex"
+            } items-center gap-1 hover:underline cursor-pointer`}
+            style={{ color: "var(--success)" }}
+            title="Edit completed time"
+          >
+            <CheckCircle2 className="w-3 h-3" />
+            <span>{completedLabel}</span>
+          </button>
+        )}
+
+        {entry.tags.length > 0 && (
+          <span className="opacity-85">
+            {entry.tags.map((t) => `#${t}`).join(" ")}
+          </span>
+        )}
+      </div>
+    );
+
+    if (displayMode === "minimal") {
+      return (
+        <div
+          key={entry.id}
+          onClick={() => openEntryDetail(entry)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onOpenContextMenu({ kind: "entry", entry }, e);
+          }}
+          className={`group relative flex items-start gap-2 cursor-pointer ${
+            nested ? "py-0.5" : "py-1 border-b last:border-b-0"
+          }`}
+          style={!nested ? { borderColor: "var(--border-subtle)" } : undefined}
+        >
+          <div className="relative z-10 shrink-0 mt-1">
+            {renderSpineNode(entry, nested)}
+          </div>
+          <div
+            className={`flex-1 min-w-0 rounded-lg transition-colors ${
+              nested
+                ? "px-1.5 py-0.5 hover:bg-[var(--bg-surface)]/75"
+                : "px-2 py-0.5 hover:bg-[var(--bg-surface-subtle)]/75"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                {renderTitleBlock("text-sm font-medium leading-snug", true)}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {!hideDateChip && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenTimestamps(entry.id, "date");
+                    }}
+                    className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+                    style={{ color: "var(--text-muted)" }}
+                    title="Edit date"
+                  >
+                    <span>{dateLabel}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenTimestamps(entry.id, primaryTimeField);
+                  }}
+                  className="text-[11px] font-mono tabular-nums hover:underline cursor-pointer"
+                  style={{ color: primaryTimeColor }}
+                  title="Edit timestamp"
+                >
+                  {primaryTimeLabel}
+                </button>
+                {renderAlwaysVisibleActions(entry)}
+              </div>
+            </div>
+            {renderContentPreview("mt-1")}
+          </div>
+        </div>
+      );
+    }
+
+    if (displayMode === "cards") {
+      return (
+        <div
+          key={entry.id}
+          onClick={() => openEntryDetail(entry)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onOpenContextMenu({ kind: "entry", entry }, e);
+          }}
+          className={`group relative flex items-start gap-2.5 sm:gap-3 cursor-pointer transition-colors ${
+            nested
+              ? "rounded-lg border px-2.5 py-2 hover:border-[var(--border-strong)]"
+              : "rounded-xl border px-3.5 py-2.5 hover:border-[var(--border-strong)]"
+          }`}
+          style={{
+            backgroundColor: nested
+              ? "var(--bg-canvas)"
+              : "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="relative z-10 shrink-0 mt-0.5">
+            {renderSpineNode(entry, nested)}
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
+              <div className="flex-1 min-w-0">
+                {renderTitleBlock("text-[14.5px] font-medium leading-snug")}
+                {renderMetadataRow(false)}
+              </div>
+              <div className="flex items-center shrink-0">
+                {renderAlwaysVisibleActions(entry)}
+              </div>
+            </div>
+            {renderContentPreview("mt-1.5")}
+          </div>
+        </div>
+      );
+    }
+
+    if (displayMode === "rail") {
+      return (
+        <div
+          key={entry.id}
+          onClick={() => openEntryDetail(entry)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onOpenContextMenu({ kind: "entry", entry }, e);
+          }}
+          className={`group relative flex items-start gap-2.5 sm:gap-0 cursor-pointer ${
+            nested ? "py-1" : "py-1.5 border-b last:border-b-0"
+          }`}
+          style={!nested ? { borderColor: "var(--border-subtle)" } : undefined}
+        >
+          {/* Desktop Left Timestamp Gutter; hidden on mobile so rows stack into single-column */}
+          <div
+            className={`hidden sm:flex ${
+              nested ? "w-[64px] pr-2.5" : "w-[76px] pr-3"
+            } shrink-0 justify-end pt-1.5`}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenTimestamps(entry.id, primaryTimeField);
+              }}
+              className="text-[11px] font-mono tabular-nums hover:underline cursor-pointer text-right"
+              style={{ color: primaryTimeColor }}
+              title="Edit primary timestamp"
+            >
+              {primaryTimeLabel}
+            </button>
+          </div>
+
+          <div
+            className={`flex-1 min-w-0 flex items-start gap-2.5 ${
+              nested ? "sm:pl-2.5" : "sm:pl-3.5"
+            } sm:border-l`}
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div className="relative z-10 shrink-0 mt-1">
+              {renderSpineNode(entry, nested)}
+            </div>
+            <div
+              className={`flex-1 min-w-0 rounded-xl transition-colors ${
+                nested
+                  ? "px-2 py-1 hover:bg-[var(--bg-surface)]/75"
+                  : "px-2 py-1 hover:bg-[var(--bg-surface-subtle)]/75"
+              }`}
+            >
+              <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
+                <div className="flex-1 min-w-0">
+                  {renderTitleBlock("text-[14.5px] font-medium leading-snug")}
+                  {renderMetadataRow(true)}
+                  {renderContentPreview("mt-1.5")}
+                </div>
+                <div className="flex items-center shrink-0">
+                  {renderAlwaysVisibleActions(entry)}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (displayMode === "journal") {
+      return (
+        <div
+          key={entry.id}
+          onClick={() => openEntryDetail(entry)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onOpenContextMenu({ kind: "entry", entry }, e);
+          }}
+          className={`group relative flex items-start gap-3 cursor-pointer ${
+            nested ? "py-1.5" : "py-2.5 sm:py-3"
+          }`}
+        >
+          <div className="relative z-10 shrink-0 mt-1">
+            {renderSpineNode(entry, nested)}
+          </div>
+          <div
+            className={`flex-1 min-w-0 rounded-xl transition-colors ${
+              nested
+                ? "px-2.5 py-1 hover:bg-[var(--bg-surface)]/75"
+                : "px-3 py-1.5 hover:bg-[var(--bg-surface-subtle)]/75"
+            }`}
+          >
+            <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
+              <div className="flex-1 min-w-0">
+                {renderTitleBlock(
+                  "font-display text-[15.5px] sm:text-base font-semibold tracking-tight leading-snug",
+                )}
+                {renderMetadataRow(false, "mt-1")}
+                {renderContentPreview("mt-2")}
+              </div>
+              <div className="flex items-center shrink-0">
+                {renderAlwaysVisibleActions(entry)}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div
         key={entry.id}
@@ -668,10 +1104,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         className={`group relative flex items-start gap-2.5 sm:gap-3 cursor-pointer ${
           displayMode === "compact" ? "py-0.5" : nested ? "py-1" : "py-1.5"
         } ${
-          displayMode === "flat" && !nested ? "border-b last:border-b-0" : ""
+          (displayMode === "flat" || displayMode === "time-of-day") && !nested
+            ? "border-b last:border-b-0"
+            : ""
         }`}
         style={
-          displayMode === "flat" && !nested
+          (displayMode === "flat" || displayMode === "time-of-day") && !nested
             ? { borderColor: "var(--border-subtle)" }
             : undefined
         }
@@ -698,137 +1136,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           <div className="flex flex-row items-center justify-between gap-2 sm:gap-3">
             {/* Title + Timestamps + Tags + Configured Content Preview */}
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                {allowInline ? (
-                  <InlineTitleEdit
-                    value={displayTitle}
-                    allowMobileEdit={false}
-                    onCommit={(next) => updateEntry(entry.id, { title: next })}
-                    className={`text-[14.5px] font-medium leading-snug ${
-                      isCompletedTask ? "line-through" : ""
-                    }`}
-                    style={{
-                      color: isCompletedTask
-                        ? "var(--text-muted)"
-                        : "var(--text-primary)",
-                    }}
-                  />
-                ) : (
-                  <span
-                    className={`text-sm font-medium leading-snug truncate ${
-                      isCompletedTask ? "line-through" : ""
-                    }`}
-                    style={{
-                      color: isCompletedTask
-                        ? "var(--text-muted)"
-                        : "var(--text-primary)",
-                    }}
-                  >
-                    {displayTitle}
-                  </span>
-                )}
-
-                {entry.isAchievement && (
-                  <Trophy
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--warning)" }}
-                  />
-                )}
-              </div>
-
-              {/* Always-Visible Clickable Monospace Date (when distinct) & Timestamps + Inline Tags */}
-              <div
-                className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {!hideDateChip && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenTimestamps(entry.id, "date");
-                    }}
-                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer"
-                    title="Edit date"
-                  >
-                    <Calendar className="w-3 h-3 opacity-75" />
-                    <span>{dateLabel}</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenTimestamps(entry.id, "created");
-                  }}
-                  className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer"
-                  title="Edit created time"
-                >
-                  <span>{createdLabel}</span>
-                </button>
-
-                {scheduledLabel && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenTimestamps(entry.id, "scheduled");
-                    }}
-                    className="inline-flex items-center gap-1 hover:underline cursor-pointer"
-                    style={{ color: "var(--color-entity-blue)" }}
-                    title="Edit scheduled time"
-                  >
-                    <CalendarClock className="w-3 h-3" />
-                    <span>{scheduledLabel}</span>
-                  </button>
-                )}
-
-                {completedLabel && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenTimestamps(entry.id, "completed");
-                    }}
-                    className="inline-flex items-center gap-1 hover:underline cursor-pointer"
-                    style={{ color: "var(--success)" }}
-                    title="Edit completed time"
-                  >
-                    <CheckCircle2 className="w-3 h-3" />
-                    <span>{completedLabel}</span>
-                  </button>
-                )}
-
-                {entry.tags.length > 0 && (
-                  <span className="opacity-85">
-                    {entry.tags.map((t) => `#${t}`).join(" ")}
-                  </span>
-                )}
-              </div>
-
-              {/* Clean Entry Content Preview (no bottom fade, clamped per General Settings) */}
-              {showContentPreview && (
-                <div className="mt-1.5">
-                  {hasRichHtml ? (
-                    <RichContent
-                      html={cachedHtml}
-                      className={
-                        clampClass
-                          ? `kanso-timeline-preview ${clampClass}`
-                          : "kanso-timeline-preview"
-                      }
-                    />
-                  ) : (
-                    <p
-                      className={`text-xs leading-relaxed ${clampClass}`}
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      {entry.contentPreview}
-                    </p>
-                  )}
-                </div>
+              {renderTitleBlock(
+                displayMode === "compact"
+                  ? "text-sm font-medium leading-snug"
+                  : "text-[14.5px] font-medium leading-snug",
               )}
+              {renderMetadataRow(false)}
+              {renderContentPreview("mt-1.5")}
             </div>
 
             {/* Always-Visible Quick Action Triggers */}
@@ -856,7 +1170,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     return (
       <div
         key={block.id}
-        className={`relative z-10 my-2.5 ${
+        className={`relative z-10 ${displayMode === "cards" ? "my-0" : "my-2.5"} ${
           displayMode === "default"
             ? "ml-3.5"
             : displayMode === "compact"
@@ -942,21 +1256,27 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
           {/* Nested Entries Inside Soft-Tinted Band */}
           <div
-            className="relative px-3 pb-2.5 pt-0.5 border-t"
+            className="relative px-3 pb-2.5 pt-1.5 border-t"
             style={{
               borderColor: "color-mix(in srgb, var(--accent) 14%, transparent)",
             }}
           >
             {children.length > 0 ? (
-              <div className="relative">
-                <div
-                  className="absolute left-[9.5px] top-3 bottom-3 w-px"
-                  style={{
-                    backgroundColor:
-                      "color-mix(in srgb, var(--accent) 28%, var(--spine-line))",
-                  }}
-                  aria-hidden="true"
-                />
+              <div
+                className={`relative ${
+                  displayMode === "cards" ? "space-y-1.5" : ""
+                }`}
+              >
+                {showSpineRail && (
+                  <div
+                    className="absolute left-[9.5px] top-3 bottom-3 w-px"
+                    style={{
+                      backgroundColor:
+                        "color-mix(in srgb, var(--accent) 28%, var(--spine-line))",
+                    }}
+                    aria-hidden="true"
+                  />
+                )}
                 {children.map((child) =>
                   renderEntryRow(child, true, contextDayKey),
                 )}
@@ -978,6 +1298,102 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const spineLeftClass =
     displayMode === "compact" ? "left-[9.5px]" : "left-[13.5px]";
+
+  const renderTimelineItemsList = (
+    topLevel: Entry[],
+    blockChildren: Map<string, Entry[]>,
+    contextDayKey?: string,
+  ) => {
+    if (displayMode === "time-of-day") {
+      const grouped = new Map<TimeOfDayBucket, Entry[]>(
+        TIME_OF_DAY_SECTIONS.map((s) => [s.id, []]),
+      );
+      for (const entry of topLevel) {
+        const bucket = getTimeOfDayBucket(
+          getEntrySortTime(entry, { logCreatedOnly }),
+        );
+        grouped.get(bucket)!.push(entry);
+      }
+
+      return (
+        <div className="space-y-5">
+          {TIME_OF_DAY_SECTIONS.map((section) => {
+            const sectionEntries = grouped.get(section.id) || [];
+            if (sectionEntries.length === 0) return null;
+            const meta = TIME_OF_DAY_META[section.id];
+            const SectionIcon = meta.icon;
+            return (
+              <div key={section.id} className="space-y-1.5">
+                <div className="flex items-center gap-2 px-1">
+                  <SectionIcon
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: meta.colorVar }}
+                  />
+                  <span
+                    className="text-xs font-semibold tracking-tight"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {section.label}
+                  </span>
+                  <div
+                    className="flex-1 h-px"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {sectionEntries.length}
+                  </span>
+                </div>
+
+                <div>
+                  {sectionEntries.map((entry) =>
+                    entry.type === "timeblock"
+                      ? renderTimeBlock(
+                          entry,
+                          blockChildren.get(entry.id) || [],
+                          contextDayKey,
+                        )
+                      : renderEntryRow(entry, false, contextDayKey),
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className={`relative ${
+          displayMode === "cards"
+            ? "space-y-2"
+            : displayMode === "journal"
+              ? "space-y-1"
+              : ""
+        }`}
+      >
+        {showSpineRail && topLevel.length > 1 && (
+          <div
+            className={`absolute ${spineLeftClass} top-4 bottom-4 w-px`}
+            style={{ backgroundColor: "var(--spine-line)" }}
+            aria-hidden="true"
+          />
+        )}
+        {topLevel.map((entry) =>
+          entry.type === "timeblock"
+            ? renderTimeBlock(
+                entry,
+                blockChildren.get(entry.id) || [],
+                contextDayKey,
+              )
+            : renderEntryRow(entry, false, contextDayKey),
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="h-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:block lg:h-auto lg:overflow-visible">
@@ -1216,6 +1632,120 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 </button>
               </div>
 
+              {/* Restyled Kanso Display Mode Popover */}
+              {(() => {
+                const activeDisplay =
+                  TIMELINE_DISPLAY_MODES.find((m) => m.id === displayMode) ??
+                  TIMELINE_DISPLAY_MODES[0];
+                const ActiveDisplayIcon =
+                  DISPLAY_MODE_ICONS[activeDisplay.id] || Layers;
+                const isCustomDisplay = displayMode !== "default";
+                return (
+                  <div className="relative shrink-0" ref={displayMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterMenuOpen(false);
+                        setDisplayMenuOpen((v) => !v);
+                      }}
+                      aria-haspopup="listbox"
+                      aria-expanded={displayMenuOpen}
+                      aria-label="Timeline display mode"
+                      title={`Layout: ${activeDisplay.label}`}
+                      className="h-8 px-2 sm:px-2.5 rounded-lg border text-[11px] sm:text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                      style={{
+                        backgroundColor:
+                          isCustomDisplay || displayMenuOpen
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                        borderColor:
+                          isCustomDisplay || displayMenuOpen
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                        color:
+                          isCustomDisplay || displayMenuOpen
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <ActiveDisplayIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden md:inline">
+                        {activeDisplay.label}
+                      </span>
+                      <ChevronDown
+                        className="w-3.5 h-3.5 opacity-60 shrink-0 transition-transform duration-150"
+                        style={{
+                          transform: displayMenuOpen
+                            ? "rotate(180deg)"
+                            : undefined,
+                        }}
+                      />
+                    </button>
+
+                    {displayMenuOpen && (
+                      <div
+                        role="listbox"
+                        aria-label="Timeline display modes"
+                        className="absolute right-0 top-full mt-1.5 w-56 rounded-xl border p-1 space-y-0.5 z-40"
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-strong)",
+                          boxShadow: "var(--shadow-popover)",
+                        }}
+                      >
+                        {TIMELINE_DISPLAY_MODES.map((opt) => {
+                          const Icon = DISPLAY_MODE_ICONS[opt.id] || Layers;
+                          const selected = opt.id === displayMode;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onClick={() => {
+                                updateSettings({ timelineDisplayMode: opt.id });
+                                setDisplayMenuOpen(false);
+                              }}
+                              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                              style={{
+                                backgroundColor: selected
+                                  ? "var(--accent-soft)"
+                                  : "transparent",
+                                color: selected
+                                  ? "var(--accent)"
+                                  : "var(--text-primary)",
+                              }}
+                            >
+                              <span className="inline-flex items-start gap-2 min-w-0">
+                                <Icon className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                <span className="min-w-0">
+                                  <span className="block text-xs font-medium leading-tight truncate">
+                                    {opt.label}
+                                  </span>
+                                  <span
+                                    className="block text-[10.5px] leading-tight truncate opacity-75"
+                                    style={{
+                                      color: selected
+                                        ? "var(--accent)"
+                                        : "var(--text-muted)",
+                                    }}
+                                  >
+                                    {opt.description}
+                                  </span>
+                                </span>
+                              </span>
+                              {selected && (
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Restyled Kanso Type Filter Popover */}
               {(() => {
                 const activeMeta =
@@ -1227,7 +1757,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   <div className="relative shrink-0" ref={filterMenuRef}>
                     <button
                       type="button"
-                      onClick={() => setFilterMenuOpen((v) => !v)}
+                      onClick={() => {
+                        setDisplayMenuOpen(false);
+                        setFilterMenuOpen((v) => !v);
+                      }}
                       aria-haspopup="listbox"
                       aria-expanded={filterMenuOpen}
                       aria-label="Filter timeline by record type"
@@ -1559,25 +2092,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="relative">
-                      {displayMode !== "flat" &&
-                        structured.topLevel.length > 1 && (
-                          <div
-                            className={`absolute ${spineLeftClass} top-4 bottom-4 w-px`}
-                            style={{ backgroundColor: "var(--spine-line)" }}
-                            aria-hidden="true"
-                          />
-                        )}
-                      {structured.topLevel.map((entry) =>
-                        entry.type === "timeblock"
-                          ? renderTimeBlock(
-                              entry,
-                              structured.blockChildren.get(entry.id) || [],
-                              dayKey,
-                            )
-                          : renderEntryRow(entry, false, dayKey),
-                      )}
-                    </div>
+                    {renderTimelineItemsList(
+                      structured.topLevel,
+                      structured.blockChildren,
+                      dayKey,
+                    )}
                   </div>
                 );
               })}
@@ -1625,16 +2144,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               >
                 {formatCompactDayHeading(dayKey)}
               </button>
-              <div className="relative">
-                {displayMode !== "flat" && items.length > 1 && (
-                  <div
-                    className={`absolute ${spineLeftClass} top-4 bottom-4 w-px`}
-                    style={{ backgroundColor: "var(--spine-line)" }}
-                    aria-hidden="true"
-                  />
-                )}
-                {items.map((item) => renderEntryRow(item, false, dayKey))}
-              </div>
+              {renderTimelineItemsList(items, new Map(), dayKey)}
             </div>
           ))}
         </div>
@@ -1656,25 +2166,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="relative">
-              {displayMode !== "flat" &&
-                structuredDayItems.topLevel.length > 1 && (
-                  <div
-                    className={`absolute ${spineLeftClass} top-4 bottom-4 w-px`}
-                    style={{ backgroundColor: "var(--spine-line)" }}
-                    aria-hidden="true"
-                  />
-                )}
-              {structuredDayItems.topLevel.map((entry) =>
-                entry.type === "timeblock"
-                  ? renderTimeBlock(
-                      entry,
-                      structuredDayItems.blockChildren.get(entry.id) || [],
-                      selectedDateKey,
-                    )
-                  : renderEntryRow(entry, false, selectedDateKey),
-              )}
-            </div>
+            renderTimelineItemsList(
+              structuredDayItems.topLevel,
+              structuredDayItems.blockChildren,
+              selectedDateKey,
+            )
           )}
         </section>
       )}
