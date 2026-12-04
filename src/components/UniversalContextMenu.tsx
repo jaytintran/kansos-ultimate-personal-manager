@@ -191,6 +191,10 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
     record.kind === 'list_item'
       ? workspace.listItems.find((i) => i.id === record.item.id) || record.item
       : null;
+  const freshListItemCollection = freshListItem
+    ? workspace.lists.find((l) => l.id === freshListItem.listId) || null
+    : null;
+  const hideListItemStatus = freshListItemCollection?.listType === 'resources';
   const freshAiChat =
     record.kind === 'ai_chat'
       ? (workspace.aiChats || []).find((c) => c.id === record.chat.id) || record.chat
@@ -364,7 +368,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
 
       {subPanel === 'none' && (
         <>
-          {freshListItem && (
+          {freshListItem && !hideListItemStatus && (
             <div
               className="grid grid-cols-6 gap-1 px-1 pb-1.5 pt-0.5 mb-1 border-b"
               style={{ borderColor: 'var(--border-subtle)' }}

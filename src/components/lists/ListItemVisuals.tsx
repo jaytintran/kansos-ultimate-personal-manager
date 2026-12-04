@@ -78,6 +78,7 @@ interface CommonItemHandlersProps {
 
 export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
   item,
+  itemList,
   todayKey,
   isCustomSort,
   isDragging,
@@ -98,6 +99,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
   onInlineUpdateTitle,
   onInlineUpdateDueDate,
 }) => {
+  const isResourceItem = itemList?.listType === "resources";
   const { src } = useListItemCover(item);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -294,8 +296,8 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
         </div>
       )}
 
-      {/* Status Icon + Popover */}
-      {renderStatusButton()}
+      {/* Status Icon + Popover (hidden in Resources lists) */}
+      {!isResourceItem && renderStatusButton()}
 
       {/* Title (Double-click to inline edit; calm view: no clutter) */}
       <div className="flex-1 min-w-0">
@@ -357,6 +359,17 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
                 <Play className="w-2.5 h-2.5 fill-current" />
                 <span>{resumeLabel}</span>
               </button>
+            )}
+            {isResourceItem && item.resourceType?.trim() && (
+              <span
+                className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {item.resourceType.trim()}
+              </span>
             )}
           </div>
         )}
@@ -476,6 +489,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
 
 export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   item,
+  itemList,
   todayKey,
   isCustomSort,
   isDragging,
@@ -499,6 +513,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   onPlayYouTube,
   onJumpToBook,
 }) => {
+  const isResourceItem = itemList?.listType === "resources";
   const { src } = useListItemCover(item);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
@@ -637,7 +652,9 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               className="text-[11px] font-semibold uppercase tracking-widest opacity-40 select-none"
               style={{ color: palette.fg }}
             >
-              {statusMeta.chipLabel}
+              {isResourceItem
+                ? item.resourceType?.trim() || "Resource"
+                : statusMeta.chipLabel}
             </span>
           </div>
         )}
@@ -716,7 +733,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
         <div className="flex items-start gap-2 min-w-0">
           {dragHandle}
-          {renderStatusButton()}
+          {!isResourceItem && renderStatusButton()}
           <div className="flex-1 min-w-0 pt-0.5">
             <div
               title={item.title}
@@ -744,6 +761,17 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {isResourceItem && item.resourceType?.trim() && (
+              <span
+                className="px-1.5 py-0.5 rounded-md font-medium"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {item.resourceType.trim()}
+              </span>
+            )}
             {dueLabel && (
               <span
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-mono tabular-nums"
@@ -816,6 +844,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
 
 export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   item,
+  itemList,
   todayKey,
   isCustomSort,
   isDragging,
@@ -837,6 +866,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   onPlayYouTube,
   onJumpToBook,
 }) => {
+  const isResourceItem = itemList?.listType === "resources";
   const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
   const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
   const isDone = item.status === "done";
@@ -902,9 +932,20 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
 
       {/* Compact Row 1: Header (Drag + Status + Hover Checkbox / Open / Menu) */}
       <div className="flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 min-w-0">
           {dragHandle}
-          {renderStatusButton()}
+          {!isResourceItem && renderStatusButton()}
+          {isResourceItem && item.resourceType?.trim() && (
+            <span
+              className="px-1.5 py-0.5 rounded-md text-[10px] font-medium truncate"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {item.resourceType.trim()}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1">

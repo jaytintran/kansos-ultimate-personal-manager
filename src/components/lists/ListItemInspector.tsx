@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Editor } from "@tiptap/react";
 import {
   ArrowUpRight,
+  Bookmark,
   BookOpen,
   Calendar,
   ExternalLink,
@@ -79,12 +80,29 @@ const ITEM_META: Record<
     subtitlePlaceholder: "e.g. MIT OCW / Frontend Masters",
     dueLabel: "Due Date",
   },
+  resources: {
+    subtitleLabel: "Source / Creator",
+    subtitlePlaceholder: "e.g. MDN / Dan Abramov / Stripe Docs",
+    dueLabel: "Due Date",
+  },
   custom: {
     subtitleLabel: "Subtitle",
     subtitlePlaceholder: "Short context or subtitle...",
     dueLabel: "Due Date",
   },
 };
+
+const RESOURCE_TYPE_SUGGESTIONS = [
+  "Article",
+  "Documentation",
+  "Video",
+  "Tool",
+  "Paper",
+  "Podcast",
+  "Guide",
+  "Template",
+  "Reference",
+];
 
 const InspectorRow: React.FC<{
   icon: React.ReactNode;
@@ -124,6 +142,7 @@ interface ListItemInspectorProps {
 function buildMetaSnapshot(src: {
   title: string;
   subtitle: string;
+  resourceType: string;
   status: ListItemStatus;
   listId: string;
   tags: string[];
@@ -152,6 +171,9 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
 
   const [title, setTitle] = useState(() => item.title ?? "");
   const [subtitle, setSubtitle] = useState(() => item.subtitle ?? "");
+  const [resourceType, setResourceType] = useState(
+    () => item.resourceType ?? "",
+  );
   const [status, setStatus] = useState<ListItemStatus>(
     () => item.status ?? "inbox",
   );
@@ -209,6 +231,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     buildMetaSnapshot({
       title: item.title ?? "",
       subtitle: item.subtitle ?? "",
+      resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
       tags: item.tags ?? [],
@@ -222,6 +245,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     itemId: item.id,
     title,
     subtitle,
+    resourceType,
     status,
     listId,
     tags,
@@ -234,6 +258,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     itemId: item.id,
     title,
     subtitle,
+    resourceType,
     status,
     listId,
     tags,
@@ -259,6 +284,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const incomingSnap = buildMetaSnapshot({
       title: item.title ?? "",
       subtitle: item.subtitle ?? "",
+      resourceType: item.resourceType ?? "",
       status: item.status ?? "inbox",
       listId: item.listId,
       tags: item.tags ?? [],
@@ -272,6 +298,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const currentLocalSnap = buildMetaSnapshot({
       title: latestDraftRef.current.title,
       subtitle: latestDraftRef.current.subtitle,
+      resourceType: latestDraftRef.current.resourceType,
       status: latestDraftRef.current.status,
       listId: latestDraftRef.current.listId,
       tags: latestDraftRef.current.tags,
@@ -283,6 +310,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     if (currentLocalSnap === lastSavedSnapRef.current) {
       setTitle(item.title ?? "");
       setSubtitle(item.subtitle ?? "");
+      setResourceType(item.resourceType ?? "");
       setStatus(item.status ?? "inbox");
       setListId(item.listId);
       setTags(item.tags ?? []);
@@ -295,6 +323,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     item.id,
     item.title,
     item.subtitle,
+    item.resourceType,
     item.status,
     item.listId,
     item.tags,
@@ -316,6 +345,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const snap = buildMetaSnapshot({
       title: draft.title,
       subtitle: draft.subtitle,
+      resourceType: draft.resourceType,
       status: draft.status,
       listId: draft.listId,
       tags: draft.tags,
@@ -343,6 +373,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     updateListItem(draft.itemId, {
       title: draft.title.trim() || "Untitled Item",
       subtitle: draft.subtitle.trim(),
+      resourceType: draft.resourceType.trim() || undefined,
       status: draft.status,
       listId: draft.listId,
       tags: draft.tags,
@@ -359,6 +390,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     const currentSnap = buildMetaSnapshot({
       title,
       subtitle,
+      resourceType,
       status,
       listId,
       tags,
@@ -379,7 +411,18 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
         window.clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [title, subtitle, status, listId, tags, url, coverUrl, dueDate, flushSave]);
+  }, [
+    title,
+    subtitle,
+    resourceType,
+    status,
+    listId,
+    tags,
+    url,
+    coverUrl,
+    dueDate,
+    flushSave,
+  ]);
 
   // Flush unsaved edits cleanly on item switch / unmount
   useEffect(() => {
@@ -397,6 +440,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     () => lists.find((l) => l.id === listId) || null,
     [lists, listId],
   );
+  const isResourcesList = currentListCollection?.listType === "resources";
   const itemMeta = ITEM_META[currentListCollection?.listType || "custom"];
   const linkedBook = useMemo(
     () =>
@@ -631,30 +675,56 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
             />
           </InspectorRow>
 
-          <InspectorRow
-            icon={<ListChecks className="w-3.5 h-3.5" />}
-            label="Status"
-          >
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value as ListItemStatus)}
-              className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-              style={{ color: "var(--text-primary)" }}
+          {isResourcesList && (
+            <InspectorRow
+              icon={<Bookmark className="w-3.5 h-3.5" />}
+              label="Resource Type"
             >
-              {STATUS_OPTIONS.map((opt) => (
-                <option
-                  key={opt.id}
-                  value={opt.id}
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </InspectorRow>
+              <>
+                <input
+                  type="text"
+                  list="kanso-inspector-resource-types"
+                  value={resourceType}
+                  onChange={(e) => setResourceType(e.target.value)}
+                  placeholder="e.g. Article, Docs, Video, Tool"
+                  className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
+                  style={{ color: "var(--text-primary)" }}
+                />
+                <datalist id="kanso-inspector-resource-types">
+                  {RESOURCE_TYPE_SUGGESTIONS.map((rt) => (
+                    <option key={rt} value={rt} />
+                  ))}
+                </datalist>
+              </>
+            </InspectorRow>
+          )}
+
+          {!isResourcesList && (
+            <InspectorRow
+              icon={<ListChecks className="w-3.5 h-3.5" />}
+              label="Status"
+            >
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as ListItemStatus)}
+                className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.id}
+                    value={opt.id}
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </InspectorRow>
+          )}
 
           <InspectorRow
             icon={<FolderKanban className="w-3.5 h-3.5" />}
@@ -662,7 +732,16 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
           >
             <select
               value={listId}
-              onChange={(e) => setListId(e.target.value)}
+              onChange={(e) => {
+                const nextListId = e.target.value;
+                setListId(nextListId);
+                if (
+                  lists.find((l) => l.id === nextListId)?.listType ===
+                  "resources"
+                ) {
+                  setStatus("evergreen");
+                }
+              }}
               className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
               style={{ color: "var(--text-primary)" }}
             >
@@ -692,7 +771,10 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
             />
           </InspectorRow>
 
-          <InspectorRow icon={<Link2 className="w-3.5 h-3.5" />} label="URL">
+          <InspectorRow
+            icon={<Link2 className="w-3.5 h-3.5" />}
+            label={isResourcesList ? "URL / Link" : "URL"}
+          >
             <div className="flex items-center gap-1 -mx-1">
               <input
                 type="url"

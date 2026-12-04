@@ -73,6 +73,7 @@ import {
   buildKanbanColumnsForList,
   buildKanbanColumnsForSmartTab,
   buildKanbanColumnsForSublists,
+  buildKanbanColumnsForTags,
   KanbanColumnDef,
   ListKanbanBoard,
 } from "../components/lists/ListKanbanBoard";
@@ -794,18 +795,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const effectiveBaseDirectSublists = directSublists;
   const effectiveHasSublists = hasSublists;
 
+  const isResourcesScope = !isSmartScope && currentList?.listType === "resources";
+
   const activeLayout: LayoutConfig = useMemo(() => {
     const saved = localState.perListLayout[scopeKey];
     const defaultGroup: ListsGroupBy = isSmartScope
       ? "none"
       : hasSublists
         ? "sublist"
-        : prefs.groupBy;
+        : isResourcesScope
+          ? "none"
+          : prefs.groupBy;
     if (!saved) {
       return {
         viewMode: normalizeListsViewMode(prefs.viewMode),
         groupBy: defaultGroup,
-        thenBy: isSmartScope ? "none" : prefs.thenBy,
+        thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
         sortBy: prefs.sortBy,
       };
     }
@@ -815,23 +820,44 @@ export const ListsView: React.FC<ListsViewProps> = ({
       thenBy: saved.thenBy || "none",
       sortBy: saved.sortBy || "custom",
     };
-  }, [localState.perListLayout, scopeKey, isSmartScope, hasSublists, prefs]);
+  }, [
+    localState.perListLayout,
+    scopeKey,
+    isSmartScope,
+    isResourcesScope,
+    hasSublists,
+    prefs,
+  ]);
 
-  const effectiveGroupBy: ListsGroupBy =
+  const rawEffectiveGroupBy: ListsGroupBy =
     activeLayout.groupBy === "sublist" && !effectiveHasSublists
-      ? "status"
+      ? isResourcesScope
+        ? "none"
+        : "status"
       : activeLayout.groupBy;
-  const effectiveThenBy: ListsGroupBy =
+  const effectiveGroupBy: ListsGroupBy =
+    isResourcesScope && rawEffectiveGroupBy === "status"
+      ? effectiveHasSublists
+        ? "sublist"
+        : "none"
+      : rawEffectiveGroupBy;
+  const rawEffectiveThenBy: ListsGroupBy =
     activeLayout.thenBy === "sublist" && !effectiveHasSublists
       ? "none"
       : activeLayout.thenBy !== "none" &&
           activeLayout.thenBy !== effectiveGroupBy
         ? activeLayout.thenBy
         : "none";
+  const effectiveThenBy: ListsGroupBy =
+    isResourcesScope && rawEffectiveThenBy === "status"
+      ? "none"
+      : rawEffectiveThenBy;
 
   const effectiveBoardBy: "status" | "sublist" =
     currentList && effectiveHasSublists
-      ? localState.boardByByScope[scopeKey] || "sublist"
+      ? isResourcesScope
+        ? "sublist"
+        : localState.boardByByScope[scopeKey] || "sublist"
       : "status";
 
   const updateActiveLayout = useCallback(
@@ -841,11 +867,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
           ? "none"
           : hasSublists
             ? "sublist"
-            : prefs.groupBy;
+            : isResourcesScope
+              ? "none"
+              : prefs.groupBy;
         const current = prev.perListLayout[scopeKey] || {
           viewMode: prefs.viewMode,
           groupBy: defaultGroup,
-          thenBy: isSmartScope ? "none" : prefs.thenBy,
+          thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
           sortBy: prefs.sortBy,
         };
         return {
@@ -857,7 +885,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         };
       });
     },
-    [scopeKey, isSmartScope, hasSublists, prefs],
+    [scopeKey, isSmartScope, isResourcesScope, hasSublists, prefs],
   );
 
   // Drag & drop state
@@ -919,10 +947,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
       dropped: 0,
     };
     workspace.listItems.forEach((item) => {
+      if (
+        item.status === "inbox" &&
+        listById.get(item.listId)?.listType === "resources"
+      ) {
+        return;
+      }
       counts[item.status] = (counts[item.status] || 0) + 1;
     });
     return counts;
-  }, [workspace.listItems]);
+  }, [workspace.listItems, listById]);
 
   const scopedListIdSet = useMemo(() => {
     if (scope.kind !== "list") return null;
@@ -931,11 +965,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const scopeItemsAll = useMemo(() => {
     if (scope.kind === "smart") {
-      return workspace.listItems.filter((i) => i.status === scope.status);
+      return workspace.listItems.filter((i) => {
+        if (
+          scope.status === "inbox" &&
+          listById.get(i.listId)?.listType === "resources"
+        ) {
+          return false;
+        }
+        return i.status === scope.status;
+      });
     }
     if (!scopedListIdSet) return [];
     return workspace.listItems.filter((i) => scopedListIdSet.has(i.listId));
-  }, [workspace.listItems, scope, scopedListIdSet]);
+  }, [workspace.listItems, scope, scopedListIdSet, listById]);
 
   const scopeStatusCounts = useMemo(() => {
     const counts: Record<ListItemStatus, number> = {
@@ -1037,6 +1079,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }
         if (
           !isSmartScope &&
+          !isResourcesScope &&
           localState.statusFilter !== "all" &&
           item.status !== localState.statusFilter
         ) {
@@ -1079,6 +1122,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   }, [
     scopeItemsAll,
     isSmartScope,
+    isResourcesScope,
     effectiveBaseList,
     effectiveHasSublists,
     sublistFilter,
@@ -1860,8 +1904,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const handleCreateItemTabInList = useCallback(
     (targetListId: string, rawTitle?: string) => {
+      const targetList = listById.get(targetListId);
       const defaultStatus: ListItemStatus =
-        scope.kind === "smart" ? scope.status : "inbox";
+        targetList?.listType === "resources"
+          ? "evergreen"
+          : scope.kind === "smart"
+            ? scope.status
+            : "inbox";
       const created = addListItem(
         targetListId,
         rawTitle?.trim() || "Untitled Item",
@@ -1877,7 +1926,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       }));
       setIsWorkspaceTab(false);
     },
-    [addListItem, scope],
+    [addListItem, listById, scope],
   );
 
   useEffect(() => {
@@ -2125,6 +2174,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
           getDirectChildBranchId(itemListId, baseId, listTreeIndex.byId),
       );
     }
+    if (isResourcesScope) {
+      return buildKanbanColumnsForTags(
+        filteredItems,
+        currentList?.color || "#10b981",
+      );
+    }
     return buildKanbanColumnsForList(filteredItems, STATUS_META, STATUS_ORDER);
   }, [
     scope.kind,
@@ -2135,6 +2190,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
     effectiveHasSublists,
     effectiveBaseDirectSublists,
     listTreeIndex.byId,
+    isResourcesScope,
+    currentList?.color,
   ]);
 
   const handleDropOnKanbanColumn = useCallback(
@@ -2143,9 +2200,23 @@ export const ListsView: React.FC<ListsViewProps> = ({
         handleChangeItemStatus(itemId, col.status);
       } else if (col.listId) {
         handleMoveItemToList(itemId, col.listId);
+      } else if (col.tag) {
+        const item = workspace.listItems.find((i) => i.id === itemId);
+        if (!item) return;
+        const existing = item.tags || [];
+        if (existing[0] === col.tag) return;
+        const nextTags = [col.tag, ...existing.filter((t) => t !== col.tag)];
+        updateListItem(itemId, { tags: nextTags });
+        pushToast(`Tagged #${col.tag}`, "neutral");
       }
     },
-    [handleChangeItemStatus, handleMoveItemToList],
+    [
+      handleChangeItemStatus,
+      handleMoveItemToList,
+      workspace.listItems,
+      updateListItem,
+      pushToast,
+    ],
   );
 
   const handleInlineAddInKanbanColumn = useCallback(
@@ -2157,16 +2228,26 @@ export const ListsView: React.FC<ListsViewProps> = ({
         handleQuickAddListItem(targetListId, rawText, scope.status);
       } else {
         const targetListId = col.listId || scope.listId;
+        const targetList = listById.get(targetListId);
         const targetStatus: ListItemStatus =
-          col.status ||
-          (localState.statusFilter === "all" ? "inbox" : localState.statusFilter);
-        handleQuickAddListItem(targetListId, rawText, targetStatus);
+          targetList?.listType === "resources"
+            ? "evergreen"
+            : col.status ||
+              (localState.statusFilter === "all"
+                ? "inbox"
+                : localState.statusFilter);
+        const formattedRaw =
+          col.tag && !rawText.toLowerCase().includes(`#${col.tag.toLowerCase()}`)
+            ? `${rawText.trim()} #${col.tag}`
+            : rawText;
+        handleQuickAddListItem(targetListId, formattedRaw, targetStatus);
       }
     },
     [
       scope,
       smartAddTargetListId,
       activeLists,
+      listById,
       handleQuickAddListItem,
       localState.statusFilter,
     ],
@@ -2264,18 +2345,23 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const activeMobileFilterCount = useMemo(() => {
     let count = 0;
-    if (!isSmartScope && localState.statusFilter !== "all") count++;
+    if (!isSmartScope && !isResourcesScope && localState.statusFilter !== "all") {
+      count++;
+    }
     if (localState.tagFilter !== "all") count++;
     const defaultGb: ListsGroupBy = isSmartScope
       ? "none"
       : hasSublists
         ? "sublist"
-        : "status";
+        : isResourcesScope
+          ? "none"
+          : "status";
     if (effectiveGroupBy !== defaultGb) count++;
     if (activeLayout.sortBy !== "custom") count++;
     return count;
   }, [
     isSmartScope,
+    isResourcesScope,
     hasSublists,
     localState.statusFilter,
     localState.tagFilter,
@@ -2645,14 +2731,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
         activeLists[0]?.id;
       if (!targetListId) return;
 
+      const targetList = listById.get(targetListId);
       let targetStatus: ListItemStatus =
-        scope.kind === "smart"
-          ? scope.status
-          : localState.statusFilter === "all"
-            ? "inbox"
-            : localState.statusFilter;
+        targetList?.listType === "resources"
+          ? "evergreen"
+          : scope.kind === "smart"
+            ? scope.status
+            : localState.statusFilter === "all"
+              ? "inbox"
+              : localState.statusFilter;
 
       if (
+        targetList?.listType !== "resources" &&
         !isSmartScope &&
         effectiveGroupBy === "status" &&
         STATUS_ORDER.includes(group.key as ListItemStatus)
@@ -3053,7 +3143,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const hasActiveFilters = Boolean(
     search.trim() ||
-      (!isSmartScope && localState.statusFilter !== "all") ||
+      (!isSmartScope && !isResourcesScope && localState.statusFilter !== "all") ||
       localState.tagFilter !== "all" ||
       sublistFilter !== "all",
   );
@@ -3097,13 +3187,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
     currentList?.id,
   ]);
 
-  const resolvedCaptureStatus: ListItemStatus =
-    captureStatusByScope[scopeKey] ??
-    (scope.kind === "smart"
-      ? scope.status
-      : localState.statusFilter === "all"
-        ? "inbox"
-        : localState.statusFilter);
+  const resolvedCaptureTargetIsResources =
+    listById.get(resolvedCaptureTargetListId)?.listType === "resources";
+
+  const resolvedCaptureStatus: ListItemStatus = resolvedCaptureTargetIsResources
+    ? "evergreen"
+    : captureStatusByScope[scopeKey] ??
+      (scope.kind === "smart"
+        ? scope.status
+        : localState.statusFilter === "all"
+          ? "inbox"
+          : localState.statusFilter);
 
   const renderCaptureComposer = (
     previewPosition: "top" | "bottom",
@@ -3793,8 +3887,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </button>
                 </div>
 
-                {/* Single Status Dropdown Filter (Concrete Lists) */}
-                {currentList && (
+                {/* Single Status Dropdown Filter (Concrete Lists excluding Resources) */}
+                {currentList && !isResourcesScope && (
                   <div className="relative">
                     <button
                       type="button"
@@ -4197,7 +4291,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       >
                         {activeLayout.viewMode === "board" &&
                         currentList &&
-                        effectiveHasSublists ? (
+                        effectiveHasSublists &&
+                        !isResourcesScope ? (
                           <div className="space-y-1">
                             <label
                               className="text-[11px] font-semibold uppercase tracking-wide"
@@ -4258,7 +4353,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   {effectiveHasSublists && (
                                     <option value="sublist">Sublist</option>
                                   )}
-                                  <option value="status">Status</option>
+                                  {!isResourcesScope && (
+                                    <option value="status">Status</option>
+                                  )}
                                   <option value="date">Due / Updated</option>
                                   <option value="tag">Tag</option>
                                   <option value="none">None</option>
@@ -4299,9 +4396,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                     {effectiveGroupBy !== "date" && (
                                       <option value="date">Due / Updated</option>
                                     )}
-                                    {effectiveGroupBy !== "status" && (
-                                      <option value="status">Status</option>
-                                    )}
+                                    {!isResourcesScope &&
+                                      effectiveGroupBy !== "status" && (
+                                        <option value="status">Status</option>
+                                      )}
                                   </select>
                                 </div>
                               )}
@@ -5717,29 +5815,31 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <select
-                      value=""
-                      disabled={selectedIds.size === 0}
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          handleBulkStatus(e.target.value as ListItemStatus);
-                        }
-                      }}
-                      aria-label="Bulk set status"
-                      className="h-8 px-2 rounded-lg border text-xs outline-none disabled:opacity-45 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      <option value="">Set status…</option>
-                      {STATUS_ORDER.map((st) => (
-                        <option key={st} value={st}>
-                          {STATUS_META[st].label}
-                        </option>
-                      ))}
-                    </select>
+                    {!isResourcesScope && (
+                      <select
+                        value=""
+                        disabled={selectedIds.size === 0}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            handleBulkStatus(e.target.value as ListItemStatus);
+                          }
+                        }}
+                        aria-label="Bulk set status"
+                        className="h-8 px-2 rounded-lg border text-xs outline-none disabled:opacity-45 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <option value="">Set status…</option>
+                        {STATUS_ORDER.map((st) => (
+                          <option key={st} value={st}>
+                            {STATUS_META[st].label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
 
                     {activeLists.length > 1 && (
                       <select
@@ -6026,6 +6126,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         open={mobileFilterOpen}
         onClose={() => setMobileFilterOpen(false)}
         isSmartScope={isSmartScope}
+        hideStatusControls={isResourcesScope}
         hasSublists={effectiveHasSublists}
         viewMode={activeLayout.viewMode}
         groupBy={effectiveGroupBy}
@@ -6060,7 +6161,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
               ? "none"
               : hasSublists
                 ? "sublist"
-                : "status",
+                : isResourcesScope
+                  ? "none"
+                  : "status",
             thenBy: "none",
             sortBy: "custom",
           });
@@ -6178,12 +6281,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
               >
                 List Type (tailors item fields)
               </label>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                 {(
                   [
                     "projects",
                     "books",
                     "courses",
+                    "resources",
                     "custom",
                   ] as ListCollectionType[]
                 ).map((lt) => (

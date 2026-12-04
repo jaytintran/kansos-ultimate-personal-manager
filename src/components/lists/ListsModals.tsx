@@ -455,6 +455,7 @@ interface MobileListsFilterSheetProps {
   open: boolean;
   onClose: () => void;
   isSmartScope: boolean;
+  hideStatusControls?: boolean;
   hasSublists?: boolean;
   viewMode: ListsViewMode;
   groupBy: ListsGroupBy;
@@ -477,6 +478,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
   open,
   onClose,
   isSmartScope,
+  hideStatusControls = false,
   hasSublists = false,
   viewMode,
   groupBy,
@@ -597,8 +599,8 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           </div>
         </div>
 
-        {/* Status filter (when viewing a specific list) */}
-        {!isSmartScope && (
+        {/* Status filter (when viewing a non-Resources specific list) */}
+        {!isSmartScope && !hideStatusControls && (
           <div className="space-y-1.5">
             <div
               className="text-[11px] font-semibold uppercase tracking-wider"
@@ -681,7 +683,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
               }}
             >
               {hasSublists && <option value="sublist">Sublist</option>}
-              <option value="status">Status</option>
+              {!hideStatusControls && <option value="status">Status</option>}
               <option value="date">Date</option>
               <option value="tag">Tag</option>
               <option value="none">None</option>
@@ -712,7 +714,9 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
               )}
               {groupBy !== "date" && <option value="date">Date</option>}
               {groupBy !== "tag" && <option value="tag">Tag</option>}
-              {groupBy !== "status" && <option value="status">Status</option>}
+              {!hideStatusControls && groupBy !== "status" && (
+                <option value="status">Status</option>
+              )}
             </select>
           </div>
         </div>

@@ -18,6 +18,7 @@ export interface KanbanColumnDef {
   color: string;
   status?: ListItemStatus;
   listId?: string;
+  tag?: string;
   collapsible?: boolean;
   items: ListItem[];
 }
@@ -450,6 +451,46 @@ export function buildKanbanColumnsForSublists(
       color: parentList.color || "#64748b",
       listId: parentList.id,
       items: directItems,
+    });
+  }
+
+  return cols;
+}
+
+export function buildKanbanColumnsForTags(
+  items: ListItem[],
+  fallbackColor = "#10b981",
+): KanbanColumnDef[] {
+  const buckets = new Map<string, ListItem[]>();
+  const untagged: ListItem[] = [];
+
+  for (const item of items) {
+    const primary = item.tags?.[0];
+    if (!primary) {
+      untagged.push(item);
+    } else {
+      const arr = buckets.get(primary) || [];
+      arr.push(item);
+      buckets.set(primary, arr);
+    }
+  }
+
+  const cols: KanbanColumnDef[] = Array.from(buckets.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([tag, bucket]) => ({
+      id: `tag:${tag}`,
+      label: `#${tag}`,
+      color: fallbackColor,
+      tag,
+      items: bucket,
+    }));
+
+  if (untagged.length > 0 || cols.length === 0) {
+    cols.push({
+      id: "tag:__untagged__",
+      label: cols.length === 0 ? "Resources" : "Untagged",
+      color: fallbackColor,
+      items: untagged,
     });
   }
 

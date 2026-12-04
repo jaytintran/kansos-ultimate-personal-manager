@@ -191,7 +191,12 @@ export type ListItemStatus =
   | "evergreen"
   | "maybe-later"
   | "dropped";
-export type ListCollectionType = "projects" | "books" | "courses" | "custom";
+export type ListCollectionType =
+  | "projects"
+  | "books"
+  | "courses"
+  | "resources"
+  | "custom";
 
 export interface ListCollection {
   id: string;
@@ -209,6 +214,7 @@ export interface ListItem {
   listId: string;
   title: string;
   subtitle?: string;
+  resourceType?: string;
   status: ListItemStatus;
   tags?: string[];
   content: string; // Tiptap rich markdown content (empty when externalized to list_item_bodies)

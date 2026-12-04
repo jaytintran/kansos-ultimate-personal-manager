@@ -137,6 +137,7 @@ export const ListsCaptureBar: React.FC<ListsCaptureBarProps> = ({
   );
 
   const effectiveTargetListId = targetNode?.list.id || "";
+  const isResourcesTarget = targetNode?.list.listType === "resources";
   const hasNoLists = flattenedLists.length === 0;
 
   useEffect(() => {
@@ -233,7 +234,10 @@ export const ListsCaptureBar: React.FC<ListsCaptureBarProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (hasNoLists || !effectiveTargetListId || !value.trim()) return;
-    const ok = onSubmitItem(effectiveTargetListId, value, status);
+    const submitStatus: ListItemStatus = isResourcesTarget
+      ? "evergreen"
+      : status;
+    const ok = onSubmitItem(effectiveTargetListId, value, submitStatus);
     if (ok) {
       setValue("");
       setSlashDismissed(false);
@@ -580,47 +584,49 @@ export const ListsCaptureBar: React.FC<ListsCaptureBarProps> = ({
               </button>
             )}
 
-            <div
-              className="inline-flex items-center gap-0.5 p-0.5 rounded-lg shrink-0"
-              style={{ backgroundColor: "var(--bg-surface-subtle)" }}
-              role="tablist"
-              aria-label="New item status"
-            >
-              {visibleStatusOptions.map((opt) => {
-                const Icon = opt.icon;
-                const active = status === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      onStatusChange(opt.id);
-                      requestAnimationFrame(() => inputRef.current?.focus());
-                    }}
-                    className="h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    style={{
-                      backgroundColor: active
-                        ? "var(--bg-surface)"
-                        : "transparent",
-                      color: active
-                        ? "var(--text-primary)"
-                        : "var(--text-muted)",
-                      boxShadow: active
-                        ? "0 1px 2px rgba(0,0,0,0.06)"
-                        : "none",
-                    }}
-                  >
-                    <Icon
-                      className="w-3 h-3 shrink-0"
-                      style={{ color: active ? opt.color : "var(--text-muted)" }}
-                    />
-                    <span className="hidden sm:inline">{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {!isResourcesTarget && (
+              <div
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-lg shrink-0"
+                style={{ backgroundColor: "var(--bg-surface-subtle)" }}
+                role="tablist"
+                aria-label="New item status"
+              >
+                {visibleStatusOptions.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = status === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        onStatusChange(opt.id);
+                        requestAnimationFrame(() => inputRef.current?.focus());
+                      }}
+                      className="h-6 px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--bg-surface)"
+                          : "transparent",
+                        color: active
+                          ? "var(--text-primary)"
+                          : "var(--text-muted)",
+                        boxShadow: active
+                          ? "0 1px 2px rgba(0,0,0,0.06)"
+                          : "none",
+                      }}
+                    >
+                      <Icon
+                        className="w-3 h-3 shrink-0"
+                        style={{ color: active ? opt.color : "var(--text-muted)" }}
+                      />
+                      <span className="hidden sm:inline">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <span

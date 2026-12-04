@@ -9,6 +9,7 @@ import { Editor } from "@tiptap/react";
 import {
   ArrowLeft,
   ArrowUpRight,
+  Bookmark,
   BookOpen,
   Calendar,
   CalendarClock,
@@ -146,12 +147,29 @@ const ITEM_META: Record<
     subtitlePlaceholder: "e.g. MIT OCW / Frontend Masters",
     dueLabel: "Due Date",
   },
+  resources: {
+    subtitleLabel: "Source / Creator",
+    subtitlePlaceholder: "e.g. MDN / Dan Abramov / Stripe Docs",
+    dueLabel: "Due Date",
+  },
   custom: {
     subtitleLabel: "Subtitle",
     subtitlePlaceholder: "Short context or subtitle...",
     dueLabel: "Due Date",
   },
 };
+
+const RESOURCE_TYPE_SUGGESTIONS = [
+  "Article",
+  "Documentation",
+  "Video",
+  "Tool",
+  "Paper",
+  "Podcast",
+  "Guide",
+  "Template",
+  "Reference",
+];
 
 /* Notion-style borderless property row primitive */
 const PropertyRow: React.FC<{
@@ -430,6 +448,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const [listSubtitle, setListSubtitle] = useState(
     () => initialListSrc?.subtitle ?? "",
   );
+  const [listResourceType, setListResourceType] = useState(
+    () => initialListSrc?.resourceType ?? "",
+  );
   const [listStatus, setListStatus] = useState<ListItemStatus>(
     () => initialListSrc?.status ?? "inbox",
   );
@@ -558,8 +579,13 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         existingListItem || (target.draft as Partial<ListItem> | undefined);
       const nextTitle = src?.title ?? "";
       const nextSub = src?.subtitle ?? "";
-      const nextStatus: ListItemStatus = src?.status ?? "inbox";
+      const nextResourceType = src?.resourceType ?? "";
       const nextListId = src?.listId ?? activeLists[0]?.id ?? "";
+      const targetList = activeLists.find((l) => l.id === nextListId);
+      const nextStatus: ListItemStatus =
+        targetList?.listType === "resources"
+          ? "evergreen"
+          : src?.status ?? "inbox";
       const nextTags = src?.tags ?? [];
       const nextContent = existingListItem
         ? resolvedListContent
@@ -571,6 +597,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
       setTitle(nextTitle);
       setListSubtitle(nextSub);
+      setListResourceType(nextResourceType);
       setListStatus(nextStatus);
       setListId(nextListId);
       setTags(nextTags);
@@ -583,6 +610,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       lastSavedSnapRef.current = JSON.stringify({
         title: nextTitle,
         listSubtitle: nextSub,
+        listResourceType: nextResourceType,
         listStatus: nextStatus,
         listId: nextListId,
         tags: nextTags,
@@ -726,6 +754,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const snapObj = {
         title,
         listSubtitle,
+        listResourceType,
         listStatus,
         listId,
         tags,
@@ -749,6 +778,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const metaPatch: Partial<ListItem> = {
         title: title.trim() || "Untitled Item",
         subtitle: listSubtitle.trim(),
+        resourceType: listResourceType.trim() || undefined,
         status: listStatus,
         listId,
         tags,
@@ -807,6 +837,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     habitCustomDays,
     habitWeeklyTarget,
     listSubtitle,
+    listResourceType,
     listStatus,
     listId,
     listDueDate,
@@ -1079,6 +1110,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   };
 
   const currentListCollection = activeLists.find((l) => l.id === listId);
+  const isResourcesList = currentListCollection?.listType === "resources";
   const itemMeta = ITEM_META[currentListCollection?.listType || "custom"];
   const timeFormat = workspace.settings.timeFormat;
   const todayKey = getTodayKey();
@@ -2039,30 +2071,56 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
           />
         </PropertyRow>
 
-        <PropertyRow
-          icon={<ListChecks className="w-3.5 h-3.5" />}
-          label="Status"
-        >
-          <select
-            value={listStatus}
-            onChange={(e) => setListStatus(e.target.value as ListItemStatus)}
-            className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
-            style={{ color: "var(--text-primary)" }}
+        {isResourcesList && (
+          <PropertyRow
+            icon={<Bookmark className="w-3.5 h-3.5" />}
+            label="Resource Type"
           >
-            {LIST_STATUS_OPTIONS.map((opt) => (
-              <option
-                key={opt.id}
-                value={opt.id}
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </PropertyRow>
+            <>
+              <input
+                type="text"
+                list="kanso-sheet-resource-types"
+                value={listResourceType}
+                onChange={(e) => setListResourceType(e.target.value)}
+                placeholder="e.g. Article, Docs, Video, Tool"
+                className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs outline-none transition-colors hover:bg-[var(--bg-surface-hover)] focus:bg-[var(--bg-surface-hover)] placeholder:opacity-50"
+                style={{ color: "var(--text-primary)" }}
+              />
+              <datalist id="kanso-sheet-resource-types">
+                {RESOURCE_TYPE_SUGGESTIONS.map((rt) => (
+                  <option key={rt} value={rt} />
+                ))}
+              </datalist>
+            </>
+          </PropertyRow>
+        )}
+
+        {!isResourcesList && (
+          <PropertyRow
+            icon={<ListChecks className="w-3.5 h-3.5" />}
+            label="Status"
+          >
+            <select
+              value={listStatus}
+              onChange={(e) => setListStatus(e.target.value as ListItemStatus)}
+              className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+              style={{ color: "var(--text-primary)" }}
+            >
+              {LIST_STATUS_OPTIONS.map((opt) => (
+                <option
+                  key={opt.id}
+                  value={opt.id}
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </PropertyRow>
+        )}
 
         <PropertyRow
           icon={<FolderKanban className="w-3.5 h-3.5" />}
@@ -2070,7 +2128,16 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         >
           <select
             value={listId}
-            onChange={(e) => setListId(e.target.value)}
+            onChange={(e) => {
+              const nextListId = e.target.value;
+              setListId(nextListId);
+              if (
+                activeLists.find((l) => l.id === nextListId)?.listType ===
+                "resources"
+              ) {
+                setListStatus("evergreen");
+              }
+            }}
             className="w-full bg-transparent rounded-md px-2 py-1 -mx-1 text-xs font-medium outline-none cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
             style={{ color: "var(--text-primary)" }}
           >
@@ -2102,7 +2169,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
         <PropertyRow
           icon={<Link2 className="w-3.5 h-3.5" />}
-          label="URL"
+          label={isResourcesList ? "URL / Link" : "URL"}
         >
           <div className="flex items-center gap-1 -mx-1">
             <input

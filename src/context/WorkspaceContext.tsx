@@ -5286,6 +5286,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     ): ListItem | null => {
       const trimmed = rawText.trim();
       if (!trimmed) return null;
+      const targetList = latestWorkspaceRef.current.lists.find(
+        (l) => l.id === listId,
+      );
+      const effectiveStatus: ListItemStatus =
+        targetList?.listType === "resources" ? "evergreen" : status;
       const { url, strippedText, fallbackTitle } =
         extractUrlFromListInput(trimmed);
       const parsed = parseNlpInput(
@@ -5301,12 +5306,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         listId,
         title: finalTitle,
         subtitle: "",
-        status,
+        status: effectiveStatus,
         tags: parsed.tags,
         content: "",
         url: url ?? undefined,
         scheduledAt: parsed.scheduledAt,
-        completedAt: status === "done" ? nowIso : null,
+        completedAt: effectiveStatus === "done" ? nowIso : null,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -5326,24 +5331,33 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         ...prev,
         listItems: prev.listItems.map((item) => {
           if (item.id !== id) return item;
+          const targetListId = patch.listId ?? item.listId;
+          const movingIntoResources =
+            patch.listId !== undefined &&
+            patch.listId !== item.listId &&
+            prev.lists.find((l) => l.id === targetListId)?.listType ===
+              "resources";
+          const effectivePatch: Partial<ListItem> = movingIntoResources
+            ? { ...patch, status: "evergreen" }
+            : patch;
           let completedAt = item.completedAt ?? null;
-          if (patch.completedAt !== undefined) {
-            completedAt = patch.completedAt;
-          } else if (patch.status === "done" && item.status !== "done") {
+          if (effectivePatch.completedAt !== undefined) {
+            completedAt = effectivePatch.completedAt;
+          } else if (effectivePatch.status === "done" && item.status !== "done") {
             completedAt = nowIso;
-          } else if (patch.status && patch.status !== "done") {
+          } else if (effectivePatch.status && effectivePatch.status !== "done") {
             completedAt = null;
           }
-          if (patch.content === undefined) {
-            return { ...item, ...patch, completedAt, updatedAt: nowIso };
+          if (effectivePatch.content === undefined) {
+            return { ...item, ...effectivePatch, completedAt, updatedAt: nowIso };
           }
-          const incomingHtml = patch.content ?? "";
+          const incomingHtml = effectivePatch.content ?? "";
           if (shouldExternalizeListItemBody(incomingHtml)) {
             const derived = computeListItemDerivedFields(incomingHtml);
             void saveListItemBody(id, incomingHtml, nowIso, true);
             return {
               ...item,
-              ...patch,
+              ...effectivePatch,
               content: "",
               bodyExternalized: true,
               contentPreview: derived.contentPreview,
