@@ -20,8 +20,11 @@ import {
   FolderPlus,
   Globe,
   Hash,
+  Inbox,
+  Leaf,
   Merge,
   PanelTop,
+  PauseCircle,
   Pencil,
   Pin,
   Plus,
@@ -38,7 +41,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { getNoteDescendantIds } from '../lib/noteGraphUtils';
-import { ContextMenuRecord, DetailSheetTarget } from '../types';
+import { ContextMenuRecord, DetailSheetTarget, ListItemStatus } from '../types';
 import type { AiChatFolder, AiVaultContextHandlers } from '../types/aiVault';
 import { addDaysToKey, formatCompactDayHeading, getTodayKey, toLocalDateKey } from '../utils/date';
 import { countLinkedNotesForListItems } from '../utils/listItemLinks';
@@ -54,6 +57,20 @@ export interface ContextMenuState {
   x: number;
   y: number;
 }
+
+const LIST_ITEM_STATUS_OPTIONS: Array<{
+  id: ListItemStatus;
+  label: string;
+  color: string;
+  Icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+}> = [
+  { id: 'inbox', label: 'Inbox', color: 'var(--text-secondary)', Icon: Inbox },
+  { id: 'processing', label: 'In Progress', color: 'var(--accent)', Icon: Clock },
+  { id: 'done', label: 'Completed', color: 'var(--success)', Icon: CheckCircle2 },
+  { id: 'evergreen', label: 'Evergreen', color: 'var(--evergreen)', Icon: Leaf },
+  { id: 'maybe-later', label: 'Maybe Later', color: 'var(--text-muted)', Icon: PauseCircle },
+  { id: 'dropped', label: 'Dropped', color: 'var(--danger)', Icon: XCircle },
+];
 
 interface UniversalContextMenuProps {
   state: ContextMenuState | null;
@@ -347,6 +364,41 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
 
       {subPanel === 'none' && (
         <>
+          {freshListItem && (
+            <div
+              className="grid grid-cols-6 gap-1 px-1 pb-1.5 pt-0.5 mb-1 border-b"
+              style={{ borderColor: 'var(--border-subtle)' }}
+              role="group"
+              aria-label="Status"
+            >
+              {LIST_ITEM_STATUS_OPTIONS.map(({ id, label, color, Icon }) => {
+                const isActive = freshListItem.status === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      if (freshListItem.status !== id) {
+                        updateListItem(freshListItem.id, { status: id });
+                      }
+                      onClose();
+                    }}
+                    className="flex items-center justify-center h-9 sm:h-8 rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                    style={{
+                      backgroundColor: isActive ? 'var(--bg-surface-subtle)' : 'transparent',
+                      borderColor: isActive ? 'var(--border-strong)' : 'transparent',
+                    }}
+                  >
+                    <Icon className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" style={{ color }} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {freshListItem && onOpenListItemAsTab && (
             <button
               type="button"

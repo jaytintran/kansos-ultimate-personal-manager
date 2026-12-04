@@ -11,6 +11,7 @@ import {
   Circle,
   Clock,
   Columns3,
+  EyeOff,
   FileText,
   FolderPlus,
   GripVertical,
@@ -253,7 +254,10 @@ function normalizeListsViewMode(mode: unknown): ListsViewMode {
   return "stacked";
 }
 
-function loadGlobalPrefs(): LayoutConfig & { splitOpen: boolean } {
+function loadGlobalPrefs(): LayoutConfig & {
+  splitOpen: boolean;
+  inspectorEnabled: boolean;
+} {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw) {
@@ -263,6 +267,7 @@ function loadGlobalPrefs(): LayoutConfig & { splitOpen: boolean } {
         thenBy: "none",
         sortBy: "custom",
         splitOpen: true,
+        inspectorEnabled: true,
         ...parsed,
         viewMode: normalizeListsViewMode(parsed?.viewMode),
       };
@@ -276,6 +281,7 @@ function loadGlobalPrefs(): LayoutConfig & { splitOpen: boolean } {
     thenBy: "none",
     sortBy: "custom",
     splitOpen: true,
+    inspectorEnabled: true,
   };
 }
 
@@ -464,9 +470,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
   } | null>(null);
 
   // Global synced fallback defaults
-  const [prefs, setPrefs] = useState<LayoutConfig & { splitOpen: boolean }>(
-    loadGlobalPrefs,
-  );
+  const [prefs, setPrefs] = useState<
+    LayoutConfig & { splitOpen: boolean; inspectorEnabled: boolean }
+  >(loadGlobalPrefs);
 
   // Device-local Lists workspace state (NEVER synced via Gist)
   const [localState, setLocalState] = useState<ListsWorkspaceState>(() =>
@@ -888,12 +894,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
     };
   }, [clearAllDragStates]);
 
-  const splitVisible = isDesktop && prefs.splitOpen;
+  const inspectorEnabled = prefs.inspectorEnabled ?? true;
 
   // Dedicated right pane mode: Item Inspector on home canvas; Linked Notes & Events when viewing an open item tab
   const effectiveRightPaneMode: RightPaneMode = activeTabItem
     ? "linked"
     : "inspector";
+
+  const splitVisible =
+    effectiveRightPaneMode === "linked"
+      ? isDesktop && prefs.splitOpen
+      : isDesktop && inspectorEnabled && prefs.splitOpen;
 
   const listItemCountsByCollection = listCounts.totalCounts;
   const directListItemCountsByCollection = listCounts.directCounts;
@@ -1878,7 +1889,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     };
   }, [openTabHandlerRef, handleOpenItemTab]);
 
-  // Item click handler (Desktop: Inspector in right split pane; Mobile: open as tab)
+  // Item click handler (Desktop: Inspector when enabled, else full tab; Mobile: open as tab)
   const handleOpenItem = useCallback(
     (item: ListItem) => {
       if (draggingItemId) return;
@@ -1892,7 +1903,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         return;
       }
 
-      if (isDesktop) {
+      if (isDesktop && inspectorEnabled) {
         setLocalState((prev) => ({
           ...prev,
           selectedItemId: item.id,
@@ -1903,7 +1914,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         handleOpenItemTab(item.id);
       }
     },
-    [draggingItemId, selectionMode, selectedIds.size, isDesktop, handleOpenItemTab],
+    [
+      draggingItemId,
+      selectionMode,
+      selectedIds.size,
+      isDesktop,
+      inspectorEnabled,
+      handleOpenItemTab,
+    ],
   );
 
   const toggleItemSelection = useCallback((itemId: string) => {
@@ -2163,6 +2181,87 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [localState.selectedItemId, workspace.listItems],
   );
 
+  const handleToggleInspectorEnabled = useCallback(() => {
+    const nextEnabled = !inspectorEnabled;
+    setPrefs((p) => ({
+      ...p,
+      inspectorEnabled: nextEnabled,
+      splitOpen: nextEnabled ? true : p.splitOpen,
+    }));
+    pushToast(
+      nextEnabled
+        ? "Item Inspector enabled across Lists View"
+        : "Item Inspector disabled — clicking items opens tabs",
+      "neutral",
+    );
+  }, [inspectorEnabled, pushToast]);
+
+  const renderInspectorHeaderControl = () => {
+    if (!inspectorEnabled) {
+      return (
+        <button
+          type="button"
+          onClick={handleToggleInspectorEnabled}
+          className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-muted)",
+          }}
+          title="Item Inspector is disabled across Lists View (clicking items opens tabs). Click to enable."
+          aria-label="Enable Item Inspector across Lists View"
+          aria-pressed={false}
+        >
+          <EyeOff className="w-3.5 h-3.5" />
+          <span>Inspector Off</span>
+        </button>
+      );
+    }
+
+    return (
+      <div
+        className="hidden lg:inline-flex items-center h-8 rounded-lg border overflow-hidden"
+        style={{
+          backgroundColor: prefs.splitOpen
+            ? "var(--accent-soft)"
+            : "var(--bg-surface)",
+          borderColor: prefs.splitOpen
+            ? "var(--accent)"
+            : "var(--border-subtle)",
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))}
+          className="h-full px-2.5 text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+          style={{
+            color: prefs.splitOpen ? "var(--accent)" : "var(--text-secondary)",
+          }}
+          title={prefs.splitOpen ? "Hide item inspector" : "Show item inspector"}
+          aria-pressed={prefs.splitOpen}
+        >
+          <PanelRight className="w-3.5 h-3.5" />
+          <span>Inspector</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleInspectorEnabled}
+          className="h-full w-7 border-l inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+          style={{
+            borderColor: prefs.splitOpen
+              ? "var(--accent)"
+              : "var(--border-subtle)",
+            color: "var(--text-muted)",
+          }}
+          title="Disable Inspector across Lists View (clicking items opens tabs)"
+          aria-label="Disable Item Inspector across Lists View"
+        >
+          <EyeOff className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  };
+
   const activeMobileFilterCount = useMemo(() => {
     let count = 0;
     if (!isSmartScope && localState.statusFilter !== "all") count++;
@@ -2397,7 +2496,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const isBeingDragged = draggingItemId === item.id;
     const isDropTarget = itemDropTarget?.itemId === item.id;
     const isSelectedForEdit =
-      isDesktop && prefs.splitOpen && localState.selectedItemId === item.id;
+      isDesktop &&
+      inspectorEnabled &&
+      prefs.splitOpen &&
+      localState.selectedItemId === item.id;
     const isChecked = selectedIds.has(item.id);
     const itemList = listById.get(item.listId);
     const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
@@ -2461,7 +2563,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const isBeingDragged = draggingItemId === item.id;
     const isDropTarget = itemDropTarget?.itemId === item.id;
     const isSelectedForEdit =
-      isDesktop && prefs.splitOpen && localState.selectedItemId === item.id;
+      isDesktop &&
+      inspectorEnabled &&
+      prefs.splitOpen &&
+      localState.selectedItemId === item.id;
     const isChecked = selectedIds.has(item.id);
     const itemList = listById.get(item.listId);
     const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
@@ -3369,33 +3474,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     <Pin className="w-3.5 h-3.5" />
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
-                    }
-                    className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: prefs.splitOpen
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: prefs.splitOpen
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      color: prefs.splitOpen
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
-                    title={
-                      prefs.splitOpen
-                        ? "Hide item inspector"
-                        : "Show item inspector"
-                    }
-                    aria-pressed={prefs.splitOpen}
-                  >
-                    <PanelRight className="w-3.5 h-3.5" />
-                    <span>Inspector</span>
-                  </button>
+                  {renderInspectorHeaderControl()}
 
                   {/* Overflow Menu: New Sub-list, Edit List, Delete List */}
                   <div className="relative">
@@ -3596,28 +3675,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <Pin className="w-3.5 h-3.5" />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPrefs((p) => ({ ...p, splitOpen: !p.splitOpen }))
-                    }
-                    className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: prefs.splitOpen
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: prefs.splitOpen
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      color: prefs.splitOpen
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
-                    aria-pressed={prefs.splitOpen}
-                  >
-                    <PanelRight className="w-3.5 h-3.5" />
-                    <span>Inspector</span>
-                  </button>
+                  {renderInspectorHeaderControl()}
                 </div>
               </>
             ) : (
