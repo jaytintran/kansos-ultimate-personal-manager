@@ -111,6 +111,7 @@ interface NotesTabStripProps {
   ) => void;
   onCreateNoteTab: () => void;
   onToggleSplitNote?: (noteId: string) => void;
+  onDropNoteToNotebook?: (noteId: string, notebookId: string | null) => void;
 }
 
 const TAB_DRAG_MIME = "application/x-kanso-note-tab-id";
@@ -130,6 +131,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
   onReorderNoteTabs,
   onCreateNoteTab,
   onToggleSplitNote,
+  onDropNoteToNotebook,
 }) => {
   const pinnedScopes: PinnedScopeItem[] = React.useMemo(() => {
     const items: PinnedScopeItem[] = [];
@@ -169,6 +171,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
     tabId: string;
     position: "before" | "after";
   } | null>(null);
+  const [noteDropTabKey, setNoteDropTabKey] = useState<string | null>(null);
 
   const [contextMenu, setContextMenu] = useState<
     | { kind: "note"; noteId: string; x: number; y: number }
@@ -232,6 +235,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
     activeDragTabIdRef.current = null;
     setDraggingTabId(null);
     setDropTarget(null);
+    setNoteDropTabKey(null);
   }, []);
 
   // Scroll newly activated tab into view smoothly
@@ -380,6 +384,12 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                   ? resolveNotebookIconName(item.notebook?.icon)
                   : null;
 
+              const isNoteDropHover = noteDropTabKey === item.tabKey;
+              const canAcceptNoteDrop =
+                Boolean(onDropNoteToNotebook) &&
+                ((item.kind === "notebook" && Boolean(item.notebook)) ||
+                  (item.kind === "smart" && item.smartKind === "unfiled"));
+
               return (
                 <div
                   key={item.tabKey}
@@ -389,6 +399,50 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                   }}
                   role="tab"
                   aria-selected={isActive}
+                  onDragOver={(e) => {
+                    if (!canAcceptNoteDrop) return;
+                    if (
+                      !e.dataTransfer.types.includes(
+                        "application/x-kanso-note-id",
+                      )
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setNoteDropTabKey(item.tabKey);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setNoteDropTabKey((prev) =>
+                        prev === item.tabKey ? null : prev,
+                      );
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (!canAcceptNoteDrop) return;
+                    if (
+                      !e.dataTransfer.types.includes(
+                        "application/x-kanso-note-id",
+                      )
+                    ) {
+                      return;
+                    }
+                    const noteId = e.dataTransfer.getData(
+                      "application/x-kanso-note-id",
+                    );
+                    clearDragState();
+                    if (!noteId) return;
+                    e.preventDefault();
+                    if (item.kind === "notebook" && item.notebook) {
+                      onDropNoteToNotebook?.(noteId, item.notebook.id);
+                    } else if (
+                      item.kind === "smart" &&
+                      item.smartKind === "unfiled"
+                    ) {
+                      onDropNoteToNotebook?.(noteId, null);
+                    }
+                  }}
                   onContextMenu={(e) =>
                     openContextMenuAt(e, {
                       kind: "scope",
@@ -403,9 +457,11 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                     }
                   }}
                   className={`relative group h-9 lg:h-8 max-w-[180px] min-w-[100px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
-                    isActive
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
-                      : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                    isNoteDropHover
+                      ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)] ring-1 ring-inset ring-[var(--accent)] font-medium"
+                      : isActive
+                        ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                        : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
                   }`}
                 >
                   <button

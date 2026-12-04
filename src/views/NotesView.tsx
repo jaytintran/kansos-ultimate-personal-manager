@@ -597,12 +597,20 @@ export const NotesView: React.FC<NotesViewProps> = ({
     anchorKey: string;
   } | null>(null);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [templateModalNotebookId, setTemplateModalNotebookId] = useState<
+    string | null | undefined
+  >(undefined);
+  const [headerIconPickerOpen, setHeaderIconPickerOpen] = useState(false);
+  const [editingHeaderNotebookId, setEditingHeaderNotebookId] = useState<
+    string | null
+  >(null);
+  const [editingHeaderTitle, setEditingHeaderTitle] = useState("");
 
   // Drag & drop state (Note reordering, Note -> Notebook filing on mobile tab strip)
   const activeDragNoteIdRef = useRef<string | null>(null);
   const activeDragNotebookIdRef = useRef<string | null>(null);
   const noteElRefs = useRef<Map<string, HTMLElement>>(new Map());
-  const notebookTabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const notebookTabRefs = useRef<Map<string, HTMLElement>>(new Map());
   const gridRef = useRef<HTMLDivElement>(null);
 
   const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null);
@@ -1895,8 +1903,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
         sortOrderById[n.id] = idx;
       });
       reorderNoteEntries(sortOrderById);
+      if (sortBy !== "custom") {
+        setSortBy("custom");
+      }
     },
-    [filteredNotes, allNotes, customNoteOrderCompare, reorderNoteEntries],
+    [filteredNotes, allNotes, customNoteOrderCompare, reorderNoteEntries, sortBy],
   );
 
   const handleReorderNoteSibling = useCallback(
@@ -2061,11 +2072,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleCreateNoteFromTemplate = useCallback(
     (tpl: NoteTemplateDef) => {
+      const targetNbId =
+        templateModalNotebookId !== undefined
+          ? templateModalNotebookId
+          : activeNotebook
+            ? activeNotebook.id
+            : null;
+      const targetParentId =
+        templateModalNotebookId !== undefined
+          ? null
+          : drilledParentNote
+            ? drilledParentNote.id
+            : null;
       const created = addNotePage({
         title: tpl.defaultTitle,
         content: tpl.content,
-        notebookId: activeNotebook ? activeNotebook.id : null,
-        parentId: drilledParentNote ? drilledParentNote.id : null,
+        notebookId: targetNbId,
+        parentId: targetParentId,
         icon: tpl.icon,
         coverPreset: tpl.coverPreset,
         noteStatus: tpl.noteStatus,
@@ -2077,9 +2100,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
       setActiveTabId(created.id);
       setIsWorkspaceTab(false);
       setTemplateModalOpen(false);
+      setTemplateModalNotebookId(undefined);
     },
     [
       addNotePage,
+      templateModalNotebookId,
       activeNotebook,
       drilledParentNote,
       workspace.settings.defaultNoteTimelineSync,
@@ -2702,7 +2727,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
   useEffect(() => {
     setOpenColumnMenu(null);
     setOpenTablePropsMenuKey(null);
-  }, [currentViewScopeKey, viewMode]);
+    setEditingHeaderNotebookId(null);
+    setEditingHeaderTitle("");
+    setHeaderIconPickerOpen(false);
+  }, [currentViewScopeKey, viewMode, activeNotebook?.id]);
 
   // Track horizontal overflow scroll state for Notebooks shelf
   const updateShelfScrollState = useCallback(() => {
@@ -2776,8 +2804,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onOpenNote={handleOpenNoteById}
         onPinScopeTab={handlePinScopeTab}
         onCreateNote={handleCreateNoteDirect}
-        onOpenTemplateModal={() => setTemplateModalOpen(true)}
+        onOpenTemplateModal={(nbId) => {
+          setTemplateModalNotebookId(nbId);
+          setTemplateModalOpen(true);
+        }}
         onRenameNote={(noteId, newTitle) => updateEntry(noteId, { title: newTitle })}
+        onUpdateNoteIcon={(noteId, icon) => updateEntry(noteId, { icon })}
         onDuplicateNote={handleDuplicateNote}
         onTogglePinNote={(note) => {
           updateEntry(note.id, { pinned: !note.pinned });
@@ -2801,6 +2833,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
             parentId: nb.parentId ?? null,
           })
         }
+        onRenameNotebook={(nbId, name) => updateNoteNotebook(nbId, { name })}
+        onUpdateNotebookIcon={(nbId, icon) => updateNoteNotebook(nbId, { icon })}
         onDeleteNotebook={handleDeleteNotebook}
         onNestNotebookUnderParent={handleNestNotebookUnderParent}
         onNestNoteUnderParent={handleNestNoteUnderParent}
@@ -2843,6 +2877,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
             })
           }
           onToggleSplitNote={handleToggleSplitNote}
+          onDropNoteToNotebook={(noteId, nbId) =>
+            handleMoveNoteToNotebook(noteId, nbId, { clearParent: true })
+          }
         />
 
         {isWorkspaceTab ? (
@@ -2861,8 +2898,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
             onOpenNote={handleOpenNoteById}
             onPinScopeTab={handlePinScopeTab}
             onCreateNote={handleCreateNoteDirect}
-            onOpenTemplateModal={() => setTemplateModalOpen(true)}
+            onOpenTemplateModal={(nbId) => {
+              setTemplateModalNotebookId(nbId);
+              setTemplateModalOpen(true);
+            }}
             onRenameNote={(noteId, newTitle) => updateEntry(noteId, { title: newTitle })}
+            onUpdateNoteIcon={(noteId, icon) => updateEntry(noteId, { icon })}
             onDuplicateNote={handleDuplicateNote}
             onTogglePinNote={(note) => {
               updateEntry(note.id, { pinned: !note.pinned });
@@ -2886,6 +2927,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 parentId: nb.parentId ?? null,
               })
             }
+            onRenameNotebook={(nbId, name) => updateNoteNotebook(nbId, { name })}
+            onUpdateNotebookIcon={(nbId, icon) => updateNoteNotebook(nbId, { icon })}
             onDeleteNotebook={handleDeleteNotebook}
             onNestNotebookUnderParent={handleNestNotebookUnderParent}
             onNestNoteUnderParent={handleNestNoteUnderParent}
@@ -3066,10 +3109,145 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-baseline gap-2.5 min-w-0">
-                <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
-                  {scopeTitle}
-                </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                {activeNotebook ? (
+                  <>
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setHeaderIconPickerOpen((prev) => !prev)}
+                        title="Change notebook icon"
+                        aria-label={`Change icon for ${activeNotebook.name}`}
+                        aria-expanded={headerIconPickerOpen}
+                        className="group/hdricon relative h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: headerIconPickerOpen
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        <DynamicIcon
+                          name={resolveNotebookIconName(activeNotebook.icon)}
+                          className="w-[17px] h-[17px]"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -right-1 -bottom-1 w-3.5 h-3.5 rounded-full flex items-center justify-center opacity-0 group-hover/hdricon:opacity-100 transition-opacity"
+                          style={{
+                            backgroundColor: "var(--bg-elevated)",
+                            border: "1px solid var(--border-subtle)",
+                            color: "var(--accent)",
+                          }}
+                        >
+                          <Pencil className="w-2 h-2" />
+                        </span>
+                      </button>
+                      <IconPickerPopover
+                        open={headerIconPickerOpen}
+                        onClose={() => setHeaderIconPickerOpen(false)}
+                        value={resolveNotebookIconName(activeNotebook.icon)}
+                        onChange={(nextIcon) =>
+                          updateNoteNotebook(activeNotebook.id, { icon: nextIcon })
+                        }
+                        title="Notebook Icon"
+                        align="left"
+                      />
+                    </div>
+
+                    {editingHeaderNotebookId === activeNotebook.id ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed = editingHeaderTitle.trim();
+                          if (trimmed && trimmed !== activeNotebook.name) {
+                            updateNoteNotebook(activeNotebook.id, { name: trimmed });
+                          }
+                          setEditingHeaderNotebookId(null);
+                          setEditingHeaderTitle("");
+                        }}
+                        className="min-w-0 flex-1"
+                      >
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editingHeaderTitle}
+                          onChange={(e) => setEditingHeaderTitle(e.target.value)}
+                          onBlur={() => {
+                            const trimmed = editingHeaderTitle.trim();
+                            if (trimmed && trimmed !== activeNotebook.name) {
+                              updateNoteNotebook(activeNotebook.id, { name: trimmed });
+                            }
+                            setEditingHeaderNotebookId(null);
+                            setEditingHeaderTitle("");
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setEditingHeaderNotebookId(null);
+                              setEditingHeaderTitle("");
+                            }
+                          }}
+                          placeholder="Notebook name"
+                          className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight px-2 py-0.5 rounded-lg border outline-none w-52 sm:w-64 max-w-full"
+                          style={{
+                            backgroundColor: "var(--bg-input)",
+                            borderColor: "var(--accent)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                      </form>
+                    ) : (
+                      <h1
+                        onClick={() => {
+                          if (
+                            typeof window !== "undefined" &&
+                            window.innerWidth >= 1024
+                          ) {
+                            setEditingHeaderNotebookId(activeNotebook.id);
+                            setEditingHeaderTitle(activeNotebook.name);
+                          }
+                        }}
+                        title="Click to rename notebook"
+                        className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate lg:cursor-text lg:hover:bg-[var(--bg-surface-hover)] lg:px-1.5 lg:-mx-1 lg:py-0.5 lg:rounded-md transition-colors"
+                      >
+                        {scopeTitle}
+                      </h1>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {(() => {
+                      const SmartHeaderIcon =
+                        effectiveScope.kind === "book_notes"
+                          ? Library
+                          : effectiveScope.kind === "list_notes"
+                            ? ListChecks
+                            : effectiveScope.kind === "unfiled"
+                              ? FolderOpen
+                              : effectiveScope.kind === "archive"
+                                ? Archive
+                                : BookOpen;
+                      return (
+                        <span
+                          aria-hidden="true"
+                          className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--accent)",
+                          }}
+                        >
+                          <SmartHeaderIcon className="w-[17px] h-[17px]" />
+                        </span>
+                      );
+                    })()}
+                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
+                      {scopeTitle}
+                    </h1>
+                  </>
+                )}
                 <span
                   className="text-xs font-mono tabular-nums shrink-0"
                   style={{ color: "var(--text-muted)" }}
@@ -3366,13 +3544,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
               const isNbDropTarget = notebookDropTarget?.notebookId === nb.id;
 
               return (
-                <button
+                <div
                   key={nb.id}
                   ref={(el) => {
                     if (el) notebookTabRefs.current.set(nb.id, el);
                     else notebookTabRefs.current.delete(nb.id);
                   }}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   draggable
                   onDragStart={(e) => {
                     e.dataTransfer.setData("application/x-kanso-notebook-id", nb.id);
@@ -3443,6 +3622,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       ? handlePinScopeTab(makeNotebookTabKey(nb.id))
                       : handleSelectScope({ kind: "notebook", notebookId: nb.id })
                   }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      if (e.ctrlKey || e.metaKey) {
+                        handlePinScopeTab(makeNotebookTabKey(nb.id));
+                      } else {
+                        handleSelectScope({ kind: "notebook", notebookId: nb.id });
+                      }
+                    }
+                  }}
                   className={`relative h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap cursor-pointer ${
                     isBeingDragged ? "opacity-45" : ""
                   } ${
@@ -3478,7 +3667,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <span className="font-mono tabular-nums text-[11px] opacity-75">
                     {count}
                   </span>
-                </button>
+                </div>
               );
             })}
 
@@ -3489,17 +3678,55 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   else notebookTabRefs.current.delete("__unfiled__");
                 }}
                 type="button"
+                onDragOver={(e) => {
+                  if (!e.dataTransfer.types.includes("application/x-kanso-note-id")) {
+                    return;
+                  }
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  setNoteFileDropTargetId("__unfiled__");
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setNoteFileDropTargetId((prev) =>
+                      prev === "__unfiled__" ? null : prev,
+                    );
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!e.dataTransfer.types.includes("application/x-kanso-note-id")) {
+                    return;
+                  }
+                  const noteId =
+                    e.dataTransfer.getData("application/x-kanso-note-id") ||
+                    activeDragNoteIdRef.current;
+                  clearAllDragStates();
+                  if (!noteId) return;
+                  e.preventDefault();
+                  handleMoveNoteToNotebook(noteId, null, { clearParent: true });
+                }}
                 onClick={() => handleSelectScope({ kind: "unfiled" })}
-                className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap"
+                className={`h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap cursor-pointer ${
+                  noteFileDropTargetId === "__unfiled__"
+                    ? "ring-1 ring-inset ring-[var(--accent)] rounded-t-md"
+                    : ""
+                }`}
                 style={{
                   borderColor:
-                    effectiveScope.kind === "unfiled" ? "var(--accent)" : "transparent",
+                    noteFileDropTargetId === "__unfiled__" ||
+                    effectiveScope.kind === "unfiled"
+                      ? "var(--accent)"
+                      : "transparent",
                   color:
+                    noteFileDropTargetId === "__unfiled__" ||
                     effectiveScope.kind === "unfiled"
                       ? "var(--text-primary)"
                       : "var(--text-secondary)",
                   backgroundColor:
-                    effectiveScope.kind === "unfiled" ? "var(--accent-soft)" : "transparent",
+                    noteFileDropTargetId === "__unfiled__" ||
+                    effectiveScope.kind === "unfiled"
+                      ? "var(--accent-soft)"
+                      : "transparent",
                 }}
               >
                 <FolderOpen className="w-3.5 h-3.5 shrink-0" />
@@ -4563,7 +4790,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   }}
                   onDragEnd={clearAllDragStates}
                   onDragOver={(e) => {
-                    if (!isCustomSort || note.archived) return;
+                    if (note.archived) return;
                     if (
                       !e.dataTransfer.types.includes("application/x-kanso-note-id")
                     ) {
@@ -4594,7 +4821,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     }
                   }}
                   onDrop={(e) => {
-                    if (!isCustomSort || note.archived) return;
+                    if (note.archived) return;
                     if (
                       !e.dataTransfer.types.includes("application/x-kanso-note-id")
                     ) {
@@ -4632,10 +4859,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     setFocusedNoteId(note.id);
                     onOpenContextMenu({ kind: "entry", entry: note }, e);
                   }}
-                  className={`relative rounded-xl border flex flex-col cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] min-h-[164px] ${
-                    isCustomSort && !note.archived ? "cursor-grab active:cursor-grabbing" : ""
+                  className={`group relative rounded-xl border flex flex-col cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] min-h-[164px] ${
+                    !note.archived ? "cursor-grab active:cursor-grabbing" : ""
                   } ${isBeingDragged ? "opacity-45 scale-[0.98]" : ""} ${
-                    isDropTarget || isSelected
+                    isSelected
                       ? "ring-1 ring-[var(--accent)]/70 ring-offset-1 ring-offset-[var(--bg-canvas)]"
                       : ""
                   }`}
@@ -4643,10 +4870,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     backgroundColor: isSelected
                       ? "var(--accent-soft)"
                       : "var(--bg-surface)",
-                    borderColor:
-                      isDropTarget || isSelected
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
+                    borderColor: isSelected
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
                   }}
                 >
                   {isDropTarget && (
@@ -4699,7 +4925,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           {isSelected && <Check className="w-3 h-3" />}
                         </button>
                       )}
-                      {isCustomSort && !note.archived && (
+                      {!note.archived && (
                         <div
                           role="button"
                           tabIndex={0}
@@ -4763,7 +4989,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             }
                           }}
                           onPointerCancel={clearAllDragStates}
-                          className="touch-none select-none w-6 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0"
+                          className={`touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0 transition-opacity ${
+                            isCustomSort
+                              ? "opacity-90"
+                              : "opacity-45 sm:opacity-0 sm:group-hover:opacity-85"
+                          }`}
                         >
                           <GripVertical className="w-3.5 h-3.5" />
                         </div>
@@ -5468,7 +5698,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   }}
                   onDragEnd={clearAllDragStates}
                   onDragOver={(e) => {
-                    if (!isCustomSort || note.archived) return;
+                    if (note.archived) return;
                     if (
                       !e.dataTransfer.types.includes("application/x-kanso-note-id")
                     ) {
@@ -5494,7 +5724,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     }
                   }}
                   onDrop={(e) => {
-                    if (!isCustomSort || note.archived) return;
+                    if (note.archived) return;
                     if (
                       !e.dataTransfer.types.includes("application/x-kanso-note-id")
                     ) {
@@ -5542,9 +5772,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       : undefined),
                   }}
                   className={`group min-h-[38px] px-3 py-1.5 flex items-center gap-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
-                    isCustomSort && !note.archived
-                      ? "cursor-grab active:cursor-grabbing"
-                      : ""
+                    !note.archived ? "cursor-grab active:cursor-grabbing" : ""
                   } ${isBeingDragged ? "opacity-45 bg-[var(--accent-soft)]" : ""} ${
                     isKeyboardFocused
                       ? "ring-1 ring-inset ring-[var(--accent)]/60"
@@ -5576,7 +5804,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       </button>
                     )}
 
-                    {isCustomSort && !note.archived && (
+                    {!note.archived && (
                       <div
                         role="button"
                         tabIndex={0}
@@ -6213,6 +6441,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         );
                         const iconName = resolveNotebookIconName(nb.icon);
                         const isDropHover = noteFileDropTargetId === nb.id;
+                        const isNbBeingDragged = draggingNotebookId === nb.id;
+                        const isShelfReorderTarget =
+                          notebookDropTarget?.notebookId === nb.id;
                         const ancestors = getNotebookAncestorChain(
                           nb.id,
                           notebookMap,
@@ -6227,6 +6458,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             key={nb.id}
                             role="button"
                             tabIndex={0}
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData(
+                                "application/x-kanso-notebook-id",
+                                nb.id,
+                              );
+                              e.dataTransfer.effectAllowed = "move";
+                              activeDragNotebookIdRef.current = nb.id;
+                              setDraggingNotebookId(nb.id);
+                            }}
+                            onDragEnd={clearAllDragStates}
                             onClick={(e) =>
                               e.ctrlKey || e.metaKey
                                 ? handlePinScopeTab(makeNotebookTabKey(nb.id))
@@ -6253,44 +6495,85 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               });
                             }}
                             onDragOver={(e) => {
-                              if (
-                                e.dataTransfer.types.includes(
-                                  "application/x-kanso-note-id",
-                                )
-                              ) {
+                              const types = e.dataTransfer.types;
+                              if (types.includes("application/x-kanso-note-id")) {
                                 e.preventDefault();
                                 e.dataTransfer.dropEffect = "move";
                                 setNoteFileDropTargetId(nb.id);
+                                return;
+                              }
+                              if (
+                                types.includes("application/x-kanso-notebook-id")
+                              ) {
+                                if (activeDragNotebookIdRef.current === nb.id)
+                                  return;
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = "move";
+                                const rect =
+                                  e.currentTarget.getBoundingClientRect();
+                                const position: "before" | "after" =
+                                  e.clientX < rect.left + rect.width / 2
+                                    ? "before"
+                                    : "after";
+                                setNotebookDropTarget((prev) =>
+                                  prev?.notebookId === nb.id &&
+                                  prev.position === position
+                                    ? prev
+                                    : { notebookId: nb.id, position },
+                                );
                               }
                             }}
                             onDragLeave={(e) => {
-                              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                              if (
+                                !e.currentTarget.contains(
+                                  e.relatedTarget as Node,
+                                )
+                              ) {
                                 setNoteFileDropTargetId((prev) =>
                                   prev === nb.id ? null : prev,
+                                );
+                                setNotebookDropTarget((prev) =>
+                                  prev?.notebookId === nb.id ? null : prev,
                                 );
                               }
                             }}
                             onDrop={(e) => {
-                              if (
-                                !e.dataTransfer.types.includes(
-                                  "application/x-kanso-note-id",
-                                )
-                              ) {
+                              const types = e.dataTransfer.types;
+                              if (types.includes("application/x-kanso-note-id")) {
+                                const noteId =
+                                  e.dataTransfer.getData(
+                                    "application/x-kanso-note-id",
+                                  ) || activeDragNoteIdRef.current;
+                                clearAllDragStates();
+                                if (!noteId) return;
+                                e.preventDefault();
+                                handleMoveNoteToNotebook(noteId, nb.id, {
+                                  clearParent: true,
+                                });
                                 return;
                               }
-                              const noteId =
-                                e.dataTransfer.getData("application/x-kanso-note-id") ||
-                                activeDragNoteIdRef.current;
-                              clearAllDragStates();
-                              if (!noteId) return;
-                              e.preventDefault();
-                              handleMoveNoteToNotebook(noteId, nb.id, {
-                                clearParent: true,
-                              });
+                              if (
+                                types.includes("application/x-kanso-notebook-id")
+                              ) {
+                                const draggedNbId =
+                                  e.dataTransfer.getData(
+                                    "application/x-kanso-notebook-id",
+                                  ) || activeDragNotebookIdRef.current;
+                                const rect =
+                                  e.currentTarget.getBoundingClientRect();
+                                const position: "before" | "after" =
+                                  e.clientX < rect.left + rect.width / 2
+                                    ? "before"
+                                    : "after";
+                                clearAllDragStates();
+                                if (!draggedNbId || draggedNbId === nb.id) return;
+                                e.preventDefault();
+                                reorderNoteNotebooks(draggedNbId, nb.id, position);
+                              }
                             }}
-                            className={`group relative w-[228px] shrink-0 snap-start rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer select-none hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] ${
-                              isDropHover ? "ring-2 ring-[var(--accent)]" : ""
-                            }`}
+                            className={`group relative w-[228px] shrink-0 snap-start rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors cursor-grab active:cursor-grabbing select-none hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] ${
+                              isNbBeingDragged ? "opacity-45" : ""
+                            } ${isDropHover ? "ring-2 ring-[var(--accent)]" : ""}`}
                             style={{
                               backgroundColor: isDropHover
                                 ? "var(--accent-soft)"
@@ -6300,6 +6583,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                 : "var(--border-subtle)",
                             }}
                           >
+                            {isShelfReorderTarget && (
+                              <span
+                                aria-hidden="true"
+                                className={`pointer-events-none absolute top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent)] z-20 ${
+                                  notebookDropTarget.position === "before"
+                                    ? "-left-1.5"
+                                    : "-right-1.5"
+                                }`}
+                              />
+                            )}
                             <div className="space-y-1.5 min-w-0">
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -7897,14 +8190,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
       <NoteTemplateModal
         open={templateModalOpen}
-        onClose={() => setTemplateModalOpen(false)}
+        onClose={() => {
+          setTemplateModalOpen(false);
+          setTemplateModalNotebookId(undefined);
+        }}
         onSelectTemplate={handleCreateNoteFromTemplate}
         contextLabel={
-          drilledParentNote
-            ? `sub-page of ${drilledParentNote.title || "Untitled Note"}`
-            : activeNotebook
-              ? activeNotebook.name
+          templateModalNotebookId !== undefined
+            ? templateModalNotebookId
+              ? notebookMap.get(templateModalNotebookId)?.name ?? null
               : null
+            : drilledParentNote
+              ? `sub-page of ${drilledParentNote.title || "Untitled Note"}`
+              : activeNotebook
+                ? activeNotebook.name
+                : null
         }
       />
     </div>

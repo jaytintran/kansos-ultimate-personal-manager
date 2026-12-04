@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Archive,
   ArrowLeft,
@@ -14,15 +15,18 @@ import {
   LayoutTemplate,
   Library,
   ListChecks,
+  MoreVertical,
   PanelLeftClose,
   Pencil,
   Pin,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
+import { IconPickerPopover } from "../IconPicker";
 import {
   buildNoteChildrenMap,
   buildNotebookChildrenMap,
@@ -72,13 +76,16 @@ export interface NotesWorkspaceTreeProps {
     notebookId?: string | null;
     parentId?: string | null;
   }) => void;
-  onOpenTemplateModal?: () => void;
+  onOpenTemplateModal?: (notebookId?: string | null) => void;
   onRenameNote?: (noteId: string, newTitle: string) => void;
+  onUpdateNoteIcon?: (noteId: string, icon: string) => void;
   onDuplicateNote?: (note: Entry) => void;
   onTogglePinNote?: (note: Entry) => void;
   onDeleteNote?: (note: Entry) => void;
   onCreateNotebook: (parentId?: string | null) => void;
   onEditNotebook: (notebook: NoteNotebook) => void;
+  onRenameNotebook?: (notebookId: string, newName: string) => void;
+  onUpdateNotebookIcon?: (notebookId: string, icon: string) => void;
   onDeleteNotebook: (notebook: NoteNotebook) => void;
   onNestNotebookUnderParent: (
     draggedNotebookId: string,
@@ -169,9 +176,9 @@ const NotesWorkspaceTreeBody: React.FC<
 > = ({
   variant,
   allNotes,
-  archivedNotesCount,
-  bookNotesCount,
-  listNotesCount,
+  archivedNotesCount: _archivedNotesCount,
+  bookNotesCount: _bookNotesCount,
+  listNotesCount: _listNotesCount,
   notebooks,
   scope,
   isScopeActiveOnCanvas,
@@ -184,11 +191,14 @@ const NotesWorkspaceTreeBody: React.FC<
   onCreateNote,
   onOpenTemplateModal,
   onRenameNote,
+  onUpdateNoteIcon,
   onDuplicateNote,
   onTogglePinNote,
   onDeleteNote,
   onCreateNotebook,
   onEditNotebook,
+  onRenameNotebook,
+  onUpdateNotebookIcon,
   onDeleteNotebook,
   onNestNotebookUnderParent,
   onNestNoteUnderParent,
@@ -237,8 +247,21 @@ const NotesWorkspaceTreeBody: React.FC<
       }
     | null
   >(null);
+  const [mobileActionMenu, setMobileActionMenu] = useState<
+    | { kind: "notebook"; notebook: NoteNotebook; x: number; y: number }
+    | { kind: "page"; note: Entry; x: number; y: number }
+    | null
+  >(null);
+  const [sidebarIconTarget, setSidebarIconTarget] = useState<{
+    kind: "notebook" | "note";
+    id: string;
+  } | null>(null);
   const [renamingNoteId, setRenamingNoteId] = useState<string | null>(null);
   const [renamingNoteTitle, setRenamingNoteTitle] = useState("");
+  const [renamingNotebookId, setRenamingNotebookId] = useState<string | null>(
+    null,
+  );
+  const [renamingNotebookTitle, setRenamingNotebookTitle] = useState("");
 
   const dragNoteIdRef = useRef<string | null>(null);
   const dragNotebookIdRef = useRef<string | null>(null);
@@ -273,59 +296,6 @@ const NotesWorkspaceTreeBody: React.FC<
   );
   const openTabIdSet = useMemo(() => new Set(openTabIds), [openTabIds]);
 
-  const pinnedDescendantCountByNote = useMemo(() => {
-    const memo = new Map<string, number>();
-    const countDescendants = (noteId: string, seen = new Set<string>()): number => {
-      if (memo.has(noteId)) return memo.get(noteId)!;
-      if (seen.has(noteId)) return 0;
-      const nextSeen = new Set(seen);
-      nextSeen.add(noteId);
-      let total = 0;
-      for (const child of childrenMap.get(noteId) || []) {
-        if (openTabIdSet.has(child.id)) total += 1;
-        total += countDescendants(child.id, nextSeen);
-      }
-      memo.set(noteId, total);
-      return total;
-    };
-    allNotes.forEach((n) => {
-      countDescendants(n.id);
-    });
-    return memo;
-  }, [allNotes, childrenMap, openTabIdSet]);
-
-  const pinnedDescendantCountByNotebook = useMemo(() => {
-    const directPinnedNotes = new Map<string, number>();
-    for (const n of allNotes) {
-      if (n.notebookId && notebookMap.has(n.notebookId) && openTabIdSet.has(n.id)) {
-        directPinnedNotes.set(
-          n.notebookId,
-          (directPinnedNotes.get(n.notebookId) || 0) + 1,
-        );
-      }
-    }
-    const memo = new Map<string, number>();
-    const countDescendants = (nbId: string, seen = new Set<string>()): number => {
-      if (memo.has(nbId)) return memo.get(nbId)!;
-      if (seen.has(nbId)) return 0;
-      const nextSeen = new Set(seen);
-      nextSeen.add(nbId);
-      let total = directPinnedNotes.get(nbId) || 0;
-      for (const childNb of notebookChildrenMap.get(nbId) || []) {
-        if (pinnedScopeKeySet.has(makeNotebookTabKey(childNb.id))) {
-          total += 1;
-        }
-        total += countDescendants(childNb.id, nextSeen);
-      }
-      memo.set(nbId, total);
-      return total;
-    };
-    notebooks.forEach((nb) => {
-      countDescendants(nb.id);
-    });
-    return memo;
-  }, [allNotes, notebooks, notebookMap, notebookChildrenMap, openTabIdSet, pinnedScopeKeySet]);
-
   const normalizedSidebarSearch = sidebarSearch.trim().toLowerCase();
 
   const focusedNotebook = useMemo(
@@ -357,6 +327,15 @@ const NotesWorkspaceTreeBody: React.FC<
     }
     setRenamingNoteId(null);
     setRenamingNoteTitle("");
+  };
+
+  const commitNotebookRename = (nb: NoteNotebook) => {
+    const trimmed = renamingNotebookTitle.trim();
+    if (trimmed && trimmed !== nb.name && onRenameNotebook) {
+      onRenameNotebook(nb.id, trimmed);
+    }
+    setRenamingNotebookId(null);
+    setRenamingNotebookTitle("");
   };
 
   const toggleExpanded = (key: string) => {
@@ -457,33 +436,6 @@ const NotesWorkspaceTreeBody: React.FC<
       .sort(compareSidebarNotes);
   }, [unfiledNotes]);
 
-  // Direct count per notebook (notes in that notebook + descendant sub-notebooks)
-  const totalCountByNotebook = useMemo(() => {
-    const direct = new Map<string, number>();
-    for (const n of allNotes) {
-      if (n.notebookId && notebookMap.has(n.notebookId)) {
-        direct.set(n.notebookId, (direct.get(n.notebookId) || 0) + 1);
-      }
-    }
-    const memoTotals = new Map<string, number>();
-    const sumRecursive = (nbId: string, seen = new Set<string>()): number => {
-      if (memoTotals.has(nbId)) return memoTotals.get(nbId)!;
-      if (seen.has(nbId)) return 0;
-      const nextSeen = new Set(seen);
-      nextSeen.add(nbId);
-      let total = direct.get(nbId) || 0;
-      for (const child of notebookChildrenMap.get(nbId) || []) {
-        total += sumRecursive(child.id, nextSeen);
-      }
-      memoTotals.set(nbId, total);
-      return total;
-    };
-    notebooks.forEach((nb) => {
-      sumRecursive(nb.id);
-    });
-    return memoTotals;
-  }, [allNotes, notebooks, notebookMap, notebookChildrenMap]);
-
   const cancelSpringExpand = (onlyKey?: string) => {
     if (!springExpandRef.current) return;
     if (onlyKey && springExpandRef.current.key !== onlyKey) return;
@@ -566,10 +518,6 @@ const NotesWorkspaceTreeBody: React.FC<
     const isActiveOnCanvas = activeCanvasNoteId === note.id;
     const isPinnedTab = openTabIdSet.has(note.id);
     const isSelected = isActiveOnCanvas || isPinnedTab;
-    const pinnedInsideCount =
-      !isExpanded && hasChildren
-        ? pinnedDescendantCountByNote.get(note.id) || 0
-        : 0;
     const targetInfo = pageDropTarget?.id === note.id ? pageDropTarget : null;
     const isNestHover = targetInfo?.mode === "nest";
 
@@ -592,7 +540,7 @@ const NotesWorkspaceTreeBody: React.FC<
       <div key={note.id} className="select-none">
         <div
           ref={isActiveOnCanvas ? activeNoteRowRef : undefined}
-          draggable={!isTab && !normalizedSidebarSearch}
+          draggable={!isTab && !normalizedSidebarSearch && renamingNoteId !== note.id}
           onMouseEnter={(e) => {
             if (renamingNoteId === note.id) return;
             scheduleHoverPeek(note, e.currentTarget.getBoundingClientRect());
@@ -770,109 +718,152 @@ const NotesWorkspaceTreeBody: React.FC<
               />
             </form>
           ) : (
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
+              <span
+                className="relative shrink-0"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {!isTab && onUpdateNoteIcon ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearHoverPeek();
+                      setSidebarIconTarget((prev) =>
+                        prev?.kind === "note" && prev.id === note.id
+                          ? null
+                          : { kind: "note", id: note.id },
+                      );
+                    }}
+                    title={note.icon ? "Change page icon" : "Add page icon"}
+                    aria-label={note.icon ? "Change page icon" : "Add page icon"}
+                    className="group/icon relative w-5 h-5 -ml-0.5 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer"
+                  >
+                    <NotePageIcon
+                      icon={note.icon}
+                      className="w-3.5 h-3.5 shrink-0 opacity-90"
+                      style={{
+                        color: isSelected
+                          ? "var(--accent)"
+                          : note.icon
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                      }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full flex items-center justify-center opacity-0 group-hover/icon:opacity-100 transition-opacity"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        border: "1px solid var(--border-subtle)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      <Pencil className="w-1.5 h-1.5" />
+                    </span>
+                  </button>
+                ) : (
+                  <NotePageIcon
+                    icon={note.icon}
+                    className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-85`}
+                    style={{
+                      color: isSelected
+                        ? "var(--accent)"
+                        : note.icon
+                          ? "var(--accent)"
+                          : "var(--text-muted)",
+                    }}
+                  />
+                )}
+                {!isTab && onUpdateNoteIcon && (
+                  <IconPickerPopover
+                    open={
+                      sidebarIconTarget?.kind === "note" &&
+                      sidebarIconTarget.id === note.id
+                    }
+                    onClose={() => setSidebarIconTarget(null)}
+                    value={note.icon}
+                    onChange={(nextIcon) => onUpdateNoteIcon(note.id, nextIcon)}
+                    onClear={() => onUpdateNoteIcon(note.id, "")}
+                    allowClear
+                    clearLabel="Default"
+                    title="Page Icon"
+                    align="left"
+                  />
+                )}
+              </span>
+
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  clearHoverPeek();
+                  onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey });
+                }}
+                onDoubleClick={(e) => {
+                  if (isTab || !onRenameNote) return;
+                  e.stopPropagation();
+                  clearHoverPeek();
+                  setRenamingNoteId(note.id);
+                  setRenamingNoteTitle(note.title || "");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    clearHoverPeek();
+                    onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey });
+                  }
+                }}
+                className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
+                title={
+                  !isTab && onRenameNote
+                    ? `${note.title || "Untitled Note"} · Double-click to rename`
+                    : note.title || "Untitled Note"
+                }
+              >
+                <span
+                  className={`truncate ${isSelected ? "font-semibold" : "font-normal"}`}
+                  style={{
+                    color: isSelected
+                      ? "var(--text-primary)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  {note.title || "Untitled Note"}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {!isTab && renamingNoteId !== note.id && isPinnedTab && (
+            <div className="flex items-center shrink-0">
+              <Pin
+                className="w-3 h-3 shrink-0"
+                style={{ color: "var(--accent)" }}
+                aria-label="Open in tab bar"
+              />
+            </div>
+          )}
+
+          {isTab && renamingNoteId !== note.id && (
             <button
               type="button"
               onClick={(e) => {
-                clearHoverPeek();
-                onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey });
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                setMobileActionMenu({
+                  kind: "page",
+                  note,
+                  x: rect.right,
+                  y: rect.bottom + 4,
+                });
               }}
-              className="flex-1 min-w-0 flex items-center gap-1.5 text-left py-0.5 cursor-pointer"
+              title="Page actions"
+              aria-label={`Actions for ${note.title || "Untitled Note"}`}
+              className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
             >
-              <NotePageIcon
-                icon={note.icon}
-                className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-85`}
-                style={{
-                  color: isSelected
-                    ? "var(--accent)"
-                    : note.icon
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                }}
-              />
-              <span
-                className={`truncate ${isSelected ? "font-semibold" : "font-normal"}`}
-                style={{
-                  color: isSelected
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                }}
-              >
-                {note.title || "Untitled Note"}
-              </span>
+              <MoreVertical className="w-4 h-4" />
             </button>
-          )}
-
-          {renamingNoteId !== note.id &&
-            (pinnedInsideCount > 0 || isPinnedTab) && (
-              <div className="flex items-center gap-1 shrink-0">
-                {pinnedInsideCount > 0 && (
-                  <span
-                    className="inline-flex items-center gap-0.5 text-[10.5px] font-mono tabular-nums"
-                    style={{ color: "var(--accent)" }}
-                    title={`${pinnedInsideCount} pinned inside`}
-                  >
-                    <Pin className="w-2.5 h-2.5 shrink-0" />
-                    <span>{pinnedInsideCount}</span>
-                  </span>
-                )}
-                {isPinnedTab && (
-                  <Pin
-                    className="w-3 h-3 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                    aria-label="Open in tab bar"
-                  />
-                )}
-              </div>
-            )}
-
-          {isTab && renamingNoteId !== note.id && (
-            <div className="flex items-center gap-0.5 shrink-0 opacity-75">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExpandedKeysTrue([`note:${note.id}`]);
-                  onCreateNote({
-                    notebookId: note.notebookId ?? null,
-                    parentId: note.id,
-                  });
-                }}
-                title={`Add sub-page inside ${note.title || "Untitled Note"}`}
-                aria-label={`Add sub-page inside ${note.title || "Untitled Note"}`}
-                className="w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-              {onRenameNote && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setRenamingNoteId(note.id);
-                    setRenamingNoteTitle(note.title || "");
-                  }}
-                  title="Rename note"
-                  aria-label={`Rename ${note.title || "Untitled Note"}`}
-                  className="w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-              )}
-              {onDeleteNote && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteNote(note);
-                  }}
-                  title="Delete note"
-                  aria-label={`Delete ${note.title || "Untitled Note"}`}
-                  className="w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
           )}
         </div>
 
@@ -914,14 +905,9 @@ const NotesWorkspaceTreeBody: React.FC<
       : allRoots;
     const hasBranch = allChildNotebooks.length > 0 || allRoots.length > 0;
     const hasVisibleBranch = childNotebooks.length > 0 || roots.length > 0;
-    const totalCount = totalCountByNotebook.get(nb.id) || 0;
     const isNbExpanded = normalizedSidebarSearch
       ? hasVisibleBranch
       : Boolean(expandedNodes[`nb:${nb.id}`]);
-    const pinnedInsideCount =
-      !isNbExpanded && hasBranch
-        ? pinnedDescendantCountByNotebook.get(nb.id) || 0
-        : 0;
     const dropKey = `nb:${nb.id}`;
     const isDropHover = dropHighlightKey === dropKey;
     const targetInfo = nbDropTarget?.id === nb.id ? nbDropTarget : null;
@@ -945,7 +931,7 @@ const NotesWorkspaceTreeBody: React.FC<
     return (
       <div key={nb.id} className="space-y-0.5">
         <div
-          draggable={!isTab && !normalizedSidebarSearch}
+          draggable={!isTab && !normalizedSidebarSearch && renamingNotebookId !== nb.id}
           onDragStart={(e) => {
             clearHoverPeek();
             e.stopPropagation();
@@ -965,12 +951,16 @@ const NotesWorkspaceTreeBody: React.FC<
               scheduleSpringExpand(`nb:${nb.id}`, isNbExpanded, hasBranch);
               return;
             }
-            if (
-              types.includes("application/x-kanso-notebook-id") &&
-              dragNotebookIdRef.current &&
-              dragNotebookIdRef.current !== nb.id &&
-              !wouldCreateNotebookCycle(dragNotebookIdRef.current, nb.id, notebooks)
-            ) {
+            if (types.includes("application/x-kanso-notebook-id")) {
+              const draggedId = dragNotebookIdRef.current;
+              if (draggedId) {
+                if (
+                  draggedId === nb.id ||
+                  wouldCreateNotebookCycle(draggedId, nb.id, notebooks)
+                ) {
+                  return;
+                }
+              }
               e.preventDefault();
               e.stopPropagation();
               const rect = e.currentTarget.getBoundingClientRect();
@@ -1101,55 +1091,156 @@ const NotesWorkspaceTreeBody: React.FC<
               ))}
           </button>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              if (e.ctrlKey || e.metaKey) {
+          {renamingNotebookId === nb.id ? (
+            <form
+              onSubmit={(e) => {
                 e.preventDefault();
-                onPinScopeTab?.(makeNotebookTabKey(nb.id));
-              } else {
-                onSelectScope({ kind: "notebook", notebookId: nb.id });
-              }
-            }}
-            className="flex-1 min-w-0 flex items-center gap-1.5 text-left py-0.5 cursor-pointer"
-            title={`${nb.name} · Ctrl+Click to pin tab`}
-          >
-            <DynamicIcon
-              name={nb.icon || "BookOpen"}
-              className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-              style={{
-                color: active ? "var(--accent)" : undefined,
+                commitNotebookRename(nb);
               }}
-            />
-            <span
-              className={`truncate ${active ? "font-semibold" : "font-medium"}`}
-              style={{
-                color: active ? "var(--text-primary)" : "var(--text-secondary)",
-              }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5"
             >
-              {nb.name}
-            </span>
-          </button>
-
-          <div className="flex items-center gap-0.5 shrink-0">
-            {!isTab && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExpandedKeysTrue([`nb:${nb.id}`]);
-                  setFocusedNotebookId(nb.id);
-                  onSelectScope({ kind: "notebook", notebookId: nb.id });
+              <DynamicIcon
+                name={nb.icon || "BookOpen"}
+                className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
+                style={{ color: "var(--accent)" }}
+              />
+              <input
+                type="text"
+                autoFocus
+                value={renamingNotebookTitle}
+                onChange={(e) => setRenamingNotebookTitle(e.target.value)}
+                onBlur={() => commitNotebookRename(nb)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setRenamingNotebookId(null);
+                    setRenamingNotebookTitle("");
+                  }
                 }}
-                title={`Focus ${nb.name} as sidebar root`}
-                aria-label={`Focus ${nb.name} in sidebar`}
-                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-5 h-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer transition-opacity"
+                placeholder="Notebook name"
+                className="flex-1 min-w-0 px-1.5 py-0.5 rounded border text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--bg-input)",
+                  borderColor: "var(--accent)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            </form>
+          ) : (
+            <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
+              <span
+                className="relative shrink-0"
+                onClick={(e) => e.stopPropagation()}
               >
-                <Crosshair className="w-3 h-3" />
-              </button>
-            )}
-            {isTab && (
-              <>
+                {!isTab && onUpdateNotebookIcon ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearHoverPeek();
+                      setSidebarIconTarget((prev) =>
+                        prev?.kind === "notebook" && prev.id === nb.id
+                          ? null
+                          : { kind: "notebook", id: nb.id },
+                      );
+                    }}
+                    title="Change notebook icon"
+                    aria-label={`Change icon for ${nb.name}`}
+                    className="group/icon relative w-5 h-5 -ml-0.5 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer"
+                  >
+                    <DynamicIcon
+                      name={nb.icon || "BookOpen"}
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{
+                        color: active ? "var(--accent)" : undefined,
+                      }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full flex items-center justify-center opacity-0 group-hover/icon:opacity-100 transition-opacity"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        border: "1px solid var(--border-subtle)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      <Pencil className="w-1.5 h-1.5" />
+                    </span>
+                  </button>
+                ) : (
+                  <DynamicIcon
+                    name={nb.icon || "BookOpen"}
+                    className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
+                    style={{
+                      color: active ? "var(--accent)" : undefined,
+                    }}
+                  />
+                )}
+                {onUpdateNotebookIcon && (
+                  <IconPickerPopover
+                    open={
+                      sidebarIconTarget?.kind === "notebook" &&
+                      sidebarIconTarget.id === nb.id
+                    }
+                    onClose={() => setSidebarIconTarget(null)}
+                    value={nb.icon || "BookOpen"}
+                    onChange={(nextIcon) => onUpdateNotebookIcon(nb.id, nextIcon)}
+                    title="Notebook Icon"
+                    align="left"
+                  />
+                )}
+              </span>
+
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault();
+                    onPinScopeTab?.(makeNotebookTabKey(nb.id));
+                  } else {
+                    onSelectScope({ kind: "notebook", notebookId: nb.id });
+                  }
+                }}
+                onDoubleClick={(e) => {
+                  if (isTab || !onRenameNotebook) return;
+                  e.stopPropagation();
+                  setRenamingNotebookId(nb.id);
+                  setRenamingNotebookTitle(nb.name);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    if (e.ctrlKey || e.metaKey) {
+                      onPinScopeTab?.(makeNotebookTabKey(nb.id));
+                    } else {
+                      onSelectScope({ kind: "notebook", notebookId: nb.id });
+                    }
+                  }
+                }}
+                className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
+                title={
+                  !isTab && onRenameNotebook
+                    ? `${nb.name} · Double-click to rename`
+                    : nb.name
+                }
+              >
+                <span
+                  className={`truncate ${active ? "font-semibold" : "font-medium"}`}
+                  style={{
+                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                  }}
+                >
+                  {nb.name}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {renamingNotebookId !== nb.id && (
+            <div className="flex items-center gap-1 shrink-0">
+              {!isTab && (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -1158,90 +1249,64 @@ const NotesWorkspaceTreeBody: React.FC<
                     setFocusedNotebookId(nb.id);
                     onSelectScope({ kind: "notebook", notebookId: nb.id });
                   }}
-                  title={`Focus ${nb.name}`}
-                  aria-label={`Focus ${nb.name}`}
-                  className="opacity-70 hover:opacity-100 w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+                  title={`Focus ${nb.name} as sidebar root`}
+                  aria-label={`Focus ${nb.name} in sidebar`}
+                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-5 h-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer transition-opacity"
                 >
-                  <Crosshair className="w-3.5 h-3.5" />
+                  <Crosshair className="w-3 h-3" />
                 </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setExpandedKeysTrue([`nb:${nb.id}`]);
-                    onCreateNote({ notebookId: nb.id, parentId: null });
-                  }}
-                  title={`New note in ${nb.name}`}
-                  aria-label={`New note in ${nb.name}`}
-                  className="opacity-70 hover:opacity-100 w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+              )}
+              {!isTab && isPinnedTab && (
+                <span
+                  className="w-4 flex items-center justify-end shrink-0"
+                  style={{ color: "var(--accent)" }}
+                  title="Pinned tab"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCreateNotebook(nb.id);
-                  }}
-                  title={`New sub-notebook inside ${nb.name}`}
-                  aria-label={`New sub-notebook inside ${nb.name}`}
-                  className="opacity-70 hover:opacity-100 w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onEditNotebook(nb);
-                  }}
-                  title="Edit notebook"
-                  aria-label={`Edit ${nb.name}`}
-                  className="opacity-70 hover:opacity-100 w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteNotebook(nb);
-                  }}
-                  title="Delete notebook"
-                  aria-label={`Delete ${nb.name}`}
-                  className="opacity-70 hover:opacity-100 w-7 h-7 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
-            {pinnedInsideCount > 0 && (
-              <span
-                className="inline-flex items-center gap-0.5 text-[10.5px] font-mono tabular-nums shrink-0 mr-0.5"
-                style={{ color: "var(--accent)" }}
-                title={`${pinnedInsideCount} pinned inside`}
-              >
-                <Pin className="w-2.5 h-2.5 shrink-0" />
-                <span>{pinnedInsideCount}</span>
-              </span>
-            )}
-            {isPinnedTab ? (
-              <span
-                className="w-5 flex items-center justify-end shrink-0"
-                style={{ color: "var(--accent)" }}
-                title="Pinned tab"
-              >
-                <Pin className="w-3 h-3 shrink-0" />
-              </span>
-            ) : (
-              <span
-                className="font-mono tabular-nums text-[11px] w-5 text-right shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {totalCount}
-              </span>
-            )}
-          </div>
+                  <Pin className="w-3 h-3 shrink-0" />
+                </span>
+              )}
+              {isTab && (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedKeysTrue([`nb:${nb.id}`]);
+                      onCreateNote({ notebookId: nb.id, parentId: null });
+                    }}
+                    title={`New note in ${nb.name}`}
+                    aria-label={`New note in ${nb.name}`}
+                    className="h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:opacity-90 cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>New Note</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      setMobileActionMenu({
+                        kind: "notebook",
+                        notebook: nb,
+                        x: rect.right,
+                        y: rect.bottom + 4,
+                      });
+                    }}
+                    title={`More actions for ${nb.name}`}
+                    aria-label={`More actions for ${nb.name}`}
+                    className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                  >
+                    <MoreVertical className="w-4 h-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {isNbExpanded && hasBranch && (
@@ -1344,25 +1409,21 @@ const NotesWorkspaceTreeBody: React.FC<
       {
         kind: "all" as const,
         label: "All Notes",
-        count: allNotes.length,
         icon: BookOpen,
       },
       {
         kind: "book_notes" as const,
         label: "Books",
-        count: bookNotesCount,
         icon: Library,
       },
       {
         kind: "list_notes" as const,
         label: "Lists",
-        count: listNotesCount,
         icon: ListChecks,
       },
       {
         kind: "unfiled" as const,
         label: "Unfiled",
-        count: unfiledNotes.length,
         icon: FolderOpen,
         isDropUnfiled: true as const,
       },
@@ -1371,13 +1432,7 @@ const NotesWorkspaceTreeBody: React.FC<
     return base.filter((item) =>
       item.label.toLowerCase().includes(normalizedSidebarSearch),
     );
-  }, [
-    allNotes.length,
-    bookNotesCount,
-    listNotesCount,
-    unfiledNotes.length,
-    normalizedSidebarSearch,
-  ]);
+  }, [normalizedSidebarSearch]);
 
   const visibleRootNotebooks = useMemo(
     () =>
@@ -1711,12 +1766,8 @@ const NotesWorkspaceTreeBody: React.FC<
                             {item.label}
                           </span>
                         </span>
-                        {isSmartPinned ? (
+                        {!isTab && isSmartPinned && (
                           <Pin className="w-3 h-3 shrink-0" />
-                        ) : (
-                          <span className="font-mono tabular-nums text-[10.5px] opacity-75 shrink-0">
-                            {item.count}
-                          </span>
                         )}
                       </button>
                     );
@@ -1737,7 +1788,9 @@ const NotesWorkspaceTreeBody: React.FC<
                   ) {
                     return;
                   }
-                  if (!draggingNotebookHasParent) return;
+                  if (dragNotebookIdRef.current && !draggingNotebookHasParent) {
+                    return;
+                  }
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";
                   setDropHighlightKey("nb:root");
@@ -1760,6 +1813,8 @@ const NotesWorkspaceTreeBody: React.FC<
                     dragNotebookIdRef.current;
                   clearDragLocal();
                   if (!draggedNbId) return;
+                  const draggedNb = notebookMap.get(draggedNbId);
+                  if (!draggedNb?.parentId) return;
                   e.preventDefault();
                   onNestNotebookUnderParent(draggedNbId, null);
                 }}
@@ -1985,15 +2040,11 @@ const NotesWorkspaceTreeBody: React.FC<
                   Archive
                 </span>
               </span>
-              {isArchivePinned ? (
+              {!isTab && isArchivePinned && (
                 <Pin
                   className="w-3 h-3 shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
-              ) : (
-                <span className="font-mono tabular-nums text-[11px] opacity-75 shrink-0">
-                  {archivedNotesCount}
-                </span>
               )}
             </button>
           </div>
@@ -2341,6 +2392,213 @@ const NotesWorkspaceTreeBody: React.FC<
           </div>
         </div>
       )}
+
+      {/* Mobile Three-Dots Action Menu (Notebook & Note Page rows) */}
+      {mobileActionMenu &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[85]"
+            onClick={() => setMobileActionMenu(null)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMobileActionMenu(null);
+            }}
+          >
+            <div
+              role="menu"
+              onClick={(e) => e.stopPropagation()}
+              className="fixed w-56 rounded-xl border p-1 space-y-0.5"
+              style={{
+                left:
+                  typeof window !== "undefined"
+                    ? Math.min(
+                        Math.max(12, mobileActionMenu.x - 224),
+                        window.innerWidth - 236,
+                      )
+                    : 12,
+                top:
+                  typeof window !== "undefined"
+                    ? Math.min(
+                        Math.max(12, mobileActionMenu.y),
+                        window.innerHeight -
+                          (mobileActionMenu.kind === "notebook" ? 260 : 150),
+                      )
+                    : mobileActionMenu.y,
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-popover)",
+              }}
+            >
+              <div
+                className="px-2.5 py-1 text-[11px] font-semibold truncate border-b mb-0.5"
+                style={{
+                  color: "var(--text-muted)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                {mobileActionMenu.kind === "notebook"
+                  ? mobileActionMenu.notebook.name
+                  : mobileActionMenu.note.title || "Untitled Note"}
+              </div>
+
+              {mobileActionMenu.kind === "notebook" ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = mobileActionMenu.notebook;
+                      setMobileActionMenu(null);
+                      setExpandedKeysTrue([`nb:${target.id}`]);
+                      setFocusedNotebookId(target.id);
+                      onSelectScope({ kind: "notebook", notebookId: target.id });
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Crosshair className="w-3.5 h-3.5 opacity-75" />
+                    <span>Focus</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = mobileActionMenu.notebook;
+                      setMobileActionMenu(null);
+                      setExpandedKeysTrue([`nb:${target.id}`]);
+                      onCreateNotebook(target.id);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <FolderPlus className="w-3.5 h-3.5 opacity-75" />
+                    <span>New Sub-notebook</span>
+                  </button>
+                  {onOpenTemplateModal && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const target = mobileActionMenu.notebook;
+                        setMobileActionMenu(null);
+                        setExpandedKeysTrue([`nb:${target.id}`]);
+                        onOpenTemplateModal(target.id);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <LayoutTemplate className="w-3.5 h-3.5 opacity-75" />
+                      <span>New Note from Template</span>
+                    </button>
+                  )}
+                  {onUpdateNotebookIcon && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const target = mobileActionMenu.notebook;
+                        setMobileActionMenu(null);
+                        setSidebarIconTarget({
+                          kind: "notebook",
+                          id: target.id,
+                        });
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 opacity-75" />
+                      <span>Change Icon</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = mobileActionMenu.notebook;
+                      setMobileActionMenu(null);
+                      onEditNotebook(target);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Pencil className="w-3.5 h-3.5 opacity-75" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = mobileActionMenu.notebook;
+                      setMobileActionMenu(null);
+                      onDeleteNotebook(target);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--danger)" }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = mobileActionMenu.note;
+                      setMobileActionMenu(null);
+                      setExpandedKeysTrue([`note:${target.id}`]);
+                      onCreateNote({
+                        notebookId: target.notebookId ?? null,
+                        parentId: target.id,
+                      });
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Plus className="w-3.5 h-3.5 opacity-75" />
+                    <span>Add Sub-page</span>
+                  </button>
+                  {onRenameNote && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const target = mobileActionMenu.note;
+                        setMobileActionMenu(null);
+                        setRenamingNoteId(target.id);
+                        setRenamingNoteTitle(target.title || "");
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <Pencil className="w-3.5 h-3.5 opacity-75" />
+                      <span>Rename</span>
+                    </button>
+                  )}
+                  {onDeleteNote && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const target = mobileActionMenu.note;
+                        setMobileActionMenu(null);
+                        onDeleteNote(target);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--danger)" }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };
@@ -2366,7 +2624,7 @@ export const NotesWorkspaceTab: React.FC<NotesWorkspaceTreeProps> = (props) => {
           {onOpenTemplateModal && (
             <button
               type="button"
-              onClick={onOpenTemplateModal}
+              onClick={() => onOpenTemplateModal()}
               title="New note from template"
               aria-label="New note from template"
               className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
@@ -2475,7 +2733,7 @@ export const NotesLeftSidebar: React.FC<NotesLeftSidebarProps> = ({
             {treeProps.onOpenTemplateModal && (
               <button
                 type="button"
-                onClick={treeProps.onOpenTemplateModal}
+                onClick={() => treeProps.onOpenTemplateModal?.()}
                 title="New note from template"
                 aria-label="New note from template"
                 className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
