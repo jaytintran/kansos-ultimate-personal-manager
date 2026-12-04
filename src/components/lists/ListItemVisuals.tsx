@@ -46,6 +46,32 @@ export interface ItemCardStatusMeta {
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
 }
 
+export interface ListsItemVisibility {
+  checkbox: boolean;
+  dragHandle: boolean;
+  status: boolean;
+  subtitle: boolean;
+  dueDate: boolean;
+  tags: boolean;
+  link: boolean;
+  cover: boolean;
+  resourceBadge: boolean;
+  hideGridFooter: boolean;
+}
+
+export const DEFAULT_LISTS_ITEM_VISIBILITY: ListsItemVisibility = {
+  checkbox: true,
+  dragHandle: true,
+  status: true,
+  subtitle: true,
+  dueDate: true,
+  tags: true,
+  link: true,
+  cover: true,
+  resourceBadge: true,
+  hideGridFooter: false,
+};
+
 interface CommonItemHandlersProps {
   item: ListItem;
   itemList?: ListCollection;
@@ -59,6 +85,7 @@ interface CommonItemHandlersProps {
   isKeyboardFocused?: boolean;
   isChecked: boolean;
   selectionActive: boolean;
+  visibility?: ListsItemVisibility;
   resumeLabel: string | null;
   bookLink: BookNoteLink | null;
   linkedBookTitle?: string | null;
@@ -87,6 +114,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
   isSelectedForEdit,
   isKeyboardFocused = false,
   isChecked,
+  visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
   resumeLabel,
   renderStatusButton,
   dragHandle,
@@ -210,94 +238,99 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
         />
       )}
 
-      {/* Always-accessible Checkbox + Drag Handle */}
-      <div className="flex items-center gap-1 shrink-0">
-        {dragHandle}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleSelection();
-          }}
-          aria-label={isChecked ? "Deselect item" : "Select item"}
-          className={`h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-opacity cursor-pointer ${
-            isChecked
-              ? "opacity-100"
-              : "opacity-65 sm:opacity-50 group-hover:opacity-100"
-          }`}
-          style={{
-            color: isChecked ? "var(--accent)" : "var(--text-muted)",
-          }}
-        >
-          {isChecked ? (
-            <CheckSquare className="w-4 h-4" />
-          ) : (
-            <Square className="w-4 h-4" />
-          )}
-        </button>
-      </div>
-
-      {/* Left Thumbnail Box */}
-      {ytCourseInfo ? (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onPlayYouTube();
-          }}
-          title={resumeLabel ? `Resume course (${resumeLabel})` : "Play course"}
-          className="relative w-12 h-9 sm:w-14 sm:h-10 rounded-lg overflow-hidden border shrink-0 group/thumb cursor-pointer"
-          style={{
-            background: palette.bg,
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          {effectiveCoverSrc ? (
-            <img
-              src={effectiveCoverSrc}
-              alt={item.title}
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              onError={() => setFailedSrc(effectiveCoverSrc)}
-              className={`w-full h-full object-cover ${
-                isDone ? "opacity-60 grayscale-[50%]" : ""
+      {/* Checkbox + Drag Handle */}
+      {(visibility.checkbox || (visibility.dragHandle && dragHandle)) && (
+        <div className="flex items-center gap-1 shrink-0">
+          {visibility.dragHandle ? dragHandle : null}
+          {visibility.checkbox && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelection();
+              }}
+              aria-label={isChecked ? "Deselect item" : "Select item"}
+              className={`h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-opacity cursor-pointer ${
+                isChecked
+                  ? "opacity-100"
+                  : "opacity-65 sm:opacity-50 group-hover:opacity-100"
               }`}
-            />
-          ) : null}
-          <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
-            <Play className="w-3.5 h-3.5 text-white fill-white" />
-          </span>
-        </button>
-      ) : (
-        <div
-          className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden border shrink-0 flex items-center justify-center"
-          style={{
-            background: effectiveCoverSrc ? "var(--bg-surface-subtle)" : palette.bg,
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          {effectiveCoverSrc ? (
-            <img
-              src={effectiveCoverSrc}
-              alt=""
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              onError={() => setFailedSrc(effectiveCoverSrc)}
-              className={`w-full h-full object-cover ${
-                isDone ? "opacity-60 grayscale-[50%]" : ""
-              }`}
-            />
-          ) : (
-            <FileText
-              className="w-4 h-4 opacity-55"
-              style={{ color: palette.fg }}
-            />
+              style={{
+                color: isChecked ? "var(--accent)" : "var(--text-muted)",
+              }}
+            >
+              {isChecked ? (
+                <CheckSquare className="w-4 h-4" />
+              ) : (
+                <Square className="w-4 h-4" />
+              )}
+            </button>
           )}
         </div>
       )}
 
+      {/* Left Thumbnail Box */}
+      {visibility.cover &&
+        (ytCourseInfo ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlayYouTube();
+            }}
+            title={resumeLabel ? `Resume course (${resumeLabel})` : "Play course"}
+            className="relative w-12 h-9 sm:w-14 sm:h-10 rounded-lg overflow-hidden border shrink-0 group/thumb cursor-pointer"
+            style={{
+              background: palette.bg,
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {effectiveCoverSrc ? (
+              <img
+                src={effectiveCoverSrc}
+                alt={item.title}
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                onError={() => setFailedSrc(effectiveCoverSrc)}
+                className={`w-full h-full object-cover ${
+                  isDone ? "opacity-60 grayscale-[50%]" : ""
+                }`}
+              />
+            ) : null}
+            <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
+              <Play className="w-3.5 h-3.5 text-white fill-white" />
+            </span>
+          </button>
+        ) : (
+          <div
+            className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden border shrink-0 flex items-center justify-center"
+            style={{
+              background: effectiveCoverSrc ? "var(--bg-surface-subtle)" : palette.bg,
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {effectiveCoverSrc ? (
+              <img
+                src={effectiveCoverSrc}
+                alt=""
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                onError={() => setFailedSrc(effectiveCoverSrc)}
+                className={`w-full h-full object-cover ${
+                  isDone ? "opacity-60 grayscale-[50%]" : ""
+                }`}
+              />
+            ) : (
+              <FileText
+                className="w-4 h-4 opacity-55"
+                style={{ color: palette.fg }}
+              />
+            )}
+          </div>
+        ))}
+
       {/* Status Icon + Popover (hidden in Resources lists) */}
-      {!isResourceItem && renderStatusButton()}
+      {visibility.status && !isResourceItem && renderStatusButton()}
 
       {/* Title (Double-click to inline edit; calm view: no clutter) */}
       <div className="flex-1 min-w-0">
@@ -343,7 +376,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
             >
               {item.title}
             </span>
-            {ytCourseInfo && resumeLabel && (
+            {visibility.link && ytCourseInfo && resumeLabel && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -360,96 +393,100 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
                 <span>{resumeLabel}</span>
               </button>
             )}
-            {isResourceItem && item.resourceType?.trim() && (
-              <span
-                className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {item.resourceType.trim()}
-              </span>
-            )}
+            {visibility.resourceBadge &&
+              isResourceItem &&
+              item.resourceType?.trim() && (
+                <span
+                  className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {item.resourceType.trim()}
+                </span>
+              )}
           </div>
         )}
       </div>
 
       {/* Right Controls: Soft-tinted Clickable Due Date Badge + Always-Accessible Open Button */}
       <div className="flex items-center gap-1.5 shrink-0">
-        <div className="relative">
-          {dueLabel ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setDuePopoverOpen((o) => !o);
-              }}
-              title="Click to edit due date"
-              className="h-7 px-2 rounded-lg text-[11px] font-mono tabular-nums inline-flex items-center gap-1 transition-colors hover:brightness-95 cursor-pointer"
-              style={{
-                backgroundColor: isOverdue
-                  ? "color-mix(in srgb, var(--danger) 12%, transparent)"
-                  : "var(--bg-surface-subtle)",
-                color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
-              }}
-            >
-              <Calendar className="w-3 h-3 shrink-0 opacity-75" />
-              <span>{dueLabel}</span>
-            </button>
-          ) : onInlineUpdateDueDate ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setDuePopoverOpen((o) => !o);
-              }}
-              title="Set due date"
-              aria-label="Set due date"
-              className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-opacity cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                duePopoverOpen
-                  ? "opacity-100"
-                  : "opacity-0 group-hover:opacity-100 focus:opacity-100"
-              }`}
-              style={{ color: "var(--text-muted)" }}
-            >
-              <Calendar className="w-3 h-3 shrink-0" />
-              <span className="hidden sm:inline">Due</span>
-            </button>
-          ) : null}
-
-          {duePopoverOpen && onInlineUpdateDueDate && (
-            <>
-              <div
-                className="fixed inset-0 z-40"
+        {visibility.dueDate && (
+          <div className="relative">
+            {dueLabel ? (
+              <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setDuePopoverOpen(false);
+                  setDuePopoverOpen((o) => !o);
                 }}
-              />
-              <div
-                role="dialog"
-                aria-label="Set due date"
-                onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-full mt-1.5 z-50 w-[280px] sm:w-[296px] p-3 rounded-xl border"
+                title="Click to edit due date"
+                className="h-7 px-2 rounded-lg text-[11px] font-mono tabular-nums inline-flex items-center gap-1 transition-colors hover:brightness-95 cursor-pointer"
                 style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-strong)",
-                  boxShadow: "var(--shadow-popover)",
+                  backgroundColor: isOverdue
+                    ? "color-mix(in srgb, var(--danger) 12%, transparent)"
+                    : "var(--bg-surface-subtle)",
+                  color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
                 }}
               >
-                <KansoCalendarPanel
-                  value={dueKey}
-                  compact
-                  onSelectDate={(nextKey) => {
-                    onInlineUpdateDueDate(nextKey ?? "");
+                <Calendar className="w-3 h-3 shrink-0 opacity-75" />
+                <span>{dueLabel}</span>
+              </button>
+            ) : onInlineUpdateDueDate ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDuePopoverOpen((o) => !o);
+                }}
+                title="Set due date"
+                aria-label="Set due date"
+                className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-opacity cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                  duePopoverOpen
+                    ? "opacity-100"
+                    : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                }`}
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Calendar className="w-3 h-3 shrink-0" />
+                <span className="hidden sm:inline">Due</span>
+              </button>
+            ) : null}
+
+            {duePopoverOpen && onInlineUpdateDueDate && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setDuePopoverOpen(false);
                   }}
                 />
-              </div>
-            </>
-          )}
-        </div>
+                <div
+                  role="dialog"
+                  aria-label="Set due date"
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-full mt-1.5 z-50 w-[280px] sm:w-[296px] p-3 rounded-xl border"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  <KansoCalendarPanel
+                    value={dueKey}
+                    compact
+                    onSelectDate={(nextKey) => {
+                      onInlineUpdateDueDate(nextKey ?? "");
+                      setDuePopoverOpen(false);
+                    }}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         <button
           type="button"
@@ -499,6 +536,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   isSelectedForEdit,
   isChecked,
   selectionActive,
+  visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
   resumeLabel,
   bookLink,
   linkedBookTitle,
@@ -532,6 +570,21 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     item.status !== "done" &&
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
+
+  const showResourceBadge =
+    visibility.resourceBadge && isResourceItem && Boolean(item.resourceType?.trim());
+  const showDueDate = visibility.dueDate && Boolean(dueLabel);
+  const showTags = visibility.tags && Boolean(item.tags && item.tags.length > 0);
+  const showExternalLink = visibility.link && Boolean(validUrl && !ytCourseInfo);
+  const showBookLink =
+    visibility.link && Boolean(bookLink && linkedBookTitle && onJumpToBook);
+  const showFooter =
+    !visibility.hideGridFooter &&
+    (showResourceBadge ||
+      showDueDate ||
+      showTags ||
+      showExternalLink ||
+      showBookLink);
 
   return (
     <div
@@ -587,153 +640,159 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       )}
 
       {/* Uniform 16:9 Top Banner (Real Cover / YouTube Resume Card / Deterministic Soft Tinted Box) */}
-      <div
-        className="relative aspect-video w-full overflow-hidden border-b shrink-0"
-        style={{
-          background: showImageCover || showYouTubeCover ? "var(--bg-surface-subtle)" : palette.bg,
-          borderColor: "var(--border-subtle)",
-        }}
-      >
-        {showYouTubeCover && ytCourseInfo ? (
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              onPlayYouTube();
-            }}
-            className="w-full h-full relative group/thumb cursor-pointer"
-          >
-            {ytCourseInfo.thumbnailUrl && failedSrc !== ytCourseInfo.thumbnailUrl ? (
-              <img
-                src={ytCourseInfo.thumbnailUrl}
-                alt={item.title}
-                referrerPolicy="no-referrer"
-                onError={() => setFailedSrc(ytCourseInfo.thumbnailUrl)}
-                className={`w-full h-full object-cover transition-transform duration-200 group-hover/thumb:scale-[1.03] ${
-                  isDone ? "opacity-60 grayscale-[55%]" : ""
-                }`}
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center">
-                <Play className="w-7 h-7" style={{ color: "var(--accent)" }} />
-              </div>
-            )}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end justify-between p-3">
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold shadow-sm"
-                style={{
-                  backgroundColor: "var(--accent)",
-                  color: "var(--accent-fg)",
-                }}
-              >
-                <Play className="w-3 h-3 fill-current" />
-                <span>{resumeLabel ? "Resume" : "Play Course"}</span>
-              </span>
-              {resumeLabel && (
-                <span className="px-2 py-0.5 rounded-md bg-black/75 text-white text-[11px] font-mono tabular-nums">
-                  {resumeLabel}
-                </span>
+      {visibility.cover && (
+        <div
+          className="relative aspect-video w-full overflow-hidden border-b shrink-0"
+          style={{
+            background: showImageCover || showYouTubeCover ? "var(--bg-surface-subtle)" : palette.bg,
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {showYouTubeCover && ytCourseInfo ? (
+            <div
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlayYouTube();
+              }}
+              className="w-full h-full relative group/thumb cursor-pointer"
+            >
+              {ytCourseInfo.thumbnailUrl && failedSrc !== ytCourseInfo.thumbnailUrl ? (
+                <img
+                  src={ytCourseInfo.thumbnailUrl}
+                  alt={item.title}
+                  referrerPolicy="no-referrer"
+                  onError={() => setFailedSrc(ytCourseInfo.thumbnailUrl)}
+                  className={`w-full h-full object-cover transition-transform duration-200 group-hover/thumb:scale-[1.03] ${
+                    isDone ? "opacity-60 grayscale-[55%]" : ""
+                  }`}
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center">
+                  <Play className="w-7 h-7" style={{ color: "var(--accent)" }} />
+                </div>
+              )}
+              {visibility.link && (
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end justify-between p-3">
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold shadow-sm"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>{resumeLabel ? "Resume" : "Play Course"}</span>
+                  </span>
+                  {resumeLabel && (
+                    <span className="px-2 py-0.5 rounded-md bg-black/75 text-white text-[11px] font-mono tabular-nums">
+                      {resumeLabel}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
-          </div>
-        ) : showImageCover && src ? (
-          <img
-            src={src}
-            alt={item.title}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            onError={() => setFailedSrc(src)}
-            className={`w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02] ${
-              isDone ? "opacity-60 grayscale-[55%]" : ""
-            }`}
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center">
-            <span
-              className="text-[11px] font-semibold uppercase tracking-widest opacity-40 select-none"
-              style={{ color: palette.fg }}
-            >
-              {isResourceItem
-                ? item.resourceType?.trim() || "Resource"
-                : statusMeta.chipLabel}
-            </span>
-          </div>
-        )}
-
-        {/* Hover Actions Overlay (Checkbox top-left, Open + Menu top-right) */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleSelection();
-          }}
-          aria-label={isChecked ? "Deselect item" : "Select item"}
-          className={`absolute top-2.5 left-2.5 z-10 h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm transition-opacity cursor-pointer ${
-            isChecked || selectionActive
-              ? "opacity-100"
-              : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-          }`}
-          style={{
-            backgroundColor: isChecked
-              ? "var(--accent)"
-              : "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-            borderColor: isChecked ? "var(--accent)" : "var(--border-subtle)",
-            color: isChecked ? "var(--accent-fg)" : "var(--text-primary)",
-          }}
-        >
-          {isChecked ? (
-            <CheckSquare className="w-3.5 h-3.5" />
+          ) : showImageCover && src ? (
+            <img
+              src={src}
+              alt={item.title}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              onError={() => setFailedSrc(src)}
+              className={`w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02] ${
+                isDone ? "opacity-60 grayscale-[55%]" : ""
+              }`}
+            />
           ) : (
-            <Square className="w-3.5 h-3.5" />
+            <div className="w-full h-full flex items-center justify-center">
+              <span
+                className="text-[11px] font-semibold uppercase tracking-widest opacity-40 select-none"
+                style={{ color: palette.fg }}
+              >
+                {isResourceItem
+                  ? item.resourceType?.trim() || "Resource"
+                  : statusMeta.chipLabel}
+              </span>
+            </div>
           )}
-        </button>
 
-        <div
-          className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
-        >
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenTab(true);
-            }}
-            title="Open in tab"
-            aria-label="Open in tab"
-            className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm cursor-pointer hover:border-[var(--border-strong)]"
-            style={{
-              backgroundColor:
-                "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
+          {/* Hover Actions Overlay (Checkbox top-left, Open + Menu top-right) */}
+          {visibility.checkbox && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelection();
+              }}
+              aria-label={isChecked ? "Deselect item" : "Select item"}
+              className={`absolute top-2.5 left-2.5 z-10 h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm transition-opacity cursor-pointer ${
+                isChecked || selectionActive
+                  ? "opacity-100"
+                  : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+              }`}
+              style={{
+                backgroundColor: isChecked
+                  ? "var(--accent)"
+                  : "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                borderColor: isChecked ? "var(--accent)" : "var(--border-subtle)",
+                color: isChecked ? "var(--accent-fg)" : "var(--text-primary)",
+              }}
+            >
+              {isChecked ? (
+                <CheckSquare className="w-3.5 h-3.5" />
+              ) : (
+                <Square className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+
+          <div
+            className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
           >
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenContextMenu(e);
-            }}
-            title="Item actions"
-            aria-label="Item actions"
-            className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm cursor-pointer hover:border-[var(--border-strong)]"
-            style={{
-              backgroundColor:
-                "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
-          >
-            <MoreVertical className="w-3.5 h-3.5" />
-          </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenTab(true);
+              }}
+              title="Open in tab"
+              aria-label="Open in tab"
+              className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm cursor-pointer hover:border-[var(--border-strong)]"
+              style={{
+                backgroundColor:
+                  "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenContextMenu(e);
+              }}
+              title="Item actions"
+              aria-label="Item actions"
+              className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm cursor-pointer hover:border-[var(--border-strong)]"
+              style={{
+                backgroundColor:
+                  "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <MoreVertical className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Card Content */}
       <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
         <div className="flex items-start gap-2 min-w-0">
-          {dragHandle}
-          {!isResourceItem && renderStatusButton()}
+          {visibility.dragHandle ? dragHandle : null}
+          {visibility.status && !isResourceItem && renderStatusButton()}
           <div className="flex-1 min-w-0 pt-0.5">
             <div
               title={item.title}
@@ -744,7 +803,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
             >
               {item.title}
             </div>
-            {item.subtitle && (
+            {visibility.subtitle && item.subtitle && (
               <div
                 className="text-xs line-clamp-1 mt-0.5"
                 style={{ color: "var(--text-muted)" }}
@@ -753,90 +812,148 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               </div>
             )}
           </div>
+
+          {!visibility.cover && (
+            <div className="flex items-center gap-0.5 shrink-0">
+              {visibility.checkbox && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSelection();
+                  }}
+                  aria-label={isChecked ? "Deselect item" : "Select item"}
+                  className={`h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer ${
+                    isChecked || selectionActive
+                      ? "opacity-100"
+                      : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                  }`}
+                  style={{
+                    color: isChecked ? "var(--accent)" : "var(--text-muted)",
+                  }}
+                >
+                  {isChecked ? (
+                    <CheckSquare className="w-3.5 h-3.5" />
+                  ) : (
+                    <Square className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenTab(true);
+                }}
+                title="Open in tab"
+                aria-label="Open in tab"
+                className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenContextMenu(e);
+                }}
+                title="Item actions"
+                aria-label="Item actions"
+                className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <MoreVertical className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Footer Metadata Bar */}
-        <div
-          className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            {isResourceItem && item.resourceType?.trim() && (
-              <span
-                className="px-1.5 py-0.5 rounded-md font-medium"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {item.resourceType.trim()}
-              </span>
-            )}
-            {dueLabel && (
-              <span
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-mono tabular-nums"
-                style={{
-                  backgroundColor: isOverdue
-                    ? "color-mix(in srgb, var(--danger) 12%, transparent)"
-                    : "var(--bg-surface-subtle)",
-                  color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
-                }}
-              >
-                <Calendar className="w-2.5 h-2.5 shrink-0 opacity-75" />
-                <span>{dueLabel}</span>
-              </span>
-            )}
-            {(item.tags || []).slice(0, 2).map((tag) => (
-              <span
-                key={tag}
-                className="px-1.5 py-0.5 rounded-md font-mono"
-                style={{
-                  backgroundColor: "var(--accent-soft)",
-                  color: "var(--accent)",
-                }}
-              >
-                #{tag}
-              </span>
-            ))}
-          </div>
+        {showFooter && (
+          <div
+            className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              {showResourceBadge && (
+                <span
+                  className="px-1.5 py-0.5 rounded-md font-medium"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {item.resourceType!.trim()}
+                </span>
+              )}
+              {showDueDate && dueLabel && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-mono tabular-nums"
+                  style={{
+                    backgroundColor: isOverdue
+                      ? "color-mix(in srgb, var(--danger) 12%, transparent)"
+                      : "var(--bg-surface-subtle)",
+                    color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
+                  }}
+                >
+                  <Calendar className="w-2.5 h-2.5 shrink-0 opacity-75" />
+                  <span>{dueLabel}</span>
+                </span>
+              )}
+              {showTags &&
+                (item.tags || []).slice(0, 2).map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-1.5 py-0.5 rounded-md font-mono"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    #{tag}
+                  </span>
+                ))}
+            </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            {validUrl && !ytCourseInfo && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openExternalUrlSafely(item.url!);
-                }}
-                title={`Open ${validUrl}`}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer max-w-[130px]"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <Globe className="w-3 h-3 shrink-0" />
-                <span className="truncate">{formatUrlDisplayLabel(item.url!)}</span>
-                <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-60" />
-              </button>
-            )}
-            {bookLink && linkedBookTitle && onJumpToBook && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onJumpToBook(bookLink);
-                }}
-                title={`Open "${linkedBookTitle}" in Library`}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md cursor-pointer max-w-[130px]"
-                style={{
-                  backgroundColor: "var(--accent-soft)",
-                  color: "var(--accent)",
-                }}
-              >
-                <BookOpen className="w-3 h-3 shrink-0" />
-                <span className="truncate">{linkedBookTitle}</span>
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {showExternalLink && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openExternalUrlSafely(item.url!);
+                  }}
+                  title={`Open ${validUrl}`}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer max-w-[130px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <Globe className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{formatUrlDisplayLabel(item.url!)}</span>
+                  <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-60" />
+                </button>
+              )}
+              {showBookLink && bookLink && linkedBookTitle && onJumpToBook && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onJumpToBook(bookLink);
+                  }}
+                  title={`Open "${linkedBookTitle}" in Library`}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md cursor-pointer max-w-[130px]"
+                  style={{
+                    backgroundColor: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <BookOpen className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{linkedBookTitle}</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -853,6 +970,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   isSelectedForEdit,
   isChecked,
   selectionActive,
+  visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
   resumeLabel,
   bookLink,
   linkedBookTitle,
@@ -877,11 +995,13 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
     item.status !== "done" &&
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
-  const hasFooter =
-    Boolean(dueLabel) ||
-    (item.tags && item.tags.length > 0) ||
-    Boolean(validUrl) ||
-    Boolean(bookLink && linkedBookTitle);
+
+  const showDueDate = visibility.dueDate && Boolean(dueLabel);
+  const showTags = visibility.tags && Boolean(item.tags && item.tags.length > 0);
+  const showExternalLink = visibility.link && Boolean(validUrl);
+  const showBookLink =
+    visibility.link && Boolean(bookLink && linkedBookTitle && onJumpToBook);
+  const hasFooter = showDueDate || showTags || showExternalLink || showBookLink;
 
   return (
     <div
@@ -933,44 +1053,48 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
       {/* Compact Row 1: Header (Drag + Status + Hover Checkbox / Open / Menu) */}
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1 min-w-0">
-          {dragHandle}
-          {!isResourceItem && renderStatusButton()}
-          {isResourceItem && item.resourceType?.trim() && (
-            <span
-              className="px-1.5 py-0.5 rounded-md text-[10px] font-medium truncate"
-              style={{
-                backgroundColor: "var(--bg-surface-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              {item.resourceType.trim()}
-            </span>
-          )}
+          {visibility.dragHandle ? dragHandle : null}
+          {visibility.status && !isResourceItem && renderStatusButton()}
+          {visibility.resourceBadge &&
+            isResourceItem &&
+            item.resourceType?.trim() && (
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[10px] font-medium truncate"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {item.resourceType.trim()}
+              </span>
+            )}
         </div>
 
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleSelection();
-            }}
-            aria-label={isChecked ? "Deselect item" : "Select item"}
-            className={`h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer ${
-              isChecked || selectionActive
-                ? "opacity-100"
-                : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-            }`}
-            style={{
-              color: isChecked ? "var(--accent)" : "var(--text-muted)",
-            }}
-          >
-            {isChecked ? (
-              <CheckSquare className="w-3.5 h-3.5" />
-            ) : (
-              <Square className="w-3.5 h-3.5" />
-            )}
-          </button>
+          {visibility.checkbox && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelection();
+              }}
+              aria-label={isChecked ? "Deselect item" : "Select item"}
+              className={`h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer ${
+                isChecked || selectionActive
+                  ? "opacity-100"
+                  : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+              }`}
+              style={{
+                color: isChecked ? "var(--accent)" : "var(--text-muted)",
+              }}
+            >
+              {isChecked ? (
+                <CheckSquare className="w-3.5 h-3.5" />
+              ) : (
+                <Square className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -1010,7 +1134,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
         >
           {item.title}
         </div>
-        {item.subtitle && (
+        {visibility.subtitle && item.subtitle && (
           <div
             className="text-xs line-clamp-1"
             style={{ color: "var(--text-muted)" }}
@@ -1027,7 +1151,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="flex flex-wrap items-center gap-1 min-w-0">
-            {dueLabel && (
+            {showDueDate && dueLabel && (
               <span
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-mono tabular-nums"
                 style={{
@@ -1041,21 +1165,22 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
                 <span>{dueLabel}</span>
               </span>
             )}
-            {(item.tags || []).slice(0, 2).map((tag) => (
-              <span
-                key={tag}
-                className="px-1.5 py-0.5 rounded-md font-mono"
-                style={{
-                  backgroundColor: "var(--accent-soft)",
-                  color: "var(--accent)",
-                }}
-              >
-                #{tag}
-              </span>
-            ))}
+            {showTags &&
+              (item.tags || []).slice(0, 2).map((tag) => (
+                <span
+                  key={tag}
+                  className="px-1.5 py-0.5 rounded-md font-mono"
+                  style={{
+                    backgroundColor: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  #{tag}
+                </span>
+              ))}
           </div>
 
-          {validUrl && (
+          {showExternalLink && (
             <button
               type="button"
               onClick={(e) => {
@@ -1082,7 +1207,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
             </button>
           )}
 
-          {bookLink && linkedBookTitle && onJumpToBook && (
+          {showBookLink && bookLink && linkedBookTitle && onJumpToBook && (
             <button
               type="button"
               onClick={(e) => {

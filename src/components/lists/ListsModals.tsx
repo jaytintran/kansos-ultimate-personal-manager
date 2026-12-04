@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Calendar,
   Check,
+  Eye,
+  EyeOff,
   FileText,
   Search,
   SlidersHorizontal,
@@ -13,6 +15,7 @@ import type {
   ListCollection,
   ListItemStatus,
 } from "../../types";
+import type { ListsItemVisibility } from "./ListItemVisuals";
 import { formatCompactDayHeading, getEntryDayKey, toLocalDateKey } from "../../utils/date";
 
 export type ListsViewMode = "stacked" | "grid" | "compact" | "board";
@@ -465,12 +468,15 @@ interface MobileListsFilterSheetProps {
   tagFilter: string;
   uniqueTags: string[];
   statusOptions: { id: ListItemStatus; label: string; count: number }[];
+  visibility: ListsItemVisibility;
   onChangeViewMode: (vm: ListsViewMode) => void;
   onChangeGroupBy: (gb: ListsGroupBy) => void;
   onChangeThenBy: (tb: ListsGroupBy) => void;
   onChangeSortBy: (sb: ListsSortMode) => void;
   onChangeStatusFilter: (st: ListItemStatus | "all") => void;
   onChangeTagFilter: (tag: string) => void;
+  onToggleVisibility: (key: keyof ListsItemVisibility) => void;
+  onResetVisibility: () => void;
   onResetFilters: () => void;
 }
 
@@ -488,12 +494,15 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
   tagFilter,
   uniqueTags,
   statusOptions,
+  visibility,
   onChangeViewMode,
   onChangeGroupBy,
   onChangeThenBy,
   onChangeSortBy,
   onChangeStatusFilter,
   onChangeTagFilter,
+  onToggleVisibility,
+  onResetVisibility,
   onResetFilters,
 }) => {
   if (!open) return null;
@@ -803,6 +812,103 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
             </div>
           </div>
         )}
+
+        {/* Item Visibility Controls */}
+        <div
+          className="pt-2 border-t space-y-2"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Show on Items
+            </span>
+            {Object.entries(visibility).some(([k, v]) =>
+              k === "hideGridFooter" ? v === true : v === false,
+            ) && (
+              <button
+                type="button"
+                onClick={onResetVisibility}
+                className="text-[11px] font-medium hover:underline cursor-pointer"
+                style={{ color: "var(--accent)" }}
+              >
+                Show all
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                { key: "checkbox", label: "Checkbox" },
+                { key: "dragHandle", label: "Drag handle" },
+                { key: "status", label: "Status" },
+                { key: "subtitle", label: "Subtitle" },
+                { key: "cover", label: "Cover" },
+                { key: "dueDate", label: "Due date" },
+                { key: "tags", label: "Tags" },
+                { key: "link", label: "Links" },
+                { key: "resourceBadge", label: "Type badge" },
+              ] as { key: keyof ListsItemVisibility; label: string }[]
+            ).map(({ key, label }) => {
+              const shown = visibility[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => onToggleVisibility(key)}
+                  aria-pressed={shown}
+                  className="h-8 px-2.5 rounded-lg border text-xs flex items-center justify-between gap-1.5 transition-colors"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: shown ? "var(--text-primary)" : "var(--text-muted)",
+                  }}
+                >
+                  <span className="truncate">{label}</span>
+                  {shown ? (
+                    <Eye
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                  ) : (
+                    <EyeOff
+                      className="w-3.5 h-3.5 shrink-0 opacity-55"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {viewMode === "grid" && (
+            <button
+              type="button"
+              onClick={() => onToggleVisibility("hideGridFooter")}
+              aria-pressed={visibility.hideGridFooter}
+              className="w-full h-8 px-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 transition-colors"
+              style={{
+                backgroundColor: visibility.hideGridFooter
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: visibility.hideGridFooter
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: visibility.hideGridFooter
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+              }}
+            >
+              <span>Hide card footer</span>
+              <span className="font-mono text-[10px] uppercase">
+                {visibility.hideGridFooter ? "On" : "Off"}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { ListIcon as CollectionIcon } from "../IconLibrary";
+import { IconPickerPopover } from "../IconPicker";
 import { buildListTreeIndex, wouldCreateListCycle } from "../../lib/listTree";
 import type { ListCollection, ListItemStatus } from "../../types";
 import { makeListTabKey, makeSmartStatusTabKey } from "./ListsTabStrip";
@@ -54,6 +55,12 @@ export interface ListsWorkspaceTreeProps {
   onCreateList: () => void;
   onCreateSublist: (parentList: ListCollection) => void;
   onEditList: (list: ListCollection) => void;
+  onRenameList?: (listId: string, newTitle: string) => void;
+  onUpdateListAppearance?: (
+    listId: string,
+    patch: { icon?: string; color?: string },
+  ) => void;
+  listColors?: string[];
   onDeleteList: (list: ListCollection) => void;
   onReorderList: (
     draggedId: string,
@@ -94,6 +101,9 @@ const ListsWorkspaceTreeBody: React.FC<
   onCreateList,
   onCreateSublist,
   onEditList,
+  onRenameList,
+  onUpdateListAppearance,
+  listColors,
   onDeleteList,
   onReorderList,
   onMoveItemToList,
@@ -103,6 +113,20 @@ const ListsWorkspaceTreeBody: React.FC<
 }) => {
   const isTab = variant === "tab";
   const [sidebarSearch, setSidebarSearch] = useState("");
+  const [renamingListId, setRenamingListId] = useState<string | null>(null);
+  const [renamingListTitle, setRenamingListTitle] = useState("");
+  const [sidebarIconListId, setSidebarIconListId] = useState<string | null>(
+    null,
+  );
+
+  const commitListRename = (list: ListCollection) => {
+    const trimmed = renamingListTitle.trim() || "Untitled";
+    if (trimmed !== list.title && onRenameList) {
+      onRenameList(list.id, trimmed);
+    }
+    setRenamingListId(null);
+    setRenamingListTitle("");
+  };
 
   // Drag & drop highlights inside sidebar
   const dragListRowIdRef = useRef<string | null>(null);
@@ -233,9 +257,9 @@ const ListsWorkspaceTreeBody: React.FC<
     return (
       <div key={list.id} className="space-y-0.5">
         <div
-          draggable={!isTab && !normalizedSearch}
+          draggable={!isTab && !normalizedSearch && renamingListId !== list.id}
           onDragStart={(e) => {
-            if (isTab || normalizedSearch) {
+            if (isTab || normalizedSearch || renamingListId === list.id) {
               e.preventDefault();
               return;
             }
@@ -369,36 +393,145 @@ const ListsWorkspaceTreeBody: React.FC<
             <span className={isTab ? "w-5 shrink-0" : "w-3.5 shrink-0"} aria-hidden="true" />
           ) : null}
 
-          <button
-            type="button"
-            onClick={(e) => {
-              if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
-                onPinScopeTab(makeListTabKey(list.id));
-                return;
-              }
-              onSelectScope({ kind: "list", listId: list.id });
-            }}
-            className="flex-1 min-w-0 flex items-center gap-2 py-0.5 text-left cursor-pointer"
-            title={
-              hasChildren
-                ? `${list.title} (${directCount} direct, ${totalCount} total)`
-                : list.title
-            }
-          >
-            <CollectionIcon
-              name={list.icon}
-              className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-              style={{ color: accentHex }}
-            />
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
             <span
-              className={`truncate ${active ? "font-semibold" : "font-medium"}`}
-              style={{
-                color: active ? "var(--text-primary)" : "var(--text-secondary)",
-              }}
+              className="relative shrink-0"
+              onClick={(e) => e.stopPropagation()}
             >
-              {list.title}
+              {onUpdateListAppearance ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSidebarIconListId((prev) =>
+                      prev === list.id ? null : list.id,
+                    );
+                  }}
+                  title="Change list icon and color"
+                  aria-label={`Change icon and color for ${list.title}`}
+                  className={`${
+                    isTab ? "w-6 h-6" : "w-5 h-5 -ml-0.5"
+                  } rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer`}
+                >
+                  <CollectionIcon
+                    name={list.icon}
+                    className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
+                    style={{ color: accentHex }}
+                  />
+                </button>
+              ) : (
+                <CollectionIcon
+                  name={list.icon}
+                  className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
+                  style={{ color: accentHex }}
+                />
+              )}
+              {onUpdateListAppearance && (
+                <IconPickerPopover
+                  open={sidebarIconListId === list.id}
+                  onClose={() => setSidebarIconListId(null)}
+                  value={list.icon}
+                  onChange={(nextIcon) =>
+                    onUpdateListAppearance(list.id, { icon: nextIcon })
+                  }
+                  accentColor={accentHex}
+                  colorOptions={listColors}
+                  selectedColor={accentHex}
+                  onColorChange={(nextColor) =>
+                    onUpdateListAppearance(list.id, { color: nextColor })
+                  }
+                  title="List Icon"
+                  align="left"
+                />
+              )}
             </span>
-          </button>
+
+            {renamingListId === list.id ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`relative flex-1 min-w-0 grid items-center ${
+                  isTab ? "text-[13px]" : "text-xs"
+                } ${active ? "font-semibold" : "font-medium"}`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="truncate invisible pointer-events-none select-none"
+                >
+                  {renamingListTitle || "Untitled"}
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  value={renamingListTitle}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setRenamingListTitle(e.target.value)}
+                  onBlur={() => commitListRename(list)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitListRename(list);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRenamingListId(null);
+                      setRenamingListTitle("");
+                    }
+                  }}
+                  placeholder="Untitled"
+                  aria-label="List title"
+                  className={`absolute inset-0 w-full h-full appearance-none bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0 ${
+                    isTab ? "text-[13px]" : "text-xs"
+                  } ${active ? "font-semibold" : "font-medium"}`}
+                  style={{ color: "var(--text-primary)" }}
+                />
+              </div>
+            ) : (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
+                    onPinScopeTab(makeListTabKey(list.id));
+                    return;
+                  }
+                  onSelectScope({ kind: "list", listId: list.id });
+                }}
+                onDoubleClick={(e) => {
+                  if (!onRenameList) return;
+                  e.stopPropagation();
+                  setRenamingListId(list.id);
+                  setRenamingListTitle(list.title);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
+                      onPinScopeTab(makeListTabKey(list.id));
+                    } else {
+                      onSelectScope({ kind: "list", listId: list.id });
+                    }
+                  }
+                }}
+                className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
+                title={
+                  onRenameList
+                    ? `${list.title} · Double-click to rename`
+                    : hasChildren
+                      ? `${list.title} (${directCount} direct, ${totalCount} total)`
+                      : list.title
+                }
+              >
+                <span
+                  className={`truncate ${active ? "font-semibold" : "font-medium"}`}
+                  style={{
+                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                  }}
+                >
+                  {list.title}
+                </span>
+              </div>
+            )}
+          </div>
 
           {/* Inline Actions on mobile tab only (+ Sublist, Edit, Delete) + Recursive Item Count */}
           <div className="flex items-center gap-0.5 shrink-0">

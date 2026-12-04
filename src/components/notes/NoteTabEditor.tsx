@@ -266,12 +266,42 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const [subPageIconPickerId, setSubPageIconPickerId] = useState<string | null>(
     null,
   );
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">(
+    "idle",
+  );
+  const savedBadgeTimerRef = useRef<number | null>(null);
+
+  const clearSavedBadgeTimer = useCallback(() => {
+    if (savedBadgeTimerRef.current !== null) {
+      window.clearTimeout(savedBadgeTimerRef.current);
+      savedBadgeTimerRef.current = null;
+    }
+  }, []);
+
+  const markSavedTransient = useCallback(() => {
+    clearSavedBadgeTimer();
+    setSaveState("saved");
+    savedBadgeTimerRef.current = window.setTimeout(() => {
+      savedBadgeTimerRef.current = null;
+      setSaveState((prev) => (prev === "saved" ? "idle" : prev));
+    }, 1800);
+  }, [clearSavedBadgeTimer]);
+
+  const markSaving = useCallback(() => {
+    clearSavedBadgeTimer();
+    setSaveState("saving");
+  }, [clearSavedBadgeTimer]);
+
+  useEffect(() => {
+    return () => clearSavedBadgeTimer();
+  }, [clearSavedBadgeTimer]);
+
   const commitNoteBody = useCallback(
     (id: string, nextContent: string) => {
       updateEntry(id, { content: nextContent });
-      setSaveState("saved");
+      markSavedTransient();
     },
-    [updateEntry],
+    [updateEntry, markSavedTransient],
   );
 
   const {
@@ -282,16 +312,20 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     entityId: note.id,
     persistedContent: resolvedContent,
     isLoading: isBodyLoading,
-    debounceMs: 350,
+    debounceMs: 1500,
     onCommit: commitNoteBody,
   });
 
+  const bodyDraftRef = useRef(content);
+  bodyDraftRef.current = content;
+
   const handleBodyChange = useCallback(
     (nextHtml: string) => {
-      setSaveState("saving");
+      if (nextHtml === bodyDraftRef.current) return;
+      markSaving();
       setBodyDraft(nextHtml);
     },
-    [setBodyDraft],
+    [markSaving, setBodyDraft],
   );
 
   const [tags, setTags] = useState<string[]>(() => note.tags ?? []);
@@ -333,7 +367,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const [isScrolledDown, setIsScrolledDown] = useState(false);
   const [subPagesCollapsed, setSubPagesCollapsed] = useState(false);
   const [backlinksCollapsed, setBacklinksCollapsed] = useState(false);
-  const [saveState, setSaveState] = useState<"saved" | "saving">("saved");
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
   const [editorDocTick, setEditorDocTick] = useState(0);
   const [breadcrumbMenu, setBreadcrumbMenu] = useState<{
@@ -413,11 +446,13 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       }
     };
     editorInstance.on("transaction", handleTransaction);
+    editorInstance.on("blur", flushBodySave);
     setEditorDocTick((tick) => (tick + 1) % 1000000);
     return () => {
       editorInstance.off("transaction", handleTransaction);
+      editorInstance.off("blur", flushBodySave);
     };
-  }, [editorInstance]);
+  }, [editorInstance, flushBodySave]);
 
   // Persist properties open/collapsed preference locally
   useEffect(() => {
@@ -502,7 +537,13 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     });
 
     if (currentLocalSnap === lastSavedSnapRef.current) {
-      setTitle(note.title ?? "");
+      const isTitleFocused =
+        typeof document !== "undefined" &&
+        titleRef.current !== null &&
+        document.activeElement === titleRef.current;
+      if (!isTitleFocused) {
+        setTitle(note.title ?? "");
+      }
       setIcon(note.icon ?? "");
       setTags(note.tags ?? []);
       setPinned(Boolean(note.pinned));
@@ -533,7 +574,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     if (ed && !ed.isDestroyed) {
       const liveHtml = ed.getHTML();
       const normalized = liveHtml === "<p></p>" ? "" : liveHtml;
-      setBodyDraft(normalized);
+      if (normalized !== bodyDraftRef.current) {
+        setBodyDraft(normalized);
+      }
     }
     flushBodySave();
 
@@ -551,7 +594,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       listItemLinks: draft.listItemLinks,
     });
     if (snap === lastSavedSnapRef.current) {
-      setSaveState("saved");
       return;
     }
 
@@ -569,8 +611,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         draft.listItemLinks.length > 0 ? draft.listItemLinks : undefined,
     });
     lastSavedSnapRef.current = snap;
-    setSaveState("saved");
-  }, [updateEntry, setBodyDraft, flushBodySave]);
+    markSavedTransient();
+  }, [updateEntry, setBodyDraft, flushBodySave, markSavedTransient]);
 
   // Debounced metadata autosave (body autosave handled by useBodyDraftSync)
   useEffect(() => {
@@ -591,15 +633,14 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         window.clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
-      setSaveState("saved");
       return;
     }
 
-    setSaveState("saving");
+    markSaving();
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
       if (!isComposingRef.current) flushSave();
-    }, 350);
+    }, 1500);
 
     return () => {
       if (debounceTimerRef.current) {
@@ -618,6 +659,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     bookLink,
     listItemLinks,
     flushSave,
+    markSaving,
   ]);
 
   // Flush unsaved edits cleanly on unmount, tab switch, or page hide/unload
@@ -1462,7 +1504,12 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             className="hidden md:inline text-[11px] font-mono tabular-nums mr-1.5"
             style={{ color: "var(--text-muted)" }}
           >
-            {wordCount}w · {saveState === "saving" ? "Saving..." : "Autosaved"}
+            {wordCount}w
+            {saveState === "saving"
+              ? " · Saving…"
+              : saveState === "saved"
+                ? " · Saved"
+                : ""}
           </span>
 
           {!note.archived && (
@@ -1823,9 +1870,11 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               rows={1}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
+              onBlur={() => flushSave()}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
+                  flushSave();
                   if (editorInstance) editorInstance.commands.focus("start");
                 }
               }}

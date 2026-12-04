@@ -883,10 +883,16 @@ export function useEntryContent(
       if (cancelled) return;
       const resolved = rec?.content ?? inlineContent ?? "";
       noteBodyCache.set(entryId, resolved);
-      setState({ id: entryId, content: resolved, isLoading: false });
+      setState((prev) =>
+        prev.id === entryId && !prev.isLoading && prev.content === resolved
+          ? prev
+          : { id: entryId, content: resolved, isLoading: false },
+      );
     };
 
-    void loadFromDb();
+    if (cached === undefined) {
+      void loadFromDb();
+    }
 
     const handleChange = (e: Event) => {
       const detail = (e as CustomEvent<{ noteId?: string }>).detail;

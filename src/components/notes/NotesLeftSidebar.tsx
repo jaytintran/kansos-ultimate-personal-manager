@@ -321,7 +321,7 @@ const NotesWorkspaceTreeBody: React.FC<
   }, []);
 
   const commitNoteRename = (note: Entry) => {
-    const trimmed = renamingNoteTitle.trim();
+    const trimmed = renamingNoteTitle.trim() || "Untitled Note";
     if (trimmed !== (note.title || "") && onRenameNote) {
       onRenameNote(note.id, trimmed);
     }
@@ -330,8 +330,8 @@ const NotesWorkspaceTreeBody: React.FC<
   };
 
   const commitNotebookRename = (nb: NoteNotebook) => {
-    const trimmed = renamingNotebookTitle.trim();
-    if (trimmed && trimmed !== nb.name && onRenameNotebook) {
+    const trimmed = renamingNotebookTitle.trim() || "Untitled";
+    if (trimmed !== nb.name && onRenameNotebook) {
       onRenameNotebook(nb.id, trimmed);
     }
     setRenamingNotebookId(null);
@@ -681,91 +681,32 @@ const NotesWorkspaceTreeBody: React.FC<
               ))}
           </button>
 
-          {renamingNoteId === note.id ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                commitNoteRename(note);
-              }}
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
+            <span
+              className="relative shrink-0"
               onClick={(e) => e.stopPropagation()}
-              className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5"
             >
-              <NotePageIcon
-                icon={note.icon}
-                className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-85`}
-                style={{ color: "var(--accent)" }}
-              />
-              <input
-                type="text"
-                autoFocus
-                value={renamingNoteTitle}
-                onChange={(e) => setRenamingNoteTitle(e.target.value)}
-                onBlur={() => commitNoteRename(note)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
+              {onUpdateNoteIcon ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
                     e.stopPropagation();
-                    setRenamingNoteId(null);
-                    setRenamingNoteTitle("");
-                  }
-                }}
-                placeholder="Untitled Note"
-                className="flex-1 min-w-0 px-1.5 py-0.5 rounded border text-xs outline-none"
-                style={{
-                  backgroundColor: "var(--bg-input)",
-                  borderColor: "var(--accent)",
-                  color: "var(--text-primary)",
-                }}
-              />
-            </form>
-          ) : (
-            <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
-              <span
-                className="relative shrink-0"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {!isTab && onUpdateNoteIcon ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      clearHoverPeek();
-                      setSidebarIconTarget((prev) =>
-                        prev?.kind === "note" && prev.id === note.id
-                          ? null
-                          : { kind: "note", id: note.id },
-                      );
-                    }}
-                    title={note.icon ? "Change page icon" : "Add page icon"}
-                    aria-label={note.icon ? "Change page icon" : "Add page icon"}
-                    className="group/icon relative w-5 h-5 -ml-0.5 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer"
-                  >
-                    <NotePageIcon
-                      icon={note.icon}
-                      className="w-3.5 h-3.5 shrink-0 opacity-90"
-                      style={{
-                        color: isSelected
-                          ? "var(--accent)"
-                          : note.icon
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                      }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full flex items-center justify-center opacity-0 group-hover/icon:opacity-100 transition-opacity"
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        border: "1px solid var(--border-subtle)",
-                        color: "var(--accent)",
-                      }}
-                    >
-                      <Pencil className="w-1.5 h-1.5" />
-                    </span>
-                  </button>
-                ) : (
+                    clearHoverPeek();
+                    setSidebarIconTarget((prev) =>
+                      prev?.kind === "note" && prev.id === note.id
+                        ? null
+                        : { kind: "note", id: note.id },
+                    );
+                  }}
+                  title={note.icon ? "Change page icon" : "Add page icon"}
+                  aria-label={note.icon ? "Change page icon" : "Add page icon"}
+                  className={`${
+                    isTab ? "w-6 h-6" : "w-5 h-5 -ml-0.5"
+                  } rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer`}
+                >
                   <NotePageIcon
                     icon={note.icon}
-                    className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-85`}
+                    className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-90`}
                     style={{
                       color: isSelected
                         ? "var(--accent)"
@@ -774,25 +715,80 @@ const NotesWorkspaceTreeBody: React.FC<
                           : "var(--text-muted)",
                     }}
                   />
-                )}
-                {!isTab && onUpdateNoteIcon && (
-                  <IconPickerPopover
-                    open={
-                      sidebarIconTarget?.kind === "note" &&
-                      sidebarIconTarget.id === note.id
-                    }
-                    onClose={() => setSidebarIconTarget(null)}
-                    value={note.icon}
-                    onChange={(nextIcon) => onUpdateNoteIcon(note.id, nextIcon)}
-                    onClear={() => onUpdateNoteIcon(note.id, "")}
-                    allowClear
-                    clearLabel="Default"
-                    title="Page Icon"
-                    align="left"
-                  />
-                )}
-              </span>
+                </button>
+              ) : (
+                <NotePageIcon
+                  icon={note.icon}
+                  className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-85`}
+                  style={{
+                    color: isSelected
+                      ? "var(--accent)"
+                      : note.icon
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                  }}
+                />
+              )}
+              {onUpdateNoteIcon && (
+                <IconPickerPopover
+                  open={
+                    sidebarIconTarget?.kind === "note" &&
+                    sidebarIconTarget.id === note.id
+                  }
+                  onClose={() => setSidebarIconTarget(null)}
+                  value={note.icon}
+                  onChange={(nextIcon) => onUpdateNoteIcon(note.id, nextIcon)}
+                  onClear={() => onUpdateNoteIcon(note.id, "")}
+                  allowClear
+                  clearLabel="Default"
+                  title="Page Icon"
+                  align="left"
+                />
+              )}
+            </span>
 
+            {renamingNoteId === note.id ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`relative flex-1 min-w-0 grid items-center ${
+                  isTab ? "text-[13px]" : "text-[12.5px]"
+                } ${isSelected ? "font-semibold" : "font-normal"}`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="truncate invisible pointer-events-none select-none"
+                >
+                  {renamingNoteTitle || "Untitled Note"}
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  value={renamingNoteTitle}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setRenamingNoteTitle(e.target.value)}
+                  onBlur={() => commitNoteRename(note)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitNoteRename(note);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRenamingNoteId(null);
+                      setRenamingNoteTitle("");
+                    }
+                  }}
+                  placeholder="Untitled Note"
+                  aria-label="Note title"
+                  className={`absolute inset-0 w-full h-full appearance-none bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0 ${
+                    isTab ? "text-[13px]" : "text-[12.5px]"
+                  } ${isSelected ? "font-semibold" : "font-normal"}`}
+                  style={{
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+            ) : (
               <div
                 role="button"
                 tabIndex={0}
@@ -801,7 +797,7 @@ const NotesWorkspaceTreeBody: React.FC<
                   onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey });
                 }}
                 onDoubleClick={(e) => {
-                  if (isTab || !onRenameNote) return;
+                  if (!onRenameNote) return;
                   e.stopPropagation();
                   clearHoverPeek();
                   setRenamingNoteId(note.id);
@@ -816,7 +812,7 @@ const NotesWorkspaceTreeBody: React.FC<
                 }}
                 className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
                 title={
-                  !isTab && onRenameNote
+                  onRenameNote
                     ? `${note.title || "Untitled Note"} · Double-click to rename`
                     : note.title || "Untitled Note"
                 }
@@ -832,10 +828,10 @@ const NotesWorkspaceTreeBody: React.FC<
                   {note.title || "Untitled Note"}
                 </span>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          {!isTab && renamingNoteId !== note.id && isPinnedTab && (
+          {!isTab && isPinnedTab && (
             <div className="flex items-center shrink-0">
               <Pin
                 className="w-3 h-3 shrink-0"
@@ -845,7 +841,7 @@ const NotesWorkspaceTreeBody: React.FC<
             </div>
           )}
 
-          {isTab && renamingNoteId !== note.id && (
+          {isTab && (
             <button
               type="button"
               onClick={(e) => {
@@ -1091,107 +1087,103 @@ const NotesWorkspaceTreeBody: React.FC<
               ))}
           </button>
 
-          {renamingNotebookId === nb.id ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                commitNotebookRename(nb);
-              }}
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
+            <span
+              className="relative shrink-0"
               onClick={(e) => e.stopPropagation()}
-              className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5"
             >
-              <DynamicIcon
-                name={nb.icon || "BookOpen"}
-                className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-                style={{ color: "var(--accent)" }}
-              />
-              <input
-                type="text"
-                autoFocus
-                value={renamingNotebookTitle}
-                onChange={(e) => setRenamingNotebookTitle(e.target.value)}
-                onBlur={() => commitNotebookRename(nb)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
+              {onUpdateNotebookIcon ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
                     e.stopPropagation();
-                    setRenamingNotebookId(null);
-                    setRenamingNotebookTitle("");
-                  }
-                }}
-                placeholder="Notebook name"
-                className="flex-1 min-w-0 px-1.5 py-0.5 rounded border text-xs outline-none"
-                style={{
-                  backgroundColor: "var(--bg-input)",
-                  borderColor: "var(--accent)",
-                  color: "var(--text-primary)",
-                }}
-              />
-            </form>
-          ) : (
-            <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
-              <span
-                className="relative shrink-0"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {!isTab && onUpdateNotebookIcon ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      clearHoverPeek();
-                      setSidebarIconTarget((prev) =>
-                        prev?.kind === "notebook" && prev.id === nb.id
-                          ? null
-                          : { kind: "notebook", id: nb.id },
-                      );
-                    }}
-                    title="Change notebook icon"
-                    aria-label={`Change icon for ${nb.name}`}
-                    className="group/icon relative w-5 h-5 -ml-0.5 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer"
-                  >
-                    <DynamicIcon
-                      name={nb.icon || "BookOpen"}
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{
-                        color: active ? "var(--accent)" : undefined,
-                      }}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full flex items-center justify-center opacity-0 group-hover/icon:opacity-100 transition-opacity"
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        border: "1px solid var(--border-subtle)",
-                        color: "var(--accent)",
-                      }}
-                    >
-                      <Pencil className="w-1.5 h-1.5" />
-                    </span>
-                  </button>
-                ) : (
+                    clearHoverPeek();
+                    setSidebarIconTarget((prev) =>
+                      prev?.kind === "notebook" && prev.id === nb.id
+                        ? null
+                        : { kind: "notebook", id: nb.id },
+                    );
+                  }}
+                  title="Change notebook icon"
+                  aria-label={`Change icon for ${nb.name}`}
+                  className={`${
+                    isTab ? "w-6 h-6" : "w-5 h-5 -ml-0.5"
+                  } rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer`}
+                >
                   <DynamicIcon
                     name={nb.icon || "BookOpen"}
-                    className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
+                    className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0`}
                     style={{
                       color: active ? "var(--accent)" : undefined,
                     }}
                   />
-                )}
-                {onUpdateNotebookIcon && (
-                  <IconPickerPopover
-                    open={
-                      sidebarIconTarget?.kind === "notebook" &&
-                      sidebarIconTarget.id === nb.id
-                    }
-                    onClose={() => setSidebarIconTarget(null)}
-                    value={nb.icon || "BookOpen"}
-                    onChange={(nextIcon) => onUpdateNotebookIcon(nb.id, nextIcon)}
-                    title="Notebook Icon"
-                    align="left"
-                  />
-                )}
-              </span>
+                </button>
+              ) : (
+                <DynamicIcon
+                  name={nb.icon || "BookOpen"}
+                  className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
+                  style={{
+                    color: active ? "var(--accent)" : undefined,
+                  }}
+                />
+              )}
+              {onUpdateNotebookIcon && (
+                <IconPickerPopover
+                  open={
+                    sidebarIconTarget?.kind === "notebook" &&
+                    sidebarIconTarget.id === nb.id
+                  }
+                  onClose={() => setSidebarIconTarget(null)}
+                  value={nb.icon || "BookOpen"}
+                  onChange={(nextIcon) => onUpdateNotebookIcon(nb.id, nextIcon)}
+                  title="Notebook Icon"
+                  align="left"
+                />
+              )}
+            </span>
 
+            {renamingNotebookId === nb.id ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`relative flex-1 min-w-0 grid items-center ${
+                  isTab ? "text-[13px]" : "text-[12.5px]"
+                } ${active ? "font-semibold" : "font-medium"}`}
+              >
+                <span
+                  aria-hidden="true"
+                  className="truncate invisible pointer-events-none select-none"
+                >
+                  {renamingNotebookTitle || "Untitled"}
+                </span>
+                <input
+                  type="text"
+                  autoFocus
+                  value={renamingNotebookTitle}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => setRenamingNotebookTitle(e.target.value)}
+                  onBlur={() => commitNotebookRename(nb)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitNotebookRename(nb);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setRenamingNotebookId(null);
+                      setRenamingNotebookTitle("");
+                    }
+                  }}
+                  placeholder="Untitled"
+                  aria-label="Notebook title"
+                  className={`absolute inset-0 w-full h-full appearance-none bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0 ${
+                    isTab ? "text-[13px]" : "text-[12.5px]"
+                  } ${active ? "font-semibold" : "font-medium"}`}
+                  style={{
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+            ) : (
               <div
                 role="button"
                 tabIndex={0}
@@ -1204,7 +1196,7 @@ const NotesWorkspaceTreeBody: React.FC<
                   }
                 }}
                 onDoubleClick={(e) => {
-                  if (isTab || !onRenameNotebook) return;
+                  if (!onRenameNotebook) return;
                   e.stopPropagation();
                   setRenamingNotebookId(nb.id);
                   setRenamingNotebookTitle(nb.name);
@@ -1221,7 +1213,7 @@ const NotesWorkspaceTreeBody: React.FC<
                 }}
                 className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
                 title={
-                  !isTab && onRenameNotebook
+                  onRenameNotebook
                     ? `${nb.name} · Double-click to rename`
                     : nb.name
                 }
@@ -1235,11 +1227,10 @@ const NotesWorkspaceTreeBody: React.FC<
                   {nb.name}
                 </span>
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
-          {renamingNotebookId !== nb.id && (
-            <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
               {!isTab && (
                 <button
                   type="button"
@@ -1305,8 +1296,7 @@ const NotesWorkspaceTreeBody: React.FC<
                   </button>
                 </>
               )}
-            </div>
-          )}
+          </div>
         </div>
 
         {isNbExpanded && hasBranch && (

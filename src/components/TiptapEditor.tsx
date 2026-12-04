@@ -2154,6 +2154,9 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     prevDocIdRef.current = docId;
 
     const normalizedNext = content || '';
+    if (!docChanged && editor.isFocused) {
+      return;
+    }
     if (!docChanged && normalizedNext === lastEmittedHtmlRef.current) {
       return;
     }

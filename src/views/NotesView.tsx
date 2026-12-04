@@ -148,7 +148,8 @@ const DEFAULT_VISIBLE_PROPS: NoteVisibleProperties = {
 const SORT_STORAGE_KEY = "kanso_notes_sort_v1";
 const SORT_DIR_STORAGE_KEY = "kanso_notes_sort_dir_v1";
 const VIEW_MODE_BY_SCOPE_STORAGE_KEY = "kanso_notes_view_mode_by_scope_v1";
-const PROPS_VISIBILITY_BY_SCOPE_STORAGE_KEY = "kanso_notes_props_by_scope_v1";
+const VISIBLE_PROPS_STORAGE_KEY = "kanso_notes_visible_props_v1";
+const LEGACY_PROPS_BY_SCOPE_STORAGE_KEY = "kanso_notes_props_by_scope_v1";
 const GROUP_BY_BY_SCOPE_STORAGE_KEY = "kanso_notes_group_by_scope_v1";
 const ALL_NOTES_SHELF_COLLAPSED_KEY = "kanso_notes_all_shelf_collapsed_v1";
 const NOTEBOOK_INCLUDE_NESTED_KEY = "kanso_notes_include_nested_v1";
@@ -407,19 +408,46 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
     return {};
   });
-  const [visiblePropsByScope, setVisiblePropsByScope] = useState<
-    Record<string, Partial<NoteVisibleProperties>>
-  >(() => {
+  const [visibleProps, setVisibleProps] = useState<NoteVisibleProperties>(() => {
     try {
-      const raw = localStorage.getItem(PROPS_VISIBILITY_BY_SCOPE_STORAGE_KEY);
+      const raw = localStorage.getItem(VISIBLE_PROPS_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object") return parsed;
+        const parsed = JSON.parse(raw) as Partial<NoteVisibleProperties>;
+        if (parsed && typeof parsed === "object") {
+          return {
+            context: parsed.context ?? DEFAULT_VISIBLE_PROPS.context,
+            tags: parsed.tags ?? DEFAULT_VISIBLE_PROPS.tags,
+            words: parsed.words ?? DEFAULT_VISIBLE_PROPS.words,
+            updated: parsed.updated ?? DEFAULT_VISIBLE_PROPS.updated,
+            preview: parsed.preview ?? DEFAULT_VISIBLE_PROPS.preview,
+          };
+        }
+      }
+      // Optional one-time fallback from legacy per-scope map if present
+      const legacyRaw = localStorage.getItem(LEGACY_PROPS_BY_SCOPE_STORAGE_KEY);
+      if (legacyRaw) {
+        const legacyParsed = JSON.parse(legacyRaw) as Record<
+          string,
+          Partial<NoteVisibleProperties>
+        >;
+        const firstEntry =
+          legacyParsed && typeof legacyParsed === "object"
+            ? Object.values(legacyParsed)[0]
+            : null;
+        if (firstEntry && typeof firstEntry === "object") {
+          return {
+            context: firstEntry.context ?? DEFAULT_VISIBLE_PROPS.context,
+            tags: firstEntry.tags ?? DEFAULT_VISIBLE_PROPS.tags,
+            words: firstEntry.words ?? DEFAULT_VISIBLE_PROPS.words,
+            updated: firstEntry.updated ?? DEFAULT_VISIBLE_PROPS.updated,
+            preview: firstEntry.preview ?? DEFAULT_VISIBLE_PROPS.preview,
+          };
+        }
       }
     } catch {
       // Ignore
     }
-    return {};
+    return { ...DEFAULT_VISIBLE_PROPS };
   });
   const [groupByByScope, setGroupByByScope] = useState<
     Record<string, NoteGroupBy>
@@ -679,13 +707,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
   useEffect(() => {
     try {
       localStorage.setItem(
-        PROPS_VISIBILITY_BY_SCOPE_STORAGE_KEY,
-        JSON.stringify(visiblePropsByScope),
+        VISIBLE_PROPS_STORAGE_KEY,
+        JSON.stringify(visibleProps),
       );
     } catch {
       // Ignore
     }
-  }, [visiblePropsByScope]);
+  }, [visibleProps]);
 
   useEffect(() => {
     try {
@@ -757,6 +785,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
       try {
         const savedSort = localStorage.getItem(SORT_STORAGE_KEY) as NoteSort | null;
         setSortBy(savedSort || "pinned");
+        const rawProps = localStorage.getItem(VISIBLE_PROPS_STORAGE_KEY);
+        if (rawProps) {
+          const parsed = JSON.parse(rawProps) as Partial<NoteVisibleProperties>;
+          if (parsed && typeof parsed === "object") {
+            setVisibleProps({
+              context: parsed.context ?? DEFAULT_VISIBLE_PROPS.context,
+              tags: parsed.tags ?? DEFAULT_VISIBLE_PROPS.tags,
+              words: parsed.words ?? DEFAULT_VISIBLE_PROPS.words,
+              updated: parsed.updated ?? DEFAULT_VISIBLE_PROPS.updated,
+              preview: parsed.preview ?? DEFAULT_VISIBLE_PROPS.preview,
+            });
+          }
+        }
       } catch {
         // Ignore
       }
@@ -974,42 +1015,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [currentViewScopeKey],
   );
 
-  const visibleProps: NoteVisibleProperties = useMemo(() => {
-    const saved = visiblePropsByScope[currentViewScopeKey];
-    return {
-      context: saved?.context ?? DEFAULT_VISIBLE_PROPS.context,
-      tags: saved?.tags ?? DEFAULT_VISIBLE_PROPS.tags,
-      words: saved?.words ?? DEFAULT_VISIBLE_PROPS.words,
-      updated: saved?.updated ?? DEFAULT_VISIBLE_PROPS.updated,
-      preview: saved?.preview ?? DEFAULT_VISIBLE_PROPS.preview,
-    };
-  }, [visiblePropsByScope, currentViewScopeKey]);
-
   const toggleVisibleProp = useCallback(
     (propKey: NoteVisiblePropertyKey) => {
-      setVisiblePropsByScope((prev) => {
-        const current = prev[currentViewScopeKey] || {};
-        const currentVal = current[propKey] ?? DEFAULT_VISIBLE_PROPS[propKey];
-        return {
-          ...prev,
-          [currentViewScopeKey]: {
-            ...current,
-            [propKey]: !currentVal,
-          },
-        };
-      });
+      setVisibleProps((prev) => ({
+        ...prev,
+        [propKey]: !prev[propKey],
+      }));
     },
-    [currentViewScopeKey],
+    [],
   );
 
   const resetVisibleProps = useCallback(() => {
-    setVisiblePropsByScope((prev) => {
-      if (!(currentViewScopeKey in prev)) return prev;
-      const next = { ...prev };
-      delete next[currentViewScopeKey];
-      return next;
-    });
-  }, [currentViewScopeKey]);
+    setVisibleProps({ ...DEFAULT_VISIBLE_PROPS });
+  }, []);
 
   const hiddenPropsCount = (
     ["context", "tags", "words", "updated", "preview"] as NoteVisiblePropertyKey[]
@@ -3119,12 +3137,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         title="Change notebook icon"
                         aria-label={`Change icon for ${activeNotebook.name}`}
                         aria-expanded={headerIconPickerOpen}
-                        className="group/hdricon relative h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                        className="h-8 w-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                         style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: headerIconPickerOpen
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
+                          backgroundColor: headerIconPickerOpen
+                            ? "var(--bg-surface-hover)"
+                            : "transparent",
                           color: "var(--accent)",
                         }}
                       >
@@ -3132,17 +3149,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           name={resolveNotebookIconName(activeNotebook.icon)}
                           className="w-[17px] h-[17px]"
                         />
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -right-1 -bottom-1 w-3.5 h-3.5 rounded-full flex items-center justify-center opacity-0 group-hover/hdricon:opacity-100 transition-opacity"
-                          style={{
-                            backgroundColor: "var(--bg-elevated)",
-                            border: "1px solid var(--border-subtle)",
-                            color: "var(--accent)",
-                          }}
-                        >
-                          <Pencil className="w-2 h-2" />
-                        </span>
                       </button>
                       <IconPickerPopover
                         open={headerIconPickerOpen}
@@ -3157,60 +3163,59 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     </div>
 
                     {editingHeaderNotebookId === activeNotebook.id ? (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const trimmed = editingHeaderTitle.trim();
-                          if (trimmed && trimmed !== activeNotebook.name) {
-                            updateNoteNotebook(activeNotebook.id, { name: trimmed });
-                          }
-                          setEditingHeaderNotebookId(null);
-                          setEditingHeaderTitle("");
-                        }}
-                        className="min-w-0 flex-1"
-                      >
+                      <span className="relative inline-grid items-center min-w-0 max-w-full font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
+                        <span
+                          aria-hidden="true"
+                          className="min-w-0 whitespace-pre invisible pointer-events-none select-none overflow-hidden"
+                        >
+                          {editingHeaderTitle || "Untitled"}
+                        </span>
                         <input
                           type="text"
                           autoFocus
                           value={editingHeaderTitle}
+                          onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) => setEditingHeaderTitle(e.target.value)}
                           onBlur={() => {
-                            const trimmed = editingHeaderTitle.trim();
-                            if (trimmed && trimmed !== activeNotebook.name) {
+                            const trimmed = editingHeaderTitle.trim() || "Untitled";
+                            if (trimmed !== activeNotebook.name) {
                               updateNoteNotebook(activeNotebook.id, { name: trimmed });
                             }
                             setEditingHeaderNotebookId(null);
                             setEditingHeaderTitle("");
                           }}
                           onKeyDown={(e) => {
-                            if (e.key === "Escape") {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              const trimmed = editingHeaderTitle.trim() || "Untitled";
+                              if (trimmed !== activeNotebook.name) {
+                                updateNoteNotebook(activeNotebook.id, { name: trimmed });
+                              }
+                              setEditingHeaderNotebookId(null);
+                              setEditingHeaderTitle("");
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
                               e.stopPropagation();
                               setEditingHeaderNotebookId(null);
                               setEditingHeaderTitle("");
                             }
                           }}
-                          placeholder="Notebook name"
-                          className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight px-2 py-0.5 rounded-lg border outline-none w-52 sm:w-64 max-w-full"
+                          placeholder="Untitled"
+                          aria-label="Notebook title"
+                          className="absolute inset-0 w-full h-full appearance-none font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0"
                           style={{
-                            backgroundColor: "var(--bg-input)",
-                            borderColor: "var(--accent)",
                             color: "var(--text-primary)",
                           }}
                         />
-                      </form>
+                      </span>
                     ) : (
                       <h1
                         onClick={() => {
-                          if (
-                            typeof window !== "undefined" &&
-                            window.innerWidth >= 1024
-                          ) {
-                            setEditingHeaderNotebookId(activeNotebook.id);
-                            setEditingHeaderTitle(activeNotebook.name);
-                          }
+                          setEditingHeaderNotebookId(activeNotebook.id);
+                          setEditingHeaderTitle(activeNotebook.name);
                         }}
                         title="Click to rename notebook"
-                        className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate lg:cursor-text lg:hover:bg-[var(--bg-surface-hover)] lg:px-1.5 lg:-mx-1 lg:py-0.5 lg:rounded-md transition-colors"
+                        className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate cursor-text transition-colors"
                       >
                         {scopeTitle}
                       </h1>
@@ -3248,12 +3253,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     </h1>
                   </>
                 )}
-                <span
-                  className="text-xs font-mono tabular-nums shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {notesInScope.length}
-                </span>
               </div>
             </div>
 

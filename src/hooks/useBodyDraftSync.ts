@@ -47,6 +47,7 @@ export function useBodyDraftSync({
   const draftRef = useRef<string>(draft);
   const lastSavedRef = useRef<string>(draft);
   const wasLoadingRef = useRef<boolean>(isLoading);
+  const localEditSeqRef = useRef<number>(0);
   const debounceTimerRef = useRef<number | null>(null);
   const onCommitRef = useRef(onCommit);
   onCommitRef.current = onCommit;
@@ -88,6 +89,7 @@ export function useBodyDraftSync({
       draftRef.current = nextInitial;
       lastSavedRef.current = nextInitial;
       wasLoadingRef.current = isLoading;
+      localEditSeqRef.current = 0;
       setDraftState(nextInitial);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -101,7 +103,11 @@ export function useBodyDraftSync({
 
     const nextResolved = resolveInitial(persistedContent);
 
-    if (prevWasLoading && !isLoading) {
+    if (
+      prevWasLoading &&
+      !isLoading &&
+      (localEditSeqRef.current === 0 || draftRef.current === lastSavedRef.current)
+    ) {
       clearPendingTimer();
       draftRef.current = nextResolved;
       lastSavedRef.current = nextResolved;
@@ -120,9 +126,10 @@ export function useBodyDraftSync({
     }
   }, [entityId, persistedContent, isLoading, resolveInitial, clearPendingTimer]);
 
-  // Fast debounced save
+  // Debounced save
   const setDraft = useCallback(
     (next: string) => {
+      localEditSeqRef.current += 1;
       draftRef.current = next;
       setDraftState(next);
 

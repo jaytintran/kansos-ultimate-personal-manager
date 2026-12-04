@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { RotateCcw, Search, X } from 'lucide-react';
+import { Check, RotateCcw, Search, X } from 'lucide-react';
 import {
   DynamicIcon,
   ICON_CATEGORIES,
@@ -16,6 +16,9 @@ interface IconPickerProps {
   allowClear?: boolean;
   clearLabel?: string;
   accentColor?: string;
+  colorOptions?: string[];
+  selectedColor?: string;
+  onColorChange?: (color: string) => void;
   compact?: boolean;
   autoFocusSearch?: boolean;
   maxGridHeightClass?: string;
@@ -28,6 +31,9 @@ export const IconPicker: React.FC<IconPickerProps> = ({
   allowClear = false,
   clearLabel = 'Default',
   accentColor,
+  colorOptions,
+  selectedColor,
+  onColorChange,
   compact = false,
   autoFocusSearch = false,
   maxGridHeightClass = 'max-h-[210px]',
@@ -191,6 +197,40 @@ export const IconPicker: React.FC<IconPickerProps> = ({
           </div>
         )}
       </div>
+
+      {/* Optional Compact Accent Color Swatches */}
+      {colorOptions && colorOptions.length > 0 && onColorChange && (
+        <div
+          className="pt-2 border-t flex items-center justify-between gap-2"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <span
+            className="text-[11px] font-medium shrink-0"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            Color
+          </span>
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+            {colorOptions.map((hex) => {
+              const isSelectedColor =
+                (selectedColor || accentColor)?.toLowerCase() === hex.toLowerCase();
+              return (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => onColorChange(hex)}
+                  aria-label={`Select color ${hex}`}
+                  aria-pressed={isSelectedColor}
+                  className="w-5 h-5 rounded-full flex items-center justify-center transition-transform hover:scale-110 cursor-pointer shrink-0"
+                  style={{ backgroundColor: hex }}
+                >
+                  {isSelectedColor && <Check className="w-3 h-3 text-white" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -204,6 +244,9 @@ interface IconPickerPopoverProps {
   allowClear?: boolean;
   clearLabel?: string;
   accentColor?: string;
+  colorOptions?: string[];
+  selectedColor?: string;
+  onColorChange?: (color: string) => void;
   align?: 'left' | 'right';
   widthClass?: string;
   title?: string;
@@ -225,6 +268,9 @@ export const IconPickerPopover: React.FC<IconPickerPopoverProps> = ({
   allowClear = false,
   clearLabel = 'Default',
   accentColor,
+  colorOptions,
+  selectedColor,
+  onColorChange,
   align = 'left',
   widthClass = 'w-[288px] sm:w-[316px]',
   title = 'Choose Icon',
@@ -358,6 +404,9 @@ export const IconPickerPopover: React.FC<IconPickerPopoverProps> = ({
               allowClear={allowClear}
               clearLabel={clearLabel}
               accentColor={accentColor}
+              colorOptions={colorOptions}
+              selectedColor={selectedColor}
+              onColorChange={onColorChange}
               compact
               autoFocusSearch
               maxGridHeightClass="max-h-[196px]"

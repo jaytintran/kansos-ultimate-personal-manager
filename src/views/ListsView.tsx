@@ -11,6 +11,7 @@ import {
   Circle,
   Clock,
   Columns3,
+  Eye,
   EyeOff,
   FileText,
   FolderPlus,
@@ -27,7 +28,6 @@ import {
   PauseCircle,
   Pencil,
   Pin,
-  Play,
   Plus,
   RotateCcw,
   Search,
@@ -40,11 +40,13 @@ import {
 import {
   ListIcon as CollectionIcon,
 } from "../components/IconLibrary";
-import { IconPicker } from "../components/IconPicker";
+import { IconPicker, IconPickerPopover } from "../components/IconPicker";
 import { ListsCaptureBar } from "../components/lists/ListsCaptureBar";
 import {
+  DEFAULT_LISTS_ITEM_VISIBILITY,
   GridListCard,
   KanbanListCard,
+  ListsItemVisibility,
   StackedListRow,
 } from "../components/lists/ListItemVisuals";
 import {
@@ -258,6 +260,7 @@ function normalizeListsViewMode(mode: unknown): ListsViewMode {
 function loadGlobalPrefs(): LayoutConfig & {
   splitOpen: boolean;
   inspectorEnabled: boolean;
+  itemVisibility: ListsItemVisibility;
 } {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -271,6 +274,10 @@ function loadGlobalPrefs(): LayoutConfig & {
         inspectorEnabled: true,
         ...parsed,
         viewMode: normalizeListsViewMode(parsed?.viewMode),
+        itemVisibility: {
+          ...DEFAULT_LISTS_ITEM_VISIBILITY,
+          ...(parsed?.itemVisibility || {}),
+        },
       };
     }
   } catch {
@@ -283,6 +290,7 @@ function loadGlobalPrefs(): LayoutConfig & {
     sortBy: "custom",
     splitOpen: true,
     inspectorEnabled: true,
+    itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
   };
 }
 
@@ -472,7 +480,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   // Global synced fallback defaults
   const [prefs, setPrefs] = useState<
-    LayoutConfig & { splitOpen: boolean; inspectorEnabled: boolean }
+    LayoutConfig & {
+      splitOpen: boolean;
+      inspectorEnabled: boolean;
+      itemVisibility: ListsItemVisibility;
+    }
   >(loadGlobalPrefs);
 
   // Device-local Lists workspace state (NEVER synced via Gist)
@@ -486,6 +498,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
     null,
   );
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [headerIconPickerOpen, setHeaderIconPickerOpen] = useState(false);
+  const [editingHeaderListId, setEditingHeaderListId] = useState<string | null>(
+    null,
+  );
+  const [editingHeaderTitle, setEditingHeaderTitle] = useState("");
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
   const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
   const [tagDropdownQuery, setTagDropdownQuery] = useState("");
@@ -601,6 +618,23 @@ export const ListsView: React.FC<ListsViewProps> = ({
     return () => {
       window.removeEventListener(VIEW_PREFERENCE_SYNC_EVENT, onSynced);
     };
+  }, []);
+
+  const toggleItemVisibility = useCallback((key: keyof ListsItemVisibility) => {
+    setPrefs((prev) => ({
+      ...prev,
+      itemVisibility: {
+        ...prev.itemVisibility,
+        [key]: !prev.itemVisibility[key],
+      },
+    }));
+  }, []);
+
+  const resetItemVisibility = useCallback(() => {
+    setPrefs((prev) => ({
+      ...prev,
+      itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
+    }));
   }, []);
 
   // Persist local workspace state on device only
@@ -775,6 +809,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const linkedContextList = activeTabItem ? activeTabItemList : currentList;
   const scopeKey = getScopeStorageKey(scope);
   const isScopeActiveOnCanvas = !activeTabItem;
+
+  useEffect(() => {
+    setEditingHeaderListId(null);
+    setHeaderIconPickerOpen(false);
+  }, [currentList?.id]);
+
+  const commitHeaderListRename = useCallback(
+    (list: ListCollection) => {
+      const nextTitle = editingHeaderTitle.trim() || "Untitled";
+      setEditingHeaderListId(null);
+      if (nextTitle !== list.title) {
+        updateList(list.id, { title: nextTitle });
+      }
+    },
+    [editingHeaderTitle, updateList],
+  );
 
   const currentAncestors = useMemo(
     () =>
@@ -1315,24 +1365,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
     return out;
   }, [groupedTree]);
-
-  const isCoursesScope = useMemo(
-    () =>
-      !isSmartScope &&
-      (effectiveBaseList?.listType === "courses" ||
-        currentList?.listType === "courses"),
-    [isSmartScope, effectiveBaseList?.listType, currentList?.listType],
-  );
-
-  const courseProgressStats = useMemo(() => {
-    if (!isCoursesScope) return null;
-    const activeItems = scopeItemsAll.filter((i) => i.status !== "dropped");
-    const total = activeItems.length > 0 ? activeItems.length : scopeItemsAll.length;
-    const completed = activeItems.filter((i) => i.status === "done").length;
-    const inProgress = activeItems.filter((i) => i.status === "processing").length;
-    const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
-    return { total, completed, inProgress, percent };
-  }, [isCoursesScope, scopeItemsAll]);
 
   const handleQuickAddListItem = useCallback(
     (
@@ -2527,7 +2559,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   });
 
   const makeDragHandle = (item: ListItem) =>
-    isCustomSort ? (
+    isCustomSort && prefs.itemVisibility.dragHandle ? (
       <div
         role="button"
         tabIndex={0}
@@ -2616,6 +2648,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isSelectedForEdit={isSelectedForEdit}
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
+        visibility={prefs.itemVisibility}
         resumeLabel={resumeLabel}
         bookLink={bookLink}
         linkedBookTitle={linkedBookRecord?.title || null}
@@ -2681,6 +2714,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isKeyboardFocused={isKeyboardFocused}
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
+        visibility={prefs.itemVisibility}
         resumeLabel={resumeLabel}
         bookLink={bookLink}
         linkedBookTitle={linkedBookRecord?.title || null}
@@ -3113,34 +3147,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     return scopeUniqueTags.filter((t) => t.toLowerCase().includes(q));
   }, [scopeUniqueTags, tagDropdownQuery]);
 
-  const inProgressYouTubeCourses = useMemo(() => {
-    if (!isCoursesScope) return [];
-    const candidates: {
-      item: ListItem;
-      yt: NonNullable<ReturnType<typeof parseYouTubeCourseUrl>>;
-      resumeLabel: string;
-      sortStamp: number;
-    }[] = [];
-    for (const item of scopeItemsAll) {
-      if (item.status === "done" || item.status === "dropped" || !item.url) {
-        continue;
-      }
-      const yt = parseYouTubeCourseUrl(item.url);
-      if (!yt) continue;
-      const progress = courseProgressMap[item.id];
-      const hasProgress = Boolean(progress && progress.currentTime > 0);
-      if (!hasProgress && item.status !== "processing") continue;
-      const resumeLabel =
-        formatCourseResumeLabel(progress, item.status) || "Resume";
-      const sortStamp = progress?.updatedAt
-        ? new Date(progress.updatedAt).getTime()
-        : new Date(item.updatedAt || item.createdAt).getTime();
-      candidates.push({ item, yt, resumeLabel, sortStamp });
-    }
-    candidates.sort((a, b) => b.sortStamp - a.sortStamp);
-    return candidates.slice(0, 3);
-  }, [isCoursesScope, scopeItemsAll, courseProgressMap]);
-
   const hasActiveFilters = Boolean(
     search.trim() ||
       (!isSmartScope && !isResourcesScope && localState.statusFilter !== "all") ||
@@ -3294,6 +3300,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onPinScopeTab={handlePinScopeTab}
         onCreateList={openCreateListModal}
         onCreateSublist={openCreateSublistModal}
+        listColors={LIST_COLORS}
+        onRenameList={(listId, title) => updateList(listId, { title })}
+        onUpdateListAppearance={(listId, patch) => updateList(listId, patch)}
         onEditList={(list) =>
           setListModal({
             mode: "edit",
@@ -3391,20 +3400,43 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     </button>
                   </div>
 
-                  <span
-                    className="h-8 w-8 rounded-xl flex items-center justify-center shrink-0"
-                    style={{
-                      backgroundColor: `${currentList.color || "#4f46e5"}1c`,
-                      color: currentList.color || "#4f46e5",
-                    }}
-                  >
-                    <CollectionIcon
-                      name={currentList.icon}
-                      className="w-4 h-4"
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setHeaderIconPickerOpen((o) => !o)}
+                      aria-label="Change list icon and color"
+                      title="Change icon & color"
+                      className="h-8 w-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                      style={{
+                        backgroundColor: headerIconPickerOpen
+                          ? "var(--bg-surface-hover)"
+                          : "transparent",
+                        color: currentList.color || "#4f46e5",
+                      }}
+                    >
+                      <CollectionIcon
+                        name={currentList.icon}
+                        className="w-4.5 h-4.5"
+                      />
+                    </button>
+                    <IconPickerPopover
+                      open={headerIconPickerOpen}
+                      value={currentList.icon}
+                      onChange={(nextIcon) =>
+                        updateList(currentList.id, { icon: nextIcon })
+                      }
+                      onClose={() => setHeaderIconPickerOpen(false)}
+                      accentColor={currentList.color || LIST_COLORS[0]}
+                      colorOptions={LIST_COLORS}
+                      selectedColor={currentList.color || LIST_COLORS[0]}
+                      onColorChange={(nextColor) =>
+                        updateList(currentList.id, { color: nextColor })
+                      }
+                      title="List Icon"
                     />
-                  </span>
+                  </div>
 
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     {currentAncestors.length > 1 && (
                       <nav
                         aria-label="List hierarchy breadcrumb"
@@ -3442,16 +3474,52 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       </nav>
                     )}
 
-                    <div className="flex items-baseline gap-2 min-w-0">
-                      <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
-                        {currentList.title}
-                      </h1>
-                      <span
-                        className="text-xs font-mono tabular-nums shrink-0"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {scopeItemsAll.length}
-                      </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      {editingHeaderListId === currentList.id ? (
+                        <span className="relative inline-grid items-center min-w-0 max-w-full font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight">
+                          <span
+                            aria-hidden="true"
+                            className="min-w-0 whitespace-pre invisible pointer-events-none select-none overflow-hidden"
+                          >
+                            {editingHeaderTitle || "Untitled"}
+                          </span>
+                          <input
+                            type="text"
+                            value={editingHeaderTitle}
+                            autoFocus
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) =>
+                              setEditingHeaderTitle(e.target.value)
+                            }
+                            onBlur={() => commitHeaderListRename(currentList)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitHeaderListRename(currentList);
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setEditingHeaderListId(null);
+                              }
+                            }}
+                            placeholder="Untitled"
+                            aria-label="List title"
+                            className="absolute inset-0 w-full h-full appearance-none font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0"
+                            style={{ color: "var(--text-primary)" }}
+                          />
+                        </span>
+                      ) : (
+                        <h1
+                          onClick={() => {
+                            setEditingHeaderListId(currentList.id);
+                            setEditingHeaderTitle(currentList.title);
+                          }}
+                          title="Click to rename list"
+                          className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate cursor-text"
+                        >
+                          {currentList.title}
+                        </h1>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -3729,12 +3797,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
                       All {activeSmartMeta.label}
                     </h1>
-                    <span
-                      className="text-xs font-mono tabular-nums shrink-0"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      {scopeItemsAll.length}
-                    </span>
                   </div>
                 </div>
 
@@ -4282,7 +4344,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <div
                         role="dialog"
                         aria-label="Display options"
-                        className="absolute right-0 top-9 z-40 w-64 rounded-2xl border p-3 space-y-3"
+                        className="absolute right-0 top-9 z-40 w-64 rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
                         style={{
                           backgroundColor: "var(--bg-elevated)",
                           borderColor: "var(--border-strong)",
@@ -4465,6 +4527,115 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             {isCustomSort ? "On" : "Off"}
                           </span>
                         </button>
+
+                        <div
+                          className="pt-2.5 border-t space-y-1.5"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="text-[11px] font-semibold uppercase tracking-wide"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Show on Items
+                            </span>
+                            {Object.entries(prefs.itemVisibility).some(
+                              ([k, v]) =>
+                                k === "hideGridFooter"
+                                  ? v === true
+                                  : v === false,
+                            ) && (
+                              <button
+                                type="button"
+                                onClick={resetItemVisibility}
+                                className="text-[11px] font-medium hover:underline cursor-pointer"
+                                style={{ color: "var(--accent)" }}
+                              >
+                                Show all
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1">
+                            {(
+                              [
+                                { key: "checkbox", label: "Checkbox" },
+                                { key: "dragHandle", label: "Drag handle" },
+                                { key: "status", label: "Status" },
+                                { key: "subtitle", label: "Subtitle" },
+                                { key: "cover", label: "Cover" },
+                                { key: "dueDate", label: "Due date" },
+                                { key: "tags", label: "Tags" },
+                                { key: "link", label: "Links" },
+                                { key: "resourceBadge", label: "Type badge" },
+                              ] as {
+                                key: keyof ListsItemVisibility;
+                                label: string;
+                              }[]
+                            ).map(({ key, label }) => {
+                              const shown = prefs.itemVisibility[key];
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => toggleItemVisibility(key)}
+                                  aria-pressed={shown}
+                                  className="h-7 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: shown
+                                      ? "var(--text-primary)"
+                                      : "var(--text-muted)",
+                                  }}
+                                >
+                                  <span className="truncate">{label}</span>
+                                  {shown ? (
+                                    <Eye
+                                      className="w-3 h-3 shrink-0"
+                                      style={{ color: "var(--accent)" }}
+                                    />
+                                  ) : (
+                                    <EyeOff
+                                      className="w-3 h-3 shrink-0 opacity-55"
+                                      style={{ color: "var(--text-muted)" }}
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {activeLayout.viewMode === "grid" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                toggleItemVisibility("hideGridFooter")
+                              }
+                              aria-pressed={prefs.itemVisibility.hideGridFooter}
+                              className="w-full h-7 px-2.5 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                              style={{
+                                backgroundColor: prefs.itemVisibility
+                                  .hideGridFooter
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface)",
+                                borderColor: prefs.itemVisibility.hideGridFooter
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                color: prefs.itemVisibility.hideGridFooter
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              <span>Hide card footer</span>
+                              <span className="font-mono text-[10px] uppercase">
+                                {prefs.itemVisibility.hideGridFooter
+                                  ? "On"
+                                  : "Off"}
+                              </span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </>
                   )}
@@ -4555,6 +4726,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
           onPinScopeTab={handlePinScopeTab}
           onCreateList={openCreateListModal}
           onCreateSublist={openCreateSublistModal}
+          listColors={LIST_COLORS}
+          onRenameList={(listId, title) => updateList(listId, { title })}
+          onUpdateListAppearance={(listId, patch) => updateList(listId, patch)}
           onEditList={(list) =>
             setListModal({
               mode: "edit",
@@ -4850,59 +5024,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   />
                 )}
 
-                {/* Courses Header Progress Bar */}
-                {isCoursesScope &&
-                  courseProgressStats &&
-                  courseProgressStats.total > 0 && (
-                    <div
-                      className="rounded-xl border px-3.5 py-2 flex items-center justify-between gap-4 shrink-0"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <div className="flex items-center gap-2 text-xs min-w-0">
-                        <span
-                          className="font-semibold font-mono tabular-nums"
-                          style={{ color: "var(--text-primary)" }}
-                        >
-                          {courseProgressStats.completed} /{" "}
-                          {courseProgressStats.total} completed
-                        </span>
-                        {courseProgressStats.inProgress > 0 && (
-                          <span
-                            className="font-mono tabular-nums"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            · {courseProgressStats.inProgress} active
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <div
-                          className="w-24 sm:w-40 h-1.5 rounded-full overflow-hidden"
-                          style={{
-                            backgroundColor: "var(--bg-surface-subtle)",
-                          }}
-                        >
-                          <div
-                            className="h-full rounded-full transition-all duration-300"
-                            style={{
-                              width: `${courseProgressStats.percent}%`,
-                              backgroundColor: "var(--accent)",
-                            }}
-                          />
-                        </div>
-                        <span
-                          className="text-[11px] font-mono tabular-nums w-8 text-right"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {courseProgressStats.percent}%
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                   <ListKanbanBoard
                     columns={kanbanColumns}
@@ -4953,147 +5074,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         onClearAllDragStates={clearAllDragStates}
                       />
                     )}
-
-                    {/* Courses Progress Bar + Prominent Video Resume Cards */}
-                    {isCoursesScope &&
-                      courseProgressStats &&
-                      courseProgressStats.total > 0 && (
-                        <div className="space-y-3">
-                          <div
-                            className="rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          >
-                            <div className="flex items-center gap-2 text-xs min-w-0">
-                              <span
-                                className="font-semibold font-mono tabular-nums"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                {courseProgressStats.completed} /{" "}
-                                {courseProgressStats.total} completed
-                              </span>
-                              {courseProgressStats.inProgress > 0 && (
-                                <span
-                                  className="font-mono tabular-nums"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  · {courseProgressStats.inProgress} active
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-3 shrink-0">
-                              {inProgressYouTubeCourses[0] && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handlePlayYouTubeItem(
-                                      inProgressYouTubeCourses[0].item.id,
-                                    )
-                                  }
-                                  className="h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                                  style={{
-                                    backgroundColor: "var(--accent)",
-                                    color: "var(--accent-fg)",
-                                  }}
-                                >
-                                  <Play className="w-3 h-3 fill-current" />
-                                  <span>
-                                    {inProgressYouTubeCourses[0].resumeLabel}
-                                  </span>
-                                </button>
-                              )}
-                              <div className="flex items-center gap-2">
-                                <div
-                                  className="w-24 sm:w-40 h-1.5 rounded-full overflow-hidden"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface-subtle)",
-                                  }}
-                                >
-                                  <div
-                                    className="h-full rounded-full transition-all duration-300"
-                                    style={{
-                                      width: `${courseProgressStats.percent}%`,
-                                      backgroundColor: "var(--accent)",
-                                    }}
-                                  />
-                                </div>
-                                <span
-                                  className="text-[11px] font-mono tabular-nums w-8 text-right"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  {courseProgressStats.percent}%
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {inProgressYouTubeCourses.length > 0 && (
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                              {inProgressYouTubeCourses.map(
-                                ({ item, yt, resumeLabel }) => (
-                                  <div
-                                    key={`resume:${item.id}`}
-                                    onClick={() => handleOpenItem(item)}
-                                    className="group rounded-xl border p-2.5 flex items-center gap-3 cursor-pointer transition-colors hover:border-[var(--border-strong)]"
-                                    style={{
-                                      backgroundColor: "var(--bg-surface)",
-                                      borderColor: "var(--border-subtle)",
-                                    }}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handlePlayYouTubeItem(item.id);
-                                      }}
-                                      aria-label={`Play ${item.title}`}
-                                      className="relative w-24 aspect-video rounded-lg overflow-hidden shrink-0 bg-black/15 cursor-pointer"
-                                    >
-                                      <img
-                                        src={yt.thumbnailUrl}
-                                        alt=""
-                                        className="w-full h-full object-cover"
-                                        loading="lazy"
-                                      />
-                                      <span className="absolute inset-0 bg-black/30 group-hover:bg-black/15 flex items-center justify-center transition-colors">
-                                        <span className="h-7 w-7 rounded-full bg-white/95 text-slate-900 flex items-center justify-center shadow-sm">
-                                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                                        </span>
-                                      </span>
-                                    </button>
-                                    <div className="min-w-0 flex-1 space-y-1">
-                                      <div
-                                        className="text-xs font-semibold truncate"
-                                        style={{ color: "var(--text-primary)" }}
-                                      >
-                                        {item.title}
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handlePlayYouTubeItem(item.id);
-                                        }}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer"
-                                        style={{
-                                          backgroundColor: "var(--accent-soft)",
-                                          color: "var(--accent)",
-                                        }}
-                                      >
-                                        <Play className="w-2.5 h-2.5 fill-current" />
-                                        <span>{resumeLabel}</span>
-                                      </button>
-                                    </div>
-                                  </div>
-                                ),
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
 
                     {/* Minimal Empty State with One-Click Reset */}
                     {filteredItems.length === 0 ? (
@@ -6140,6 +6120,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           label: STATUS_META[st].label,
           count: scopeStatusCounts[st],
         }))}
+        visibility={prefs.itemVisibility}
         onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
         onChangeGroupBy={(gb) => updateActiveLayout({ groupBy: gb })}
         onChangeThenBy={(tb) => updateActiveLayout({ thenBy: tb })}
@@ -6150,6 +6131,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onChangeTagFilter={(tag) =>
           setLocalState((prev) => ({ ...prev, tagFilter: tag }))
         }
+        onToggleVisibility={toggleItemVisibility}
+        onResetVisibility={resetItemVisibility}
         onResetFilters={() => {
           setLocalState((prev) => ({
             ...prev,
