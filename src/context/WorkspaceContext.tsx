@@ -1135,6 +1135,8 @@ function normalizeParsedWorkspace(
       ...parsed.settings,
       ...normalizeFontSettings(parsed.settings),
       timelineDisplayMode: parsed.settings.timelineDisplayMode || "default",
+      timelineContentLength: parsed.settings.timelineContentLength || "4",
+      logTimestampMode: parsed.settings.logTimestampMode || "created-only",
       epubPrefs: {
         ...empty.settings.epubPrefs!,
         ...(parsed.settings.epubPrefs || {}),
@@ -3530,6 +3532,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const now = new Date();
       const nowIso = now.toISOString();
       const todayKey = getTodayKey();
+      const logCreatedOnly =
+        (latestWorkspaceRef.current.settings.logTimestampMode ??
+          "created-only") === "created-only";
 
       const defaultIsoForDay =
         activeDateKey === todayKey
@@ -3551,19 +3556,30 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       const isLog = effectiveType === "log";
+      const logCreatedAt =
+        parsed.hasExplicitTime && parsed.scheduledAt
+          ? parsed.scheduledAt
+          : parsed.hasExplicitDate && parsed.resolvedDateKey
+            ? parsed.resolvedDateKey === todayKey
+              ? nowIso
+              : buildDateAtTime(
+                  parsed.resolvedDateKey,
+                  now.getHours(),
+                  now.getMinutes(),
+                )
+            : defaultIsoForDay;
+
       const newEntry: Entry = {
         id: uid("ent"),
         type: effectiveType,
         title: parsed.cleanTitle,
         content: "",
-        createdAt: isLog
-          ? parsed.scheduledAt || defaultIsoForDay
-          : defaultIsoForDay,
+        createdAt: isLog ? logCreatedAt : defaultIsoForDay,
         updatedAt: nowIso,
-        scheduledAt,
-        completedAt: isLog ? parsed.scheduledAt || defaultIsoForDay : null,
-        endAt,
-        completed: isLog,
+        scheduledAt: isLog ? null : scheduledAt,
+        completedAt: isLog ? (logCreatedOnly ? null : logCreatedAt) : null,
+        endAt: isLog ? null : endAt,
+        completed: isLog ? !logCreatedOnly : false,
         focusBucket: null,
         source: extra?.source ?? "timeline",
         tags: parsed.tags,
@@ -3588,6 +3604,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (draft: Partial<Entry>): Entry => {
       const nowIso = new Date().toISOString();
       const type: EntryType = draft.type || "note";
+      const logCreatedOnly =
+        (latestWorkspaceRef.current.settings.logTimestampMode ??
+          "created-only") === "created-only";
+      const isLogCreatedOnly = type === "log" && logCreatedOnly;
       const rawEntry: Entry = {
         id: uid("ent"),
         type,
@@ -3597,10 +3617,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         content: draft.content ?? "",
         createdAt: draft.createdAt ?? nowIso,
         updatedAt: nowIso,
-        scheduledAt: draft.scheduledAt ?? null,
-        completedAt: draft.completedAt ?? (type === "log" ? nowIso : null),
-        endAt: draft.endAt ?? null,
-        completed: draft.completed ?? type === "log",
+        scheduledAt: isLogCreatedOnly ? null : (draft.scheduledAt ?? null),
+        completedAt:
+          draft.completedAt ??
+          (type === "log" ? (logCreatedOnly ? null : nowIso) : null),
+        endAt: isLogCreatedOnly ? null : (draft.endAt ?? null),
+        completed:
+          draft.completed ?? (type === "log" ? !logCreatedOnly : false),
         focusBucket: draft.focusBucket ?? null,
         source: draft.source ?? "timeline",
         tabId: draft.tabId ?? null,
@@ -3801,11 +3824,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!eligible) return;
       const nextVal = !target.isAchievement;
       const nowIso = new Date().toISOString();
+      const logCreatedOnly =
+        (latestWorkspaceRef.current.settings.logTimestampMode ??
+          "created-only") === "created-only";
       updateEntry(id, {
         isAchievement: nextVal,
-        completedAt: nextVal
-          ? target.completedAt || nowIso
-          : target.completedAt,
+        ...(target.type === "log" && logCreatedOnly
+          ? {}
+          : {
+              completedAt: nextVal
+                ? target.completedAt || nowIso
+                : target.completedAt,
+            }),
       });
       pushToast(
         nextVal ? "Marked as Achievement" : "Removed from Achievements",
@@ -4025,8 +4055,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         return nextDate.toISOString();
       };
 
+      const logCreatedOnly =
+        (latestWorkspaceRef.current.settings.logTimestampMode ??
+          "created-only") === "created-only";
       const patch: Partial<Entry> = {};
-      if (target.completedAt && target.completed) {
+      if (target.type === "log" && logCreatedOnly) {
+        patch.createdAt =
+          shiftIsoToDay(target.createdAt) || buildDateAtTime(dateKey, 9, 0);
+      } else if (target.completedAt && target.completed) {
         patch.completedAt = shiftIsoToDay(target.completedAt);
       } else if (target.scheduledAt) {
         patch.scheduledAt = shiftIsoToDay(target.scheduledAt);
@@ -10249,6 +10285,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ...normalizeFontSettings(cleanNext.settings),
             timelineDisplayMode:
               cleanNext.settings?.timelineDisplayMode || "default",
+            timelineContentLength:
+              cleanNext.settings?.timelineContentLength || "4",
+            logTimestampMode:
+              cleanNext.settings?.logTimestampMode || "created-only",
             epubPrefs: {
               ...empty.settings.epubPrefs!,
               ...(cleanNext.settings?.epubPrefs || {}),

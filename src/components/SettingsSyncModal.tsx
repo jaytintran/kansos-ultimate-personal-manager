@@ -62,7 +62,9 @@ import {
   AutoPushIndicatorStyle,
   EntryType,
   GistPayloadDiagnostics,
+  LogTimestampMode,
   R2PayloadDiagnostics,
+  TimelineContentLength,
   TimelineDisplayMode,
   ViewId,
 } from "../types";
@@ -152,6 +154,26 @@ const TIMELINE_DEFAULT_TYPES: { id: EntryType; label: string }[] = [
   { id: "event", label: "Event" },
   { id: "timeblock", label: "Block" },
   { id: "note", label: "Note" },
+];
+
+const TIMELINE_CONTENT_LENGTH_OPTIONS: {
+  id: TimelineContentLength;
+  label: string;
+}[] = [
+  { id: "hidden", label: "Hide" },
+  { id: "2", label: "2 lines" },
+  { id: "4", label: "4 lines" },
+  { id: "6", label: "6 lines" },
+  { id: "8", label: "8 lines" },
+  { id: "full", label: "Full" },
+];
+
+const LOG_TIMESTAMP_MODE_OPTIONS: {
+  id: LogTimestampMode;
+  label: string;
+}[] = [
+  { id: "created-only", label: "Created only" },
+  { id: "full", label: "All timestamps" },
 ];
 
 const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
@@ -1204,6 +1226,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   const showNavCounts = workspace.settings.showNavCounts ?? true;
   const defaultView = workspace.settings.defaultView ?? "focus";
   const defaultTimelineType = workspace.settings.defaultTimelineType ?? "task";
+  const timelineContentLength =
+    workspace.settings.timelineContentLength ?? "4";
+  const logTimestampMode =
+    workspace.settings.logTimestampMode ?? "created-only";
   const defaultNoteTimelineSync =
     workspace.settings.defaultNoteTimelineSync ?? false;
 
@@ -4447,6 +4473,106 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         }}
                       >
                         {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Timeline Entry Content Length */}
+              <div
+                className="flex flex-col gap-3 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div>
+                  <div className="text-sm font-semibold">
+                    Timeline Entry Content
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Control how much entry body or preview text is shown on the
+                    Timeline, or hide it completely.
+                  </div>
+                </div>
+                <div
+                  className="grid grid-cols-3 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 rounded-lg border w-full sm:w-auto self-start"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {TIMELINE_CONTENT_LENGTH_OPTIONS.map((opt) => {
+                    const active = timelineContentLength === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          updateSettings({ timelineContentLength: opt.id })
+                        }
+                        className="min-h-[40px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-md text-xs font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Log Entry Timestamps Mode */}
+              <div
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div>
+                  <div className="text-sm font-semibold">
+                    Log Entry Timestamps
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Choose whether Log entries only track Created At, or also
+                    allow Scheduled and Completed timestamps.
+                  </div>
+                </div>
+                <div
+                  className="grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 rounded-lg border w-full sm:w-auto shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {LOG_TIMESTAMP_MODE_OPTIONS.map((opt) => {
+                    const active = logTimestampMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          updateSettings({ logTimestampMode: opt.id })
+                        }
+                        className="min-h-[40px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        {opt.label}
                       </button>
                     );
                   })}

@@ -1841,6 +1841,10 @@ div[data-type="column"]:focus-within,
   max-height: 9.8rem;
 }
 
+.kanso-rich-content.kanso-rich-has-table.line-clamp-8 {
+  max-height: 12.8rem;
+}
+
 .kanso-rich-content .kanso-table-wrap,
 .kanso-rich-content .tableWrapper {
   margin: 0.35rem 0;

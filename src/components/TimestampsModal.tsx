@@ -95,16 +95,30 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
   const [isEditingDigits, setIsEditingDigits] = useState(false);
 
   const timeFormat = workspace.settings.timeFormat;
+  const logCreatedOnly =
+    (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
+  const isLogCreatedOnly = Boolean(
+    entry && entry.type === "log" && logCreatedOnly,
+  );
   const todayKey = getTodayKey();
-  const anchorDayKey = entry ? getEntryDayKey(entry) : todayKey;
+  const anchorDayKey = entry
+    ? getEntryDayKey(entry, { logCreatedOnly })
+    : todayKey;
 
   // Sync tab & calendar month whenever modal opens for an entry/focus
   useEffect(() => {
     if (!entry) return;
-    setActiveTab(initialFocus || "date");
+    const nextTab: ActiveTab =
+      isLogCreatedOnly &&
+      (initialFocus === "scheduled" || initialFocus === "completed")
+        ? "created"
+        : initialFocus || "date";
+    setActiveTab(nextTab);
     setNlpDraft("");
-    setCalendarMonth(parseLocalDateKey(getEntryDayKey(entry)));
-  }, [entry?.id, initialFocus]); // eslint-disable-line react-hooks/exhaustive-deps
+    setCalendarMonth(
+      parseLocalDateKey(getEntryDayKey(entry, { logCreatedOnly })),
+    );
+  }, [entry?.id, initialFocus, isLogCreatedOnly, logCreatedOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Close cleanly on Escape
   useEffect(() => {
@@ -120,12 +134,14 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [entry, onClose]);
 
+  const showScheduledTab = Boolean(entry && !isLogCreatedOnly);
   const showCompletedTab = Boolean(
     entry &&
-    (entry.type === "task" ||
-      entry.type === "log" ||
-      entry.type === "event" ||
-      entry.completedAt),
+      !isLogCreatedOnly &&
+      (entry.type === "task" ||
+        entry.type === "log" ||
+        entry.type === "event" ||
+        entry.completedAt),
   );
 
   // Current minutes for the active time tab
@@ -241,7 +257,11 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
 
     if (/^now$/i.test(trimmed)) {
       const targetField: "created" | "scheduled" | "completed" =
-        activeTab === "date" ? "scheduled" : activeTab;
+        isLogCreatedOnly
+          ? "created"
+          : activeTab === "date"
+            ? "scheduled"
+            : activeTab;
       return {
         kind: "now" as const,
         targetField,
@@ -258,7 +278,11 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
       const unit = offsetMatch[3].toLowerCase();
       const deltaMins = sign * (unit.startsWith("h") ? qty * 60 : qty);
       const targetField: "created" | "scheduled" | "completed" =
-        activeTab === "date" ? "scheduled" : activeTab;
+        isLogCreatedOnly
+          ? "created"
+          : activeTab === "date"
+            ? "scheduled"
+            : activeTab;
       const baseMins =
         targetField === "created"
           ? isoToMinutes(entry.createdAt, nowMinutes)
@@ -281,7 +305,11 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
     if (!parsed.hasExplicitDate && !parsed.hasExplicitTime) return null;
 
     const targetField: "created" | "scheduled" | "completed" =
-      activeTab === "date" ? "scheduled" : activeTab;
+      isLogCreatedOnly
+        ? "created"
+        : activeTab === "date"
+          ? "scheduled"
+          : activeTab;
 
     const parts: string[] = [];
     if (parsed.hasExplicitDate && parsed.resolvedDateKey) {
@@ -306,7 +334,15 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
       parsed,
       preview: parts.join(" · "),
     };
-  }, [nlpDraft, entry, activeTab, anchorDayKey, timeFormat, nowMinutes]);
+  }, [
+    nlpDraft,
+    entry,
+    activeTab,
+    anchorDayKey,
+    timeFormat,
+    nowMinutes,
+    isLogCreatedOnly,
+  ]);
 
   const handleApplyNlp = (e: React.FormEvent) => {
     e.preventDefault();
@@ -384,6 +420,7 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
       });
     }
     if (
+      !isLogCreatedOnly &&
       activeTab !== "scheduled" &&
       entry.scheduledAt &&
       toLocalDateKey(entry.scheduledAt) === anchorDayKey
@@ -396,6 +433,7 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
       });
     }
     if (
+      !isLogCreatedOnly &&
       activeTab !== "completed" &&
       entry.completedAt &&
       toLocalDateKey(entry.completedAt) === anchorDayKey
@@ -408,7 +446,7 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
       });
     }
     return pins;
-  }, [entry, activeTab, anchorDayKey]);
+  }, [entry, activeTab, anchorDayKey, isLogCreatedOnly]);
 
   if (!entry) return null;
 
@@ -508,16 +546,20 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
       icon: <PlusCircle className="w-3.5 h-3.5 shrink-0" />,
       accent: "var(--text-primary)",
     },
-    {
-      id: "scheduled",
-      label: "Scheduled",
-      value: entry.scheduledAt
-        ? formatTime(entry.scheduledAt, timeFormat)
-        : "Add",
-      muted: !entry.scheduledAt,
-      icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
-      accent: "var(--color-entity-blue)",
-    },
+    ...(showScheduledTab
+      ? [
+          {
+            id: "scheduled" as const,
+            label: "Scheduled",
+            value: entry.scheduledAt
+              ? formatTime(entry.scheduledAt, timeFormat)
+              : "Add",
+            muted: !entry.scheduledAt,
+            icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
+            accent: "var(--color-entity-blue)",
+          },
+        ]
+      : []),
     ...(showCompletedTab
       ? [
           {
@@ -646,7 +688,13 @@ export const TimestampsModal: React.FC<TimestampsModalProps> = ({
           aria-label="Timestamp fields"
         >
           <div
-            className={`grid gap-1.5 ${tabs.length === 4 ? "grid-cols-4" : "grid-cols-3"}`}
+            className={`grid gap-1.5 ${
+              tabs.length === 4
+                ? "grid-cols-4"
+                : tabs.length === 3
+                  ? "grid-cols-3"
+                  : "grid-cols-2"
+            }`}
           >
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;

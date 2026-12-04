@@ -30,25 +30,38 @@ export function getTodayKey(): string {
 
 /**
  * Spine denominator: completedAt > scheduledAt > createdAt
+ * (or strictly createdAt for log entries when logCreatedOnly is enabled)
  */
 export function getEffectiveSortIso(
-  entry: Pick<Entry, "completedAt" | "scheduledAt" | "createdAt">,
+  entry: Pick<Entry, "completedAt" | "scheduledAt" | "createdAt"> & {
+    type?: Entry["type"];
+  },
+  options?: { logCreatedOnly?: boolean },
 ): string {
+  if (options?.logCreatedOnly && entry.type === "log") {
+    return entry.createdAt;
+  }
   return entry.completedAt || entry.scheduledAt || entry.createdAt;
 }
 
 export function getEffectiveSortMs(
-  entry: Pick<Entry, "completedAt" | "scheduledAt" | "createdAt">,
+  entry: Pick<Entry, "completedAt" | "scheduledAt" | "createdAt"> & {
+    type?: Entry["type"];
+  },
+  options?: { logCreatedOnly?: boolean },
 ): number {
-  return new Date(getEffectiveSortIso(entry)).getTime();
+  return new Date(getEffectiveSortIso(entry, options)).getTime();
 }
 
 export const getEntrySortTime = getEffectiveSortMs;
 
 export function getEntryDayKey(
-  entry: Pick<Entry, "completedAt" | "scheduledAt" | "createdAt">,
+  entry: Pick<Entry, "completedAt" | "scheduledAt" | "createdAt"> & {
+    type?: Entry["type"];
+  },
+  options?: { logCreatedOnly?: boolean },
 ): string {
-  return toLocalDateKey(getEffectiveSortIso(entry));
+  return toLocalDateKey(getEffectiveSortIso(entry, options));
 }
 
 export function isEntryActive(entry: Entry): boolean {

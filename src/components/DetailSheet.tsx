@@ -1113,6 +1113,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   const isResourcesList = currentListCollection?.listType === "resources";
   const itemMeta = ITEM_META[currentListCollection?.listType || "custom"];
   const timeFormat = workspace.settings.timeFormat;
+  const logCreatedOnly =
+    (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
+  const hideLogExtraTimestamps = Boolean(
+    liveEntry && liveEntry.type === "log" && logCreatedOnly,
+  );
   const todayKey = getTodayKey();
   const hasRichEditor = isEntryMode || target.mode === "list_item";
 
@@ -1278,7 +1283,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 className="w-full text-left rounded-md px-2 py-1 -mx-1 font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)]"
                 style={{ color: "var(--text-primary)" }}
               >
-                {formatCompactDayHeading(getEntryDayKey(liveEntry))}
+                {formatCompactDayHeading(
+                  getEntryDayKey(liveEntry, { logCreatedOnly }),
+                )}
               </button>
             </PropertyRow>
           )}
@@ -1302,9 +1309,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
           {/* Scheduled time */}
           {liveEntry &&
+            !hideLogExtraTimestamps &&
             (liveEntry.scheduledAt ||
               liveEntry.type === "task" ||
-              liveEntry.type === "event") && (
+              liveEntry.type === "event" ||
+              (liveEntry.type === "log" && !logCreatedOnly)) && (
               <PropertyRow
                 icon={<CalendarClock className="w-3.5 h-3.5" />}
                 label="Scheduled"
@@ -1328,7 +1337,10 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
 
           {/* Completed time */}
           {liveEntry &&
-            (liveEntry.completedAt || liveEntry.type === "task") && (
+            !hideLogExtraTimestamps &&
+            (liveEntry.completedAt ||
+              liveEntry.type === "task" ||
+              (liveEntry.type === "log" && !logCreatedOnly)) && (
               <PropertyRow
                 icon={<Check className="w-3.5 h-3.5" />}
                 label="Completed"

@@ -162,6 +162,8 @@ export function createEmptyWorkspace(): KansoWorkspace {
       xActiveLimit: 5,
       timeFormat: '12h',
       timelineDisplayMode: 'default',
+      timelineContentLength: '4',
+      logTimestampMode: 'created-only',
       defaultView: 'focus',
       showNavCounts: true,
       defaultTimelineType: 'task',
@@ -1395,6 +1397,8 @@ export function createSeedWorkspace(): KansoWorkspace {
       xActiveLimit: 5,
       timeFormat: '12h',
       timelineDisplayMode: 'default',
+      timelineContentLength: '4',
+      logTimestampMode: 'created-only',
       epubPrefs: {
         fontSize: 17,
         fontFamily: 'serif',

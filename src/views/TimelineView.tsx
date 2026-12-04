@@ -39,6 +39,7 @@ import {
   Entry,
   EntryType,
   Habit,
+  TimelineContentLength,
 } from "../types";
 import {
   addDaysToKey,
@@ -100,7 +101,16 @@ function formatDurationLabel(
   return `${m}m`;
 }
 
-function buildStructuredDayItems(entries: Entry[]) {
+const TIMELINE_CONTENT_CLAMP_CLASS: Record<TimelineContentLength, string> = {
+  hidden: "",
+  "2": "line-clamp-2",
+  "4": "line-clamp-4",
+  "6": "line-clamp-6",
+  "8": "line-clamp-8",
+  full: "",
+};
+
+function buildStructuredDayItems(entries: Entry[], logCreatedOnly: boolean) {
   const blocks = entries.filter(
     (e) => e.type === "timeblock" && e.scheduledAt && e.endAt,
   );
@@ -115,7 +125,7 @@ function buildStructuredDayItems(entries: Entry[]) {
       if (candidate.id === block.id || candidate.type === "timeblock")
         continue;
       if (nestedIds.has(candidate.id)) continue;
-      const t = getEntrySortTime(candidate);
+      const t = getEntrySortTime(candidate, { logCreatedOnly });
       if (t >= start && t <= end) {
         children.push(candidate);
         nestedIds.add(candidate.id);
@@ -171,6 +181,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
   const timeFormat = workspace.settings.timeFormat;
   const displayMode = workspace.settings.timelineDisplayMode || "default";
+  const contentLength: TimelineContentLength =
+    workspace.settings.timelineContentLength || "4";
+  const logCreatedOnly =
+    (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
 
   useEffect(() => {
     try {
@@ -285,14 +299,15 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         if (!isVisibleOnTimeline(e)) return false;
         if ((e.source === "habit" || e.habitId) && e.habitId) {
           const habit = habitMap.get(e.habitId);
-          const dateKey = e.habitDateKey || getEntryDayKey(e);
+          const dateKey =
+            e.habitDateKey || getEntryDayKey(e, { logCreatedOnly });
           if (habit?.missedDates?.[dateKey] && !habit.completions?.[dateKey]) {
             return false;
           }
         }
         return true;
       }),
-    [workspace.entries, habitMap],
+    [workspace.entries, habitMap, logCreatedOnly],
   );
 
   const matchesTypeFilter = (entry: Entry): boolean => {
@@ -322,7 +337,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     });
     const byDay = new Map<string, Entry[]>();
     for (const entry of matches) {
-      const dayKey = getEntryDayKey(entry);
+      const dayKey = getEntryDayKey(entry, { logCreatedOnly });
       const list = byDay.get(dayKey) || [];
       list.push(entry);
       byDay.set(dayKey, list);
@@ -334,12 +349,20 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         .map(([dayKey, items]) => ({
           dayKey,
           items: items.sort(
-            (a, b) => getEntrySortTime(a) - getEntrySortTime(b),
+            (a, b) =>
+              getEntrySortTime(a, { logCreatedOnly }) -
+              getEntrySortTime(b, { logCreatedOnly }),
           ),
         })),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trimmedSearch, noteBodiesMap, visibleEntries, typeFilter]);
+  }, [
+    trimmedSearch,
+    noteBodiesMap,
+    visibleEntries,
+    typeFilter,
+    logCreatedOnly,
+  ]);
 
   // All-Dates Spine grouped newest-first, skipping days with no records
   // (future dates with records are included; empty future/past days are skipped)
@@ -359,7 +382,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         const hay = `${entry.title} ${bodyText} ${(entry.tags || []).join(" ")}`.toLowerCase();
         if (!hay.includes(trimmedSearch)) continue;
       }
-      const dayKey = getEntryDayKey(entry);
+      const dayKey = getEntryDayKey(entry, { logCreatedOnly });
       const list = byDay.get(dayKey) || [];
       list.push(entry);
       byDay.set(dayKey, list);
@@ -371,28 +394,36 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       .sort(([a], [b]) => b.localeCompare(a))
       .map(([dayKey, items]) => {
         const sorted = [...items].sort(
-          (a, b) => getEntrySortTime(a) - getEntrySortTime(b),
+          (a, b) =>
+            getEntrySortTime(a, { logCreatedOnly }) -
+            getEntrySortTime(b, { logCreatedOnly }),
         );
         return {
           dayKey,
           count: sorted.length,
-          structured: buildStructuredDayItems(sorted),
+          structured: buildStructuredDayItems(sorted, logCreatedOnly),
         };
       });
 
     return { total, days };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleEntries, typeFilter, trimmedSearch, noteBodiesMap]);
+  }, [visibleEntries, typeFilter, trimmedSearch, noteBodiesMap, logCreatedOnly]);
 
   // Day entries for selectedDateKey
   const dayEntries = useMemo(() => {
     return visibleEntries
       .filter(
-        (e) => getEntryDayKey(e) === selectedDateKey && matchesTypeFilter(e),
+        (e) =>
+          getEntryDayKey(e, { logCreatedOnly }) === selectedDateKey &&
+          matchesTypeFilter(e),
       )
-      .sort((a, b) => getEntrySortTime(a) - getEntrySortTime(b));
+      .sort(
+        (a, b) =>
+          getEntrySortTime(a, { logCreatedOnly }) -
+          getEntrySortTime(b, { logCreatedOnly }),
+      );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleEntries, selectedDateKey, typeFilter]);
+  }, [visibleEntries, selectedDateKey, typeFilter, logCreatedOnly]);
 
   // Unfinished carry-over tasks from earlier days (shown on Today only in Day subview)
   const carryOverTasks = useMemo(() => {
@@ -401,15 +432,28 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     return visibleEntries
       .filter(
         (e) =>
-          e.type === "task" && !e.completed && getEntryDayKey(e) < todayKey,
+          e.type === "task" &&
+          !e.completed &&
+          getEntryDayKey(e, { logCreatedOnly }) < todayKey,
       )
-      .sort((a, b) => getEntryDayKey(b).localeCompare(getEntryDayKey(a)));
-  }, [subview, visibleEntries, selectedDateKey, todayKey, trimmedSearch]);
+      .sort((a, b) =>
+        getEntryDayKey(b, { logCreatedOnly }).localeCompare(
+          getEntryDayKey(a, { logCreatedOnly }),
+        ),
+      );
+  }, [
+    subview,
+    visibleEntries,
+    selectedDateKey,
+    todayKey,
+    trimmedSearch,
+    logCreatedOnly,
+  ]);
 
   // Structure day entries so Time Blocks wrap entries occurring inside their [start, end] range
   const structuredDayItems = useMemo(
-    () => buildStructuredDayItems(dayEntries),
-    [dayEntries],
+    () => buildStructuredDayItems(dayEntries, logCreatedOnly),
+    [dayEntries, logCreatedOnly],
   );
 
   const openEntryDetail = (entry: Entry) => {
@@ -527,70 +571,91 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     );
   };
 
-  /* Always-visible quiet quick action triggers: 1 unified Time button + context menu */
-  const renderAlwaysVisibleActions = (entry: Entry) => (
-    <div className="flex items-center gap-0.5 shrink-0">
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpenTimestamps(
-            entry.id,
-            entry.scheduledAt
-              ? "scheduled"
-              : entry.completedAt
-                ? "completed"
-                : "date",
-          );
-        }}
-        className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-        style={{
-          color: entry.scheduledAt
-            ? "var(--color-entity-blue)"
-            : entry.completedAt
-              ? "var(--success)"
-              : "var(--text-muted)",
-        }}
-        title="Edit date & timestamps"
-        aria-label="Edit date and timestamps"
-      >
-        <Clock className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpenContextMenu({ kind: "entry", entry }, e);
-        }}
-        className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
-        style={{ color: "var(--text-muted)" }}
-        title="More actions"
-        aria-label="More actions"
-      >
-        <MoreVertical className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
+  /* Always-visible quiet quick action triggers: 1 unified Time button (desktop/tablet) + context menu */
+  const renderAlwaysVisibleActions = (entry: Entry) => {
+    const isLogOnly = entry.type === "log" && logCreatedOnly;
+    return (
+      <div className="flex items-center gap-0.5 shrink-0">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenTimestamps(
+              entry.id,
+              isLogOnly
+                ? "created"
+                : entry.scheduledAt
+                  ? "scheduled"
+                  : entry.completedAt
+                    ? "completed"
+                    : "date",
+            );
+          }}
+          className="hidden sm:flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          style={{
+            color: isLogOnly
+              ? "var(--text-muted)"
+              : entry.scheduledAt
+                ? "var(--color-entity-blue)"
+                : entry.completedAt
+                  ? "var(--success)"
+                  : "var(--text-muted)",
+          }}
+          title="Edit date & timestamps"
+          aria-label="Edit date and timestamps"
+        >
+          <Clock className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenContextMenu({ kind: "entry", entry }, e);
+          }}
+          className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+          style={{ color: "var(--text-muted)" }}
+          title="More actions"
+          aria-label="More actions"
+        >
+          <MoreVertical className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  };
 
-  const renderEntryRow = (entry: Entry, nested = false) => {
+  const renderEntryRow = (
+    entry: Entry,
+    nested = false,
+    contextDayKey?: string,
+  ) => {
     const isHabit = entry.source === "habit" || Boolean(entry.habitId);
+    const isLogOnly = entry.type === "log" && logCreatedOnly;
     const displayTitle = isHabit ? getCleanTitle(entry) : entry.title;
     const isCompletedTask = entry.type === "task" && entry.completed;
     const allowInline = displayMode !== "compact" && !isHabit;
     const cachedHtml = getEffectiveEntryContent(entry);
     const hasRichHtml = Boolean(cachedHtml && stripHtmlToText(cachedHtml));
     const hasPlainPreview = Boolean(entry.contentPreview?.trim());
-    const hasRichPreview =
-      displayMode === "default" && (hasRichHtml || hasPlainPreview);
+    const showContentPreview =
+      contentLength !== "hidden" && (hasRichHtml || hasPlainPreview);
+    const clampClass = TIMELINE_CONTENT_CLAMP_CLASS[contentLength];
 
-    const dateLabel = formatDaySlashMonth(getEntryDayKey(entry));
+    const entryDayKey = getEntryDayKey(entry, { logCreatedOnly });
+    const effectiveContextDayKey =
+      contextDayKey ?? (subview === "day" ? selectedDateKey : undefined);
+    const hideDateChip = Boolean(
+      effectiveContextDayKey && entryDayKey === effectiveContextDayKey,
+    );
+    const dateLabel = formatDaySlashMonth(entryDayKey);
     const createdLabel = formatTime(entry.createdAt, timeFormat);
-    const scheduledLabel = entry.scheduledAt
-      ? formatTime(entry.scheduledAt, timeFormat)
-      : null;
-    const completedLabel = entry.completedAt
-      ? formatTime(entry.completedAt, timeFormat)
-      : null;
+    const scheduledLabel =
+      !isLogOnly && entry.scheduledAt
+        ? formatTime(entry.scheduledAt, timeFormat)
+        : null;
+    const completedLabel =
+      !isLogOnly && entry.completedAt
+        ? formatTime(entry.completedAt, timeFormat)
+        : null;
 
     return (
       <div
@@ -631,7 +696,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           }`}
         >
           <div className="flex flex-row items-center justify-between gap-2 sm:gap-3">
-            {/* Title + Timestamps + Tags + Faded Rich Preview */}
+            {/* Title + Timestamps + Tags + Configured Content Preview */}
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 min-w-0">
                 {allowInline ? (
@@ -671,23 +736,25 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 )}
               </div>
 
-              {/* Always-Visible Clickable Monospace Date & Timestamps + Inline Tags */}
+              {/* Always-Visible Clickable Monospace Date (when distinct) & Timestamps + Inline Tags */}
               <div
                 className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums"
                 style={{ color: "var(--text-muted)" }}
               >
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenTimestamps(entry.id, "date");
-                  }}
-                  className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer"
-                  title="Edit date"
-                >
-                  <Calendar className="w-3 h-3 opacity-75" />
-                  <span>{dateLabel}</span>
-                </button>
+                {!hideDateChip && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenTimestamps(entry.id, "date");
+                    }}
+                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+                    title="Edit date"
+                  >
+                    <Calendar className="w-3 h-3 opacity-75" />
+                    <span>{dateLabel}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -733,10 +800,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   </button>
                 )}
 
-                <span className="uppercase tracking-wider opacity-75 text-[10px]">
-                  {isHabit ? "Habit" : entry.type}
-                </span>
-
                 {entry.tags.length > 0 && (
                   <span className="opacity-85">
                     {entry.tags.map((t) => `#${t}`).join(" ")}
@@ -744,17 +807,21 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 )}
               </div>
 
-              {/* Restored Smooth Alpha-Faded Rich Details Preview */}
-              {hasRichPreview && (
+              {/* Clean Entry Content Preview (no bottom fade, clamped per General Settings) */}
+              {showContentPreview && (
                 <div className="mt-1.5">
                   {hasRichHtml ? (
                     <RichContent
                       html={cachedHtml}
-                      className="kanso-timeline-preview kanso-timeline-preview-faded"
+                      className={
+                        clampClass
+                          ? `kanso-timeline-preview ${clampClass}`
+                          : "kanso-timeline-preview"
+                      }
                     />
                   ) : (
                     <p
-                      className="text-xs leading-relaxed line-clamp-3"
+                      className={`text-xs leading-relaxed ${clampClass}`}
                       style={{ color: "var(--text-secondary)" }}
                     >
                       {entry.contentPreview}
@@ -775,7 +842,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   };
 
   /* Soft-Tinted Vertical Band Wrapping Nested Time Block Items */
-  const renderTimeBlock = (block: Entry, children: Entry[]) => {
+  const renderTimeBlock = (
+    block: Entry,
+    children: Entry[],
+    contextDayKey?: string,
+  ) => {
     const startLabel = block.scheduledAt
       ? formatTime(block.scheduledAt, timeFormat)
       : "";
@@ -846,7 +917,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   e.stopPropagation();
                   onOpenTimestamps(block.id, "scheduled");
                 }}
-                className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)]"
+                className="hidden sm:flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)]"
                 style={{ color: "var(--accent)" }}
                 title="Edit block time"
                 aria-label="Edit block time"
@@ -886,7 +957,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   }}
                   aria-hidden="true"
                 />
-                {children.map((child) => renderEntryRow(child, true))}
+                {children.map((child) =>
+                  renderEntryRow(child, true, contextDayKey),
+                )}
               </div>
             ) : (
               <div
@@ -1346,7 +1419,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       className="text-[11px] font-mono"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      From {formatCompactDayHeading(getEntryDayKey(task))}
+                      From{" "}
+                      {formatCompactDayHeading(
+                        getEntryDayKey(task, { logCreatedOnly }),
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1497,8 +1573,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                           ? renderTimeBlock(
                               entry,
                               structured.blockChildren.get(entry.id) || [],
+                              dayKey,
                             )
-                          : renderEntryRow(entry),
+                          : renderEntryRow(entry, false, dayKey),
                       )}
                     </div>
                   </div>
@@ -1556,7 +1633,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     aria-hidden="true"
                   />
                 )}
-                {items.map((item) => renderEntryRow(item))}
+                {items.map((item) => renderEntryRow(item, false, dayKey))}
               </div>
             </div>
           ))}
@@ -1593,8 +1670,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   ? renderTimeBlock(
                       entry,
                       structuredDayItems.blockChildren.get(entry.id) || [],
+                      selectedDateKey,
                     )
-                  : renderEntryRow(entry),
+                  : renderEntryRow(entry, false, selectedDateKey),
               )}
             </div>
           )}

@@ -1126,10 +1126,14 @@ const KansoShell: React.FC = () => {
               e.focusBucket === "x-active") &&
             !e.completed,
         ).length;
+    const logCreatedOnly =
+      (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
     const todayTimeline = hidden.has("timeline")
       ? 0
       : activeEntries.filter(
-          (e) => isVisibleOnTimeline(e) && getEntryDayKey(e) === todayKey,
+          (e) =>
+            isVisibleOnTimeline(e) &&
+            getEntryDayKey(e, { logCreatedOnly }) === todayKey,
         ).length;
     const notesCount = hidden.has("notes")
       ? 0

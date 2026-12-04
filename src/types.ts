@@ -504,12 +504,24 @@ export type MonoFontId =
   | "space-mono"
   | "system-mono";
 
+export type TimelineContentLength =
+  | "hidden"
+  | "2"
+  | "4"
+  | "6"
+  | "8"
+  | "full";
+
+export type LogTimestampMode = "created-only" | "full";
+
 export interface WorkspaceSettings {
   theme: ThemeId;
   colorMode: ColorMode;
   xActiveLimit: number;
   timeFormat: "12h" | "24h";
   timelineDisplayMode?: TimelineDisplayMode;
+  timelineContentLength?: TimelineContentLength;
+  logTimestampMode?: LogTimestampMode;
   defaultView?: ViewId;
   showNavCounts?: boolean;
   defaultTimelineType?: EntryType;
