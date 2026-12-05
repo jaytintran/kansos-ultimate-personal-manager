@@ -180,6 +180,7 @@ function hashPaletteIndex(seed: string): number {
 
 const LIBRARY_VIEW_FOLDERS_EXPANDED_KEY =
   "kanso_library_view_folders_expanded_v1";
+const BOOK_BATCH_SIZE = 48;
 
 function loadLocalViewFoldersExpandedMap(): Record<string, boolean> {
   if (typeof localStorage === "undefined") return {};
@@ -342,6 +343,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const mainScrollRef = useRef<HTMLDivElement>(null);
   const sidebarScrollRef = useRef<HTMLDivElement>(null);
   const dockScrollRef = useRef<HTMLDivElement>(null);
+  const bookLoadMoreRef = useRef<HTMLDivElement>(null);
+  const [visibleBookLimit, setVisibleBookLimit] = useState(BOOK_BATCH_SIZE);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsDesktopViewport(e.matches);
+    };
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   // Import, Deduplication & Backup ZIP states
   const [isImporting, setIsImporting] = useState(false);
@@ -815,6 +834,69 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       books: items,
     }));
   }, [visibleBooks, prefs.groupBy, categories]);
+
+  useEffect(() => {
+    setVisibleBookLimit(BOOK_BATCH_SIZE);
+  }, [
+    activeFilter.kind,
+    activeFilter.id,
+    drilledViewFolderId,
+    searchQuery,
+    formatFilter,
+    selectedTags,
+    prefs.groupBy,
+    prefs.sortField,
+    prefs.sortDirection,
+    prefs.viewMode,
+    prefs.mobileViewMode,
+    prefs.hideFiledBooks,
+  ]);
+
+  const renderedGroupedBooks = useMemo(() => {
+    let remaining = visibleBookLimit;
+    const result: Array<{
+      key: string;
+      label: string;
+      totalCount: number;
+      allBooks: BookRecord[];
+      books: BookRecord[];
+    }> = [];
+    for (const group of groupedBooks) {
+      if (remaining <= 0) break;
+      const sliced =
+        group.books.length <= remaining
+          ? group.books
+          : group.books.slice(0, remaining);
+      result.push({
+        key: group.key,
+        label: group.label,
+        totalCount: group.books.length,
+        allBooks: group.books,
+        books: sliced,
+      });
+      remaining -= sliced.length;
+    }
+    return result;
+  }, [groupedBooks, visibleBookLimit]);
+
+  const hasMoreBooks = visibleBooks.length > visibleBookLimit;
+
+  useEffect(() => {
+    if (!hasMoreBooks) return;
+    const sentinel = bookLoadMoreRef.current;
+    const rootEl = mainScrollRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleBookLimit((prev) => prev + BOOK_BATCH_SIZE);
+        }
+      },
+      { root: rootEl, rootMargin: "420px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreBooks, visibleBookLimit]);
 
   const openBooks = useMemo(
     () =>
@@ -2741,6 +2823,97 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setOrganizeTargetIds(bookIds);
   }, []);
 
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+
+  const handleOpenBookStable = useCallback(
+    (book: BookRecord) => {
+      handleOpenBook(book);
+    },
+    [handleOpenBook],
+  );
+
+  const handleInspectBookStable = useCallback((book: BookRecord) => {
+    setInspectedBookId(book.id);
+    setInspectorOpen(true);
+  }, []);
+
+  const handleEditBookStable = useCallback((book: BookRecord) => {
+    setEditingBookId(book.id);
+  }, []);
+
+  const handleRelinkBookStable = useMemo(
+    () =>
+      isAndroidApp
+        ? (book: BookRecord) => {
+            void handleRelinkBook(book);
+          }
+        : undefined,
+    [isAndroidApp, handleRelinkBook],
+  );
+
+  const handleDownloadBookStable = useCallback(
+    (book: BookRecord) => {
+      void downloadBook(book);
+    },
+    [downloadBook],
+  );
+
+  const handleQuickActionStable = useCallback((book: BookRecord) => {
+    setMobileActionBook(book);
+  }, []);
+
+  const handleContextMenuBookStable = useCallback(
+    (book: BookRecord, e: React.MouseEvent) => {
+      e.preventDefault();
+      const curr = selectedIdsRef.current;
+      const targetIds = curr.has(book.id) ? Array.from(curr) : [book.id];
+      setContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        targetBookIds: targetIds,
+        primaryBookId: book.id,
+      });
+    },
+    [],
+  );
+
+  const handleSortChangeStable = useCallback(
+    (field: SortField) => {
+      if (prefs.sortField === field) {
+        updateUiPrefs({
+          sortDirection: prefs.sortDirection === "asc" ? "desc" : "asc",
+        });
+      } else {
+        updateUiPrefs({
+          sortField: field,
+          sortDirection: "asc",
+        });
+      }
+    },
+    [prefs.sortField, prefs.sortDirection, updateUiPrefs],
+  );
+
+  const handleRemoveFromFolderStable = useMemo(
+    () =>
+      drilledViewFolder
+        ? (book: BookRecord) =>
+            handleToggleViewFolderMembership(
+              [book.id],
+              drilledViewFolder.id,
+              false,
+            )
+        : undefined,
+    [drilledViewFolder, handleToggleViewFolderMembership],
+  );
+
+  const handleRemoveBookFromViewFolderStable = useCallback(
+    (bookId: string, folderId: string) => {
+      handleToggleViewFolderMembership([bookId], folderId, false);
+    },
+    [handleToggleViewFolderMembership],
+  );
+
   const {
     isDraggingBooks,
     activeDropTarget,
@@ -2955,7 +3128,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       />
 
       {/* Mobile Full-Screen Library Workspace (replaces horizontal shelves strip) */}
-      {mobileWorkspaceOpen && (
+      {!isDesktopViewport && mobileWorkspaceOpen && (
         <LibraryWorkspaceTab
           books={books}
           folders={folders}
@@ -3000,53 +3173,55 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {/* Main Library Studio Shell: Desktop Sidebar + Main Shelf + Optional Split Inspector */}
       <div
         className={`flex-1 min-h-0 overflow-hidden ${
-          mobileWorkspaceOpen ? "hidden lg:flex" : "flex"
+          !isDesktopViewport && mobileWorkspaceOpen ? "hidden" : "flex"
         }`}
       >
         {/* Desktop Collapsible & Resizable Shelves Sidebar */}
-        <LibrarySidebar
-          books={books}
-          folders={folders}
-          categories={categories}
-          totalHighlightsCount={highlights.length}
-          activeFilter={activeFilter}
-          collapsedSections={prefs.collapsedSections}
-          sidebarWidth={prefs.sidebarWidth}
-          isExportingBackup={isExportingBackup}
-          isParsingBackup={isParsingBackup}
-          onSidebarWidthChange={(sidebarWidth) =>
-            updateUiPrefs({ sidebarWidth })
-          }
-          onToggleSection={toggleSidebarSection}
-          onSelectFilter={(filter) => {
-            setDrilledViewFolderId(null);
-            setActiveFilter(filter);
-          }}
-          onCreateFolder={(name, parentId, color, icon) => {
-            void handleCreateFolder(name, parentId, color, icon);
-          }}
-          onUpdateFolder={handleUpdateFolder}
-          onDeleteFolder={handleDeleteFolder}
-          onReorderFolder={handleReorderFolders}
-          onCreateCategory={(name, icon) => {
-            void handleCreateCategory(name, icon);
-          }}
-          onUpdateCategory={handleUpdateCategory}
-          onDeleteCategory={handleDeleteCategory}
-          onReorderCategory={handleReorderCategories}
-          onDropBooksToFolder={handleDropBooksToSidebarFolder}
-          onDropBooksToCategory={handleDropBooksToCategory}
-          onDropBooksToFavorites={handleDropBooksToFavorites}
-          onExportBackup={() => void handleExportBackup()}
-          onSelectImportBackupFile={(file) => void handleSelectBackupFile(file)}
-          onOpenStorageManager={() => setStorageManagerOpen(true)}
-          isCollapsedDesktop={prefs.sidebarCollapsedDesktop}
-          onCollapseDesktop={() =>
-            updateUiPrefs({ sidebarCollapsedDesktop: true })
-          }
-          scrollContainerRef={sidebarScrollRef}
-          activePointerDropTarget={activeDropTarget}
-        />
+        {isDesktopViewport && (
+          <LibrarySidebar
+            books={books}
+            folders={folders}
+            categories={categories}
+            totalHighlightsCount={highlights.length}
+            activeFilter={activeFilter}
+            collapsedSections={prefs.collapsedSections}
+            sidebarWidth={prefs.sidebarWidth}
+            isExportingBackup={isExportingBackup}
+            isParsingBackup={isParsingBackup}
+            onSidebarWidthChange={(sidebarWidth) =>
+              updateUiPrefs({ sidebarWidth })
+            }
+            onToggleSection={toggleSidebarSection}
+            onSelectFilter={(filter) => {
+              setDrilledViewFolderId(null);
+              setActiveFilter(filter);
+            }}
+            onCreateFolder={(name, parentId, color, icon) => {
+              void handleCreateFolder(name, parentId, color, icon);
+            }}
+            onUpdateFolder={handleUpdateFolder}
+            onDeleteFolder={handleDeleteFolder}
+            onReorderFolder={handleReorderFolders}
+            onCreateCategory={(name, icon) => {
+              void handleCreateCategory(name, icon);
+            }}
+            onUpdateCategory={handleUpdateCategory}
+            onDeleteCategory={handleDeleteCategory}
+            onReorderCategory={handleReorderCategories}
+            onDropBooksToFolder={handleDropBooksToSidebarFolder}
+            onDropBooksToCategory={handleDropBooksToCategory}
+            onDropBooksToFavorites={handleDropBooksToFavorites}
+            onExportBackup={() => void handleExportBackup()}
+            onSelectImportBackupFile={(file) => void handleSelectBackupFile(file)}
+            onOpenStorageManager={() => setStorageManagerOpen(true)}
+            isCollapsedDesktop={prefs.sidebarCollapsedDesktop}
+            onCollapseDesktop={() =>
+              updateUiPrefs({ sidebarCollapsedDesktop: true })
+            }
+            scrollContainerRef={sidebarScrollRef}
+            activePointerDropTarget={activeDropTarget}
+          />
+        )}
 
         {/* Center Library Workspace */}
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative">
@@ -3759,6 +3934,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {/* Main Scrollable Content Area */}
           <div
             ref={mainScrollRef}
+            onScroll={(e) => {
+              if (!hasMoreBooks) return;
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 480) {
+                setVisibleBookLimit((prev) =>
+                  prev >= visibleBooks.length ? prev : prev + BOOK_BATCH_SIZE,
+                );
+              }
+            }}
             className="flex-1 min-h-0 overflow-y-auto overscroll-none relative"
           >
             {activeFilter.kind === "smart" &&
@@ -3820,6 +4004,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     coverSize={prefs.coverSize}
                     inspectorOpen={inspectorOpen}
                     inspectedBookId={inspectedBookId}
+                    isDraggingBooks={isDraggingBooks}
+                    mainScrollRef={mainScrollRef}
                     activePointerDropTarget={activeDropTarget}
                     onBookPointerDown={handleBookPointerDown}
                     shouldSuppressClick={shouldSuppressClick}
@@ -3838,18 +4024,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     onOpenFolder={(fid) => setDrilledViewFolderId(fid)}
                     onRequestAddBooks={(vf) => setAddingBooksToViewFolder(vf)}
                     onDropBooksToViewFolder={handleDropBooksToViewFolder}
-                    onRemoveBookFromViewFolder={(bookId, folderId) =>
-                      handleToggleViewFolderMembership(
-                        [bookId],
-                        folderId,
-                        false,
-                      )
+                    onRemoveBookFromViewFolder={
+                      handleRemoveBookFromViewFolderStable
                     }
-                    onOpenBook={(book) => handleOpenBook(book)}
-                    onInspectBook={(book) => {
-                      setInspectedBookId(book.id);
-                      setInspectorOpen(true);
-                    }}
+                    onOpenBook={handleOpenBookStable}
+                    onInspectBook={handleInspectBookStable}
                   />
                 )}
 
@@ -3883,7 +4062,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-6">
-                    {groupedBooks.map((group) => (
+                    {renderedGroupedBooks.map((group) => (
                       <section key={group.key} className="space-y-3">
                         {group.label && (
                           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
@@ -3891,239 +4070,36 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               {group.label}
                             </h2>
                             <span className="font-mono-tabular text-[11px] text-[var(--text-muted)]">
-                              {group.books.length}
+                              {group.totalCount}
                             </span>
                           </div>
                         )}
 
-                        {/* Desktop & Mobile Book Display Modes */}
+                        {/* Active Viewport Book Display Mode (single mount) */}
                         {(() => {
-                          const renderMode = (
-                            mode: "grid" | "list" | "wall" | "table",
-                          ) => {
-                            if (mode === "table") {
-                              return (
-                                <BookTable
-                                  books={group.books}
-                                  categories={categories}
-                                  folders={folders}
-                                  selectedIds={selectedIds}
-                                  allSelected={
-                                    group.books.length > 0 &&
-                                    group.books.every((b) =>
-                                      selectedIds.has(b.id),
-                                    )
-                                  }
-                                  inspectorOpen={inspectorOpen}
-                                  inspectedBookId={inspectedBookId}
-                                  sortField={prefs.sortField}
-                                  sortDirection={prefs.sortDirection}
-                                  isCustomSort={prefs.sortField === "custom"}
-                                  activeDragBookIds={activeDragBookIds}
-                                  activePointerDropTarget={activeDropTarget}
-                                  onBookPointerDown={handleBookPointerDown}
-                                  shouldSuppressClick={shouldSuppressClick}
-                                  missingBookIds={missingBookIds}
-                                  brokenAndroidBookIds={brokenAndroidBookIds}
-                                  downloadingBookIds={downloadingBookIds}
-                                  canDownloadCloudBooks={isBookSyncConfigured}
-                                  onReorderBooks={handleReorderBooks}
-                                  onSortChange={(field) => {
-                                    if (prefs.sortField === field) {
-                                      updateUiPrefs({
-                                        sortDirection:
-                                          prefs.sortDirection === "asc"
-                                            ? "desc"
-                                            : "asc",
-                                      });
-                                    } else {
-                                      updateUiPrefs({
-                                        sortField: field,
-                                        sortDirection: "asc",
-                                      });
-                                    }
-                                  }}
-                                  onToggleSelect={handleToggleSelectBook}
-                                  onToggleSelectAll={() => {
-                                    const allInGroup = group.books.every((b) =>
-                                      selectedIds.has(b.id),
-                                    );
-                                    setSelectedIds((prev) => {
-                                      const next = new Set(prev);
-                                      for (const b of group.books) {
-                                        if (allInGroup) next.delete(b.id);
-                                        else next.add(b.id);
-                                      }
-                                      return next;
-                                    });
-                                  }}
-                                  onOpenBook={(book) => handleOpenBook(book)}
-                                  onInspectBook={(book) => {
-                                    setInspectedBookId(book.id);
-                                    setInspectorOpen(true);
-                                  }}
-                                  onEditBook={(book) =>
-                                    setEditingBookId(book.id)
-                                  }
-                                  onRelinkBook={
-                                    isAndroidApp
-                                      ? (book) => void handleRelinkBook(book)
-                                      : undefined
-                                  }
-                                  onDownloadBook={(book) =>
-                                    void downloadBook(book)
-                                  }
-                                  onToggleFavorite={handleToggleFavorite}
-                                  onContextMenuBook={(book, e) => {
-                                    e.preventDefault();
-                                    const targetIds = selectedIds.has(book.id)
-                                      ? Array.from(selectedIds)
-                                      : [book.id];
-                                    setContextMenu({
-                                      x: e.clientX,
-                                      y: e.clientY,
-                                      targetBookIds: targetIds,
-                                      primaryBookId: book.id,
-                                    });
-                                  }}
-                                />
-                              );
-                            }
+                          const activeMode = isDesktopViewport
+                            ? prefs.viewMode
+                            : prefs.mobileViewMode;
 
-                            if (mode === "list") {
-                              return (
-                                <MobileBookList
-                                  books={group.books}
-                                  categories={categories}
-                                  cardDetails={prefs.cardDetails}
-                                  selectedIds={selectedIds}
-                                  isSelectionMode={selectedIds.size > 0}
-                                  inspectorOpen={inspectorOpen}
-                                  inspectedBookId={inspectedBookId}
-                                  isCustomSort={prefs.sortField === "custom"}
-                                  activeDragBookIds={activeDragBookIds}
-                                  activePointerDropTarget={activeDropTarget}
-                                  onBookPointerDown={handleBookPointerDown}
-                                  shouldSuppressClick={shouldSuppressClick}
-                                  missingBookIds={missingBookIds}
-                                  brokenAndroidBookIds={brokenAndroidBookIds}
-                                  downloadingBookIds={downloadingBookIds}
-                                  canDownloadCloudBooks={isBookSyncConfigured}
-                                  onReorderBooks={handleReorderBooks}
-                                  onOpenBook={(book) => handleOpenBook(book)}
-                                  onInspectBook={(book) => {
-                                    setInspectedBookId(book.id);
-                                    setInspectorOpen(true);
-                                  }}
-                                  onEditBook={(book) =>
-                                    setEditingBookId(book.id)
-                                  }
-                                  onToggleFavorite={handleToggleFavorite}
-                                  onRelinkBook={
-                                    isAndroidApp
-                                      ? (book) => void handleRelinkBook(book)
-                                      : undefined
-                                  }
-                                  onDownloadBook={(book) =>
-                                    void downloadBook(book)
-                                  }
-                                  onQuickAction={(book) =>
-                                    setMobileActionBook(book)
-                                  }
-                                  onToggleSelect={handleToggleSelectBook}
-                                  onContextMenuBook={(book, e) => {
-                                    e.preventDefault();
-                                    const targetIds = selectedIds.has(book.id)
-                                      ? Array.from(selectedIds)
-                                      : [book.id];
-                                    setContextMenu({
-                                      x: e.clientX,
-                                      y: e.clientY,
-                                      targetBookIds: targetIds,
-                                      primaryBookId: book.id,
-                                    });
-                                  }}
-                                />
-                              );
-                            }
-
-                            if (mode === "wall") {
-                              return (
-                                <BookShelfWall
-                                  books={group.books}
-                                  selectedIds={selectedIds}
-                                  isSelectionMode={selectedIds.size > 0}
-                                  coverSize={prefs.coverSize}
-                                  showProgressBar={prefs.cardDetails.progress}
-                                  inspectorOpen={inspectorOpen}
-                                  inspectedBookId={inspectedBookId}
-                                  isCustomSort={prefs.sortField === "custom"}
-                                  activeDragBookIds={activeDragBookIds}
-                                  activePointerDropTarget={activeDropTarget}
-                                  onBookPointerDown={handleBookPointerDown}
-                                  shouldSuppressClick={shouldSuppressClick}
-                                  missingBookIds={missingBookIds}
-                                  brokenAndroidBookIds={brokenAndroidBookIds}
-                                  downloadingBookIds={downloadingBookIds}
-                                  canDownloadCloudBooks={isBookSyncConfigured}
-                                  onOpenBook={(book) => handleOpenBook(book)}
-                                  onInspectBook={(book) => {
-                                    setInspectedBookId(book.id);
-                                    setInspectorOpen(true);
-                                  }}
-                                  onEditBook={(book) =>
-                                    setEditingBookId(book.id)
-                                  }
-                                  onRelinkBook={
-                                    isAndroidApp
-                                      ? (book) => void handleRelinkBook(book)
-                                      : undefined
-                                  }
-                                  onDownloadBook={(book) =>
-                                    void downloadBook(book)
-                                  }
-                                  onToggleFavorite={handleToggleFavorite}
-                                  onToggleSelect={handleToggleSelectBook}
-                                  onRemoveFromFolder={
-                                    drilledViewFolder
-                                      ? (book) =>
-                                          handleToggleViewFolderMembership(
-                                            [book.id],
-                                            drilledViewFolder.id,
-                                            false,
-                                          )
-                                      : undefined
-                                  }
-                                  onQuickAction={(book) =>
-                                    setMobileActionBook(book)
-                                  }
-                                  onContextMenuBook={(book, e) => {
-                                    e.preventDefault();
-                                    const targetIds = selectedIds.has(book.id)
-                                      ? Array.from(selectedIds)
-                                      : [book.id];
-                                    setContextMenu({
-                                      x: e.clientX,
-                                      y: e.clientY,
-                                      targetBookIds: targetIds,
-                                      primaryBookId: book.id,
-                                    });
-                                  }}
-                                />
-                              );
-                            }
-
+                          if (activeMode === "table") {
                             return (
-                              <BookGrid
+                              <BookTable
                                 books={group.books}
                                 categories={categories}
+                                folders={folders}
                                 selectedIds={selectedIds}
-                                isSelectionMode={selectedIds.size > 0}
-                                coverSize={prefs.coverSize}
-                                cardDetails={prefs.cardDetails}
+                                allSelected={
+                                  group.allBooks.length > 0 &&
+                                  group.allBooks.every((b) =>
+                                    selectedIds.has(b.id),
+                                  )
+                                }
                                 inspectorOpen={inspectorOpen}
                                 inspectedBookId={inspectedBookId}
+                                sortField={prefs.sortField}
+                                sortDirection={prefs.sortDirection}
                                 isCustomSort={prefs.sortField === "custom"}
+                                isDraggingBooks={isDraggingBooks}
                                 activeDragBookIds={activeDragBookIds}
                                 activePointerDropTarget={activeDropTarget}
                                 onBookPointerDown={handleBookPointerDown}
@@ -4133,66 +4109,155 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                 downloadingBookIds={downloadingBookIds}
                                 canDownloadCloudBooks={isBookSyncConfigured}
                                 onReorderBooks={handleReorderBooks}
-                                onOpenBook={(book) => handleOpenBook(book)}
-                                onInspectBook={(book) => {
-                                  setInspectedBookId(book.id);
-                                  setInspectorOpen(true);
-                                }}
-                                onEditBook={(book) =>
-                                  setEditingBookId(book.id)
-                                }
-                                onRelinkBook={
-                                  isAndroidApp
-                                    ? (book) => void handleRelinkBook(book)
-                                    : undefined
-                                }
-                                onDownloadBook={(book) =>
-                                  void downloadBook(book)
-                                }
-                                onToggleFavorite={handleToggleFavorite}
+                                onSortChange={handleSortChangeStable}
                                 onToggleSelect={handleToggleSelectBook}
-                                onRemoveFromFolder={
-                                  drilledViewFolder
-                                    ? (book) =>
-                                        handleToggleViewFolderMembership(
-                                          [book.id],
-                                          drilledViewFolder.id,
-                                          false,
-                                        )
-                                    : undefined
-                                }
-                                onQuickAction={(book) =>
-                                  setMobileActionBook(book)
-                                }
-                                onContextMenuBook={(book, e) => {
-                                  e.preventDefault();
-                                  const targetIds = selectedIds.has(book.id)
-                                    ? Array.from(selectedIds)
-                                    : [book.id];
-                                  setContextMenu({
-                                    x: e.clientX,
-                                    y: e.clientY,
-                                    targetBookIds: targetIds,
-                                    primaryBookId: book.id,
+                                onToggleSelectAll={() => {
+                                  const allInGroup = group.allBooks.every(
+                                    (b) => selectedIds.has(b.id),
+                                  );
+                                  setSelectedIds((prev) => {
+                                    const next = new Set(prev);
+                                    for (const b of group.allBooks) {
+                                      if (allInGroup) next.delete(b.id);
+                                      else next.add(b.id);
+                                    }
+                                    return next;
                                   });
                                 }}
+                                onOpenBook={handleOpenBookStable}
+                                onInspectBook={handleInspectBookStable}
+                                onEditBook={handleEditBookStable}
+                                onRelinkBook={handleRelinkBookStable}
+                                onDownloadBook={handleDownloadBookStable}
+                                onToggleFavorite={handleToggleFavorite}
+                                onContextMenuBook={handleContextMenuBookStable}
                               />
                             );
-                          };
+                          }
+
+                          if (activeMode === "list") {
+                            return (
+                              <MobileBookList
+                                books={group.books}
+                                categories={categories}
+                                cardDetails={prefs.cardDetails}
+                                selectedIds={selectedIds}
+                                isSelectionMode={selectedIds.size > 0}
+                                inspectorOpen={inspectorOpen}
+                                inspectedBookId={inspectedBookId}
+                                isCustomSort={prefs.sortField === "custom"}
+                                isDraggingBooks={isDraggingBooks}
+                                activeDragBookIds={activeDragBookIds}
+                                activePointerDropTarget={activeDropTarget}
+                                onBookPointerDown={handleBookPointerDown}
+                                shouldSuppressClick={shouldSuppressClick}
+                                missingBookIds={missingBookIds}
+                                brokenAndroidBookIds={brokenAndroidBookIds}
+                                downloadingBookIds={downloadingBookIds}
+                                canDownloadCloudBooks={isBookSyncConfigured}
+                                onReorderBooks={handleReorderBooks}
+                                onOpenBook={handleOpenBookStable}
+                                onInspectBook={handleInspectBookStable}
+                                onEditBook={handleEditBookStable}
+                                onToggleFavorite={handleToggleFavorite}
+                                onRelinkBook={handleRelinkBookStable}
+                                onDownloadBook={handleDownloadBookStable}
+                                onQuickAction={handleQuickActionStable}
+                                onToggleSelect={handleToggleSelectBook}
+                                onContextMenuBook={handleContextMenuBookStable}
+                              />
+                            );
+                          }
+
+                          if (activeMode === "wall") {
+                            return (
+                              <BookShelfWall
+                                books={group.books}
+                                selectedIds={selectedIds}
+                                isSelectionMode={selectedIds.size > 0}
+                                coverSize={prefs.coverSize}
+                                showProgressBar={prefs.cardDetails.progress}
+                                inspectorOpen={inspectorOpen}
+                                inspectedBookId={inspectedBookId}
+                                isCustomSort={prefs.sortField === "custom"}
+                                isDraggingBooks={isDraggingBooks}
+                                activeDragBookIds={activeDragBookIds}
+                                activePointerDropTarget={activeDropTarget}
+                                onBookPointerDown={handleBookPointerDown}
+                                shouldSuppressClick={shouldSuppressClick}
+                                missingBookIds={missingBookIds}
+                                brokenAndroidBookIds={brokenAndroidBookIds}
+                                downloadingBookIds={downloadingBookIds}
+                                canDownloadCloudBooks={isBookSyncConfigured}
+                                onOpenBook={handleOpenBookStable}
+                                onInspectBook={handleInspectBookStable}
+                                onEditBook={handleEditBookStable}
+                                onRelinkBook={handleRelinkBookStable}
+                                onDownloadBook={handleDownloadBookStable}
+                                onToggleFavorite={handleToggleFavorite}
+                                onToggleSelect={handleToggleSelectBook}
+                                onRemoveFromFolder={handleRemoveFromFolderStable}
+                                onQuickAction={handleQuickActionStable}
+                                onContextMenuBook={handleContextMenuBookStable}
+                              />
+                            );
+                          }
 
                           return (
-                            <>
-                              <div className="hidden lg:block">
-                                {renderMode(prefs.viewMode)}
-                              </div>
-                              <div className="lg:hidden">
-                                {renderMode(prefs.mobileViewMode)}
-                              </div>
-                            </>
+                            <BookGrid
+                              books={group.books}
+                              categories={categories}
+                              selectedIds={selectedIds}
+                              isSelectionMode={selectedIds.size > 0}
+                              coverSize={prefs.coverSize}
+                              cardDetails={prefs.cardDetails}
+                              inspectorOpen={inspectorOpen}
+                              inspectedBookId={inspectedBookId}
+                              isCustomSort={prefs.sortField === "custom"}
+                              isDraggingBooks={isDraggingBooks}
+                              activeDragBookIds={activeDragBookIds}
+                              activePointerDropTarget={activeDropTarget}
+                              onBookPointerDown={handleBookPointerDown}
+                              shouldSuppressClick={shouldSuppressClick}
+                              missingBookIds={missingBookIds}
+                              brokenAndroidBookIds={brokenAndroidBookIds}
+                              downloadingBookIds={downloadingBookIds}
+                              canDownloadCloudBooks={isBookSyncConfigured}
+                              onReorderBooks={handleReorderBooks}
+                              onOpenBook={handleOpenBookStable}
+                              onInspectBook={handleInspectBookStable}
+                              onEditBook={handleEditBookStable}
+                              onRelinkBook={handleRelinkBookStable}
+                              onDownloadBook={handleDownloadBookStable}
+                              onToggleFavorite={handleToggleFavorite}
+                              onToggleSelect={handleToggleSelectBook}
+                              onRemoveFromFolder={handleRemoveFromFolderStable}
+                              onQuickAction={handleQuickActionStable}
+                              onContextMenuBook={handleContextMenuBookStable}
+                            />
                           );
                         })()}
                       </section>
                     ))}
+                    {hasMoreBooks && (
+                      <div
+                        ref={bookLoadMoreRef}
+                        className="py-4 flex justify-center"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleBookLimit(
+                              (prev) => prev + BOOK_BATCH_SIZE,
+                            )
+                          }
+                          className="h-8 px-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        >
+                          Load more ({visibleBooks.length - visibleBookLimit}{" "}
+                          remaining)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

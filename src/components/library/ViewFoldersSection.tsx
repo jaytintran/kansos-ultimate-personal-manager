@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { LibraryPointerDropTarget } from "../../hooks/useLibraryBookDrag";
 import { COVER_PALETTES } from "../../lib/formatters";
 import type {
@@ -24,6 +24,10 @@ import type {
   ViewFolderRecord,
 } from "../../types/library";
 import { BookCover } from "./BookCover";
+
+const VIEW_FOLDER_BATCH_SIZE = 24;
+const CAROUSEL_BOOK_BATCH_SIZE = 24;
+const MINI_COVER_BATCH_SIZE = 24;
 
 interface ViewFoldersSectionProps {
   viewLabel: string;
@@ -38,6 +42,8 @@ interface ViewFoldersSectionProps {
   coverSize: CoverSize;
   inspectorOpen: boolean;
   inspectedBookId: string | null;
+  isDraggingBooks?: boolean;
+  mainScrollRef?: React.RefObject<HTMLDivElement | null>;
   activePointerDropTarget?: LibraryPointerDropTarget | null;
   onBookPointerDown?: (bookId: string, e: React.PointerEvent) => void;
   shouldSuppressClick?: () => boolean;
@@ -96,36 +102,36 @@ function resolveGridColumns(
   return 4;
 }
 
-const FolderMiniCover: React.FC<{ book: BookRecord; cols: 1 | 2 | 3 | 4 }> = ({
-  book,
-  cols,
-}) => {
-  const [imgFailed, setImgFailed] = useState(false);
-  const palette =
-    COVER_PALETTES[Math.abs(book.coverPaletteIndex) % COVER_PALETTES.length];
-  const showImage = Boolean(book.coverDataUrl && !imgFailed);
+const FolderMiniCover: React.FC<{ book: BookRecord; cols: 1 | 2 | 3 | 4 }> =
+  React.memo(({ book, cols }) => {
+    const [imgFailed, setImgFailed] = useState(false);
+    const palette =
+      COVER_PALETTES[Math.abs(book.coverPaletteIndex) % COVER_PALETTES.length];
+    const showImage = Boolean(book.coverDataUrl && !imgFailed);
 
-  if (showImage && book.coverDataUrl) {
-    return (
-      <div
-        className="relative aspect-[3/4] w-full overflow-hidden rounded-[3px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] shadow-2xs"
-        title={book.title}
-      >
-        <img
-          src={book.coverDataUrl}
-          alt={book.title}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover pointer-events-none select-none"
-        />
+    if (showImage && book.coverDataUrl) {
+      return (
         <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/22 via-white/8 to-transparent"
-        />
-      </div>
-    );
-  }
+          className="relative aspect-[3/4] w-full overflow-hidden rounded-[3px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] shadow-2xs"
+          style={{ contentVisibility: "auto", containIntrinsicSize: "auto 60px" }}
+          title={book.title}
+        >
+          <img
+            src={book.coverDataUrl}
+            alt={book.title}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+            className="w-full h-full object-cover pointer-events-none select-none"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/22 via-white/8 to-transparent"
+          />
+        </div>
+      );
+    }
 
   return (
     <div
@@ -172,7 +178,7 @@ const FolderMiniCover: React.FC<{ book: BookRecord; cols: 1 | 2 | 3 | 4 }> = ({
       </div>
     </div>
   );
-};
+});
 
 function hasBookDragPayload(dt: DataTransfer): boolean {
   return (
@@ -204,6 +210,7 @@ interface CarouselRowProps {
   coverSize: CoverSize;
   inspectorOpen: boolean;
   inspectedBookId: string | null;
+  isDraggingBooks: boolean;
   isEditing: boolean;
   editingName: string;
   isDragOver: boolean;
@@ -224,12 +231,13 @@ interface CarouselRowProps {
   shouldSuppressClick?: () => boolean;
 }
 
-const FolderCarouselRow: React.FC<CarouselRowProps> = ({
+const FolderCarouselRow: React.FC<CarouselRowProps> = React.memo(({
   folder,
   booksInFolder,
   coverSize,
   inspectorOpen,
   inspectedBookId,
+  isDraggingBooks,
   isEditing,
   editingName,
   isDragOver,
@@ -250,6 +258,44 @@ const FolderCarouselRow: React.FC<CarouselRowProps> = ({
   shouldSuppressClick,
 }) => {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const shelfLoadMoreRef = useRef<HTMLDivElement>(null);
+  const [visibleShelfLimit, setVisibleShelfLimit] = useState(
+    CAROUSEL_BOOK_BATCH_SIZE,
+  );
+
+  useEffect(() => {
+    setVisibleShelfLimit(CAROUSEL_BOOK_BATCH_SIZE);
+  }, [folder.id]);
+
+  const hasMoreInShelf = booksInFolder.length > visibleShelfLimit;
+  const visibleShelfBooks = useMemo(
+    () =>
+      hasMoreInShelf
+        ? booksInFolder.slice(0, visibleShelfLimit)
+        : booksInFolder,
+    [booksInFolder, visibleShelfLimit, hasMoreInShelf],
+  );
+
+  useEffect(() => {
+    if (!hasMoreInShelf) return;
+    const sentinel = shelfLoadMoreRef.current;
+    const rootEl = scrollerRef.current;
+    if (!sentinel || !rootEl || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleShelfLimit((prev) =>
+            Math.min(booksInFolder.length, prev + CAROUSEL_BOOK_BATCH_SIZE),
+          );
+        }
+      },
+      { root: rootEl, rootMargin: "0px 320px 0px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreInShelf, visibleShelfLimit, booksInFolder.length]);
 
   const scrollByAmount = (direction: -1 | 1) => {
     const el = scrollerRef.current;
@@ -266,7 +312,13 @@ const FolderCarouselRow: React.FC<CarouselRowProps> = ({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
-      className={`w-full rounded-lg border transition-colors ${
+      style={{
+        contentVisibility: "auto",
+        containIntrinsicSize: "auto 240px",
+      }}
+      className={`w-full rounded-lg border ${
+        isDraggingBooks ? "" : "transition-colors"
+      } ${
         isDragOver
           ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)]"
           : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
@@ -394,14 +446,27 @@ const FolderCarouselRow: React.FC<CarouselRowProps> = ({
         <div
           ref={scrollerRef}
           data-folio-carousel="true"
+          onScroll={(e) => {
+            if (!hasMoreInShelf) return;
+            const el = e.currentTarget;
+            if (el.scrollWidth - el.scrollLeft - el.clientWidth < 320) {
+              setVisibleShelfLimit((prev) =>
+                Math.min(booksInFolder.length, prev + CAROUSEL_BOOK_BATCH_SIZE),
+              );
+            }
+          }}
           className="flex items-start gap-4 overflow-x-auto px-4 py-4 scroll-smooth"
         >
-          {booksInFolder.map((book) => {
+          {visibleShelfBooks.map((book) => {
             const isInspected = inspectorOpen && inspectedBookId === book.id;
             return (
               <div
                 key={book.id}
                 onPointerDown={(e) => onBookPointerDown?.(book.id, e)}
+                style={{
+                  contentVisibility: "auto",
+                  containIntrinsicSize: "auto 210px",
+                }}
                 className={`group shrink-0 flex flex-col ${CAROUSEL_BOOK_WIDTH_BY_SIZE[coverSize]}`}
               >
                 <div
@@ -413,7 +478,11 @@ const FolderCarouselRow: React.FC<CarouselRowProps> = ({
                   onDoubleClick={() => {
                     if (!shouldSuppressClick?.()) onOpenBook(book);
                   }}
-                  className={`relative cursor-pointer rounded-[5px] transition-transform duration-150 group-hover:-translate-y-0.5 ${
+                  className={`relative cursor-pointer rounded-[5px] ${
+                    isDraggingBooks
+                      ? ""
+                      : "transition-transform duration-150 group-hover:-translate-y-0.5"
+                  } ${
                     isInspected
                       ? "ring-2 ring-[var(--text-primary)]/45 ring-offset-2 ring-offset-[var(--bg-surface)]"
                       : ""
@@ -449,7 +518,7 @@ const FolderCarouselRow: React.FC<CarouselRowProps> = ({
                       e.stopPropagation();
                       onRemoveBook(book.id);
                     }}
-                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded flex items-center justify-center bg-[var(--bg-elevated)]/95 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--danger)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded flex items-center justify-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--danger)] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -484,17 +553,39 @@ const FolderCarouselRow: React.FC<CarouselRowProps> = ({
               </div>
             );
           })}
+          {hasMoreInShelf && (
+            <div
+              ref={shelfLoadMoreRef}
+              className="shrink-0 self-center pr-2 flex items-center"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setVisibleShelfLimit((prev) =>
+                    Math.min(
+                      booksInFolder.length,
+                      prev + CAROUSEL_BOOK_BATCH_SIZE,
+                    ),
+                  )
+                }
+                className="h-8 px-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
+              >
+                +{booksInFolder.length - visibleShelfLimit} more
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
-};
+});
 
 interface FolderGridCardProps {
   folder: ViewFolderRecord;
   booksInFolder: BookRecord[];
   cardLayout: ViewFolderCardLayout;
   coverSize: CoverSize;
+  isDraggingBooks: boolean;
   isDragOver: boolean;
   isEditing: boolean;
   editingName: string;
@@ -513,11 +604,12 @@ interface FolderGridCardProps {
 
 const FOLDER_SCROLL_DWELL_MS = 500;
 
-const FolderGridCard: React.FC<FolderGridCardProps> = ({
+const FolderGridCard: React.FC<FolderGridCardProps> = React.memo(({
   folder,
   booksInFolder,
   cardLayout,
   coverSize,
+  isDraggingBooks,
   isDragOver,
   isEditing,
   editingName,
@@ -543,10 +635,27 @@ const FolderGridCard: React.FC<FolderGridCardProps> = ({
   const settleTimerRef = useRef<number | null>(null);
   const lastGridScrollAtRef = useRef<number>(0);
 
-  const previewBooks = booksInFolder.slice(0, 3);
+  const previewBooks = useMemo(
+    () => booksInFolder.slice(0, 3),
+    [booksInFolder],
+  );
   const cols = resolveGridColumns(cardLayout, booksInFolder.length);
+  const initialMiniLimit = Math.max(cols * cols * 2, 16);
+  const [miniCoverLimit, setMiniCoverLimit] = useState(initialMiniLimit);
   const hasOverflow =
     cardLayout !== "stacked" && booksInFolder.length > cols * cols;
+
+  useEffect(() => {
+    setMiniCoverLimit(initialMiniLimit);
+  }, [folder.id, initialMiniLimit]);
+
+  const visibleMiniBooks = useMemo(
+    () =>
+      booksInFolder.length > miniCoverLimit
+        ? booksInFolder.slice(0, miniCoverLimit)
+        : booksInFolder,
+    [booksInFolder, miniCoverLimit],
+  );
 
   const clearTimers = () => {
     if (dwellTimerRef.current !== null) {
@@ -641,6 +750,10 @@ const FolderGridCard: React.FC<FolderGridCardProps> = ({
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
+      style={{
+        contentVisibility: "auto",
+        containIntrinsicSize: "auto 300px",
+      }}
       className="group flex flex-col min-w-0"
     >
       {/* 3:4 Archival Folder Card with Stacked or Hover-Dwell Scrollable Mini Cover Grid */}
@@ -662,7 +775,11 @@ const FolderGridCard: React.FC<FolderGridCardProps> = ({
           if (Date.now() - lastGridScrollAtRef.current < 240) return;
           onOpenFolder();
         }}
-        className={`relative aspect-[3/4] rounded-[5px] border transition-all duration-150 cursor-pointer flex items-center justify-center overflow-hidden group-hover:-translate-y-0.5 ${
+        className={`relative aspect-[3/4] rounded-[5px] border cursor-pointer flex items-center justify-center overflow-hidden ${
+          isDraggingBooks
+            ? ""
+            : "transition-all duration-150 group-hover:-translate-y-0.5"
+        } ${
           isDragOver
             ? "border-[var(--accent)] ring-2 ring-[var(--accent)] bg-[var(--bg-accent-subtle)]"
             : dwellPhase === "unlocked"
@@ -765,9 +882,20 @@ const FolderGridCard: React.FC<FolderGridCardProps> = ({
           <>
             {/* Inner Mini-Cover Grid: locked (overflow-y-hidden) until 0.5s dwell unlocks, preserving scrollTop */}
             <div
-              onScroll={() => {
+              onScroll={(e) => {
                 if (dwellPhase === "unlocked") {
                   lastGridScrollAtRef.current = Date.now();
+                  if (booksInFolder.length > miniCoverLimit) {
+                    const el = e.currentTarget;
+                    if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+                      setMiniCoverLimit((prev) =>
+                        Math.min(
+                          booksInFolder.length,
+                          prev + MINI_COVER_BATCH_SIZE,
+                        ),
+                      );
+                    }
+                  }
                 }
               }}
               className={`w-full h-full no-scrollbar ${
@@ -777,7 +905,7 @@ const FolderGridCard: React.FC<FolderGridCardProps> = ({
               }`}
             >
               <div className={`grid content-start ${gridColsClass}`}>
-                {booksInFolder.map((book) => (
+                {visibleMiniBooks.map((book) => (
                   <FolderMiniCover key={book.id} book={book} cols={cols} />
                 ))}
               </div>
@@ -876,9 +1004,9 @@ const FolderGridCard: React.FC<FolderGridCardProps> = ({
       </div>
     </article>
   );
-};
+});
 
-export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
+export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(({
   viewLabel,
   viewFolders,
   viewBooks,
@@ -891,6 +1019,8 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
   coverSize,
   inspectorOpen,
   inspectedBookId,
+  isDraggingBooks = false,
+  mainScrollRef,
   activePointerDropTarget,
   onBookPointerDown,
   shouldSuppressClick,
@@ -912,6 +1042,14 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [visibleFolderLimit, setVisibleFolderLimit] = useState(
+    VIEW_FOLDER_BATCH_SIZE,
+  );
+  const folderLoadMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setVisibleFolderLimit(VIEW_FOLDER_BATCH_SIZE);
+  }, [viewLabel, displayMode]);
 
   useEffect(() => {
     if (!isExpanded) {
@@ -922,7 +1060,37 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
     }
   }, [isExpanded]);
 
-  const bookById = new Map(viewBooks.map((b) => [b.id, b]));
+  const hasMoreFolders =
+    isExpanded && viewFolders.length > visibleFolderLimit;
+  const visibleFolders = useMemo(
+    () =>
+      viewFolders.length > visibleFolderLimit
+        ? viewFolders.slice(0, visibleFolderLimit)
+        : viewFolders,
+    [viewFolders, visibleFolderLimit],
+  );
+
+  useEffect(() => {
+    if (!hasMoreFolders) return;
+    const sentinel = folderLoadMoreRef.current;
+    const rootEl = mainScrollRef?.current ?? null;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleFolderLimit((prev) => prev + VIEW_FOLDER_BATCH_SIZE);
+        }
+      },
+      { root: rootEl, rootMargin: "400px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreFolders, visibleFolderLimit, mainScrollRef]);
+
+  const bookById = useMemo(
+    () => new Map(viewBooks.map((b) => [b.id, b])),
+    [viewBooks],
+  );
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1150,7 +1318,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
       {viewFolders.length > 0 &&
         (displayMode === "card" ? (
           <div className={`grid ${CARD_GRID_BY_SIZE[coverSize]}`}>
-            {viewFolders.map((folder) => {
+            {visibleFolders.map((folder) => {
               const booksInFolder = folder.bookIds
                 .map((id) => bookById.get(id))
                 .filter((b): b is BookRecord => Boolean(b));
@@ -1162,6 +1330,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
                   booksInFolder={booksInFolder}
                   cardLayout={cardLayout}
                   coverSize={coverSize}
+                  isDraggingBooks={isDraggingBooks}
                   isDragOver={
                     dragOverFolderId === folder.id ||
                     (activePointerDropTarget?.kind === "view-folder" &&
@@ -1210,7 +1379,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
         ) : (
           /* Carousel Mode: Each folder takes the FULL WIDTH of the canvas */
           <div className="space-y-4">
-            {viewFolders.map((folder) => {
+            {visibleFolders.map((folder) => {
               const booksInFolder = folder.bookIds
                 .map((id) => bookById.get(id))
                 .filter((b): b is BookRecord => Boolean(b));
@@ -1223,6 +1392,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
                   coverSize={coverSize}
                   inspectorOpen={inspectorOpen}
                   inspectedBookId={inspectedBookId}
+                  isDraggingBooks={isDraggingBooks}
                   isEditing={editingFolderId === folder.id}
                   editingName={editingName}
                   isDragOver={
@@ -1270,6 +1440,20 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = ({
             })}
           </div>
         ))}
+      {hasMoreFolders && (
+        <div ref={folderLoadMoreRef} className="pt-1 flex justify-center">
+          <button
+            type="button"
+            onClick={() =>
+              setVisibleFolderLimit((prev) => prev + VIEW_FOLDER_BATCH_SIZE)
+            }
+            className="h-7 px-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          >
+            Load more folders ({viewFolders.length - visibleFolderLimit}{" "}
+            remaining)
+          </button>
+        </div>
+      )}
     </section>
   );
-};
+});

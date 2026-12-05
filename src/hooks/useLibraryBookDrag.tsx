@@ -145,6 +145,14 @@ export function useLibraryBookDrag({
   const pendingRef = useRef<PendingDragState | null>(null);
   const activeDragRef = useRef<ActiveBookDragState | null>(null);
   const activeDropRef = useRef<LibraryPointerDropTarget | null>(null);
+  const pointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const previewElRef = useRef<HTMLDivElement | null>(null);
+  const hitTestRafRef = useRef<number | null>(null);
+  const pendingHitPointRef = useRef<{
+    x: number;
+    y: number;
+    bookIds: string[];
+  } | null>(null);
   const heldKeysRef = useRef<{ up: boolean; down: boolean }>({
     up: false,
     down: false,
@@ -268,6 +276,29 @@ export function useLibraryBookDrag({
     [resolveDropTargetAtPoint],
   );
 
+  const cancelScheduledDropUpdate = useCallback(() => {
+    if (hitTestRafRef.current !== null) {
+      window.cancelAnimationFrame(hitTestRafRef.current);
+      hitTestRafRef.current = null;
+    }
+    pendingHitPointRef.current = null;
+  }, []);
+
+  const scheduleDropTargetUpdate = useCallback(
+    (clientX: number, clientY: number, bookIds: string[]) => {
+      pendingHitPointRef.current = { x: clientX, y: clientY, bookIds };
+      if (hitTestRafRef.current !== null) return;
+      hitTestRafRef.current = window.requestAnimationFrame(() => {
+        hitTestRafRef.current = null;
+        const pt = pendingHitPointRef.current;
+        pendingHitPointRef.current = null;
+        if (!pt || !activeDragRef.current) return;
+        updateDropTarget(pt.x, pt.y, pt.bookIds);
+      });
+    },
+    [updateDropTarget],
+  );
+
   const clearPending = useCallback(() => {
     const p = pendingRef.current;
     if (p?.holdTimerId !== null && p?.holdTimerId !== undefined) {
@@ -278,6 +309,7 @@ export function useLibraryBookDrag({
 
   const stopActiveDrag = useCallback((markJustDragged: boolean) => {
     clearPending();
+    cancelScheduledDropUpdate();
     activeDragRef.current = null;
     activeDropRef.current = null;
     heldKeysRef.current.up = false;
@@ -291,7 +323,7 @@ export function useLibraryBookDrag({
     if (markJustDragged) {
       justDraggedUntilRef.current = Date.now() + 260;
     }
-  }, [clearPending]);
+  }, [clearPending, cancelScheduledDropUpdate]);
 
   const activateDrag = useCallback(
     (pending: PendingDragState) => {
@@ -316,6 +348,7 @@ export function useLibraryBookDrag({
           // Ignore haptics errors
         }
       }
+      pointerPosRef.current = { x: pending.lastX, y: pending.lastY };
       const nextState: ActiveBookDragState = {
         bookIds: pending.bookIds,
         leadBook: pending.leadBook,
@@ -406,14 +439,13 @@ export function useLibraryBookDrag({
       const active = activeDragRef.current;
       if (!active) return;
 
-      const updated: ActiveBookDragState = {
-        ...active,
-        clientX: e.clientX,
-        clientY: e.clientY,
-      };
-      activeDragRef.current = updated;
-      setDragState(updated);
-      updateDropTarget(e.clientX, e.clientY, active.bookIds);
+      pointerPosRef.current = { x: e.clientX, y: e.clientY };
+      if (previewElRef.current) {
+        const offsetY = active.pointerType === "touch" ? -56 : 14;
+        const offsetX = active.pointerType === "touch" ? -80 : 14;
+        previewElRef.current.style.transform = `translate3d(${Math.round(e.clientX + offsetX)}px, ${Math.round(e.clientY + offsetY)}px, 0)`;
+      }
+      scheduleDropTargetUpdate(e.clientX, e.clientY, active.bookIds);
     };
 
     const commitDropAndStop = (clientX: number, clientY: number) => {
@@ -423,6 +455,7 @@ export function useLibraryBookDrag({
         return;
       }
 
+      cancelScheduledDropUpdate();
       const resolved =
         resolveDropTargetAtPoint(clientX, clientY, active.bookIds) ??
         activeDropRef.current;
@@ -493,7 +526,8 @@ export function useLibraryBookDrag({
           if (delta !== 0) {
             e.preventDefault();
             shelfEl.scrollLeft += delta;
-            updateDropTarget(active.clientX, active.clientY, active.bookIds);
+            const pos = pointerPosRef.current;
+            scheduleDropTargetUpdate(pos.x, pos.y, active.bookIds);
           }
           return;
         }
@@ -509,7 +543,8 @@ export function useLibraryBookDrag({
       if (dy !== 0) {
         e.preventDefault();
         target.el.scrollTop += dy;
-        updateDropTarget(active.clientX, active.clientY, active.bookIds);
+        const pos = pointerPosRef.current;
+        scheduleDropTargetUpdate(pos.x, pos.y, active.bookIds);
       }
     };
 
@@ -584,12 +619,13 @@ export function useLibraryBookDrag({
   }, [
     enabled,
     activateDrag,
+    cancelScheduledDropUpdate,
     clearPending,
     getScrollTargetForPoint,
     resolveDropTargetAtPoint,
+    scheduleDropTargetUpdate,
     shelfStripRef,
     stopActiveDrag,
-    updateDropTarget,
   ]);
 
   // Smooth rAF loop for edge auto-scrolling & held W/S keyboard scrolling
@@ -607,7 +643,7 @@ export function useLibraryBookDrag({
       const active = activeDragRef.current;
       if (!active) return;
 
-      const { clientX, clientY } = active;
+      const { x: clientX, y: clientY } = pointerPosRef.current;
       let didScroll = false;
 
       // 1. Horizontal auto-scroll on mobile shelf strip when dragging over its left/right edges
@@ -791,6 +827,7 @@ export function useLibraryBookDrag({
     const title = dragState.leadBook?.title || "Selected book";
     const offsetY = dragState.pointerType === "touch" ? -56 : 14;
     const offsetX = dragState.pointerType === "touch" ? -80 : 14;
+    const pos = pointerPosRef.current;
 
     const dropLabel = (() => {
       if (!activeDropTarget) return null;
@@ -839,17 +876,18 @@ export function useLibraryBookDrag({
 
     return createPortal(
       <div
+        ref={previewElRef}
         aria-hidden="true"
-        className="fixed top-0 left-0 z-[95] pointer-events-none select-none"
+        className="fixed top-0 left-0 z-[95] pointer-events-none select-none will-change-transform"
         style={{
-          transform: `translate3d(${Math.round(dragState.clientX + offsetX)}px, ${Math.round(dragState.clientY + offsetY)}px, 0)`,
+          transform: `translate3d(${Math.round(pos.x + offsetX)}px, ${Math.round(pos.y + offsetY)}px, 0)`,
         }}
       >
         <div
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border shadow-xl max-w-[260px] transition-colors ${
+          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border shadow-xl max-w-[260px] bg-[var(--bg-elevated)] ${
             activeDropTarget
-              ? "border-[var(--accent)] bg-[var(--bg-elevated)]"
-              : "border-[var(--border-strong)] bg-[var(--bg-elevated)]/95"
+              ? "border-[var(--accent)]"
+              : "border-[var(--border-strong)]"
           }`}
           style={{ boxShadow: "var(--shadow-popover)" }}
         >

@@ -13,7 +13,7 @@ interface BookCoverProps {
   className?: string;
 }
 
-export const BookCover: React.FC<BookCoverProps> = ({
+export const BookCover: React.FC<BookCoverProps> = React.memo(({
   title,
   author,
   format,
@@ -41,6 +41,8 @@ export const BookCover: React.FC<BookCoverProps> = ({
         <img
           src={coverDataUrl}
           alt={`Cover of ${title}`}
+          loading="lazy"
+          decoding="async"
           draggable={false}
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
@@ -269,4 +271,4 @@ export const BookCover: React.FC<BookCoverProps> = ({
       </div>
     </div>
   );
-};
+});

@@ -41,7 +41,6 @@ import {
   formatFileSize,
   getBookFolderIds,
   getFolderColorHex,
-  getFolderDescendantIds,
   sortLibraryCategories,
   wouldCreateLibraryFolderCycle,
 } from "../../lib/formatters";
@@ -251,10 +250,23 @@ const LibraryWorkspaceTreeBody: React.FC<
     position: "before" | "after";
   } | null>(null);
 
-  // Row refs for mobile grip pointer drag resolution
+  // Row refs & rAF throttles for mobile grip pointer drag resolution
   const folderRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const folderRootDropRef = useRef<HTMLDivElement | null>(null);
   const categoryRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const folderGripRafRef = useRef<number | null>(null);
+  const categoryGripRafRef = useRef<number | null>(null);
+  const folderPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const categoryPointerYRef = useRef<number | null>(null);
+  const folderDropTargetRef = useRef<{
+    id: string;
+    mode: "before" | "after" | "inside";
+  } | null>(null);
+  const rootDropHighlightRef = useRef(false);
+  const categoryDropTargetRef = useRef<{
+    id: string;
+    position: "before" | "after";
+  } | null>(null);
 
   // Right-click context menu for sidebar folders & categories
   const [sidebarContextMenu, setSidebarContextMenu] = useState<
@@ -283,16 +295,84 @@ const LibraryWorkspaceTreeBody: React.FC<
     setEditingCategoryIconOpen(false);
   }, [variant]);
 
-  const totalBytes = books.reduce((sum, b) => sum + (b.fileSize || 0), 0);
+  useEffect(() => {
+    return () => {
+      if (folderGripRafRef.current !== null) {
+        cancelAnimationFrame(folderGripRafRef.current);
+        folderGripRafRef.current = null;
+      }
+      if (categoryGripRafRef.current !== null) {
+        cancelAnimationFrame(categoryGripRafRef.current);
+        categoryGripRafRef.current = null;
+      }
+    };
+  }, []);
 
-  const smartCounts: Record<SmartView, number> = {
-    all: books.length,
-    reading: books.filter((b) => b.status === "reading").length,
-    unread: books.filter((b) => b.status === "unread").length,
-    finished: books.filter((b) => b.status === "finished").length,
-    favorites: books.filter((b) => b.isFavorite).length,
-    highlights: totalHighlightsCount,
-  };
+  const {
+    totalBytes,
+    smartCounts,
+    categoryBookCountMap,
+    folderBookCountMap,
+  } = useMemo(() => {
+    let bytes = 0;
+    let reading = 0;
+    let unread = 0;
+    let finished = 0;
+    let favorites = 0;
+    const catCounts = new Map<string, number>();
+    const folderCounts = new Map<string, number>();
+    const folderById = new Map<string, FolderRecord>();
+    for (const folder of folders) {
+      folderById.set(folder.id, folder);
+    }
+    const maxDepth = folders.length;
+
+    for (const book of books) {
+      bytes += book.fileSize || 0;
+      if (book.status === "reading") reading += 1;
+      else if (book.status === "unread") unread += 1;
+      else if (book.status === "finished") finished += 1;
+      if (book.isFavorite) favorites += 1;
+
+      if (book.categoryId) {
+        catCounts.set(book.categoryId, (catCounts.get(book.categoryId) ?? 0) + 1);
+      }
+
+      const bookFolderIds = getBookFolderIds(book);
+      if (bookFolderIds.length > 0 && folderById.size > 0) {
+        const seenFolders = new Set<string>();
+        for (const fid of bookFolderIds) {
+          let cur: string | null | undefined = fid;
+          let steps = 0;
+          while (
+            cur &&
+            folderById.has(cur) &&
+            !seenFolders.has(cur) &&
+            steps <= maxDepth
+          ) {
+            seenFolders.add(cur);
+            folderCounts.set(cur, (folderCounts.get(cur) ?? 0) + 1);
+            cur = folderById.get(cur)?.parentId ?? null;
+            steps += 1;
+          }
+        }
+      }
+    }
+
+    return {
+      totalBytes: bytes,
+      smartCounts: {
+        all: books.length,
+        reading,
+        unread,
+        finished,
+        favorites,
+        highlights: totalHighlightsCount,
+      } satisfies Record<SmartView, number>,
+      categoryBookCountMap: catCounts,
+      folderBookCountMap: folderCounts,
+    };
+  }, [books, folders, totalHighlightsCount]);
 
   const smartItems: Array<{
     id: SmartView;
@@ -391,21 +471,20 @@ const LibraryWorkspaceTreeBody: React.FC<
     );
   }, [orderedCategories, normalizedSearch]);
 
-  const folderBookCountMap = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const folder of folders) {
-      const descendants = getFolderDescendantIds(folders, folder.id);
-      counts.set(
-        folder.id,
-        books.filter((b) =>
-          getBookFolderIds(b).some((id) => descendants.has(id)),
-        ).length,
-      );
-    }
-    return counts;
-  }, [folders, books]);
-
   const resetAllDragStates = () => {
+    if (folderGripRafRef.current !== null) {
+      cancelAnimationFrame(folderGripRafRef.current);
+      folderGripRafRef.current = null;
+    }
+    if (categoryGripRafRef.current !== null) {
+      cancelAnimationFrame(categoryGripRafRef.current);
+      categoryGripRafRef.current = null;
+    }
+    folderPointerPosRef.current = null;
+    categoryPointerYRef.current = null;
+    folderDropTargetRef.current = null;
+    rootDropHighlightRef.current = false;
+    categoryDropTargetRef.current = null;
     dragFolderIdRef.current = null;
     dragCategoryIdRef.current = null;
     setDraggingFolderId(null);
@@ -772,7 +851,7 @@ const LibraryWorkspaceTreeBody: React.FC<
               onDragOver={(e) => {
                 if (hasDraggedBookPayload(e.dataTransfer)) {
                   e.preventDefault();
-                  setDragOverKey(dropKey);
+                  if (dragOverKey !== dropKey) setDragOverKey(dropKey);
                   return;
                 }
                 if (
@@ -791,7 +870,12 @@ const LibraryWorkspaceTreeBody: React.FC<
                   if (mode) {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
-                    setFolderDropTarget({ id: folder.id, mode });
+                    if (
+                      folderDropTarget?.id !== folder.id ||
+                      folderDropTarget?.mode !== mode
+                    ) {
+                      setFolderDropTarget({ id: folder.id, mode });
+                    }
                   }
                 }
               }}
@@ -845,6 +929,8 @@ const LibraryWorkspaceTreeBody: React.FC<
                 });
               }}
               style={{
+                contentVisibility: "auto",
+                containIntrinsicSize: isTab ? "auto 42px" : "auto 32px",
                 paddingLeft: `${(isTab ? 4 : 6) + Math.min(depth, 3) * 12}px`,
                 boxShadow:
                   reorderTarget === "before"
@@ -855,7 +941,7 @@ const LibraryWorkspaceTreeBody: React.FC<
               }}
               className={`group flex items-center justify-between gap-1 pr-2 ${
                 isTab ? "py-1.5 min-h-[42px] rounded-lg" : "py-1.5 rounded-md"
-              } text-xs transition-colors ${
+              } text-xs ${draggingFolderId ? "" : "transition-colors"} ${
                 isFolderBeingDragged
                   ? "opacity-55 bg-[var(--bg-accent-subtle)]"
                   : isBookDragOver || reorderTarget === "inside"
@@ -876,6 +962,8 @@ const LibraryWorkspaceTreeBody: React.FC<
                       e.stopPropagation();
                       e.currentTarget.setPointerCapture(e.pointerId);
                       dragFolderIdRef.current = folder.id;
+                      folderDropTargetRef.current = null;
+                      rootDropHighlightRef.current = false;
                       setDraggingFolderId(folder.id);
                       setDraggingFolderHasParent(Boolean(folder.parentId));
                       setFolderDropTarget(null);
@@ -883,24 +971,42 @@ const LibraryWorkspaceTreeBody: React.FC<
                     }}
                     onPointerMove={(e) => {
                       if (dragFolderIdRef.current !== folder.id) return;
-                      const hit = resolveMobileFolderTargetAtY(
-                        e.clientX,
-                        e.clientY,
-                        folder.id,
-                      );
-                      if (hit?.kind === "root") {
-                        setRootDropHighlight(true);
-                        setFolderDropTarget(null);
-                      } else if (hit?.kind === "folder") {
-                        setRootDropHighlight(false);
-                        setFolderDropTarget({ id: hit.id, mode: hit.mode });
-                      } else {
-                        setRootDropHighlight(false);
-                        setFolderDropTarget(null);
-                      }
+                      folderPointerPosRef.current = { x: e.clientX, y: e.clientY };
+                      if (folderGripRafRef.current !== null) return;
+                      folderGripRafRef.current = requestAnimationFrame(() => {
+                        folderGripRafRef.current = null;
+                        const pos = folderPointerPosRef.current;
+                        if (!pos || dragFolderIdRef.current !== folder.id) return;
+                        const hit = resolveMobileFolderTargetAtY(
+                          pos.x,
+                          pos.y,
+                          folder.id,
+                        );
+                        const nextRoot = hit?.kind === "root";
+                        const nextFolderTarget =
+                          hit?.kind === "folder"
+                            ? { id: hit.id, mode: hit.mode }
+                            : null;
+                        if (nextRoot !== rootDropHighlightRef.current) {
+                          rootDropHighlightRef.current = nextRoot;
+                          setRootDropHighlight(nextRoot);
+                        }
+                        const prev = folderDropTargetRef.current;
+                        if (
+                          prev?.id !== nextFolderTarget?.id ||
+                          prev?.mode !== nextFolderTarget?.mode
+                        ) {
+                          folderDropTargetRef.current = nextFolderTarget;
+                          setFolderDropTarget(nextFolderTarget);
+                        }
+                      });
                     }}
                     onPointerUp={(e) => {
                       e.stopPropagation();
+                      if (folderGripRafRef.current !== null) {
+                        cancelAnimationFrame(folderGripRafRef.current);
+                        folderGripRafRef.current = null;
+                      }
                       if (dragFolderIdRef.current === folder.id) {
                         const hit = resolveMobileFolderTargetAtY(
                           e.clientX,
@@ -918,13 +1024,13 @@ const LibraryWorkspaceTreeBody: React.FC<
                               return next;
                             });
                           }
-                        } else if (rootDropHighlight) {
+                        } else if (rootDropHighlightRef.current) {
                           onReorderFolder(folder.id, null, "root-end");
-                        } else if (folderDropTarget) {
+                        } else if (folderDropTargetRef.current) {
                           onReorderFolder(
                             folder.id,
-                            folderDropTarget.id,
-                            folderDropTarget.mode,
+                            folderDropTargetRef.current.id,
+                            folderDropTargetRef.current.mode,
                           );
                         }
                       }
@@ -1394,9 +1500,7 @@ const LibraryWorkspaceTreeBody: React.FC<
                     const active =
                       activeFilter.kind === "category" &&
                       activeFilter.id === cat.id;
-                    const count = books.filter(
-                      (b) => b.categoryId === cat.id,
-                    ).length;
+                    const count = categoryBookCountMap.get(cat.id) ?? 0;
                     const dropKey = `category:${cat.id}`;
                     const isBookDragOver =
                       dragOverKey === dropKey ||
@@ -1493,7 +1597,7 @@ const LibraryWorkspaceTreeBody: React.FC<
                         onDragOver={(e) => {
                           if (hasDraggedBookPayload(e.dataTransfer)) {
                             e.preventDefault();
-                            setDragOverKey(dropKey);
+                            if (dragOverKey !== dropKey) setDragOverKey(dropKey);
                             return;
                           }
                           if (
@@ -1506,13 +1610,19 @@ const LibraryWorkspaceTreeBody: React.FC<
                             e.preventDefault();
                             e.dataTransfer.dropEffect = "move";
                             const rect = e.currentTarget.getBoundingClientRect();
-                            setCategoryDropTarget({
-                              id: cat.id,
-                              position:
-                                e.clientY < rect.top + rect.height / 2
-                                  ? "before"
-                                  : "after",
-                            });
+                            const position =
+                              e.clientY < rect.top + rect.height / 2
+                                ? "before"
+                                : "after";
+                            if (
+                              categoryDropTarget?.id !== cat.id ||
+                              categoryDropTarget?.position !== position
+                            ) {
+                              setCategoryDropTarget({
+                                id: cat.id,
+                                position,
+                              });
+                            }
                           }
                         }}
                         onDragLeave={() => {
@@ -1558,21 +1668,23 @@ const LibraryWorkspaceTreeBody: React.FC<
                             y: e.clientY,
                           });
                         }}
-                        style={
-                          dropPos
+                        style={{
+                          contentVisibility: "auto",
+                          containIntrinsicSize: isTab ? "auto 42px" : "auto 32px",
+                          ...(dropPos
                             ? {
                                 boxShadow:
                                   dropPos === "before"
                                     ? "inset 0 2px 0 var(--accent)"
                                     : "inset 0 -2px 0 var(--accent)",
                               }
-                            : undefined
-                        }
+                            : undefined),
+                        }}
                         className={`group flex items-center justify-between gap-1 ${
                           isTab
                             ? "px-1.5 py-1.5 min-h-[42px] rounded-lg"
                             : "px-2 py-1.5 rounded-md"
-                        } text-xs transition-colors ${
+                        } text-xs ${draggingCategoryId ? "" : "transition-colors"} ${
                           isBeingDragged
                             ? "opacity-55 bg-[var(--bg-accent-subtle)]"
                             : isBookDragOver
@@ -1593,26 +1705,50 @@ const LibraryWorkspaceTreeBody: React.FC<
                                 e.stopPropagation();
                                 e.currentTarget.setPointerCapture(e.pointerId);
                                 dragCategoryIdRef.current = cat.id;
+                                categoryDropTargetRef.current = null;
                                 setDraggingCategoryId(cat.id);
                                 setCategoryDropTarget(null);
                               }}
                               onPointerMove={(e) => {
                                 if (dragCategoryIdRef.current !== cat.id) return;
-                                setCategoryDropTarget(
-                                  resolveMobileCategoryTargetAtY(
-                                    e.clientY,
-                                    cat.id,
-                                  ),
-                                );
+                                categoryPointerYRef.current = e.clientY;
+                                if (categoryGripRafRef.current !== null) return;
+                                categoryGripRafRef.current =
+                                  requestAnimationFrame(() => {
+                                    categoryGripRafRef.current = null;
+                                    const y = categoryPointerYRef.current;
+                                    if (
+                                      y === null ||
+                                      dragCategoryIdRef.current !== cat.id
+                                    ) {
+                                      return;
+                                    }
+                                    const nextTarget =
+                                      resolveMobileCategoryTargetAtY(y, cat.id);
+                                    const prev = categoryDropTargetRef.current;
+                                    if (
+                                      prev?.id !== nextTarget?.id ||
+                                      prev?.position !== nextTarget?.position
+                                    ) {
+                                      categoryDropTargetRef.current = nextTarget;
+                                      setCategoryDropTarget(nextTarget);
+                                    }
+                                  });
                               }}
                               onPointerUp={(e) => {
                                 e.stopPropagation();
+                                if (categoryGripRafRef.current !== null) {
+                                  cancelAnimationFrame(
+                                    categoryGripRafRef.current,
+                                  );
+                                  categoryGripRafRef.current = null;
+                                }
                                 if (dragCategoryIdRef.current === cat.id) {
                                   const target =
                                     resolveMobileCategoryTargetAtY(
                                       e.clientY,
                                       cat.id,
-                                    ) ?? categoryDropTarget;
+                                    ) ?? categoryDropTargetRef.current;
                                   if (target && target.id !== cat.id) {
                                     onReorderCategory(
                                       cat.id,

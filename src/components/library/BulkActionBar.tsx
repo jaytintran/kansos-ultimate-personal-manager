@@ -88,7 +88,7 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
       <div
         role="region"
         aria-label="Mobile multi-select actions"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 backdrop-blur-md shadow-2xl pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl pb-safe"
       >
         <div className="px-3 pt-2 pb-1 flex items-center justify-between border-b border-[var(--border-subtle)]">
           <span className="font-mono-tabular text-xs font-semibold text-[var(--text-primary)]">
