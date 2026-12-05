@@ -7,9 +7,11 @@ import {
   Folder,
   FolderPlus,
   GalleryHorizontalEnd,
+  Layers,
   LayoutGrid,
   Pencil,
   Plus,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -23,6 +25,7 @@ import type {
   ViewFolderDisplayMode,
   ViewFolderRecord,
 } from "../../types/library";
+import { BottomSheet } from "../ui/BottomSheet";
 import { BookCover } from "./BookCover";
 
 const VIEW_FOLDER_BATCH_SIZE = 24;
@@ -76,17 +79,235 @@ const CAROUSEL_BOOK_WIDTH_BY_SIZE: Record<CoverSize, string> = {
   large: "w-[154px] sm:w-[168px]",
 };
 
-const CARD_LAYOUT_OPTIONS: Array<{
-  id: ViewFolderCardLayout;
+const MINI_GRID_LAYOUT_OPTIONS: Array<{
+  id: Exclude<ViewFolderCardLayout, "stacked" | "auto">;
   label: string;
   title: string;
+  cells: number;
 }> = [
-  { id: "stacked", label: "Stacked", title: "Fanned stacked cover preview" },
-  { id: "auto", label: "Auto", title: "Auto grid density based on book count" },
-  { id: "2x2", label: "2×2", title: "2×2 cover grid inside folder card" },
-  { id: "3x3", label: "3×3", title: "3×3 cover grid inside folder card" },
-  { id: "4x4", label: "4×4", title: "4×4 cover grid inside folder card" },
+  { id: "2x2", label: "2×2", title: "2×2 cover grid inside folder card", cells: 2 },
+  { id: "3x3", label: "3×3", title: "3×3 cover grid inside folder card", cells: 3 },
+  { id: "4x4", label: "4×4", title: "4×4 cover grid inside folder card", cells: 4 },
 ];
+
+const CARD_LAYOUT_LABELS: Record<ViewFolderCardLayout, string> = {
+  stacked: "Stacked",
+  auto: "Auto",
+  "2x2": "2×2",
+  "3x3": "3×3",
+  "4x4": "4×4",
+};
+
+const MiniGridGlyph: React.FC<{ cells: number }> = ({ cells }) => (
+  <span
+    aria-hidden="true"
+    className="grid gap-[1.5px] shrink-0"
+    style={{
+      gridTemplateColumns: `repeat(${cells}, minmax(0, 1fr))`,
+      width: "12px",
+      height: "12px",
+    }}
+  >
+    {Array.from({ length: cells * cells }).map((_, idx) => (
+      <span
+        key={idx}
+        className="rounded-[0.5px] bg-current opacity-80"
+      />
+    ))}
+  </span>
+);
+
+interface FolderDisplayControlsProps {
+  displayMode: ViewFolderDisplayMode;
+  cardLayout: ViewFolderCardLayout;
+  hideFiledBooks: boolean;
+  filedBooksCount: number;
+  isMobileSheet?: boolean;
+  onDisplayModeChange: (mode: ViewFolderDisplayMode) => void;
+  onCardLayoutChange: (layout: ViewFolderCardLayout) => void;
+  onToggleHideFiled: () => void;
+}
+
+const FolderDisplayControls: React.FC<FolderDisplayControlsProps> = ({
+  displayMode,
+  cardLayout,
+  hideFiledBooks,
+  filedBooksCount,
+  isMobileSheet = false,
+  onDisplayModeChange,
+  onCardLayoutChange,
+  onToggleHideFiled,
+}) => {
+  return (
+    <div className={isMobileSheet ? "p-4 space-y-5 text-xs" : "space-y-3.5 text-xs"}>
+      {/* Display Mode: Cards | Carousel */}
+      <div className="space-y-1.5">
+        <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          Folder View
+        </span>
+        <div
+          role="group"
+          aria-label="Folder display style"
+          className={`grid grid-cols-2 gap-1 p-0.5 rounded-lg border border-[var(--border-subtle)] ${
+            isMobileSheet ? "bg-[var(--bg-sidebar)]" : "bg-[var(--bg-surface)]"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => onDisplayModeChange("card")}
+            className={`${
+              isMobileSheet ? "min-h-[40px]" : "h-8"
+            } rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              displayMode === "card"
+                ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+            <span>Cards</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onDisplayModeChange("carousel")}
+            className={`${
+              isMobileSheet ? "min-h-[40px]" : "h-8"
+            } rounded-md text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              displayMode === "carousel"
+                ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <GalleryHorizontalEnd className="w-3.5 h-3.5 shrink-0" />
+            <span>Carousel</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Card Cover Preview Layout */}
+      <div
+        className={`pt-3 border-t border-[var(--border-subtle)] space-y-2 ${
+          displayMode === "carousel" ? "opacity-55" : ""
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Cover Preview
+          </span>
+          <span className="text-[11px] text-[var(--text-secondary)]">
+            {displayMode === "carousel"
+              ? "Cards mode only"
+              : CARD_LAYOUT_LABELS[cardLayout]}
+          </span>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Folder card cover layout"
+          className={`space-y-1.5 ${
+            displayMode === "carousel" ? "pointer-events-none" : ""
+          }`}
+        >
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={displayMode === "carousel"}
+              title="Fanned stacked cover preview"
+              onClick={() => onCardLayoutChange("stacked")}
+              className={`${
+                isMobileSheet ? "min-h-[40px]" : "h-8"
+              } px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                cardLayout === "stacked"
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span>Stacked</span>
+            </button>
+            <button
+              type="button"
+              disabled={displayMode === "carousel"}
+              title="Auto grid density based on book count"
+              onClick={() => onCardLayoutChange("auto")}
+              className={`${
+                isMobileSheet ? "min-h-[40px]" : "h-8"
+              } px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                cardLayout === "auto"
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+              <span>Auto Grid</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            {MINI_GRID_LAYOUT_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={displayMode === "carousel"}
+                title={opt.title}
+                onClick={() => onCardLayoutChange(opt.id)}
+                className={`${
+                  isMobileSheet ? "min-h-[38px]" : "h-7"
+                } px-2 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  cardLayout === opt.id
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <MiniGridGlyph cells={opt.cells} />
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Book List Visibility Toggle */}
+      <div className="pt-3 border-t border-[var(--border-subtle)]">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={hideFiledBooks}
+          disabled={filedBooksCount === 0}
+          onClick={onToggleHideFiled}
+          className={`w-full ${
+            isMobileSheet ? "min-h-[44px]" : "py-1"
+          } flex items-center justify-between gap-3 text-left transition-opacity ${
+            filedBooksCount === 0
+              ? "opacity-55 cursor-not-allowed"
+              : "cursor-pointer"
+          }`}
+        >
+          <div className="min-w-0">
+            <span className="block text-xs font-medium text-[var(--text-primary)]">
+              Hide filed books
+            </span>
+            <span className="block text-[11px] text-[var(--text-muted)]">
+              {filedBooksCount > 0
+                ? `${filedBooksCount} ${
+                    filedBooksCount === 1 ? "book" : "books"
+                  } in folders hidden below`
+                : "No filed books in this view"}
+            </span>
+          </div>
+          <span
+            className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+              hideFiledBooks && filedBooksCount > 0
+                ? "bg-[var(--accent)] justify-end"
+                : "bg-[var(--border-strong)] justify-start"
+            }`}
+          >
+            <span className="w-4 h-4 rounded-full bg-[var(--bg-elevated)] shadow-xs" />
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+};
 
 function resolveGridColumns(
   layout: ViewFolderCardLayout,
@@ -1042,10 +1263,30 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 639px)").matches
+      : false,
+  );
   const [visibleFolderLimit, setVisibleFolderLimit] = useState(
     VIEW_FOLDER_BATCH_SIZE,
   );
   const folderLoadMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mq = window.matchMedia("(max-width: 639px)");
+    const onChange = () => setIsMobileViewport(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     setVisibleFolderLimit(VIEW_FOLDER_BATCH_SIZE);
@@ -1057,8 +1298,20 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
       setNewName("");
       setEditingFolderId(null);
       setEditingName("");
+      setDisplayMenuOpen(false);
     }
   }, [isExpanded]);
+
+  useEffect(() => {
+    if (!displayMenuOpen || isMobileViewport) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setDisplayMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [displayMenuOpen, isMobileViewport]);
 
   const hasMoreFolders =
     isExpanded && viewFolders.length > visibleFolderLimit;
@@ -1118,14 +1371,14 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
           type="button"
           onClick={onToggleExpanded}
           aria-expanded={false}
-          className="min-h-[40px] inline-flex items-center gap-2 px-2.5 py-1.5 -ml-2.5 rounded-lg text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer group max-w-full"
+          className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-2 px-2 py-1 -ml-2 rounded-lg text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer group max-w-full"
         >
           <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--text-primary)] transition-colors shrink-0" />
           <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] truncate">
             Folders in {viewLabel}
           </h2>
           {viewFolders.length > 0 && (
-            <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
+            <span className="font-mono tabular-nums text-xs text-[var(--text-muted)] shrink-0">
               {viewFolders.length}
             </span>
           )}
@@ -1134,114 +1387,144 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
     );
   }
 
+  const hideFiledActive = hideFiledBooks && filedBooksCount > 0;
+
   return (
     <section aria-label={`Folders in ${viewLabel}`} className="mb-8 space-y-4">
-      {/* Section Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Cohesive Section Header Bar */}
+      <div className="flex items-center justify-between gap-2 min-w-0">
         <button
           type="button"
           onClick={onToggleExpanded}
           aria-expanded={true}
-          className="min-h-[40px] inline-flex items-center gap-2 px-2.5 py-1.5 -ml-2.5 rounded-lg text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer group min-w-0 max-w-full"
+          className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 sm:gap-2 px-2 py-1 -ml-2 rounded-lg text-left hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer group min-w-0 flex-1"
         >
           <ChevronDown className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--text-primary)] transition-colors shrink-0" />
           <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] truncate">
             Folders in {viewLabel}
           </h2>
           {viewFolders.length > 0 && (
-            <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
+            <span className="font-mono tabular-nums text-xs text-[var(--text-muted)] shrink-0">
               {viewFolders.length}
             </span>
           )}
         </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Show / Hide Filed Books Toggle */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Quick Hide Filed Toggle (Desktop, when filed books exist) */}
           {viewFolders.length > 0 && filedBooksCount > 0 && (
             <button
               type="button"
               onClick={onToggleHideFiled}
               title={
                 hideFiledBooks
-                  ? "Show filed books in the ungrouped list below"
-                  : "Hide filed books from the ungrouped list below"
+                  ? `Show ${filedBooksCount} filed books in the book list below`
+                  : `Hide ${filedBooksCount} books already in folders from the book list below`
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+              className={`hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
                 hideFiledBooks
-                  ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                   : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               {hideFiledBooks ? (
                 <>
-                  <EyeOff className="w-3 h-3" />
-                  <span>Filed hidden ({filedBooksCount})</span>
+                  <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                  <span>Filed hidden</span>
+                  <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-[var(--accent)] text-[var(--accent-contrast)]">
+                    {filedBooksCount}
+                  </span>
                 </>
               ) : (
                 <>
-                  <Eye className="w-3 h-3" />
-                  <span>Showing filed</span>
+                  <Eye className="w-3.5 h-3.5 shrink-0" />
+                  <span>Hide filed</span>
                 </>
               )}
             </button>
           )}
 
-          {/* Card | Carousel Switcher (per-view) */}
+          {/* Folder Display Options Popover (Desktop) / BottomSheet (Mobile) */}
           {viewFolders.length > 0 && (
-            <div
-              role="group"
-              aria-label="Folder display style"
-              className="inline-flex items-center p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-sidebar)]"
-            >
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => onDisplayModeChange("card")}
-                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                  displayMode === "card"
-                    ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                onClick={() => setDisplayMenuOpen((v) => !v)}
+                aria-expanded={displayMenuOpen}
+                aria-haspopup="dialog"
+                title="Folder display mode, cover preview & filed book visibility"
+                className={`inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  displayMenuOpen || (isMobileViewport && hideFiledActive)
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                <LayoutGrid className="w-3 h-3" />
-                <span>Card</span>
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>Display</span>
+                {isMobileViewport && hideFiledActive && (
+                  <span className="font-mono tabular-nums text-[10px] px-1 rounded bg-[var(--accent)] text-[var(--accent-contrast)]">
+                    1
+                  </span>
+                )}
+                <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
               </button>
-              <button
-                type="button"
-                onClick={() => onDisplayModeChange("carousel")}
-                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                  displayMode === "carousel"
-                    ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <GalleryHorizontalEnd className="w-3 h-3" />
-                <span>Carousel</span>
-              </button>
-            </div>
-          )}
 
-          {/* Folder Card Layout Selector (per-view, visible in Card mode) */}
-          {viewFolders.length > 0 && displayMode === "card" && (
-            <div
-              role="group"
-              aria-label="Folder card cover layout"
-              className="inline-flex items-center p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-sidebar)]"
-            >
-              {CARD_LAYOUT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  title={opt.title}
-                  onClick={() => onCardLayoutChange(opt.id)}
-                  className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                    cardLayout === opt.id
-                      ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
+              {displayMenuOpen && !isMobileViewport && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setDisplayMenuOpen(false)}
+                  />
+                  <div
+                    role="dialog"
+                    aria-label="Folder display options"
+                    className="absolute right-0 top-10 z-40 w-72 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-xl p-3.5"
+                    style={{ boxShadow: "var(--shadow-popover)" }}
+                  >
+                    <FolderDisplayControls
+                      displayMode={displayMode}
+                      cardLayout={cardLayout}
+                      hideFiledBooks={hideFiledBooks}
+                      filedBooksCount={filedBooksCount}
+                      onDisplayModeChange={onDisplayModeChange}
+                      onCardLayoutChange={onCardLayoutChange}
+                      onToggleHideFiled={onToggleHideFiled}
+                    />
+                  </div>
+                </>
+              )}
+
+              {displayMenuOpen && isMobileViewport && (
+                <BottomSheet
+                  isOpen={true}
+                  onClose={() => setDisplayMenuOpen(false)}
+                  title="Folder Display"
+                  subtitle={`Folders in ${viewLabel}`}
+                  ariaLabel="Folder display options"
+                  footer={
+                    <div className="p-3">
+                      <button
+                        type="button"
+                        onClick={() => setDisplayMenuOpen(false)}
+                        className="w-full h-11 rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] font-medium text-sm active:opacity-90 cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  }
                 >
-                  {opt.label}
-                </button>
-              ))}
+                  <FolderDisplayControls
+                    displayMode={displayMode}
+                    cardLayout={cardLayout}
+                    hideFiledBooks={hideFiledBooks}
+                    filedBooksCount={filedBooksCount}
+                    isMobileSheet={true}
+                    onDisplayModeChange={onDisplayModeChange}
+                    onCardLayoutChange={onCardLayoutChange}
+                    onToggleHideFiled={onToggleHideFiled}
+                  />
+                </BottomSheet>
+              )}
             </div>
           )}
 
@@ -1250,10 +1533,12 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
             <button
               type="button"
               onClick={() => setCreating(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer whitespace-nowrap"
+              aria-label="Create new folder"
+              className="inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 text-xs font-medium rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-strong)] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <FolderPlus className="w-3.5 h-3.5 text-[var(--accent)]" />
-              <span>New Folder</span>
+              <FolderPlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span className="sm:hidden">New</span>
+              <span className="hidden sm:inline">New Folder</span>
             </button>
           )}
         </div>
@@ -1263,9 +1548,9 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
       {creating && (
         <form
           onSubmit={handleCreateSubmit}
-          className="flex items-center gap-2 max-w-md rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2"
+          className="flex items-center gap-2 w-full sm:max-w-md rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1.5"
         >
-          <FolderPlus className="w-4 h-4 text-[var(--accent)] shrink-0 ml-1" />
+          <FolderPlus className="w-4 h-4 text-[var(--accent)] shrink-0" />
           <input
             type="text"
             autoFocus
@@ -1278,11 +1563,11 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
               }
             }}
             placeholder={`Create folder in ${viewLabel}...`}
-            className="flex-1 min-w-0 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            className="flex-1 min-w-0 h-8 sm:h-7 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           <button
             type="submit"
-            className="px-2.5 py-1 text-xs font-medium rounded bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] cursor-pointer shrink-0"
+            className="h-8 sm:h-7 px-3 text-xs font-medium rounded-md bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] cursor-pointer shrink-0 whitespace-nowrap"
           >
             Create
           </button>
@@ -1292,7 +1577,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
               setCreating(false);
               setNewName("");
             }}
-            className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+            className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             aria-label="Cancel folder creation"
           >
             <X className="w-3.5 h-3.5" />
@@ -1302,12 +1587,12 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
 
       {/* Empty State when manually expanded with zero folders */}
       {viewFolders.length === 0 && !creating && (
-        <div className="rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
+        <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
           <span>No folders in {viewLabel} yet.</span>
           <button
             type="button"
             onClick={() => setCreating(true)}
-            className="text-[var(--accent)] hover:underline font-medium cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[32px] text-[var(--accent)] hover:underline font-medium cursor-pointer whitespace-nowrap shrink-0"
           >
             + Create Folder
           </button>
