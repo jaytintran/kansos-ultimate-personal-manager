@@ -58,9 +58,10 @@ interface StreamerLeftSidebarProps {
   sidebarWidth: number;
   isCollapsedDesktop: boolean;
   mobileOpen: boolean;
-  inlineMobileOpen?: boolean;
   onCloseMobile: () => void;
   onSidebarWidthChange: (width: number) => void;
+  onCloseTab?: (tabKey: string) => void;
+  onCloseAllTabs?: () => void;
   streams: StreamItem[];
   vaultFolders: StreamFolder[];
   presets: StreamPreset[];
@@ -370,10 +371,12 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
 
 interface SidebarContentProps extends StreamerLeftSidebarProps {
   isMobileDrawer: boolean;
+  hideDrawerHeader?: boolean;
 }
 
 const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   isMobileDrawer,
+  hideDrawerHeader = false,
   onCloseMobile,
   streams,
   vaultFolders,
@@ -1446,8 +1449,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
       className="flex flex-col h-full overflow-hidden"
       style={{ backgroundColor: "var(--bg-surface)" }}
     >
-      {/* Mobile Full-Screen Modal Header (X button to close) */}
-      {isMobileDrawer && (
+      {/* Tablet Modal Header (X button to close) */}
+      {isMobileDrawer && !hideDrawerHeader && (
         <div
           className="h-12 px-3.5 flex items-center justify-between gap-2 border-b shrink-0"
           style={{ borderColor: "var(--border-subtle)" }}
@@ -2107,7 +2110,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                               borderColor: "var(--border-subtle)",
                             }}
                           >
-                            {stream && !brokenThumbs[stream.id] ? (
+                            {stream &&
+                            stream.thumbnailUrl &&
+                            !brokenThumbs[stream.id] ? (
                               <img
                                 src={stream.thumbnailUrl}
                                 alt=""
@@ -2499,12 +2504,41 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
     sidebarWidth,
     isCollapsedDesktop,
     mobileOpen,
-    inlineMobileOpen = false,
     onCloseMobile,
     onSidebarWidthChange,
+    presets,
+    openPresetIds,
+    scratchTabOpen,
+    activeTabKey,
+    playingCountByTab,
+    onOpenPlaylistTab,
+    onOpenScratchMixTab,
+    onCreatePlaylistTab,
+    onCloseTab,
+    onCloseAllTabs,
   } = props;
 
   const [isResizing, setIsResizing] = useState(false);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onCloseMobile();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen, onCloseMobile]);
+
+  const openPresets = useMemo(() => {
+    const map = new Map(presets.map((p) => [p.id, p]));
+    return openPresetIds
+      .map((id) => map.get(id))
+      .filter((p): p is StreamPreset => Boolean(p));
+  }, [presets, openPresetIds]);
+
+  const totalOpenTabs = (scratchTabOpen ? 1 : 0) + openPresets.length;
 
   const handleStartResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -2536,7 +2570,7 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
   return (
     <>
       {/* Desktop Resizable Left Sidebar (below Header + TransportBar; toggle button ONLY in TransportBar) */}
-      {!isCollapsedDesktop && !inlineMobileOpen && (
+      {!isCollapsedDesktop && (
         <div className="hidden lg:block h-full shrink-0">
           <aside
             className="relative h-full flex flex-col border-r shrink-0 select-none"
@@ -2569,18 +2603,243 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
         </div>
       )}
 
-      {/* Phone Inline Playlists Subview (keeps TopBar segmented controller & Quick-Add visible) */}
-      {inlineMobileOpen && (
+      {/* Phone Unified Slide-Up Bottom Sheet (< md) */}
+      {mobileOpen && (
         <div
-          className="md:hidden flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
-          aria-label="Playlists and Browse"
+          className="md:hidden fixed inset-0 z-50 flex flex-col justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Playlists and Library"
         >
-          <StreamerSidebarBody {...props} isMobileDrawer={false} />
+          <div
+            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+
+          <div
+            className="relative z-10 w-full max-h-[85dvh] rounded-t-2xl border-t flex flex-col overflow-hidden shadow-2xl"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-strong)",
+            }}
+          >
+            {/* Drag Handle Indicator */}
+            <div className="pt-2 pb-1 flex justify-center shrink-0">
+              <div
+                className="w-9 h-1 rounded-full"
+                style={{ backgroundColor: "var(--border-strong)" }}
+              />
+            </div>
+
+            {/* Compact Sheet Header */}
+            <div
+              className="px-3.5 pb-2.5 flex items-center justify-between gap-2 border-b shrink-0"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className="text-sm font-semibold tracking-tight truncate"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  Playlists &amp; Library
+                </span>
+                <span
+                  className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  {presets.length}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCreatePlaylistTab(null);
+                    onCloseMobile();
+                  }}
+                  className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCloseMobile}
+                  className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-muted)" }}
+                  aria-label="Close playlists sheet"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Open Tabs Quick-Switch & Management Strip */}
+            {totalOpenTabs > 0 && (
+              <div
+                className="px-3 py-2 border-b space-y-1.5 shrink-0"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-surface-subtle)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-[10px] font-semibold uppercase tracking-wider"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Open Tabs ({totalOpenTabs})
+                  </span>
+                  {onCloseAllTabs && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCloseAllTabs();
+                      }}
+                      className="text-[10px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Close all
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {scratchTabOpen && (
+                    <div
+                      className={`h-7 pl-2 pr-1 rounded-lg border text-[11px] inline-flex items-center gap-1 shrink-0 ${
+                        activeTabKey === "scratch"
+                          ? "font-semibold"
+                          : "font-medium"
+                      }`}
+                      style={{
+                        backgroundColor:
+                          activeTabKey === "scratch"
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                        borderColor:
+                          activeTabKey === "scratch"
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                        color:
+                          activeTabKey === "scratch"
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenScratchMixTab();
+                          onCloseMobile();
+                        }}
+                        className="inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        {(playingCountByTab["scratch"] ?? 0) > 0 && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full animate-pulse shrink-0"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                            }}
+                          />
+                        )}
+                        <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                        <span>Scratch Mix</span>
+                      </button>
+                      {onCloseTab && (
+                        <button
+                          type="button"
+                          onClick={() => onCloseTab("scratch")}
+                          className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                          aria-label="Close Scratch Mix tab"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {openPresets.map((preset) => {
+                    const isActive = activeTabKey === preset.id;
+                    const playingCount = playingCountByTab[preset.id] ?? 0;
+                    return (
+                      <div
+                        key={preset.id}
+                        className={`h-7 pl-2 pr-1 rounded-lg border text-[11px] inline-flex items-center gap-1 shrink-0 max-w-[180px] ${
+                          isActive ? "font-semibold" : "font-medium"
+                        }`}
+                        style={{
+                          backgroundColor: isActive
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          borderColor: isActive
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: isActive
+                            ? "var(--accent)"
+                            : "var(--text-secondary)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onOpenPlaylistTab(preset.id);
+                            onCloseMobile();
+                          }}
+                          className="inline-flex items-center gap-1.5 min-w-0 cursor-pointer"
+                        >
+                          {playingCount > 0 && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full animate-pulse shrink-0"
+                              style={{
+                                backgroundColor: "var(--accent)",
+                              }}
+                            />
+                          )}
+                          <ListMusic className="w-3 h-3 shrink-0 opacity-80" />
+                          <span className="truncate">{preset.name}</span>
+                        </button>
+                        {onCloseTab && (
+                          <button
+                            type="button"
+                            onClick={() => onCloseTab(preset.id)}
+                            className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                            style={{ color: "var(--text-muted)" }}
+                            aria-label={`Close ${preset.name}`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <StreamerSidebarBody
+                {...props}
+                isMobileDrawer={true}
+                hideDrawerHeader={true}
+              />
+            </div>
+          </div>
         </div>
       )}
 
       {/* Tablet Modal Drawer (md..lg) */}
-      {mobileOpen && !inlineMobileOpen && (
+      {mobileOpen && (
         <div
           className="hidden md:flex lg:hidden fixed inset-0 z-50 flex-col overflow-hidden"
           role="dialog"

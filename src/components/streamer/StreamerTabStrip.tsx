@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CopyPlus,
+  Library,
   ListMusic,
   Pencil,
   Pin,
@@ -54,6 +55,7 @@ interface StreamerTabStripProps {
   onTogglePinPreset: (presetId: string) => void;
   onRenamePreset: (presetId: string, name: string) => void;
   onDuplicateAsNewTab: (tabKey: string) => void;
+  onOpenPlaylistSheet?: () => void;
 }
 
 export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
@@ -77,6 +79,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
   onTogglePinPreset,
   onRenamePreset,
   onDuplicateAsNewTab,
+  onOpenPlaylistSheet,
 }) => {
   const presetMap = useMemo(() => {
     const map = new Map<string, StreamPreset>();
@@ -113,23 +116,11 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
   const [tabsMenuOpen, setTabsMenuOpen] = useState(false);
 
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const mobileTabsMenuRef = useRef<HTMLDivElement | null>(null);
   const tabsMenuRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const mobileTabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const renameInputRef = useRef<HTMLInputElement | null>(null);
-
-  const activePreset =
-    activeTabKey && activeTabKey !== "scratch"
-      ? presetMap.get(activeTabKey) ?? null
-      : null;
-  const activeTabLabel =
-    activeTabKey === "scratch"
-      ? "Scratch Mix"
-      : activePreset?.name ?? "No playlist selected";
-  const activeTabPlayingCount = activeTabKey
-    ? playingCountByTab[activeTabKey] || 0
-    : 0;
 
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -195,6 +186,14 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
         inline: "nearest",
       });
     }
+    const mobileEl = mobileTabRefs.current.get(activeTabKey);
+    if (mobileEl) {
+      mobileEl.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "nearest",
+      });
+    }
   }, [activeTabKey]);
 
   useEffect(() => {
@@ -211,7 +210,6 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (menuRef.current?.contains(target)) return;
-      if (mobileTabsMenuRef.current?.contains(target)) return;
       if (tabsMenuRef.current?.contains(target)) return;
       setContextMenu(null);
       setTabsMenuOpen(false);
@@ -424,80 +422,185 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
         aria-label="Open playlist tabs"
         className="border-b border-[var(--border-subtle)] bg-[var(--bg-sidebar)] select-none shrink-0"
       >
-        {/* Mobile-only (< md): Single Active Playlist Dropdown Switcher + New Tab button */}
-        <div
-          ref={mobileTabsMenuRef}
-          className="md:hidden relative px-3 py-2 flex items-center gap-2"
-        >
-          <button
-            type="button"
-            onClick={() => setTabsMenuOpen((o) => !o)}
-            aria-haspopup="menu"
-            aria-expanded={tabsMenuOpen}
-            aria-label={`Active playlist: ${activeTabLabel}. Switch open tabs`}
-            className="flex-1 min-w-0 h-9 px-3 rounded-lg border flex items-center justify-between gap-2 text-xs font-medium transition-colors cursor-pointer"
-            style={{
-              backgroundColor: tabsMenuOpen
-                ? "var(--accent-soft)"
-                : "var(--bg-surface)",
-              borderColor: tabsMenuOpen
-                ? "var(--accent)"
-                : "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
-          >
-            <span className="min-w-0 flex items-center gap-2">
-              {activeTabKey === "scratch" ? (
-                <SlidersHorizontal
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--accent)" }}
-                />
-              ) : activePreset?.pinned ? (
-                <Pin
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--accent)" }}
-                />
-              ) : (
-                <ListMusic
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{
-                    color: activeTabKey
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                  }}
-                />
-              )}
-              <span className="truncate font-semibold">{activeTabLabel}</span>
-              {activeTabPlayingCount > 0 && (
-                <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
-                  style={{ backgroundColor: "var(--accent)" }}
-                  title={`${activeTabPlayingCount} playing`}
-                />
-              )}
-            </span>
-
-            <span
-              className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums shrink-0"
+        {/* Mobile-only (< md): Unified Playlist Sheet Trigger + Horizontal Scrollable Tab Pills + New Tab */}
+        <div className="md:hidden px-2.5 py-2 flex items-center gap-1.5">
+          {onOpenPlaylistSheet && (
+            <button
+              type="button"
+              onClick={onOpenPlaylistSheet}
+              aria-label={`Browse all playlists (${presets.length}) and open tabs (${totalTabCount})`}
+              title="All playlists & folders"
+              className="h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
-                color: tabsMenuOpen ? "var(--accent)" : "var(--text-muted)",
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
               }}
             >
-              <span>{totalTabCount}</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 transition-transform ${
-                  tabsMenuOpen ? "rotate-180" : ""
-                }`}
+              <Library
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--accent)" }}
               />
-            </span>
-          </button>
+              <span>Playlists</span>
+            </button>
+          )}
+
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {totalTabCount === 0 && (
+              <button
+                type="button"
+                onClick={onOpenPlaylistSheet || onCreateNewTab}
+                className="h-8 px-2.5 rounded-lg border border-dashed text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <ListMusic className="w-3.5 h-3.5 shrink-0" />
+                <span>Pick a playlist...</span>
+              </button>
+            )}
+
+            {scratchTabOpen && (() => {
+              const isActive = activeTabKey === "scratch";
+              const playingCount = playingCountByTab["scratch"] || 0;
+              return (
+                <div
+                  ref={(el) => {
+                    if (el) mobileTabRefs.current.set("scratch", el);
+                    else mobileTabRefs.current.delete("scratch");
+                  }}
+                  role="tab"
+                  aria-selected={isActive}
+                  className="h-8 rounded-lg border inline-flex items-center shrink-0 transition-colors"
+                  style={{
+                    backgroundColor: isActive
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: isActive
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab("scratch")}
+                    className={`h-full flex items-center gap-1.5 text-xs font-medium cursor-pointer ${
+                      isActive ? "pl-2.5 pr-1" : "px-2.5"
+                    }`}
+                    style={{
+                      color: isActive
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                    <span className="whitespace-nowrap">Scratch Mix</span>
+                    {playingCount > 0 && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
+                        style={{ backgroundColor: "var(--accent)" }}
+                        title={`${playingCount} playing`}
+                      />
+                    )}
+                  </button>
+                  {isActive && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab("scratch");
+                      }}
+                      aria-label="Close Scratch Mix tab"
+                      className="h-7 w-6 mr-0.5 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
+            {openPresets.map((preset) => {
+              const isActive = activeTabKey === preset.id;
+              const playingCount = playingCountByTab[preset.id] || 0;
+              return (
+                <div
+                  key={preset.id}
+                  ref={(el) => {
+                    if (el) mobileTabRefs.current.set(preset.id, el);
+                    else mobileTabRefs.current.delete(preset.id);
+                  }}
+                  role="tab"
+                  aria-selected={isActive}
+                  className="h-8 max-w-[168px] rounded-lg border inline-flex items-center shrink-0 transition-colors"
+                  style={{
+                    backgroundColor: isActive
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: isActive
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab(preset.id)}
+                    className={`min-w-0 h-full flex items-center gap-1.5 text-xs font-medium cursor-pointer ${
+                      isActive ? "pl-2.5 pr-1" : "px-2.5"
+                    }`}
+                    style={{
+                      color: isActive
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    {preset.pinned ? (
+                      <Pin
+                        className="w-3 h-3 shrink-0"
+                        style={{
+                          color: isActive
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
+                      />
+                    ) : (
+                      <ListMusic className="w-3 h-3 shrink-0" />
+                    )}
+                    <span className="truncate">{preset.name}</span>
+                    {playingCount > 0 && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
+                        style={{ backgroundColor: "var(--accent)" }}
+                        title={`${playingCount} playing`}
+                      />
+                    )}
+                  </button>
+                  {isActive && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(preset.id);
+                      }}
+                      aria-label={`Close ${preset.name}`}
+                      className="h-7 w-6 mr-0.5 rounded flex items-center justify-center shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
 
           <button
             type="button"
             onClick={onCreateNewTab}
             title="New playlist tab"
             aria-label="New playlist tab"
-            className="h-9 w-9 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-8 w-8 rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
@@ -505,21 +608,6 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
           >
             <Plus className="w-4 h-4" />
           </button>
-
-          {tabsMenuOpen && (
-            <div
-              role="menu"
-              aria-label="All open tabs"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-strong)",
-                boxShadow: "var(--shadow-popover)",
-              }}
-              className="absolute left-3 right-3 top-full mt-1 z-50 max-h-80 overflow-y-auto rounded-xl border p-1.5 text-xs space-y-0.5"
-            >
-              {renderOpenTabsMenuContent()}
-            </div>
-          )}
         </div>
 
         {/* Tablet & Desktop (>= md): Horizontal Draggable Tab Strip */}

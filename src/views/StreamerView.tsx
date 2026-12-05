@@ -8,7 +8,14 @@ import React, {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Bookmark, FolderKanban, LayoutGrid, Plus, SlidersHorizontal } from "lucide-react";
+import {
+  Bookmark,
+  FolderKanban,
+  LayoutGrid,
+  Library,
+  Plus,
+  SlidersHorizontal,
+} from "lucide-react";
 import { StreamEditorDrawer } from "../components/streamer/StreamEditorDrawer";
 import { StreamQuickEditModal } from "../components/streamer/StreamQuickEditModal";
 import {
@@ -453,10 +460,14 @@ export const StreamerView = forwardRef<
   useEffect(() => {
     if (!isDesktopGridViewport) {
       setQuickEditStreamId(null);
-    } else if (subView === "playlists") {
-      setSubView("grid");
     }
-  }, [isDesktopGridViewport, subView]);
+  }, [isDesktopGridViewport]);
+
+  useEffect(() => {
+    if (subView !== "grid") {
+      setMobileSidebarOpen(false);
+    }
+  }, [subView]);
 
   const firstSortedPlaylist = useMemo(() => {
     if (streamPresets.length === 0) return null;
@@ -1338,21 +1349,12 @@ export const StreamerView = forwardRef<
 
       {/* Main Studio Body below TopBar + TransportBar */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Sidebar (Desktop resizable + Tablet modal drawer + Phone inline Playlists subview; hidden in Vault subview) */}
-        {(subView === "grid" ||
-          (subView === "playlists" && !isDesktopGridViewport)) && (
+        {/* Left Sidebar (Desktop resizable + Tablet modal drawer + Phone bottom sheet; hidden in Vault subview) */}
+        {subView === "grid" && (
           <StreamerLeftSidebar
             sidebarWidth={sidebarWidth}
             isCollapsedDesktop={!desktopSidebarOpen}
-            mobileOpen={
-              isActiveView &&
-              isDesktopGridViewport &&
-              !isLargeViewport &&
-              mobileSidebarOpen
-            }
-            inlineMobileOpen={
-              subView === "playlists" && !isDesktopGridViewport
-            }
+            mobileOpen={isActiveView && !isLargeViewport && mobileSidebarOpen}
             onCloseMobile={() => setMobileSidebarOpen(false)}
             onSidebarWidthChange={handleSidebarWidthChange}
             streams={streams}
@@ -1366,20 +1368,18 @@ export const StreamerView = forwardRef<
             playingCountByTab={playingCountByTab}
             onOpenPlaylistTab={(presetId) => {
               openStreamPlaylistTab(presetId);
-              if (subView === "playlists") setSubView("grid");
             }}
             onOpenScratchMixTab={() => {
               openScratchMixTab();
-              if (subView === "playlists") setSubView("grid");
             }}
             onCreatePlaylistTab={(folderId) => {
               createNewStreamPlaylistTab({ folderId: folderId ?? null });
-              if (subView === "playlists") setSubView("grid");
             }}
             onLayerPreset={(presetId) => {
               loadStreamPreset(presetId, "append");
-              if (subView === "playlists") setSubView("grid");
             }}
+            onCloseTab={closeStreamTab}
+            onCloseAllTabs={closeAllStreamTabs}
             onUpdatePreset={updateStreamPreset}
             onMovePlaylistToFolder={moveStreamPlaylistToFolder}
             onReorderPlaylists={reorderStreamPlaylistRow}
@@ -1442,6 +1442,7 @@ export const StreamerView = forwardRef<
                 updateStreamPreset(presetId, { name })
               }
               onDuplicateAsNewTab={handleDuplicateAsNewTab}
+              onOpenPlaylistSheet={() => setMobileSidebarOpen(true)}
             />
           )}
 
@@ -1556,6 +1557,19 @@ export const StreamerView = forwardRef<
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setMobileSidebarOpen(true)}
+                      className="md:hidden h-9 px-3.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <Library className="w-3.5 h-3.5" />
+                      <span>Browse Playlists</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => createNewStreamPlaylistTab()}
