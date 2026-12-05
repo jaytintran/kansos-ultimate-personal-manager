@@ -35,7 +35,7 @@ interface UseVaultStreamDragOptions {
   enabled: boolean;
   streams: StreamItem[];
   selectedIds: Set<string>;
-  isCustomSort: boolean;
+  allowReorder?: boolean;
   mainScrollRef: React.RefObject<HTMLDivElement | null>;
   sidebarScrollRef: React.RefObject<HTMLDivElement | null>;
   dockScrollRef: React.RefObject<HTMLDivElement | null>;
@@ -79,6 +79,13 @@ function isEditableElement(el: Element | null): boolean {
     return true;
   }
   return el instanceof HTMLElement && el.isContentEditable;
+}
+
+function isMobileDragMode(): boolean {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(max-width: 1023px)").matches;
+  }
+  return false;
 }
 
 function computeEdgeVelocity(
@@ -132,7 +139,7 @@ export function useVaultStreamDrag({
   enabled,
   streams,
   selectedIds,
-  isCustomSort,
+  allowReorder = true,
   mainScrollRef,
   sidebarScrollRef,
   dockScrollRef,
@@ -166,7 +173,7 @@ export function useVaultStreamDrag({
   );
 
   const callbacksRef = useRef({
-    isCustomSort,
+    allowReorder,
     onDropToFolder,
     onDropToTopic,
     onDropToFavorites,
@@ -174,7 +181,7 @@ export function useVaultStreamDrag({
     onReorderStreams,
   });
   callbacksRef.current = {
-    isCustomSort,
+    allowReorder,
     onDropToFolder,
     onDropToTopic,
     onDropToFavorites,
@@ -224,7 +231,7 @@ export function useVaultStreamDrag({
           }
         }
 
-        if (callbacksRef.current.isCustomSort) {
+        if (callbacksRef.current.allowReorder) {
           const reorderEl = el.closest<HTMLElement>("[data-vault-reorder-id]");
           if (reorderEl) {
             const targetStreamId = reorderEl.dataset.vaultReorderId;
@@ -726,6 +733,12 @@ export function useVaultStreamDrag({
         return;
       }
 
+      const mobileMode = isMobileDragMode();
+      const handleEl = targetEl?.closest('[data-stream-drag-handle="true"]');
+      if (mobileMode && !handleEl) {
+        return;
+      }
+
       clearPending();
       const dragIds =
         selectedIds.has(streamId) && selectedIds.size > 1
@@ -744,6 +757,12 @@ export function useVaultStreamDrag({
         lastY: e.clientY,
         holdTimerId: null,
       };
+
+      if (handleEl) {
+        e.stopPropagation();
+        activateDrag(pending);
+        return;
+      }
 
       if (e.pointerType === "touch") {
         pending.holdTimerId = window.setTimeout(() => {

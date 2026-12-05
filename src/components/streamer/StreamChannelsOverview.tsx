@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  Folder,
   GitMerge,
   GripVertical,
   Headphones,
@@ -24,9 +25,10 @@ import {
 } from 'lucide-react';
 import type { ChannelPointerDropTarget } from '../../hooks/useVaultChannelDrag';
 import type { VaultPointerDropTarget } from '../../hooks/useVaultStreamDrag';
-import type { StreamChannelMeta, StreamItem } from '../../types';
+import type { StreamChannelMeta, StreamFolder, StreamItem } from '../../types';
 import { DynamicIcon } from '../IconLibrary';
 import { BottomSheet } from '../ui/BottomSheet';
+import { InlineEditField, InlineStreamTitle } from './StreamInlineEdit';
 
 export type ChannelsViewMode = 'carousels' | 'directory' | 'split';
 export type ChannelsSortMode =
@@ -50,6 +52,7 @@ export interface ChannelSummaryEntry {
 
 interface StreamChannelsOverviewProps {
   channels: ChannelSummaryEntry[];
+  folders?: StreamFolder[];
   viewMode: ChannelsViewMode;
   cardDensity?: 'standard' | 'compact';
   collapseUnpinned?: boolean;
@@ -64,6 +67,11 @@ interface StreamChannelsOverviewProps {
   selectedChannelNames: Set<string>;
   brokenThumbs: Record<string, boolean>;
   onBrokenThumb: (streamId: string) => void;
+  onOpenInlinePopover?: (
+    streamId: string,
+    field: InlineEditField,
+    anchorEl: HTMLElement,
+  ) => void;
   activeStreamDropTarget: VaultPointerDropTarget | null;
   activeDragStreamIds: Set<string>;
   isDraggingStreams?: boolean;
@@ -257,15 +265,14 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
 
       <div className={`${cardDensity === 'compact' ? 'p-2.5' : 'p-3'} flex-1 flex flex-col justify-between gap-2`}>
         <div className="flex items-start gap-1.5 min-w-0">
-          {isCustomStreamSort && (
-            <div
-              aria-hidden="true"
-              title="Drag to reorder stream"
-              className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-            >
-              <GripVertical className="w-3.5 h-3.5" />
-            </div>
-          )}
+          <div
+            data-stream-drag-handle="true"
+            aria-label="Drag to reorder stream"
+            title="Drag to reorder stream"
+            className="lg:hidden touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+          >
+            <GripVertical className="w-3.5 h-3.5" />
+          </div>
           <div className="min-w-0 flex-1">
             <button
               type="button"
@@ -337,12 +344,18 @@ interface ChannelDetailRowProps {
   reorderPosition: 'before' | 'after' | null;
   isBrokenThumb: boolean;
   bulkMode: boolean;
-  isCustomStreamSort: boolean;
   isDraggingAny: boolean;
+  itemFolderNames: string;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
   onToggleSelect: (streamId: string) => void;
   onEditStream: (streamId: string) => void;
+  onUpdateStream: (streamId: string, patch: Partial<StreamItem>) => void;
+  onOpenInlinePopover?: (
+    streamId: string,
+    field: InlineEditField,
+    anchorEl: HTMLElement,
+  ) => void;
   onBrokenThumb: (streamId: string) => void;
   onIncrementListen: (streamId: string) => void;
   onToggleFavorite: (streamId: string, nextFavorite: boolean) => void;
@@ -358,12 +371,14 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
   reorderPosition,
   isBrokenThumb,
   bulkMode,
-  isCustomStreamSort,
   isDraggingAny,
+  itemFolderNames,
   onPointerDown,
   shouldSuppressClick,
   onToggleSelect,
   onEditStream,
+  onUpdateStream,
+  onOpenInlinePopover,
   onBrokenThumb,
   onIncrementListen,
   onToggleFavorite,
@@ -411,15 +426,14 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
           </button>
         )}
 
-        {isCustomStreamSort && (
-          <div
-            aria-hidden="true"
-            title="Drag to reorder stream"
-            className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-          >
-            <GripVertical className="w-3.5 h-3.5" />
-          </div>
-        )}
+        <div
+          data-stream-drag-handle="true"
+          aria-label="Drag to reorder stream"
+          title="Drag to reorder stream"
+          className="lg:hidden touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+        >
+          <GripVertical className="w-3.5 h-3.5" />
+        </div>
 
         <button
           type="button"
@@ -455,27 +469,90 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
         </button>
 
         <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => {
-              if (shouldSuppressClick()) return;
-              if (bulkMode) {
-                onToggleSelect(item.id);
-              } else {
-                onEditStream(item.id);
-              }
-            }}
-            className="text-xs font-semibold truncate block max-w-full text-left hover:underline"
+          <InlineStreamTitle
+            item={item}
+            bulkMode={bulkMode}
+            shouldSuppressClick={shouldSuppressClick}
+            onToggleSelect={onToggleSelect}
+            onUpdateStream={onUpdateStream}
+            singleLine
+            className="text-xs font-semibold"
+          />
+          <div
+            className="text-[11px] flex items-center gap-1 min-w-0 overflow-hidden"
+            style={{ color: 'var(--text-muted)' }}
           >
-            {item.customLabel || item.title}
-          </button>
-          <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
-            {[
-              item.category || 'General',
-              item.tags.length > 0 ? item.tags.slice(0, 3).map((t) => `#${t}`).join(' ') : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            {onOpenInlinePopover ? (
+              <>
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  onClick={(e) => {
+                    if (shouldSuppressClick()) return;
+                    e.stopPropagation();
+                    onOpenInlinePopover(item.id, 'channel', e.currentTarget);
+                  }}
+                  className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[30%]"
+                  title="Edit channel"
+                >
+                  {item.channel || 'Set channel'}
+                </button>
+                <span aria-hidden="true" className="shrink-0">·</span>
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  onClick={(e) => {
+                    if (shouldSuppressClick()) return;
+                    e.stopPropagation();
+                    onOpenInlinePopover(item.id, 'topic', e.currentTarget);
+                  }}
+                  className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[26%]"
+                  title="Edit topic"
+                >
+                  {item.category || 'Set topic'}
+                </button>
+                <span aria-hidden="true" className="shrink-0">·</span>
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  onClick={(e) => {
+                    if (shouldSuppressClick()) return;
+                    e.stopPropagation();
+                    onOpenInlinePopover(item.id, 'tags', e.currentTarget);
+                  }}
+                  className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[30%]"
+                  title="Edit tags"
+                >
+                  {item.tags.length > 0
+                    ? item.tags.slice(0, 3).map((t) => `#${t}`).join(' ')
+                    : '+tag'}
+                </button>
+                <span aria-hidden="true" className="shrink-0">·</span>
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  onClick={(e) => {
+                    if (shouldSuppressClick()) return;
+                    e.stopPropagation();
+                    onOpenInlinePopover(item.id, 'folders', e.currentTarget);
+                  }}
+                  className="inline-flex items-center gap-1 truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer min-w-0"
+                  title={itemFolderNames ? `Folders: ${itemFolderNames}` : 'Edit folders'}
+                >
+                  <Folder className="w-3 h-3 shrink-0 opacity-75" />
+                  <span className="truncate">{itemFolderNames || '+folder'}</span>
+                </button>
+              </>
+            ) : (
+              <span className="truncate">
+                {[
+                  item.category || 'General',
+                  item.tags.length > 0 ? item.tags.slice(0, 3).map((t) => `#${t}`).join(' ') : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -559,6 +636,7 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
 
 export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   channels,
+  folders = [],
   viewMode,
   cardDensity = 'standard',
   collapseUnpinned = false,
@@ -573,6 +651,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   selectedChannelNames,
   brokenThumbs,
   onBrokenThumb,
+  onOpenInlinePopover,
   activeStreamDropTarget,
   activeDragStreamIds,
   isDraggingStreams = false,
@@ -609,6 +688,11 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   onOpenChannelDelete,
 }) => {
   const isDraggingAny = Boolean(isDraggingStreams || draggingChannelName);
+  const folderById = useMemo(() => {
+    const map = new Map<string, StreamFolder>();
+    for (const f of folders) map.set(f.id, f);
+    return map;
+  }, [folders]);
   const [renamingChannel, setRenamingChannel] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [selectedSplitChannel, setSelectedSplitChannel] = useState<string | null>(
@@ -1071,16 +1155,14 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
         {/* Channel Row Header */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-1">
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            {isCustomChannelSort && (
-              <div
-                data-channel-drag-handle="true"
-                title="Drag to reorder channel"
-                aria-label={`Drag to reorder ${ch.name}`}
-                className="w-6 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing shrink-0"
-              >
-                <GripVertical className="w-3.5 h-3.5" />
-              </div>
-            )}
+            <div
+              data-channel-drag-handle="true"
+              title="Drag to reorder channel"
+              aria-label={`Drag to reorder ${ch.name}`}
+              className="lg:hidden touch-none select-none w-6 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing shrink-0"
+            >
+              <GripVertical className="w-3.5 h-3.5" />
+            </div>
 
             {(channelBulkMode || isChannelSelected) && (
               <button
@@ -1311,7 +1393,6 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
           <div className="relative aspect-video w-full bg-[var(--bg-surface-subtle)] overflow-hidden">
             <button
               type="button"
-              data-no-channel-drag="true"
               onClick={() => {
                 if (shouldSuppressChannelClick()) return;
                 if (channelBulkMode) {
@@ -1466,16 +1547,14 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
               </form>
             ) : (
               <div className="flex items-center gap-1.5 min-w-0">
-                {isCustomChannelSort && (
-                  <div
-                    data-channel-drag-handle="true"
-                    title="Drag to reorder channel"
-                    aria-label={`Drag to reorder ${ch.name}`}
-                    className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing shrink-0"
-                  >
-                    <GripVertical className="w-3.5 h-3.5" />
-                  </div>
-                )}
+                <div
+                  data-channel-drag-handle="true"
+                  title="Drag to reorder channel"
+                  aria-label={`Drag to reorder ${ch.name}`}
+                  className="lg:hidden touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing shrink-0"
+                >
+                  <GripVertical className="w-3.5 h-3.5" />
+                </div>
                 {renderChannelIcon(ch, 'w-3.5 h-3.5')}
                 <button
                   type="button"
@@ -1668,17 +1747,6 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
               : undefined,
           }}
         >
-          {isCustomChannelSort && (
-            <div
-              data-channel-drag-handle="true"
-              title="Drag to reorder channel"
-              aria-label={`Drag to reorder ${ch.name}`}
-              className="w-5 h-5 flex items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing shrink-0"
-            >
-              <GripVertical className="w-3.5 h-3.5" />
-            </div>
-          )}
-
           {(channelBulkMode || isChannelBulkChecked) && (
             <button
               type="button"
@@ -1922,8 +1990,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   : channels.length}
                 )
               </span>
-              {isCustomChannelSort && (
-                <span className="font-normal">Drag handles to reorder</span>
+              {channels.length > 1 && (
+                <span className="font-normal">Drag rows to reorder</span>
               )}
             </div>
 
@@ -2320,6 +2388,10 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 activeStreamDropTarget.streamId === item.id
                   ? activeStreamDropTarget.position
                   : null;
+              const itemFolderNames = (item.folderIds ?? [])
+                .map((fid) => folderById.get(fid)?.name)
+                .filter((n): n is string => Boolean(n))
+                .join(', ');
 
               return (
                 <ChannelDetailStreamRow
@@ -2331,12 +2403,14 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   reorderPosition={reorderTarget}
                   isBrokenThumb={Boolean(brokenThumbs[item.id])}
                   bulkMode={bulkMode}
-                  isCustomStreamSort={isCustomStreamSort}
                   isDraggingAny={isDraggingAny}
+                  itemFolderNames={itemFolderNames}
                   onPointerDown={onStreamPointerDown}
                   shouldSuppressClick={shouldSuppressStreamClick}
                   onToggleSelect={onToggleSelectStream}
                   onEditStream={onEditStream}
+                  onUpdateStream={onUpdateStream}
+                  onOpenInlinePopover={onOpenInlinePopover}
                   onBrokenThumb={onBrokenThumb}
                   onIncrementListen={onIncrementListen}
                   onToggleFavorite={handleToggleFavorite}

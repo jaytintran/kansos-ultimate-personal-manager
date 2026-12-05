@@ -16,6 +16,7 @@ import {
   Layers,
   LayoutGrid,
   List,
+  ListFilter,
   Menu,
   MonitorPlay,
   MoreHorizontal,
@@ -59,6 +60,12 @@ import {
 } from './StreamChannelsOverview';
 import { StreamEditorDrawer } from './StreamEditorDrawer';
 import { StreamFolderAddStreamsModal } from './StreamFolderAddStreamsModal';
+import {
+  ActiveInlinePopoverState,
+  InlineEditField,
+  InlineStreamTitle,
+  StreamInlinePopover,
+} from './StreamInlineEdit';
 import {
   PendingStreamFolderDrop,
   StreamFolderDropActionModal,
@@ -182,7 +189,6 @@ interface VaultStreamRowProps {
   reorderPosition: 'before' | 'after' | null;
   isBrokenThumb: boolean;
   singleCol: boolean;
-  isCustomSort: boolean;
   isCompactDensity: boolean;
   bulkMode: boolean;
   isDraggingStreams: boolean;
@@ -192,6 +198,12 @@ interface VaultStreamRowProps {
   shouldSuppressClick: () => boolean;
   onToggleSelect: (streamId: string) => void;
   onOpenEdit: (streamId: string) => void;
+  onUpdateStream: (streamId: string, patch: Partial<StreamItem>) => void;
+  onOpenInlinePopover: (
+    streamId: string,
+    field: InlineEditField,
+    anchorEl: HTMLElement,
+  ) => void;
   onBrokenThumb: (streamId: string) => void;
   onToggleFavorite: (streamId: string, nextFavorite: boolean) => void;
   onSetRating: (streamId: string, rating: number) => void;
@@ -208,7 +220,6 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   reorderPosition,
   isBrokenThumb,
   singleCol,
-  isCustomSort,
   isCompactDensity,
   bulkMode,
   isDraggingStreams,
@@ -218,6 +229,8 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   shouldSuppressClick,
   onToggleSelect,
   onOpenEdit,
+  onUpdateStream,
+  onOpenInlinePopover,
   onBrokenThumb,
   onToggleFavorite,
   onSetRating,
@@ -345,37 +358,26 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
         >
           <div className="flex items-start justify-between gap-1.5">
             <div className="flex items-start gap-1.5 min-w-0 flex-1">
-              {isCustomSort && (
-                <div
-                  aria-hidden="true"
-                  title="Drag to reorder"
-                  className="w-5 h-5 -ml-1 -mt-0.5 flex items-center justify-center rounded-md text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-                >
-                  <GripVertical className="w-3.5 h-3.5" />
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (shouldSuppressClick()) return;
-                  if (bulkMode) {
-                    onToggleSelect(item.id);
-                    return;
-                  }
-                  onOpenEdit(item.id);
-                }}
-                className="text-left min-w-0 flex-1"
+              <div
+                data-stream-drag-handle="true"
+                aria-label="Drag to reorder"
+                title="Drag to reorder"
+                className="lg:hidden touch-none select-none w-5 h-6 -ml-1 -mt-0.5 flex items-center justify-center rounded-md text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
               >
-                <h3
-                  className={
-                    isCompactDensity
-                      ? 'text-xs font-medium leading-snug line-clamp-2'
-                      : 'text-sm font-medium leading-snug line-clamp-2'
-                  }
-                >
-                  {item.customLabel || item.title}
-                </h3>
-              </button>
+                <GripVertical className="w-3.5 h-3.5" />
+              </div>
+              <InlineStreamTitle
+                item={item}
+                bulkMode={bulkMode}
+                shouldSuppressClick={shouldSuppressClick}
+                onToggleSelect={onToggleSelect}
+                onUpdateStream={onUpdateStream}
+                className={
+                  isCompactDensity
+                    ? 'text-xs font-medium leading-snug line-clamp-2'
+                    : 'text-sm font-medium leading-snug line-clamp-2'
+                }
+              />
             </div>
             <button
               type="button"
@@ -392,28 +394,73 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
           </div>
 
           <div
-            className="text-[11px] leading-relaxed line-clamp-1"
+            className="text-[11px] leading-relaxed flex items-center gap-1 min-w-0 overflow-hidden"
             style={{ color: 'var(--text-muted)' }}
           >
-            {[
-              item.channel || 'YouTube',
-              item.category || 'General',
-              !isCompactDensity && item.tags.length > 0
-                ? item.tags.slice(0, 3).map((t) => `#${t}`).join(' ')
-                : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            <button
+              type="button"
+              data-no-stream-drag="true"
+              onClick={(e) => {
+                if (shouldSuppressClick()) return;
+                e.stopPropagation();
+                onOpenInlinePopover(item.id, 'channel', e.currentTarget);
+              }}
+              className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[40%]"
+              title="Edit channel"
+            >
+              {item.channel || 'Set channel'}
+            </button>
+            <span aria-hidden="true" className="shrink-0">·</span>
+            <button
+              type="button"
+              data-no-stream-drag="true"
+              onClick={(e) => {
+                if (shouldSuppressClick()) return;
+                e.stopPropagation();
+                onOpenInlinePopover(item.id, 'topic', e.currentTarget);
+              }}
+              className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[36%]"
+              title="Edit topic"
+            >
+              {item.category || 'Set topic'}
+            </button>
+            <span aria-hidden="true" className="shrink-0">·</span>
+            <button
+              type="button"
+              data-no-stream-drag="true"
+              onClick={(e) => {
+                if (shouldSuppressClick()) return;
+                e.stopPropagation();
+                onOpenInlinePopover(item.id, 'tags', e.currentTarget);
+              }}
+              className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer min-w-0"
+              title="Edit tags"
+            >
+              {item.tags.length > 0
+                ? item.tags
+                    .slice(0, isCompactDensity ? 2 : 3)
+                    .map((t) => `#${t}`)
+                    .join(' ')
+                : '+tag'}
+            </button>
           </div>
 
-          {!isCompactDensity && itemFolderNames && (
-            <div
-              className="text-[11px] flex items-center gap-1 truncate"
+          {!isCompactDensity && (
+            <button
+              type="button"
+              data-no-stream-drag="true"
+              onClick={(e) => {
+                if (shouldSuppressClick()) return;
+                e.stopPropagation();
+                onOpenInlinePopover(item.id, 'folders', e.currentTarget);
+              }}
+              className="text-[11px] flex items-center gap-1 truncate text-left hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-full"
               style={{ color: 'var(--text-muted)' }}
+              title={itemFolderNames ? `Folders: ${itemFolderNames}` : 'Add to folders'}
             >
               <Folder className="w-3 h-3 shrink-0 opacity-75" />
-              <span className="truncate">{itemFolderNames}</span>
-            </div>
+              <span className="truncate">{itemFolderNames || 'Add folder…'}</span>
+            </button>
           )}
 
           {!isCompactDensity && previewText && (
@@ -526,6 +573,28 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               </button>
             )}
 
+            {isCompactDensity && (
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                onClick={(e) => {
+                  if (shouldSuppressClick()) return;
+                  e.stopPropagation();
+                  onOpenInlinePopover(item.id, 'folders', e.currentTarget);
+                }}
+                className="h-7 w-7 shrink-0 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: itemFolderNames ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  borderColor: itemFolderNames ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: itemFolderNames ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+                title={itemFolderNames ? `Folders: ${itemFolderNames}` : 'Edit folders'}
+                aria-label="Edit folders"
+              >
+                <Folder className="w-3 h-3" />
+              </button>
+            )}
+
             <button
               type="button"
               data-no-stream-drag="true"
@@ -557,13 +626,19 @@ interface VaultMobileRowProps {
   isBeingDragged: boolean;
   reorderPosition: 'before' | 'after' | null;
   isBrokenThumb: boolean;
-  isCustomSort: boolean;
   bulkMode: boolean;
   isDraggingStreams: boolean;
+  itemFolderNames: string;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
   onToggleSelect: (streamId: string) => void;
   onOpenEdit: (streamId: string) => void;
+  onUpdateStream: (streamId: string, patch: Partial<StreamItem>) => void;
+  onOpenInlinePopover: (
+    streamId: string,
+    field: InlineEditField,
+    anchorEl: HTMLElement,
+  ) => void;
   onBrokenThumb: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
 }
@@ -575,17 +650,20 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
   isBeingDragged,
   reorderPosition,
   isBrokenThumb,
-  isCustomSort,
   bulkMode,
   isDraggingStreams,
+  itemFolderNames,
   onPointerDown,
   shouldSuppressClick,
   onToggleSelect,
   onOpenEdit,
+  onUpdateStream,
+  onOpenInlinePopover,
   onBrokenThumb,
   onStackStream,
 }) => {
   const rating = item.rating ?? 0;
+  const folderCount = item.folderIds?.length ?? 0;
 
   return (
     <div
@@ -625,14 +703,13 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
         </button>
       )}
 
-      {isCustomSort && (
-        <div
-          aria-hidden="true"
-          className="w-5 h-7 -ml-1 flex items-center justify-center text-[var(--text-muted)] shrink-0"
-        >
-          <GripVertical className="w-3.5 h-3.5" />
-        </div>
-      )}
+      <div
+        data-stream-drag-handle="true"
+        aria-label="Drag to reorder"
+        className="w-6 h-8 -ml-1 flex items-center justify-center text-[var(--text-muted)] shrink-0 touch-none select-none cursor-grab active:cursor-grabbing"
+      >
+        <GripVertical className="w-3.5 h-3.5" />
+      </div>
 
       <button
         type="button"
@@ -670,45 +747,94 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
         )}
       </button>
 
-      <button
-        type="button"
-        onClick={() => {
-          if (shouldSuppressClick()) return;
-          if (bulkMode) {
-            onToggleSelect(item.id);
-            return;
-          }
-          onOpenEdit(item.id);
-        }}
-        className="min-w-0 flex-1 text-left"
-      >
-        <div className="flex items-center gap-1">
+      <div className="min-w-0 flex-1 text-left">
+        <div className="flex items-center gap-1 min-w-0">
           {item.favorite && (
             <Star
               className="w-3 h-3 fill-current shrink-0"
               style={{ color: 'var(--warning)' }}
             />
           )}
-          <span className="text-xs font-semibold truncate">
-            {item.customLabel || item.title}
-          </span>
+          <div className="min-w-0 flex-1">
+            <InlineStreamTitle
+              item={item}
+              bulkMode={bulkMode}
+              shouldSuppressClick={shouldSuppressClick}
+              onToggleSelect={onToggleSelect}
+              onUpdateStream={onUpdateStream}
+              singleLine
+              className="text-xs font-semibold"
+            />
+          </div>
         </div>
         <div
-          className="text-[11px] truncate flex items-center gap-1"
+          className="text-[11px] flex items-center gap-1 min-w-0 overflow-hidden"
           style={{ color: 'var(--text-muted)' }}
         >
-          <span className="truncate">
-            {[item.channel || 'YouTube', item.category || 'General']
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              if (shouldSuppressClick()) return;
+              e.stopPropagation();
+              onOpenInlinePopover(item.id, 'channel', e.currentTarget);
+            }}
+            className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[36%]"
+            title="Edit channel"
+          >
+            {item.channel || 'Channel'}
+          </button>
+          <span aria-hidden="true" className="shrink-0">·</span>
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              if (shouldSuppressClick()) return;
+              e.stopPropagation();
+              onOpenInlinePopover(item.id, 'topic', e.currentTarget);
+            }}
+            className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[30%]"
+            title="Edit topic"
+          >
+            {item.category || 'Topic'}
+          </button>
+          <span aria-hidden="true" className="shrink-0">·</span>
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              if (shouldSuppressClick()) return;
+              e.stopPropagation();
+              onOpenInlinePopover(item.id, 'tags', e.currentTarget);
+            }}
+            className="truncate hover:text-[var(--text-primary)] hover:underline cursor-pointer shrink-0 max-w-[28%]"
+            title="Edit tags"
+          >
+            {item.tags.length > 0 ? `#${item.tags[0]}${item.tags.length > 1 ? `+${item.tags.length - 1}` : ''}` : '+tag'}
+          </button>
+          <span aria-hidden="true" className="shrink-0">·</span>
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              if (shouldSuppressClick()) return;
+              e.stopPropagation();
+              onOpenInlinePopover(item.id, 'folders', e.currentTarget);
+            }}
+            className="inline-flex items-center gap-0.5 shrink-0 hover:text-[var(--text-primary)] cursor-pointer"
+            title={itemFolderNames ? `Folders: ${itemFolderNames}` : 'Edit folders'}
+            aria-label="Edit folders"
+          >
+            <Folder className="w-2.5 h-2.5" />
+            {folderCount > 0 && <span className="font-mono">{folderCount}</span>}
+          </button>
           {rating > 0 && (
             <span className="shrink-0 font-mono" style={{ color: 'var(--warning)' }}>
               · {rating}★
             </span>
           )}
         </div>
-      </button>
+      </div>
 
       <div className="inline-flex items-center gap-1 shrink-0">
         <button
@@ -751,7 +877,6 @@ interface VaultDesktopTableRowProps {
   isBeingDragged: boolean;
   reorderPosition: 'before' | 'after' | null;
   isBrokenThumb: boolean;
-  isCustomSort: boolean;
   bulkMode: boolean;
   isDraggingStreams: boolean;
   itemFolderNames: string;
@@ -760,6 +885,12 @@ interface VaultDesktopTableRowProps {
   shouldSuppressClick: () => boolean;
   onToggleSelect: (streamId: string) => void;
   onOpenEdit: (streamId: string) => void;
+  onUpdateStream: (streamId: string, patch: Partial<StreamItem>) => void;
+  onOpenInlinePopover: (
+    streamId: string,
+    field: InlineEditField,
+    anchorEl: HTMLElement,
+  ) => void;
   onBrokenThumb: (streamId: string) => void;
   onSelectChannel: (channelName: string) => void;
   onSetRating: (streamId: string, rating: number) => void;
@@ -775,7 +906,6 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
   isBeingDragged,
   reorderPosition,
   isBrokenThumb,
-  isCustomSort,
   bulkMode,
   isDraggingStreams,
   itemFolderNames,
@@ -784,6 +914,8 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
   shouldSuppressClick,
   onToggleSelect,
   onOpenEdit,
+  onUpdateStream,
+  onOpenInlinePopover,
   onBrokenThumb,
   onSelectChannel,
   onSetRating,
@@ -833,15 +965,14 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
               {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
             </button>
           )}
-          {isCustomSort && (
-            <div
-              aria-hidden="true"
-              title="Drag to reorder"
-              className="w-6 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-            >
-              <GripVertical className="w-3.5 h-3.5" />
-            </div>
-          )}
+          <div
+            data-stream-drag-handle="true"
+            aria-label="Drag to reorder"
+            title="Drag to reorder"
+            className="lg:hidden touch-none select-none w-6 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+          >
+            <GripVertical className="w-3.5 h-3.5" />
+          </div>
           <button
             type="button"
             draggable={false}
@@ -877,21 +1008,16 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
               </div>
             )}
           </button>
-          <div className="min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (shouldSuppressClick()) return;
-                if (bulkMode) {
-                  onToggleSelect(item.id);
-                  return;
-                }
-                onOpenEdit(item.id);
-              }}
-              className="text-xs font-semibold truncate block max-w-full text-left"
-            >
-              {item.customLabel || item.title}
-            </button>
+          <div className="min-w-0 flex-1">
+            <InlineStreamTitle
+              item={item}
+              bulkMode={bulkMode}
+              shouldSuppressClick={shouldSuppressClick}
+              onToggleSelect={onToggleSelect}
+              onUpdateStream={onUpdateStream}
+              singleLine
+              className="text-xs font-semibold"
+            />
             {previewText && (
               <div
                 className="text-[11px] truncate max-w-[240px]"
@@ -905,36 +1031,91 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
       </td>
 
       <td className="py-2 px-3 text-xs whitespace-nowrap" style={{ boxShadow: rowDropShadow }}>
-        <button
-          type="button"
-          data-no-stream-drag="true"
-          onClick={() => onSelectChannel(item.channel.trim() || 'Unknown Channel')}
-          className="hover:underline max-w-[140px] truncate block"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {item.channel || 'YouTube'}
-        </button>
+        <div className="inline-flex items-center gap-1 max-w-[165px]">
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              if (shouldSuppressClick()) return;
+              e.stopPropagation();
+              onOpenInlinePopover(item.id, 'channel', e.currentTarget);
+            }}
+            className="hover:underline truncate text-left cursor-pointer"
+            style={{ color: 'var(--text-secondary)' }}
+            title="Edit channel"
+          >
+            {item.channel || 'Set channel'}
+          </button>
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectChannel(item.channel.trim() || 'Unknown Channel');
+            }}
+            className="h-5 w-5 rounded inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] shrink-0 opacity-65 hover:opacity-100 cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+            title={`Filter by ${item.channel.trim() || 'Unknown Channel'}`}
+            aria-label={`Filter by ${item.channel.trim() || 'Unknown Channel'}`}
+          >
+            <ListFilter className="w-3 h-3" />
+          </button>
+        </div>
       </td>
 
-      <td className="py-2 px-3 text-xs max-w-[200px]" style={{ boxShadow: rowDropShadow }}>
-        <div className="truncate" style={{ color: 'var(--text-secondary)' }}>
-          {item.category || 'General'}
-          {item.tags.length > 0 && (
-            <span style={{ color: 'var(--text-muted)' }}>
-              {' · '}
-              {item.tags.slice(0, 3).map((t) => `#${t}`).join(' ')}
-            </span>
-          )}
+      <td className="py-2 px-3 text-xs max-w-[220px]" style={{ boxShadow: rowDropShadow }}>
+        <div className="flex items-center gap-1 truncate" style={{ color: 'var(--text-secondary)' }}>
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              if (shouldSuppressClick()) return;
+              e.stopPropagation();
+              onOpenInlinePopover(item.id, 'topic', e.currentTarget);
+            }}
+            className="truncate hover:underline cursor-pointer"
+            title="Edit topic"
+          >
+            {item.category || 'Set topic'}
+          </button>
+          <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>·</span>
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              if (shouldSuppressClick()) return;
+              e.stopPropagation();
+              onOpenInlinePopover(item.id, 'tags', e.currentTarget);
+            }}
+            className="truncate hover:underline cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+            title="Edit tags"
+          >
+            {item.tags.length > 0
+              ? item.tags.slice(0, 3).map((t) => `#${t}`).join(' ')
+              : '+ tags'}
+          </button>
         </div>
       </td>
 
       <td
-        className="py-2 px-3 text-xs hidden xl:table-cell max-w-[160px]"
+        className="py-2 px-3 text-xs hidden xl:table-cell max-w-[170px]"
         style={{ boxShadow: rowDropShadow }}
       >
-        <div className="truncate" style={{ color: 'var(--text-muted)' }}>
-          {itemFolderNames || '—'}
-        </div>
+        <button
+          type="button"
+          data-no-stream-drag="true"
+          onClick={(e) => {
+            if (shouldSuppressClick()) return;
+            e.stopPropagation();
+            onOpenInlinePopover(item.id, 'folders', e.currentTarget);
+          }}
+          className="truncate block max-w-full text-left hover:underline cursor-pointer"
+          style={{ color: 'var(--text-muted)' }}
+          title="Edit folders"
+        >
+          {itemFolderNames || '+ folder'}
+        </button>
       </td>
 
       <td className="py-2 px-3 whitespace-nowrap" style={{ boxShadow: rowDropShadow }}>
@@ -1117,6 +1298,30 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   const toolbarPopoverRef = useRef<HTMLDivElement | null>(null);
   const [confirmClearStackDesktop, setConfirmClearStackDesktop] = useState(false);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
+  const [inlinePopover, setInlinePopover] = useState<ActiveInlinePopoverState | null>(null);
+
+  const handleOpenInlinePopover = useCallback(
+    (streamId: string, field: InlineEditField, anchorEl: HTMLElement) => {
+      const rect = anchorEl.getBoundingClientRect();
+      setInlinePopover((prev) =>
+        prev && prev.streamId === streamId && prev.field === field
+          ? null
+          : {
+              streamId,
+              field,
+              anchorRect: {
+                top: rect.top,
+                bottom: rect.bottom,
+                left: rect.left,
+                right: rect.right,
+                width: rect.width,
+                height: rect.height,
+              },
+            },
+      );
+    },
+    [],
+  );
 
   // Bulk edit state (streams & channels)
   const [bulkMode, setBulkMode] = useState(false);
@@ -1992,8 +2197,11 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         sortOrderById[s.id] = idx;
       });
       onReorderStreams(sortOrderById);
+      if (sortBy !== 'custom') {
+        setSortBy('custom');
+      }
     },
-    [visibleStreams, streams, customStreamOrderCompare, onReorderStreams]
+    [visibleStreams, streams, customStreamOrderCompare, onReorderStreams, sortBy]
   );
 
   const handleBrokenThumb = useCallback((streamId: string) => {
@@ -2216,8 +2424,11 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       ];
       if (nextOrder.every((n, i) => n === orderedNames[i])) return;
       onReorderChannels(nextOrder);
+      if (channelSortBy !== 'custom') {
+        setChannelSortBy('custom');
+      }
     },
-    [allChannelsDirectory, onReorderChannels],
+    [allChannelsDirectory, onReorderChannels, channelSortBy],
   );
 
   const {
@@ -2231,7 +2442,6 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     enabled:
       isActiveView &&
       scope.kind === 'channels' &&
-      isCustomChannelSort &&
       !drawerState.open &&
       !bulkModalType &&
       !pendingFolderDrop &&
@@ -2270,7 +2480,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       !anyChannelModalOpen,
     streams,
     selectedIds: selectedStreamIds,
-    isCustomSort,
+    allowReorder: !(scope.kind === 'all' && groupBy !== 'none'),
     mainScrollRef,
     sidebarScrollRef,
     dockScrollRef,
@@ -2280,6 +2490,12 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     onDropToMoreFolders: (ids) => setFolderPickerStreamIds(ids),
     onReorderStreams: handleReorderStreams,
   });
+
+  useEffect(() => {
+    if (isDraggingStreams || isDraggingChannel || drawerState.open) {
+      setInlinePopover(null);
+    }
+  }, [isDraggingStreams, isDraggingChannel, drawerState.open]);
 
   const handleTogglePinChannel = useCallback(
     (channelName: string) => {
@@ -2540,7 +2756,6 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         reorderPosition={reorderPosition}
         isBrokenThumb={Boolean(brokenThumbs[item.id])}
         singleCol={isSingleGridCol}
-        isCustomSort={isCustomSort}
         isCompactDensity={isCompactDensity}
         bulkMode={bulkMode}
         isDraggingStreams={isDraggingStreams}
@@ -2550,6 +2765,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         shouldSuppressClick={shouldSuppressClick}
         onToggleSelect={toggleSelectStream}
         onOpenEdit={handleOpenEditDrawer}
+        onUpdateStream={onUpdateStream}
+        onOpenInlinePopover={handleOpenInlinePopover}
         onBrokenThumb={handleBrokenThumb}
         onToggleFavorite={handleToggleFavoriteStream}
         onSetRating={handleSetRatingStream}
@@ -2561,6 +2778,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   };
 
   const renderMobileCompactRow = (item: StreamItem) => {
+    const meta = itemMetaCache.get(item.id);
     const reorderPosition =
       activeDropTarget?.kind === 'stream-reorder' &&
       activeDropTarget.streamId === item.id
@@ -2576,13 +2794,15 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isBeingDragged={activeDragStreamIds.has(item.id)}
         reorderPosition={reorderPosition}
         isBrokenThumb={Boolean(brokenThumbs[item.id])}
-        isCustomSort={isCustomSort}
         bulkMode={bulkMode}
         isDraggingStreams={isDraggingStreams}
+        itemFolderNames={meta?.folderNames ?? ''}
         onPointerDown={handleStreamPointerDown}
         shouldSuppressClick={shouldSuppressClick}
         onToggleSelect={toggleSelectStream}
         onOpenEdit={handleOpenEditDrawer}
+        onUpdateStream={onUpdateStream}
+        onOpenInlinePopover={handleOpenInlinePopover}
         onBrokenThumb={handleBrokenThumb}
         onStackStream={onStackStream}
       />
@@ -2606,7 +2826,6 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isBeingDragged={activeDragStreamIds.has(item.id)}
         reorderPosition={reorderPosition}
         isBrokenThumb={Boolean(brokenThumbs[item.id])}
-        isCustomSort={isCustomSort}
         bulkMode={bulkMode}
         isDraggingStreams={isDraggingStreams}
         itemFolderNames={meta?.folderNames ?? ''}
@@ -2615,6 +2834,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         shouldSuppressClick={shouldSuppressClick}
         onToggleSelect={toggleSelectStream}
         onOpenEdit={handleOpenEditDrawer}
+        onUpdateStream={onUpdateStream}
+        onOpenInlinePopover={handleOpenInlinePopover}
         onBrokenThumb={handleBrokenThumb}
         onSelectChannel={handleSelectChannelScope}
         onSetRating={handleSetRatingStream}
@@ -3688,15 +3909,11 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                         : 'var(--text-secondary)',
                   }}
                 >
-                  {isCustomSort || (scope.kind === 'channels' && isCustomChannelSort) ? (
-                    <GripVertical className="w-3.5 h-3.5" />
-                  ) : (
-                    <ArrowUpDown className="w-3.5 h-3.5" />
-                  )}
+                  <ArrowUpDown className="w-3.5 h-3.5" />
                   <span>
                     {scope.kind === 'channels'
                       ? isCustomChannelSort || isCustomSort
-                        ? 'Sort: Custom Drag'
+                        ? 'Sort: Custom Order'
                         : `Sort: ${
                             channelSortBy === 'count-desc'
                               ? 'Most Streams'
@@ -3711,7 +3928,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                                       : 'Z–A'
                           }`
                       : sortBy === 'custom'
-                        ? 'Sort: Custom Drag'
+                        ? 'Sort: Custom Order'
                         : sortBy === 'recent'
                           ? 'Sort: Recent'
                           : sortBy === 'listens'
@@ -3737,37 +3954,12 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                     {scope.kind === 'channels' ? (
                       <>
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <span
-                              className="text-[11px] font-semibold uppercase tracking-wider"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              Channels Order
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setChannelSortBy((p) =>
-                                  p === 'custom' ? 'count-desc' : 'custom',
-                                )
-                              }
-                              className="h-6 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              style={{
-                                backgroundColor: isCustomChannelSort
-                                  ? 'var(--accent-soft)'
-                                  : 'var(--bg-surface)',
-                                borderColor: isCustomChannelSort
-                                  ? 'var(--accent)'
-                                  : 'var(--border-subtle)',
-                                color: isCustomChannelSort
-                                  ? 'var(--accent)'
-                                  : 'var(--text-secondary)',
-                              }}
-                            >
-                              <GripVertical className="w-3 h-3" />
-                              <span>{isCustomChannelSort ? 'Drag On' : 'Drag Order'}</span>
-                            </button>
-                          </div>
+                          <span
+                            className="text-[11px] font-semibold uppercase tracking-wider block"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            Channels Order
+                          </span>
                           <div className="grid grid-cols-2 gap-1">
                             {(
                               [
@@ -3777,7 +3969,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                                 ['recent', 'Latest Added'],
                                 ['title-asc', 'Title A–Z'],
                                 ['title-desc', 'Title Z–A'],
-                                ['custom', 'Custom Drag'],
+                                ['custom', 'Custom Order'],
                               ] as const
                             ).map(([id, label]) => (
                               <button
@@ -3805,35 +3997,12 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                           className="pt-2.5 border-t space-y-1.5"
                           style={{ borderColor: 'var(--border-subtle)' }}
                         >
-                          <div className="flex items-center justify-between">
-                            <span
-                              className="text-[11px] font-semibold uppercase tracking-wider"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              In-Channel Streams
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSortBy((p) => (p === 'custom' ? 'recent' : 'custom'))
-                              }
-                              className="h-6 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              style={{
-                                backgroundColor: isCustomSort
-                                  ? 'var(--accent-soft)'
-                                  : 'var(--bg-surface)',
-                                borderColor: isCustomSort
-                                  ? 'var(--accent)'
-                                  : 'var(--border-subtle)',
-                                color: isCustomSort
-                                  ? 'var(--accent)'
-                                  : 'var(--text-secondary)',
-                              }}
-                            >
-                              <GripVertical className="w-3 h-3" />
-                              <span>{isCustomSort ? 'Drag On' : 'Drag Order'}</span>
-                            </button>
-                          </div>
+                          <span
+                            className="text-[11px] font-semibold uppercase tracking-wider block"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            In-Channel Streams
+                          </span>
                           <div className="grid grid-cols-2 gap-1">
                             {(
                               [
@@ -3841,7 +4010,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                                 ['listens', 'Most Listened'],
                                 ['rating', 'Highest Rated'],
                                 ['title', 'Title (A–Z)'],
-                                ['custom', 'Custom Drag'],
+                                ['custom', 'Custom Order'],
                               ] as const
                             ).map(([id, label]) => (
                               <button
@@ -3867,35 +4036,12 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                       </>
                     ) : (
                       <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span
-                            className="text-[11px] font-semibold uppercase tracking-wider"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            Sort Streams
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSortBy((p) => (p === 'custom' ? 'recent' : 'custom'))
-                            }
-                            className="h-6 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            style={{
-                              backgroundColor: isCustomSort
-                                ? 'var(--accent-soft)'
-                                : 'var(--bg-surface)',
-                              borderColor: isCustomSort
-                                ? 'var(--accent)'
-                                : 'var(--border-subtle)',
-                              color: isCustomSort
-                                ? 'var(--accent)'
-                                : 'var(--text-secondary)',
-                            }}
-                          >
-                            <GripVertical className="w-3 h-3" />
-                            <span>{isCustomSort ? 'Drag On' : 'Enable Drag'}</span>
-                          </button>
-                        </div>
+                        <span
+                          className="text-[11px] font-semibold uppercase tracking-wider block"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          Sort Streams
+                        </span>
 
                         <div className="space-y-0.5">
                           {(
@@ -3905,7 +4051,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                               ['rating', 'Highest Rated'],
                               ['title', 'Title (A–Z)'],
                               ['channel', 'Channel (A–Z)'],
-                              ['custom', 'Custom Drag Order'],
+                              ['custom', 'Custom Order'],
                             ] as const
                           ).map(([id, label]) => (
                             <button
@@ -4545,6 +4691,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           {scope.kind === 'channels' ? (
             <StreamChannelsOverview
               channels={channelsOverviewData}
+              folders={folders}
               viewMode={channelsViewMode}
               cardDensity={cardDensity}
               collapseUnpinned={collapseUnpinnedChannels}
@@ -4559,6 +4706,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               selectedChannelNames={selectedChannelNames}
               brokenThumbs={brokenThumbs}
               onBrokenThumb={handleBrokenThumb}
+              onOpenInlinePopover={handleOpenInlinePopover}
               activeStreamDropTarget={activeDropTarget}
               activeDragStreamIds={activeDragStreamIds}
               isDraggingStreams={isDraggingStreams}
@@ -5133,6 +5281,25 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         onSelectIcon={(topic, icon) => {
           if (onSetTopicIcon) onSetTopicIcon(topic, icon);
         }}
+      />
+
+      <StreamInlinePopover
+        state={inlinePopover}
+        stream={
+          inlinePopover
+            ? streams.find((s) => s.id === inlinePopover.streamId) ?? null
+            : null
+        }
+        allChannels={allChannelsDirectory.map((c) => ({
+          name: c.name,
+          count: c.count,
+        }))}
+        existingTopics={existingTopics}
+        existingTags={existingTags}
+        folders={folders}
+        onUpdateStream={onUpdateStream}
+        onAddFolder={(name, parentId) => onAddFolder(name, parentId ?? null)}
+        onClose={() => setInlinePopover(null)}
       />
 
       {renderDragPreview()}

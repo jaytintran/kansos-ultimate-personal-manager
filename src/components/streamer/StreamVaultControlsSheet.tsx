@@ -6,7 +6,6 @@ import {
   FolderEdit,
   FolderPlus,
   GalleryHorizontal,
-  GripVertical,
   Hash,
   Layers,
   LayoutGrid,
@@ -82,7 +81,7 @@ const STREAM_SORT_OPTIONS: { id: VaultSortMode; label: string }[] = [
   { id: 'rating', label: 'Highest Rated' },
   { id: 'title', label: 'Title (A–Z)' },
   { id: 'channel', label: 'Channel (A–Z)' },
-  { id: 'custom', label: 'Custom Drag Order' },
+  { id: 'custom', label: 'Custom Order' },
 ];
 
 const CHANNEL_SORT_OPTIONS: { id: ChannelsSortMode; label: string }[] = [
@@ -92,7 +91,7 @@ const CHANNEL_SORT_OPTIONS: { id: ChannelsSortMode; label: string }[] = [
   { id: 'recent', label: 'Latest Added' },
   { id: 'title-asc', label: 'A–Z' },
   { id: 'title-desc', label: 'Z–A' },
-  { id: 'custom', label: 'Custom Drag Order' },
+  { id: 'custom', label: 'Custom Order' },
 ];
 
 export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> = ({
@@ -127,8 +126,6 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
   onResetFilters,
 }) => {
   const isChannels = scope.kind === 'channels';
-  const isCustomStreamSort = sortBy === 'custom';
-  const isCustomChannelSort = channelSortBy === 'custom';
 
   const activeFilterCount =
     selectedTags.length +
@@ -330,28 +327,11 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
         {/* SORT & CUSTOM REORDER */}
         {isChannels ? (
           <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                Channel Order
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangeChannelSortBy(isCustomChannelSort ? 'count-desc' : 'custom')
-                }
-                className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                style={{
-                  backgroundColor: isCustomChannelSort ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  borderColor: isCustomChannelSort ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: isCustomChannelSort ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <GripVertical className="w-3 h-3" />
-                <span>{isCustomChannelSort ? 'Drag Reorder On' : 'Enable Drag Order'}</span>
-              </button>
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Channel Order
             </div>
             <div className="flex flex-wrap gap-1.5">
               {CHANNEL_SORT_OPTIONS.map((opt) => {
@@ -375,26 +355,11 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
               })}
             </div>
 
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <div
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                Streams Inside Channels
-              </div>
-              <button
-                type="button"
-                onClick={() => onChangeSortBy(isCustomStreamSort ? 'recent' : 'custom')}
-                className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                style={{
-                  backgroundColor: isCustomStreamSort ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  borderColor: isCustomStreamSort ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: isCustomStreamSort ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <GripVertical className="w-3 h-3" />
-                <span>{isCustomStreamSort ? 'Drag Reorder On' : 'Enable Drag Order'}</span>
-              </button>
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider pt-1"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Streams Inside Channels
             </div>
             <div className="flex flex-wrap gap-1.5">
               {STREAM_SORT_OPTIONS.filter((o) => o.id !== 'channel').map((opt) => {
@@ -420,26 +385,11 @@ export const StreamVaultControlsSheet: React.FC<StreamVaultControlsSheetProps> =
           </section>
         ) : (
           <section className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                Sort & Reorder
-              </div>
-              <button
-                type="button"
-                onClick={() => onChangeSortBy(isCustomStreamSort ? 'recent' : 'custom')}
-                className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                style={{
-                  backgroundColor: isCustomStreamSort ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  borderColor: isCustomStreamSort ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: isCustomStreamSort ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <GripVertical className="w-3 h-3" />
-                <span>{isCustomStreamSort ? 'Drag Reorder On' : 'Enable Drag Order'}</span>
-              </button>
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Sort & Reorder
             </div>
             <div className="flex flex-wrap gap-1.5">
               {STREAM_SORT_OPTIONS.map((opt) => {

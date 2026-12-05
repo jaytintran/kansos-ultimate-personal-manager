@@ -59,6 +59,13 @@ function isPointInsideRect(
   );
 }
 
+function isMobileDragMode(): boolean {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(max-width: 1023px)").matches;
+  }
+  return false;
+}
+
 function computeEdgeVelocity(
   coord: number,
   startEdge: number,
@@ -234,6 +241,17 @@ export function useVaultChannelDrag({
         document.body.style.userSelect = "none";
         document.body.style.webkitUserSelect = "none";
       }
+      if (
+        pending.pointerType === "touch" &&
+        typeof navigator !== "undefined" &&
+        "vibrate" in navigator
+      ) {
+        try {
+          navigator.vibrate(12);
+        } catch {
+          // Ignore haptics errors
+        }
+      }
       pointerPosRef.current = { x: pending.lastX, y: pending.lastY };
       const nextState: ActiveChannelDragState = {
         channelName: pending.channelName,
@@ -371,9 +389,16 @@ export function useVaultChannelDrag({
       else clearPending();
     };
 
+    const onTouchMove = (e: TouchEvent) => {
+      if (activeDragRef.current) {
+        e.preventDefault();
+      }
+    };
+
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", onWindowBlur);
@@ -383,6 +408,7 @@ export function useVaultChannelDrag({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("blur", onWindowBlur);
@@ -470,9 +496,16 @@ export function useVaultChannelDrag({
       if (e.pointerType === "mouse" && e.button !== 0) return;
       const targetEl = e.target as HTMLElement | null;
       if (
-        !targetEl?.closest('[data-channel-drag-handle="true"]') ||
-        targetEl.closest('[data-no-channel-drag="true"], input, textarea, select')
+        targetEl?.closest(
+          '[data-no-channel-drag="true"], input, textarea, select, option, a',
+        )
       ) {
+        return;
+      }
+
+      const mobileMode = isMobileDragMode();
+      const handleEl = targetEl?.closest('[data-channel-drag-handle="true"]');
+      if (mobileMode && !handleEl) {
         return;
       }
 
@@ -490,6 +523,11 @@ export function useVaultChannelDrag({
         lastY: e.clientY,
         holdTimerId: null,
       };
+
+      if (handleEl) {
+        activateDrag(pending);
+        return;
+      }
 
       if (e.pointerType === "touch") {
         pending.holdTimerId = window.setTimeout(() => {
