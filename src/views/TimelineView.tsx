@@ -74,6 +74,7 @@ import {
   stripHtmlToText,
   toLocalDateKey,
 } from "../utils/date";
+import { useTimelineLocalPrefs } from "../utils/timelineLocalPrefs";
 import { DayPicker } from "react-day-picker";
 import "react-day-picker/dist/style.css";
 import "react-day-picker/style.css";
@@ -199,11 +200,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     workspace,
     addTimelineEntry,
     updateEntry,
-    updateSettings,
     toggleEntryCompleted,
     moveEntryToDate,
     setHabitDayStatus,
   } = useWorkspace();
+
+  const [timelineLocalPrefs, updateTimelineLocalPrefs] =
+    useTimelineLocalPrefs();
 
   const todayKey = getTodayKey();
   const [subview, setSubview] = useState<"day" | "all-dates">(() => {
@@ -231,11 +234,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const displayMenuRef = useRef<HTMLDivElement | null>(null);
   const timeFormat = workspace.settings.timeFormat;
   const displayMode = normalizeTimelineDisplayMode(
-    workspace.settings.timelineDisplayMode,
+    timelineLocalPrefs.displayMode,
   );
   const showSpineRail = displayMode === "default" || displayMode === "compact";
   const contentLength: TimelineContentLength =
-    workspace.settings.timelineContentLength || "4";
+    timelineLocalPrefs.contentLength || "4";
   const logCreatedOnly =
     (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
 
@@ -1891,7 +1894,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                               role="option"
                               aria-selected={selected}
                               onClick={() => {
-                                updateSettings({ timelineDisplayMode: opt.id });
+                                updateTimelineLocalPrefs({
+                                  displayMode: opt.id,
+                                });
                                 setDisplayMenuOpen(false);
                               }}
                               className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer hover:bg-[var(--bg-surface-subtle)]"

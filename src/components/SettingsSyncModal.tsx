@@ -58,7 +58,9 @@ import { resolveWorkspaceFontStacks } from "../lib/fonts";
 import { formatFileSize } from "../lib/formatters";
 import {
   normalizeTimelineDisplayMode,
+  normalizeTimelineHabitDisplayMode,
   TIMELINE_DISPLAY_MODES,
+  TIMELINE_HABIT_DISPLAY_MODES,
 } from "../lib/timelineDisplayModes";
 import {
   AutoPullCheckMode,
@@ -99,6 +101,7 @@ import {
   type R2UnifiedConnectionResult,
   testR2UnifiedConnection,
 } from "../utils/r2Sync";
+import { useTimelineLocalPrefs } from "../utils/timelineLocalPrefs";
 import { KansoLogo } from "./KansoLogo";
 import { BookSyncSettingsSection } from "./library/BookSyncSettingsSection";
 import { R2SetupGuideModal } from "./R2SetupGuideModal";
@@ -207,6 +210,7 @@ const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
   kanso_finance_prefs_v1: "Finance View Preferences",
   kanso_desktop_sidebar_collapsed_v1: "Desktop Sidebar Rail State",
   kanso_show_mobile_header_v1: "Mobile Top Header Visibility",
+  kanso_timeline_local_prefs_v1: "Timeline Display & Habit Mode (Local)",
 };
 
 function measureJsonBytes(value: unknown): number {
@@ -1226,11 +1230,13 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     Math.max(1, (totalLocalStorageBytes / (5 * 1024 * 1024)) * 100),
   );
 
+  const [timelineLocalPrefs, updateTimelineLocalPrefs] =
+    useTimelineLocalPrefs();
+
   const showNavCounts = workspace.settings.showNavCounts ?? true;
   const defaultView = workspace.settings.defaultView ?? "focus";
   const defaultTimelineType = workspace.settings.defaultTimelineType ?? "task";
-  const timelineContentLength =
-    workspace.settings.timelineContentLength ?? "4";
+  const timelineContentLength = timelineLocalPrefs.contentLength;
   const logTimestampMode =
     workspace.settings.logTimestampMode ?? "created-only";
   const defaultNoteTimelineSync =
@@ -4394,7 +4400,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       className="text-xs"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Choose row layout and density in Timeline view.
+                      Choose row layout and density in Timeline view (saved per
+                      device).
                     </div>
                   </div>
                   <div
@@ -4407,7 +4414,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                           (m) =>
                             m.id ===
                             normalizeTimelineDisplayMode(
-                              workspace.settings.timelineDisplayMode,
+                              timelineLocalPrefs.displayMode,
                             ),
                         ) ?? TIMELINE_DISPLAY_MODES[0]
                       ).description
@@ -4424,17 +4431,91 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   {TIMELINE_DISPLAY_MODES.map((mode) => {
                     const active =
                       normalizeTimelineDisplayMode(
-                        workspace.settings.timelineDisplayMode,
+                        timelineLocalPrefs.displayMode,
                       ) === mode.id;
                     return (
                       <button
                         key={mode.id}
                         type="button"
                         onClick={() =>
-                          updateSettings({ timelineDisplayMode: mode.id })
+                          updateTimelineLocalPrefs({ displayMode: mode.id })
                         }
                         title={mode.description}
                         className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                        }}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Timeline Habit Display Mode */}
+              <div
+                className="flex flex-col gap-3 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                  <div>
+                    <div className="text-sm font-semibold">
+                      Timeline Habit Display Mode
+                    </div>
+                    <div
+                      className="text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Choose how habits appear at the top of Timeline view
+                      (saved per device).
+                    </div>
+                  </div>
+                  <div
+                    className="text-[11px]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {
+                      (
+                        TIMELINE_HABIT_DISPLAY_MODES.find(
+                          (m) =>
+                            m.id ===
+                            normalizeTimelineHabitDisplayMode(
+                              timelineLocalPrefs.habitDisplayMode,
+                            ),
+                        ) ?? TIMELINE_HABIT_DISPLAY_MODES[0]
+                      ).description
+                    }
+                  </div>
+                </div>
+                <div
+                  className="grid grid-cols-2 sm:grid-cols-3 gap-1 p-1 rounded-xl border w-full"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {TIMELINE_HABIT_DISPLAY_MODES.map((mode) => {
+                    const active =
+                      normalizeTimelineHabitDisplayMode(
+                        timelineLocalPrefs.habitDisplayMode,
+                      ) === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() =>
+                          updateTimelineLocalPrefs({
+                            habitDisplayMode: mode.id,
+                          })
+                        }
+                        title={mode.description}
+                        className="min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap truncate"
                         style={{
                           backgroundColor: active
                             ? "var(--bg-surface)"
@@ -4514,7 +4595,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     style={{ color: "var(--text-muted)" }}
                   >
                     Control how much entry body or preview text is shown on the
-                    Timeline, or hide it completely.
+                    Timeline, or hide it completely (saved per device).
                   </div>
                 </div>
                 <div
@@ -4531,7 +4612,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() =>
-                          updateSettings({ timelineContentLength: opt.id })
+                          updateTimelineLocalPrefs({ contentLength: opt.id })
                         }
                         className="min-h-[40px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 rounded-md text-xs font-medium cursor-pointer"
                         style={{

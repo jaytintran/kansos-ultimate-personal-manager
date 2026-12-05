@@ -201,6 +201,17 @@ import {
   stripSlotToSyncDefaults,
   type StreamerLocalAudioPrefs,
 } from "../utils/streamerLocalAudio";
+import {
+  areStreamerLocalTabsEqual,
+  EMPTY_STREAMER_LOCAL_TABS,
+  isMobileStreamerDevice,
+  loadStreamerLocalTabs,
+  reconcileStreamerLocalTabs,
+  saveStreamerLocalTabs,
+  saveStreamerLocalTabsFromState,
+  seedStreamerLocalTabs,
+  type StreamerLocalTabsState,
+} from "../utils/streamerLocalTabs";
 import { applySyncedViewPreferences } from "../utils/viewPreferences";
 
 const STORAGE_WORKSPACE_KEY = "kanso_workspace_v1";
@@ -344,6 +355,37 @@ function hasSyncableEntriesChanged(prevEntries: Entry[], nextEntries: Entry[]): 
   return false;
 }
 
+function haveSyncableSettingsChanged(
+  prev: WorkspaceSettings,
+  next: WorkspaceSettings,
+): boolean {
+  if (prev === next) return false;
+  const keys = new Set([
+    ...Object.keys(prev),
+    ...Object.keys(next),
+  ]) as Set<keyof WorkspaceSettings>;
+  for (const key of keys) {
+    if (key === "timelineDisplayMode" || key === "timelineContentLength") {
+      continue;
+    }
+    if (prev[key] !== next[key]) return true;
+  }
+  return false;
+}
+
+function haveSyncableStreamerStateChanged(
+  prev: StreamerState,
+  next: StreamerState,
+): boolean {
+  if (prev === next) return false;
+  return (
+    prev.activeSlots !== next.activeSlots ||
+    prev.activeStreamIds !== next.activeStreamIds ||
+    prev.spotlightStreamId !== next.spotlightStreamId ||
+    prev.playlistCategoriesMigrated !== next.playlistCategoriesMigrated
+  );
+}
+
 function hasSyncableWorkspaceChanged(
   prev: KansoWorkspace,
   next: KansoWorkspace,
@@ -362,7 +404,7 @@ function hasSyncableWorkspaceChanged(
     prev.streams !== next.streams ||
     prev.streamFolders !== next.streamFolders ||
     prev.streamPlaylistFolders !== next.streamPlaylistFolders ||
-    prev.streamerState !== next.streamerState ||
+    haveSyncableStreamerStateChanged(prev.streamerState, next.streamerState) ||
     prev.streamPresets !== next.streamPresets ||
     prev.streamTopicIcons !== next.streamTopicIcons ||
     prev.streamTopicOrder !== next.streamTopicOrder ||
@@ -382,7 +424,7 @@ function hasSyncableWorkspaceChanged(
     prev.libraryFolderOrder !== next.libraryFolderOrder ||
     prev.libraryCategoryOrder !== next.libraryCategoryOrder ||
     prev.libraryTagOrder !== next.libraryTagOrder ||
-    prev.settings !== next.settings ||
+    haveSyncableSettingsChanged(prev.settings, next.settings) ||
     prev.viewPreferences !== next.viewPreferences
   ) {
     return true;
@@ -580,6 +622,7 @@ function normalizeStreamerWorkspace(params: {
   preserveSidebarOpen?: boolean;
   preserveLocalLayoutsByKey?: Record<string, Partial<StreamerLocalTabLayout>>;
   preserveLocalAudioPrefs?: StreamerLocalAudioPrefs;
+  preserveLocalTabs?: StreamerLocalTabsState | null;
 }): {
   streamPlaylistFolders: StreamPlaylistFolder[];
   streamPresets: StreamPreset[];
@@ -593,6 +636,7 @@ function normalizeStreamerWorkspace(params: {
     preserveSidebarOpen,
     preserveLocalLayoutsByKey,
     preserveLocalAudioPrefs,
+    preserveLocalTabs,
   } = params;
   const nowIso = new Date().toISOString();
 
@@ -728,46 +772,63 @@ function normalizeStreamerWorkspace(params: {
   const presetIdSet = new Set(presets.map((p) => p.id));
 
   let openPresetIds: string[];
-  if (Array.isArray(rawState?.openPresetIds)) {
-    const seen = new Set<string>();
-    openPresetIds = [];
-    for (const id of rawState.openPresetIds) {
-      if (typeof id === "string" && presetIdSet.has(id) && !seen.has(id)) {
-        seen.add(id);
-        openPresetIds.push(id);
-      }
-    }
-  } else if (merged.activePresetId && presetIdSet.has(merged.activePresetId)) {
-    openPresetIds = [merged.activePresetId];
-  } else {
-    openPresetIds = [];
-  }
-
   let scratchTabOpen: boolean;
-  if (typeof rawState?.scratchTabOpen === "boolean") {
-    scratchTabOpen = rawState.scratchTabOpen;
-  } else if (Array.isArray(rawState?.openPresetIds)) {
-    scratchTabOpen = scratchSlots.length > 0;
-  } else {
-    scratchTabOpen = scratchSlots.length > 0 || openPresetIds.length === 0;
-  }
-
-  const candidateKey =
-    rawState?.activeTabKey !== undefined
-      ? rawState.activeTabKey
-      : merged.activePresetId && openPresetIds.includes(merged.activePresetId)
-        ? merged.activePresetId
-        : scratchTabOpen
-          ? "scratch"
-          : openPresetIds[0] ?? null;
-
   let activeTabKey: string | null;
-  if (candidateKey === "scratch") {
-    activeTabKey = scratchTabOpen ? "scratch" : openPresetIds[0] ?? null;
-  } else if (typeof candidateKey === "string" && openPresetIds.includes(candidateKey)) {
-    activeTabKey = candidateKey;
+
+  if (preserveLocalTabs) {
+    const reconciled = reconcileStreamerLocalTabs(
+      preserveLocalTabs,
+      presetIdSet,
+    );
+    openPresetIds = reconciled.openPresetIds;
+    scratchTabOpen = reconciled.scratchTabOpen;
+    activeTabKey = reconciled.activeTabKey;
   } else {
-    activeTabKey = openPresetIds[0] ?? (scratchTabOpen ? "scratch" : null);
+    if (Array.isArray(rawState?.openPresetIds)) {
+      const seen = new Set<string>();
+      openPresetIds = [];
+      for (const id of rawState.openPresetIds) {
+        if (typeof id === "string" && presetIdSet.has(id) && !seen.has(id)) {
+          seen.add(id);
+          openPresetIds.push(id);
+        }
+      }
+    } else if (
+      merged.activePresetId &&
+      presetIdSet.has(merged.activePresetId)
+    ) {
+      openPresetIds = [merged.activePresetId];
+    } else {
+      openPresetIds = [];
+    }
+
+    if (typeof rawState?.scratchTabOpen === "boolean") {
+      scratchTabOpen = rawState.scratchTabOpen;
+    } else if (Array.isArray(rawState?.openPresetIds)) {
+      scratchTabOpen = scratchSlots.length > 0;
+    } else {
+      scratchTabOpen = scratchSlots.length > 0 || openPresetIds.length === 0;
+    }
+
+    const candidateKey =
+      rawState?.activeTabKey !== undefined
+        ? rawState.activeTabKey
+        : merged.activePresetId && openPresetIds.includes(merged.activePresetId)
+          ? merged.activePresetId
+          : scratchTabOpen
+            ? "scratch"
+            : openPresetIds[0] ?? null;
+
+    if (candidateKey === "scratch") {
+      activeTabKey = scratchTabOpen ? "scratch" : openPresetIds[0] ?? null;
+    } else if (
+      typeof candidateKey === "string" &&
+      openPresetIds.includes(candidateKey)
+    ) {
+      activeTabKey = candidateKey;
+    } else {
+      activeTabKey = openPresetIds[0] ?? (scratchTabOpen ? "scratch" : null);
+    }
   }
 
   const activePresetId =
@@ -1062,6 +1123,7 @@ function normalizeParsedWorkspace(
       validStreamIds: new Set(
         (hasStreamsField ? parsed.streams! : seed.streams).map((s) => s.id),
       ),
+      preserveLocalTabs: loadStreamerLocalTabs(),
     }),
     audioTracks: Array.isArray(parsed.audioTracks) ? parsed.audioTracks : [],
     audioFolders: Array.isArray(parsed.audioFolders) ? parsed.audioFolders : [],
@@ -1159,13 +1221,43 @@ function loadInitialWorkspaceState(): {
       const parsed = JSON.parse(raw) as Partial<KansoWorkspace>;
       const normalized = normalizeParsedWorkspace(parsed);
       if (normalized) {
+        if (loadStreamerLocalTabs() === null) {
+          seedStreamerLocalTabs(normalized.streamerState);
+        }
         return { workspace: normalized, fromLocalStorage: true };
       }
     }
   } catch {
     // Fallback to seed data
   }
-  return { workspace: createSeedWorkspace(), fromLocalStorage: false };
+  const seeded = createSeedWorkspace();
+  const storedLocalTabs = loadStreamerLocalTabs();
+  if (storedLocalTabs !== null) {
+    const reconciled = reconcileStreamerLocalTabs(
+      storedLocalTabs,
+      new Set(seeded.streamPresets.map((p) => p.id)),
+    );
+    seeded.streamerState = {
+      ...seeded.streamerState,
+      openPresetIds: reconciled.openPresetIds,
+      scratchTabOpen: reconciled.scratchTabOpen,
+      activeTabKey: reconciled.activeTabKey,
+      activePresetId:
+        reconciled.activeTabKey && reconciled.activeTabKey !== "scratch"
+          ? reconciled.activeTabKey
+          : null,
+    };
+  } else if (isMobileStreamerDevice()) {
+    saveStreamerLocalTabs(EMPTY_STREAMER_LOCAL_TABS, false);
+    seeded.streamerState = {
+      ...seeded.streamerState,
+      openPresetIds: [],
+      scratchTabOpen: false,
+      activeTabKey: null,
+      activePresetId: null,
+    };
+  }
+  return { workspace: seeded, fromLocalStorage: false };
 }
 
 const OVERSIZED_DATA_IMAGE_URI_REGEX =
@@ -3179,6 +3271,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const next = updater(prev);
         return { ...next, updatedAt: new Date().toISOString() };
       });
+    },
+    [],
+  );
+
+  const mutateLocalWorkspace = useCallback(
+    (updater: (prev: KansoWorkspace) => KansoWorkspace) => {
+      setWorkspace((prev) => updater(prev));
     },
     [],
   );
@@ -6158,23 +6257,27 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         : nextIds[0] || null;
     const shouldOpenScratch =
       options?.openScratchIfClosed && nextSlots.length > 0;
+    const nextStreamerState: StreamerState = {
+      ...prev.streamerState,
+      activeSlots: nextSlots,
+      activeStreamIds: nextIds,
+      spotlightStreamId: nextSpotlight,
+      activePresetId: shouldOpenScratch
+        ? null
+        : prev.streamerState.activePresetId,
+      scratchTabOpen: shouldOpenScratch
+        ? true
+        : prev.streamerState.scratchTabOpen,
+      activeTabKey: shouldOpenScratch
+        ? "scratch"
+        : prev.streamerState.activeTabKey,
+    };
+    if (shouldOpenScratch) {
+      saveStreamerLocalTabsFromState(nextStreamerState, false);
+    }
     return {
       ...prev,
-      streamerState: {
-        ...prev.streamerState,
-        activeSlots: nextSlots,
-        activeStreamIds: nextIds,
-        spotlightStreamId: nextSpotlight,
-        activePresetId: shouldOpenScratch
-          ? null
-          : prev.streamerState.activePresetId,
-        scratchTabOpen: shouldOpenScratch
-          ? true
-          : prev.streamerState.scratchTabOpen,
-        activeTabKey: shouldOpenScratch
-          ? "scratch"
-          : prev.streamerState.activeTabKey,
-      },
+      streamerState: nextStreamerState,
     };
   };
 
@@ -7615,41 +7718,47 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const openStreamPlaylistTab = useCallback(
     (presetId: string) => {
-      mutateWorkspace((prev) => {
+      mutateLocalWorkspace((prev) => {
         if (!prev.streamPresets.some((p) => p.id === presetId)) return prev;
         const currentOpen = prev.streamerState.openPresetIds ?? [];
         const nextOpen = currentOpen.includes(presetId)
           ? currentOpen
           : [...currentOpen, presetId];
+        const nextStreamerState: StreamerState = {
+          ...prev.streamerState,
+          openPresetIds: nextOpen,
+          activeTabKey: presetId,
+          activePresetId: presetId,
+        };
+        saveStreamerLocalTabsFromState(nextStreamerState, false);
         return {
           ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            openPresetIds: nextOpen,
-            activeTabKey: presetId,
-            activePresetId: presetId,
-          },
+          streamerState: nextStreamerState,
         };
       });
     },
-    [mutateWorkspace],
+    [mutateLocalWorkspace],
   );
 
   const openScratchMixTab = useCallback(() => {
-    mutateWorkspace((prev) => ({
-      ...prev,
-      streamerState: {
+    mutateLocalWorkspace((prev) => {
+      const nextStreamerState: StreamerState = {
         ...prev.streamerState,
         scratchTabOpen: true,
         activeTabKey: "scratch",
         activePresetId: null,
-      },
-    }));
-  }, [mutateWorkspace]);
+      };
+      saveStreamerLocalTabsFromState(nextStreamerState, false);
+      return {
+        ...prev,
+        streamerState: nextStreamerState,
+      };
+    });
+  }, [mutateLocalWorkspace]);
 
   const closeStreamTab = useCallback(
     (tabKey: string) => {
-      mutateWorkspace((prev) => {
+      mutateLocalWorkspace((prev) => {
         const currentOpen = prev.streamerState.openPresetIds ?? [];
         const currentScratch = Boolean(prev.streamerState.scratchTabOpen);
         const currentActive = prev.streamerState.activeTabKey ?? null;
@@ -7659,15 +7768,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             currentActive === "scratch"
               ? currentOpen[0] ?? null
               : currentActive;
+          const nextStreamerState: StreamerState = {
+            ...prev.streamerState,
+            scratchTabOpen: false,
+            activeTabKey: nextActive,
+            activePresetId:
+              nextActive && nextActive !== "scratch" ? nextActive : null,
+          };
+          saveStreamerLocalTabsFromState(nextStreamerState, false);
           return {
             ...prev,
-            streamerState: {
-              ...prev.streamerState,
-              scratchTabOpen: false,
-              activeTabKey: nextActive,
-              activePresetId:
-                nextActive && nextActive !== "scratch" ? nextActive : null,
-            },
+            streamerState: nextStreamerState,
           };
         }
 
@@ -7681,64 +7792,74 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             nextOpen[closedIdx] ??
             (currentScratch ? "scratch" : null);
         }
+        const nextStreamerState: StreamerState = {
+          ...prev.streamerState,
+          openPresetIds: nextOpen,
+          activeTabKey: nextActive,
+          activePresetId:
+            nextActive && nextActive !== "scratch" ? nextActive : null,
+        };
+        saveStreamerLocalTabsFromState(nextStreamerState, false);
         return {
           ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            openPresetIds: nextOpen,
-            activeTabKey: nextActive,
-            activePresetId:
-              nextActive && nextActive !== "scratch" ? nextActive : null,
-          },
+          streamerState: nextStreamerState,
         };
       });
     },
-    [mutateWorkspace],
+    [mutateLocalWorkspace],
   );
 
   const closeOtherStreamTabs = useCallback(
     (keepTabKey: string) => {
-      mutateWorkspace((prev) => {
+      mutateLocalWorkspace((prev) => {
         if (keepTabKey === "scratch") {
+          const nextStreamerState: StreamerState = {
+            ...prev.streamerState,
+            openPresetIds: [],
+            scratchTabOpen: true,
+            activeTabKey: "scratch",
+            activePresetId: null,
+          };
+          saveStreamerLocalTabsFromState(nextStreamerState, false);
           return {
             ...prev,
-            streamerState: {
-              ...prev.streamerState,
-              openPresetIds: [],
-              scratchTabOpen: true,
-              activeTabKey: "scratch",
-              activePresetId: null,
-            },
+            streamerState: nextStreamerState,
           };
         }
         if (!prev.streamPresets.some((p) => p.id === keepTabKey)) return prev;
+        const nextStreamerState: StreamerState = {
+          ...prev.streamerState,
+          openPresetIds: [keepTabKey],
+          scratchTabOpen: false,
+          activeTabKey: keepTabKey,
+          activePresetId: keepTabKey,
+        };
+        saveStreamerLocalTabsFromState(nextStreamerState, false);
         return {
           ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            openPresetIds: [keepTabKey],
-            scratchTabOpen: false,
-            activeTabKey: keepTabKey,
-            activePresetId: keepTabKey,
-          },
+          streamerState: nextStreamerState,
         };
       });
     },
-    [mutateWorkspace],
+    [mutateLocalWorkspace],
   );
 
   const closeAllStreamTabs = useCallback(() => {
-    mutateWorkspace((prev) => ({
-      ...prev,
-      streamerState: {
+    mutateLocalWorkspace((prev) => {
+      const nextStreamerState: StreamerState = {
         ...prev.streamerState,
         openPresetIds: [],
         scratchTabOpen: false,
         activeTabKey: null,
         activePresetId: null,
-      },
-    }));
-  }, [mutateWorkspace]);
+      };
+      saveStreamerLocalTabsFromState(nextStreamerState, false);
+      return {
+        ...prev,
+        streamerState: nextStreamerState,
+      };
+    });
+  }, [mutateLocalWorkspace]);
 
   const reorderStreamTabs = useCallback(
     (
@@ -7749,7 +7870,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!draggedPresetId || !targetPresetId || draggedPresetId === targetPresetId) {
         return;
       }
-      mutateWorkspace((prev) => {
+      mutateLocalWorkspace((prev) => {
         const currentOpen = [...(prev.streamerState.openPresetIds ?? [])];
         const fromIdx = currentOpen.indexOf(draggedPresetId);
         if (fromIdx === -1) return prev;
@@ -7758,16 +7879,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         if (targetIdx === -1) return prev;
         const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
         currentOpen.splice(insertIdx, 0, draggedPresetId);
+        const nextStreamerState: StreamerState = {
+          ...prev.streamerState,
+          openPresetIds: currentOpen,
+        };
+        saveStreamerLocalTabsFromState(nextStreamerState, false);
         return {
           ...prev,
-          streamerState: {
-            ...prev.streamerState,
-            openPresetIds: currentOpen,
-          },
+          streamerState: nextStreamerState,
         };
       });
     },
-    [mutateWorkspace],
+    [mutateLocalWorkspace],
   );
 
   const createNewStreamPlaylistTab = useCallback(
@@ -7839,23 +7962,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       };
       mutateWorkspace((prev) => {
         const currentOpen = prev.streamerState.openPresetIds ?? [];
+        const nextStreamerState: StreamerState = {
+          ...prev.streamerState,
+          openPresetIds: [...currentOpen, created.id],
+          activeTabKey: created.id,
+          activePresetId: created.id,
+          ...(options?.fromScratch
+            ? {
+                activeSlots: [],
+                activeStreamIds: [],
+                spotlightStreamId: null,
+                scratchTabOpen: false,
+              }
+            : {}),
+        };
+        saveStreamerLocalTabsFromState(nextStreamerState, false);
         return {
           ...prev,
           streamPresets: [created, ...prev.streamPresets],
-          streamerState: {
-            ...prev.streamerState,
-            openPresetIds: [...currentOpen, created.id],
-            activeTabKey: created.id,
-            activePresetId: created.id,
-            ...(options?.fromScratch
-              ? {
-                  activeSlots: [],
-                  activeStreamIds: [],
-                  spotlightStreamId: null,
-                  scratchTabOpen: false,
-                }
-              : {}),
-          },
+          streamerState: nextStreamerState,
         };
       });
       if (options?.fromScratch) {
@@ -7963,23 +8088,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       mutateWorkspace((prev) => {
         const currentOpen = prev.streamerState.openPresetIds ?? [];
         const promoteFromScratch = !activePreset;
+        const nextStreamerState: StreamerState = {
+          ...prev.streamerState,
+          openPresetIds: [...currentOpen, created.id],
+          activeTabKey: created.id,
+          activePresetId: created.id,
+          ...(promoteFromScratch
+            ? {
+                activeSlots: [],
+                activeStreamIds: [],
+                spotlightStreamId: null,
+                scratchTabOpen: false,
+              }
+            : {}),
+        };
+        saveStreamerLocalTabsFromState(nextStreamerState, false);
         return {
           ...prev,
           streamPresets: [created, ...prev.streamPresets],
-          streamerState: {
-            ...prev.streamerState,
-            openPresetIds: [...currentOpen, created.id],
-            activeTabKey: created.id,
-            activePresetId: created.id,
-            ...(promoteFromScratch
-              ? {
-                  activeSlots: [],
-                  activeStreamIds: [],
-                  spotlightStreamId: null,
-                  scratchTabOpen: false,
-                }
-              : {}),
-          },
+          streamerState: nextStreamerState,
         };
       });
       pushToast(`Saved playlist "${trimmed}"`, "success");
@@ -8271,18 +8398,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             nextOpen[closedIdx] ??
             (prev.streamerState.scratchTabOpen ? "scratch" : null);
         }
+        const nextStreamerState: StreamerState = {
+          ...prev.streamerState,
+          openPresetIds: nextOpen,
+          activeTabKey: nextActiveTab,
+          activePresetId:
+            nextActiveTab && nextActiveTab !== "scratch"
+              ? nextActiveTab
+              : null,
+        };
+        saveStreamerLocalTabsFromState(nextStreamerState, false);
         return {
           ...prev,
           streamPresets: prev.streamPresets.filter((p) => p.id !== presetId),
-          streamerState: {
-            ...prev.streamerState,
-            openPresetIds: nextOpen,
-            activeTabKey: nextActiveTab,
-            activePresetId:
-              nextActiveTab && nextActiveTab !== "scratch"
-                ? nextActiveTab
-                : null,
-          },
+          streamerState: nextStreamerState,
         };
       });
       removeStreamerTabLocalLayout(presetId);
@@ -10051,6 +10180,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           prev.streamerState,
           prev.streamPresets,
         );
+        const existingLocalTabs = loadStreamerLocalTabs();
+        const tabsToPreserve =
+          existingLocalTabs !== null
+            ? existingLocalTabs
+            : isMobileStreamerDevice()
+              ? EMPTY_STREAMER_LOCAL_TABS
+              : null;
         const syncedStreamer = normalizeStreamerWorkspace({
           rawFolders: Array.isArray(cleanNext.streamPlaylistFolders)
             ? cleanNext.streamPlaylistFolders
@@ -10065,7 +10201,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           ),
           preserveLocalLayoutsByKey: preservedLocalLayouts,
           preserveLocalAudioPrefs: preservedLocalAudio,
+          preserveLocalTabs: tabsToPreserve,
         });
+        const resolvedLocalTabs: StreamerLocalTabsState = {
+          openPresetIds: syncedStreamer.streamerState.openPresetIds ?? [],
+          scratchTabOpen: Boolean(syncedStreamer.streamerState.scratchTabOpen),
+          activeTabKey: syncedStreamer.streamerState.activeTabKey ?? null,
+        };
+        if (
+          existingLocalTabs === null ||
+          !areStreamerLocalTabsEqual(existingLocalTabs, resolvedLocalTabs)
+        ) {
+          saveStreamerLocalTabs(resolvedLocalTabs, false);
+        }
 
         const nextEntriesRaw = migrateEntries(
           Array.isArray(cleanNext.entries) ? cleanNext.entries : [],
@@ -11042,6 +11190,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
     }
+    saveStreamerLocalTabs(EMPTY_STREAMER_LOCAL_TABS, false);
     setWorkspace((prev) => ({
       ...createEmptyWorkspace(),
       settings: prev.settings,
@@ -11056,6 +11205,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     const seeded = createSeedWorkspace();
     const validBookIds = new Set(seeded.books.map((b) => b.id));
     pruneMissingBookVoicePreferences(validBookIds);
+    if (isMobileStreamerDevice()) {
+      saveStreamerLocalTabs(EMPTY_STREAMER_LOCAL_TABS, false);
+      seeded.streamerState = {
+        ...seeded.streamerState,
+        openPresetIds: [],
+        scratchTabOpen: false,
+        activeTabKey: null,
+        activePresetId: null,
+      };
+    } else {
+      saveStreamerLocalTabsFromState(seeded.streamerState, false);
+    }
     setWorkspace((prev) => ({
       ...seeded,
       settings: prev.settings,

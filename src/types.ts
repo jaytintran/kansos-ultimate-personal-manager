@@ -26,6 +26,14 @@ export type TimelineDisplayMode =
   | "time-of-day"
   | "minimal";
 
+export type TimelineHabitDisplayMode =
+  | "circles"
+  | "cards"
+  | "checklist"
+  | "week-matrix"
+  | "split-chips"
+  | "hidden";
+
 export type EntryType = "log" | "task" | "event" | "note" | "timeblock";
 export type FocusBucket = "anchor" | "x-active" | "completed" | null;
 export type EntrySource =

@@ -1,4 +1,4 @@
-import { TimelineDisplayMode } from "../types";
+import { TimelineDisplayMode, TimelineHabitDisplayMode } from "../types";
 
 export interface TimelineDisplayModeOption {
   id: TimelineDisplayMode;
@@ -60,6 +60,61 @@ export function normalizeTimelineDisplayMode(
     return value as TimelineDisplayMode;
   }
   return "default";
+}
+
+export interface TimelineHabitDisplayModeOption {
+  id: TimelineHabitDisplayMode;
+  label: string;
+  description: string;
+}
+
+export const TIMELINE_HABIT_DISPLAY_MODES: TimelineHabitDisplayModeOption[] = [
+  {
+    id: "circles",
+    label: "Circles",
+    description: "Icon strip with 7-day popover",
+  },
+  {
+    id: "cards",
+    label: "Compact Cards",
+    description: "Compact pills cycling status on tap",
+  },
+  {
+    id: "checklist",
+    label: "Checklist Rows",
+    description: "Rows with status box and streak count",
+  },
+  {
+    id: "week-matrix",
+    label: "Weekly 7-Day Matrix",
+    description: "Inline 7-day dots ending on selected day",
+  },
+  {
+    id: "split-chips",
+    label: "Split Chips",
+    description: "Chips with separate Check and Dismiss",
+  },
+  {
+    id: "hidden",
+    label: "Hidden",
+    description: "Hide habits section in Timeline",
+  },
+];
+
+const VALID_HABIT_MODES = new Set<TimelineHabitDisplayMode>(
+  TIMELINE_HABIT_DISPLAY_MODES.map((m) => m.id),
+);
+
+export function normalizeTimelineHabitDisplayMode(
+  value: unknown,
+): TimelineHabitDisplayMode {
+  if (
+    typeof value === "string" &&
+    VALID_HABIT_MODES.has(value as TimelineHabitDisplayMode)
+  ) {
+    return value as TimelineHabitDisplayMode;
+  }
+  return "circles";
 }
 
 export type TimeOfDayBucket = "morning" | "afternoon" | "evening" | "night";

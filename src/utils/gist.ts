@@ -42,6 +42,7 @@ import {
   DEFAULT_STREAMER_MASTER_VOLUME,
   stripSlotToSyncDefaults,
 } from "./streamerLocalAudio";
+import { DEFAULT_TIMELINE_LOCAL_PREFS } from "./timelineLocalPrefs";
 import { collectSyncedViewPreferences } from "./viewPreferences";
 
 const SHARD_MAP_STORAGE_KEY = "kanso_gist_shard_map_v1";
@@ -605,6 +606,10 @@ export function buildWorkspaceSectionsData(params: {
         ...DEFAULT_STREAMER_TAB_LAYOUT,
         masterVolume: DEFAULT_STREAMER_MASTER_VOLUME,
         sidebarOpen: true,
+        openPresetIds: [],
+        activeTabKey: null,
+        activePresetId: null,
+        scratchTabOpen: false,
         ...(Array.isArray(workspace.streamerState.activeSlots)
           ? {
               activeSlots: workspace.streamerState.activeSlots.map(
@@ -614,6 +619,14 @@ export function buildWorkspaceSectionsData(params: {
           : {}),
       }
     : workspace.streamerState;
+
+  const syncedSettings = workspace.settings
+    ? {
+        ...workspace.settings,
+        timelineDisplayMode: DEFAULT_TIMELINE_LOCAL_PREFS.displayMode,
+        timelineContentLength: DEFAULT_TIMELINE_LOCAL_PREFS.contentLength,
+      }
+    : workspace.settings;
 
   const syncedFolderOrder: Record<string, LibraryFolderOrderEntry> = {
     ...(workspace.libraryFolderOrder ?? {}),
@@ -642,7 +655,7 @@ export function buildWorkspaceSectionsData(params: {
   return {
     core: {
       version: workspace.version ?? 3,
-      settings: workspace.settings,
+      settings: syncedSettings,
       viewPreferences,
       customTabs: workspace.customTabs ?? [],
       scratchpads: workspace.scratchpads ?? [],
