@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   BookOpen,
+  CalendarDays,
   CornerDownLeft,
   FolderOpen,
   Library,
@@ -9,8 +10,13 @@ import {
   Search,
   X,
 } from "lucide-react";
+import {
+  getEffectiveEntryContent,
+  useNoteBodiesSearchCache,
+} from "../../lib/bodyStore";
 import { getNotebookAncestorChain } from "../../lib/noteGraphUtils";
 import type { Entry, NoteNotebook } from "../../types";
+import { isVisibleOnTimeline } from "../../utils/date";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import type { NotesScope } from "./NotesLeftSidebar";
 
@@ -23,13 +29,21 @@ interface QuickSwitcherItem {
   noteId?: string;
   notebookIcon?: string;
   noteIcon?: string;
-  smartIcon?: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+  smartIcon?: React.ComponentType<{
+    className?: string;
+    style?: React.CSSProperties;
+  }>;
+  matchingParagraphs?: string[];
+  tags?: string[];
+  score?: number;
 }
 
 interface NotesQuickSwitcherModalProps {
   open: boolean;
   onClose: () => void;
   allNotes: Entry[];
+  nonTimelineCount?: number;
+  timelineNotesCount?: number;
   archivedCount: number;
   bookNotesCount: number;
   listNotesCount: number;
@@ -39,10 +53,80 @@ interface NotesQuickSwitcherModalProps {
   onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
 }
 
-export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = ({
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+}
+
+function extractParagraphsFromNote(
+  html: string,
+  fallbackPreview?: string,
+): string[] {
+  if (html && html.trim()) {
+    const withBreaks = html
+      .replace(/<\s*br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|li|h[1-6]|blockquote|tr|pre)>/gi, "\n");
+    const stripped = decodeHtmlEntities(withBreaks.replace(/<[^>]+>/g, " "));
+    const lines = stripped
+      .split(/\n+/)
+      .map((line) => line.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    if (lines.length > 0) return lines;
+  }
+  const preview = fallbackPreview?.trim();
+  return preview ? [preview] : [];
+}
+
+function renderHighlightedText(text: string, rawQuery: string): React.ReactNode {
+  const q = rawQuery.trim();
+  if (!q) return text;
+  const lowerText = text.toLowerCase();
+  const lowerQ = q.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  let matchIdx = lowerText.indexOf(lowerQ, cursor);
+  let keyCounter = 0;
+
+  while (matchIdx !== -1) {
+    if (matchIdx > cursor) {
+      parts.push(text.slice(cursor, matchIdx));
+    }
+    parts.push(
+      <mark
+        key={keyCounter++}
+        className="rounded px-0.5 font-medium"
+        style={{
+          backgroundColor: "var(--accent-soft)",
+          color: "var(--accent)",
+        }}
+      >
+        {text.slice(matchIdx, matchIdx + q.length)}
+      </mark>,
+    );
+    cursor = matchIdx + q.length;
+    matchIdx = lowerText.indexOf(lowerQ, cursor);
+  }
+
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+
+  return parts.length > 0 ? parts : text;
+}
+
+export const NotesQuickSwitcherModal: React.FC<
+  NotesQuickSwitcherModalProps
+> = ({
   open,
   onClose,
   allNotes,
+  nonTimelineCount,
+  timelineNotesCount,
   archivedCount,
   bookNotesCount,
   listNotesCount,
@@ -55,6 +139,8 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+
+  const noteBodiesMap = useNoteBodiesSearchCache(open);
 
   const notebookMap = useMemo(
     () => new Map(notebooks.map((nb) => [nb.id, nb])),
@@ -74,15 +160,35 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
     return () => window.clearTimeout(id);
   }, [open]);
 
-  const allItems = useMemo<QuickSwitcherItem[]>(() => {
+  const resolvedTimelineCount = useMemo(
+    () =>
+      timelineNotesCount ??
+      allNotes.filter((n) => isVisibleOnTimeline(n)).length,
+    [timelineNotesCount, allNotes],
+  );
+
+  const resolvedAllCount = useMemo(
+    () => nonTimelineCount ?? Math.max(0, allNotes.length - resolvedTimelineCount),
+    [nonTimelineCount, allNotes.length, resolvedTimelineCount],
+  );
+
+  const baseItems = useMemo<QuickSwitcherItem[]>(() => {
     const smartItems: QuickSwitcherItem[] = [
       {
         id: "smart:all",
         kind: "smart",
         title: "All Notes",
-        subtitle: `${allNotes.length} notes`,
+        subtitle: `${resolvedAllCount} notes`,
         scope: { kind: "all" },
         smartIcon: BookOpen,
+      },
+      {
+        id: "smart:timeline",
+        kind: "smart",
+        title: "Timeline",
+        subtitle: `${resolvedTimelineCount} notes`,
+        scope: { kind: "timeline" },
+        smartIcon: CalendarDays,
       },
       {
         id: "smart:book_notes",
@@ -145,19 +251,28 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
       const parts: string[] = [];
       if (nb) parts.push(nb.name);
       if (parent) parts.push(parent.title || "Untitled Note");
+      const locationLabel =
+        parts.length > 0
+          ? parts.join(" / ")
+          : isVisibleOnTimeline(note)
+            ? "Timeline"
+            : "Unfiled";
       return {
         id: `note:${note.id}`,
         kind: "note",
         title: note.title || "Untitled Note",
-        subtitle: parts.length > 0 ? parts.join(" / ") : "Unfiled",
+        subtitle: locationLabel,
         noteId: note.id,
         noteIcon: note.icon,
+        tags: note.tags,
       };
     });
 
     return [...notebookItems, ...smartItems, ...noteItems];
   }, [
     allNotes,
+    resolvedAllCount,
+    resolvedTimelineCount,
     archivedCount,
     bookNotesCount,
     listNotesCount,
@@ -167,18 +282,61 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
     noteMap,
   ]);
 
+  const rawQuery = query.trim();
+  const normalizedQuery = rawQuery.toLowerCase();
+
   const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      return allItems.slice(0, 30);
+    if (!normalizedQuery) {
+      return baseItems.slice(0, 30);
     }
-    return allItems
-      .filter((item) => {
+
+    const matched: QuickSwitcherItem[] = [];
+
+    for (const item of baseItems) {
+      if (item.kind !== "note") {
         const hay = `${item.title} ${item.subtitle || ""}`.toLowerCase();
-        return hay.includes(q);
-      })
+        if (hay.includes(normalizedQuery)) {
+          matched.push({ ...item, score: 50 });
+        }
+        continue;
+      }
+
+      const note = item.noteId ? noteMap.get(item.noteId) : undefined;
+      if (!note) continue;
+
+      const titleMatch = item.title.toLowerCase().includes(normalizedQuery);
+      const subtitleMatch = (item.subtitle || "")
+        .toLowerCase()
+        .includes(normalizedQuery);
+      const tagMatch = (note.tags || []).some((t) =>
+        t.toLowerCase().includes(normalizedQuery),
+      );
+
+      const bodyRec = noteBodiesMap.get(note.id);
+      const html = bodyRec?.content || getEffectiveEntryContent(note);
+      const paragraphs = extractParagraphsFromNote(html, note.contentPreview);
+      const matchingParagraphs = paragraphs.filter((p) =>
+        p.toLowerCase().includes(normalizedQuery),
+      );
+
+      if (titleMatch || subtitleMatch || tagMatch || matchingParagraphs.length > 0) {
+        const score =
+          (titleMatch ? 100 : 0) +
+          (matchingParagraphs.length > 0 ? 40 + Math.min(matchingParagraphs.length, 10) : 0) +
+          (tagMatch ? 20 : 0) +
+          (subtitleMatch ? 10 : 0);
+        matched.push({
+          ...item,
+          matchingParagraphs,
+          score,
+        });
+      }
+    }
+
+    return matched
+      .sort((a, b) => (b.score || 0) - (a.score || 0))
       .slice(0, 40);
-  }, [allItems, query]);
+  }, [baseItems, normalizedQuery, noteMap, noteBodiesMap]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -203,19 +361,21 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
     }
   };
 
+  const hasActiveQuery = normalizedQuery.length > 0;
+
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-start justify-center pt-[12vh] px-4"
+      className="fixed inset-0 z-[70] flex items-start justify-center pt-[10vh] px-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Quick Switcher"
+      aria-label="Master Search"
     >
       <div
         className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
         onClick={onClose}
       />
       <div
-        className="relative z-10 w-full max-w-lg rounded-2xl border overflow-hidden"
+        className="relative z-10 w-full max-w-2xl rounded-2xl border overflow-hidden"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
@@ -229,7 +389,7 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
         >
           <Search
             className="w-4 h-4 shrink-0"
-            style={{ color: "var(--text-muted)" }}
+            style={{ color: "var(--accent)" }}
           />
           <input
             ref={inputRef}
@@ -262,14 +422,25 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
                 }
               }
             }}
-            placeholder="Jump to note, notebook, sub-notebook, or view..."
+            placeholder="Master Search: find exact words across pages, titles, notebooks..."
             className="flex-1 min-w-0 bg-transparent text-sm outline-none"
             style={{ color: "var(--text-primary)" }}
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="Clear search query"
+              className="h-6 px-2 rounded text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Clear
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close quick switcher"
+            aria-label="Close Master Search"
             className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >
@@ -278,18 +449,126 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
         </div>
 
         {/* Results */}
-        <div ref={listRef} className="max-h-[55vh] overflow-y-auto p-1.5 space-y-0.5">
+        <div
+          ref={listRef}
+          className={`max-h-[60vh] overflow-y-auto p-2 ${
+            hasActiveQuery ? "space-y-1.5" : "space-y-0.5"
+          }`}
+        >
           {filteredItems.length === 0 ? (
             <div
               className="py-10 text-center text-xs"
               style={{ color: "var(--text-muted)" }}
             >
-              No matching notes or notebooks
+              No pages, paragraphs, or notebooks match &ldquo;{rawQuery}&rdquo;
             </div>
           ) : (
             filteredItems.map((item, idx) => {
               const isSelected = idx === selectedIndex;
               const SmartIcon = item.smartIcon;
+              const matches = item.matchingParagraphs || [];
+              const visibleMatches = matches.slice(0, 3);
+              const extraMatchesCount = Math.max(0, matches.length - 3);
+
+              if (hasActiveQuery && item.kind === "note") {
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-qs-idx={idx}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={(e) => activateItem(item, e.ctrlKey || e.metaKey)}
+                    className="w-full rounded-xl border p-2.5 text-left transition-colors cursor-pointer space-y-1.5"
+                    style={{
+                      backgroundColor: isSelected
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: isSelected
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <NotePageIcon
+                          icon={item.noteIcon}
+                          className="w-4 h-4 shrink-0"
+                          style={{
+                            color: isSelected
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                          }}
+                        />
+                        <span
+                          className="text-xs font-semibold truncate"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {renderHighlightedText(item.title, rawQuery)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {matches.length > 0 && (
+                          <span
+                            className="text-[10.5px] font-mono tabular-nums px-1.5 py-0.5 rounded"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              color: "var(--accent)",
+                            }}
+                          >
+                            {matches.length}{" "}
+                            {matches.length === 1 ? "match" : "matches"}
+                          </span>
+                        )}
+                        {item.subtitle && (
+                          <span
+                            className="text-[11px] truncate max-w-[150px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {item.subtitle}
+                          </span>
+                        )}
+                        {isSelected && (
+                          <CornerDownLeft
+                            className="w-3 h-3 shrink-0"
+                            style={{ color: "var(--accent)" }}
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {visibleMatches.length > 0 && (
+                      <div className="space-y-1 pl-6">
+                        {visibleMatches.map((para, pIdx) => (
+                          <p
+                            key={pIdx}
+                            className="text-[11.5px] leading-relaxed rounded-md px-2 py-1 border-l-2 line-clamp-2"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              borderColor: "var(--accent)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            {renderHighlightedText(para, rawQuery)}
+                          </p>
+                        ))}
+                        {extraMatchesCount > 0 && (
+                          <div
+                            className="text-[10.5px] font-mono tabular-nums pl-1"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            +{extraMatchesCount} more matching{" "}
+                            {extraMatchesCount === 1
+                              ? "paragraph"
+                              : "paragraphs"}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              }
+
               return (
                 <button
                   key={item.id}
@@ -337,13 +616,11 @@ export const NotesQuickSwitcherModal: React.FC<NotesQuickSwitcherModalProps> = (
                     )}
                     <span
                       className="text-xs font-medium truncate"
-                      style={{
-                        color: isSelected
-                          ? "var(--text-primary)"
-                          : "var(--text-primary)",
-                      }}
+                      style={{ color: "var(--text-primary)" }}
                     >
-                      {item.title}
+                      {hasActiveQuery
+                        ? renderHighlightedText(item.title, rawQuery)
+                        : item.title}
                     </span>
                   </div>
 

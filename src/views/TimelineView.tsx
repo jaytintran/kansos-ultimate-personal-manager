@@ -541,8 +541,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const renderSpineNode = (entry: Entry, nested = false) => {
     const isHabit = entry.source === "habit" || Boolean(entry.habitId);
     const isCompact = displayMode !== "default" || nested;
-    const nodeBg =
-      showSpineRail && !nested ? "var(--bg-canvas)" : "transparent";
+    const isRail = displayMode === "rail";
+    const nodeBg = isRail
+      ? nested
+        ? "color-mix(in srgb, var(--accent) 6%, var(--bg-surface))"
+        : "var(--bg-canvas)"
+      : showSpineRail && !nested
+        ? "var(--bg-canvas)"
+        : "transparent";
 
     if (entry.type === "task") {
       return (
@@ -697,13 +703,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     entry: Entry,
     nested = false,
     contextDayKey?: string,
+    railPos?: { isFirst: boolean; isLast: boolean },
   ) => {
     const isHabit = entry.source === "habit" || Boolean(entry.habitId);
     const isLogOnly = entry.type === "log" && logCreatedOnly;
     const displayTitle = isHabit ? getCleanTitle(entry) : entry.title;
     const isCompletedTask = entry.type === "task" && entry.completed;
-    const allowInline =
-      displayMode !== "compact" && displayMode !== "minimal" && !isHabit;
+    const allowInline = !isHabit;
     const cachedHtml = getEffectiveEntryContent(entry);
     const hasRichHtml = Boolean(cachedHtml && stripHtmlToText(cachedHtml));
     const hasPlainPreview = Boolean(entry.contentPreview?.trim());
@@ -769,10 +775,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       onContinueToBody?: () => void,
     ) => (
       <div className="flex items-center gap-2 min-w-0">
-        {allowInline && !singleLine ? (
+        {allowInline ? (
           <InlineTitleEdit
             value={displayTitle}
             allowMobileEdit={false}
+            seamless
+            singleLine={singleLine}
             onCommit={(next) => updateEntry(entry.id, { title: next })}
             onContinueToBody={onContinueToBody}
             className={`${titleClassName} ${isCompletedTask ? "line-through" : ""}`}
@@ -811,10 +819,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       entry.tags.length > 0 ||
       primaryTimeField !== "created";
 
-    const renderMetadataRow = (hidePrimaryOnDesktop = false, topMargin = "mt-0.5") => (
+    const isJournal = displayMode === "journal";
+
+    const renderMetadataRow = (hidePrimary = false, topMargin = "mt-0.5") => (
       <div
-        className={`${topMargin} flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums ${
-          hidePrimaryOnDesktop && !hasSecondaryMeta ? "sm:hidden" : ""
+        className={`${topMargin} flex flex-wrap items-center ${
+          isJournal ? "gap-1.5" : "gap-x-2.5 gap-y-0.5"
+        } text-[11px] font-mono tabular-nums ${
+          hidePrimary && !hasSecondaryMeta ? "hidden" : ""
         }`}
         style={{ color: "var(--text-muted)" }}
       >
@@ -825,7 +837,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               e.stopPropagation();
               onOpenTimestamps(entry.id, "date");
             }}
-            className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+            className={
+              isJournal
+                ? "inline-flex items-center gap-1 px-2 py-0.5 rounded-full transition-colors hover:text-[var(--text-primary)] cursor-pointer"
+                : "inline-flex items-center gap-1 transition-colors hover:text-[var(--text-primary)] cursor-pointer"
+            }
+            style={
+              isJournal
+                ? {
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    color: "var(--text-secondary)",
+                  }
+                : undefined
+            }
             title="Edit date"
           >
             <Calendar className="w-3 h-3 opacity-75" />
@@ -840,10 +864,22 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             onOpenTimestamps(entry.id, "created");
           }}
           className={`${
-            hidePrimaryOnDesktop && primaryTimeField === "created"
-              ? "inline-flex sm:hidden"
+            hidePrimary && primaryTimeField === "created"
+              ? "hidden"
               : "inline-flex"
-          } items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer`}
+          } items-center gap-1 transition-colors cursor-pointer ${
+            isJournal
+              ? "px-2 py-0.5 rounded-full hover:text-[var(--text-primary)]"
+              : "hover:text-[var(--text-primary)]"
+          }`}
+          style={
+            isJournal
+              ? {
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  color: "var(--text-secondary)",
+                }
+              : undefined
+          }
           title="Edit created time"
         >
           <span>{createdLabel}</span>
@@ -857,11 +893,21 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               onOpenTimestamps(entry.id, "scheduled");
             }}
             className={`${
-              hidePrimaryOnDesktop && primaryTimeField === "scheduled"
-                ? "inline-flex sm:hidden"
+              hidePrimary && primaryTimeField === "scheduled"
+                ? "hidden"
                 : "inline-flex"
-            } items-center gap-1 hover:underline cursor-pointer`}
-            style={{ color: "var(--color-entity-blue)" }}
+            } items-center gap-1 transition-opacity hover:opacity-80 cursor-pointer ${
+              isJournal ? "px-2 py-0.5 rounded-full" : ""
+            }`}
+            style={{
+              color: "var(--color-entity-blue)",
+              ...(isJournal
+                ? {
+                    backgroundColor:
+                      "color-mix(in srgb, var(--color-entity-blue) 13%, transparent)",
+                  }
+                : {}),
+            }}
             title="Edit scheduled time"
           >
             <CalendarClock className="w-3 h-3" />
@@ -877,11 +923,21 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               onOpenTimestamps(entry.id, "completed");
             }}
             className={`${
-              hidePrimaryOnDesktop && primaryTimeField === "completed"
-                ? "inline-flex sm:hidden"
+              hidePrimary && primaryTimeField === "completed"
+                ? "hidden"
                 : "inline-flex"
-            } items-center gap-1 hover:underline cursor-pointer`}
-            style={{ color: "var(--success)" }}
+            } items-center gap-1 transition-opacity hover:opacity-80 cursor-pointer ${
+              isJournal ? "px-2 py-0.5 rounded-full" : ""
+            }`}
+            style={{
+              color: "var(--success)",
+              ...(isJournal
+                ? {
+                    backgroundColor:
+                      "color-mix(in srgb, var(--success) 13%, transparent)",
+                  }
+                : {}),
+            }}
             title="Edit completed time"
           >
             <CheckCircle2 className="w-3 h-3" />
@@ -934,7 +990,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       e.stopPropagation();
                       onOpenTimestamps(entry.id, "date");
                     }}
-                    className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums hover:text-[var(--text-primary)] hover:underline cursor-pointer"
+                    className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums transition-colors hover:text-[var(--text-primary)] cursor-pointer"
                     style={{ color: "var(--text-muted)" }}
                     title="Edit date"
                   >
@@ -947,7 +1003,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     e.stopPropagation();
                     onOpenTimestamps(entry.id, primaryTimeField);
                   }}
-                  className="text-[11px] font-mono tabular-nums hover:underline cursor-pointer"
+                  className="text-[11px] font-mono tabular-nums transition-opacity hover:opacity-75 cursor-pointer"
                   style={{ color: primaryTimeColor }}
                   title="Edit timestamp"
                 >
@@ -1003,23 +1059,27 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
 
     if (displayMode === "rail") {
+      const spineColor = nested
+        ? "color-mix(in srgb, var(--accent) 28%, var(--spine-line))"
+        : "var(--spine-line)";
+      const spineLeftClass = nested
+        ? "left-[18px] sm:left-[20px]"
+        : "left-[20px] sm:left-[24px]";
+      const spineTopHeightClass = nested ? "h-[20px]" : "h-[22px]";
+      const spineBottomTopClass = nested ? "top-[20px]" : "top-[22px]";
+
       return (
-        <div
-          key={entry.id}
-          onClick={() => openEntryDetail(entry)}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            onOpenContextMenu({ kind: "entry", entry }, e);
-          }}
-          className={`group relative flex items-start gap-2.5 sm:gap-0 cursor-pointer ${
-            nested ? "py-1" : "py-1.5"
-          }`}
-        >
-          {/* Desktop Left Timestamp Gutter; hidden on mobile so rows stack into single-column */}
+        <React.Fragment key={entry.id}>
+          {/* Left Auto-Sized Mobile / Fixed Desktop Timestamp Gutter */}
           <div
-            className={`hidden sm:flex ${
-              nested ? "w-[64px] pr-2.5" : "w-[76px] pr-3"
-            } shrink-0 justify-end pt-1`}
+            onClick={() => openEntryDetail(entry)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              onOpenContextMenu({ kind: "entry", entry }, e);
+            }}
+            className={`flex items-start justify-end cursor-pointer ${
+              nested ? "pr-2 sm:pr-2.5 pt-2" : "pr-2.5 sm:pr-3 pt-2.5"
+            }`}
           >
             <div className="h-6 flex items-center justify-end">
               <button
@@ -1028,7 +1088,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   e.stopPropagation();
                   onOpenTimestamps(entry.id, primaryTimeField);
                 }}
-                className="text-[11px] font-mono tabular-nums hover:underline cursor-pointer text-right"
+                className="text-[11px] font-mono tabular-nums whitespace-nowrap transition-colors hover:text-[var(--text-primary)] cursor-pointer text-right"
                 style={{ color: primaryTimeColor }}
                 title="Edit primary timestamp"
               >
@@ -1037,11 +1097,32 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             </div>
           </div>
 
+          {/* Right Spine-Through-Icon + Entry Row */}
           <div
-            className={`flex-1 min-w-0 flex items-start gap-2.5 ${
-              nested ? "sm:pl-2.5" : "sm:pl-3.5"
+            onClick={() => openEntryDetail(entry)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              onOpenContextMenu({ kind: "entry", entry }, e);
+            }}
+            className={`group relative flex items-start gap-2.5 min-w-0 cursor-pointer ${
+              nested ? "py-1 pl-2 sm:pl-2.5" : "py-1.5 pl-2.5 sm:pl-3.5"
             }`}
           >
+            {!railPos?.isFirst && (
+              <div
+                aria-hidden="true"
+                className={`absolute ${spineLeftClass} top-0 ${spineTopHeightClass} -translate-x-1/2 w-px pointer-events-none`}
+                style={{ backgroundColor: spineColor }}
+              />
+            )}
+            {!railPos?.isLast && (
+              <div
+                aria-hidden="true"
+                className={`absolute ${spineLeftClass} ${spineBottomTopClass} bottom-0 -translate-x-1/2 w-px pointer-events-none`}
+                style={{ backgroundColor: spineColor }}
+              />
+            )}
+
             <div className="relative z-10 shrink-0 pt-1">
               <div className="h-6 flex items-center justify-center">
                 {renderSpineNode(entry, nested)}
@@ -1066,7 +1147,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               </div>
             </div>
           </div>
-        </div>
+        </React.Fragment>
       );
     }
 
@@ -1107,7 +1188,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   false,
                   () => setEditingBodyId(entry.id),
                 )}
-                {renderMetadataRow(false, "mt-1")}
+                {renderMetadataRow(false, "mt-1.5")}
                 {isEditingThisBody ? (
                   <JournalInlineBodyEditor
                     entry={entry}
@@ -1136,10 +1217,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       e.stopPropagation();
                       setEditingBodyId(entry.id);
                     }}
-                    className="mt-2 block w-full text-left text-xs cursor-text rounded-lg -mx-1.5 px-1.5 py-0.5 opacity-55 sm:opacity-0 sm:group-hover:opacity-80 focus:opacity-95 transition-opacity hover:bg-[var(--bg-surface-hover)]/45"
-                    style={{ color: "var(--text-muted)" }}
+                    className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
+                    }}
                   >
-                    Write a note...
+                    <span>Write your thoughts...</span>
                   </button>
                 ) : null}
               </div>
@@ -1235,13 +1320,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       <div
         key={block.id}
         className={`relative z-10 ${displayMode === "cards" ? "my-0" : "my-2.5"} ${
+          displayMode === "rail" ? "col-span-2 sm:ml-[76px] sm:pl-3.5" : ""
+        } ${
           displayMode === "default"
             ? "ml-3.5"
             : displayMode === "compact"
               ? "ml-2.5"
-              : displayMode === "rail"
-                ? "sm:ml-[76px] sm:pl-3.5"
-                : ""
+              : ""
         }`}
       >
         <div
@@ -1328,32 +1413,36 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             }}
           >
             {children.length > 0 ? (
-              <div
-                className={`relative ${
-                  displayMode === "cards" ? "space-y-1.5" : ""
-                }`}
-              >
-                {showSpineRail && (
-                  <div
-                    className="absolute left-[9.5px] top-3 bottom-3 w-px"
-                    style={{
-                      backgroundColor:
-                        "color-mix(in srgb, var(--accent) 28%, var(--spine-line))",
-                    }}
-                    aria-hidden="true"
-                  />
-                )}
-                {displayMode === "rail" && (
-                  <div
-                    className="hidden sm:block absolute left-[64px] top-1.5 bottom-1.5 w-px pointer-events-none"
-                    style={{ backgroundColor: "var(--border-subtle)" }}
-                    aria-hidden="true"
-                  />
-                )}
-                {children.map((child) =>
-                  renderEntryRow(child, true, contextDayKey),
-                )}
-              </div>
+              displayMode === "rail" ? (
+                <div className="grid grid-cols-[max-content_1fr] sm:grid-cols-[64px_1fr]">
+                  {children.map((child, idx) =>
+                    renderEntryRow(child, true, contextDayKey, {
+                      isFirst: idx === 0,
+                      isLast: idx === children.length - 1,
+                    }),
+                  )}
+                </div>
+              ) : (
+                <div
+                  className={`relative ${
+                    displayMode === "cards" ? "space-y-1.5" : ""
+                  }`}
+                >
+                  {showSpineRail && (
+                    <div
+                      className="absolute left-[9.5px] top-3 bottom-3 w-px"
+                      style={{
+                        backgroundColor:
+                          "color-mix(in srgb, var(--accent) 28%, var(--spine-line))",
+                      }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {children.map((child) =>
+                    renderEntryRow(child, true, contextDayKey),
+                  )}
+                </div>
+              )
             ) : (
               <div
                 className="py-2 pl-2 text-xs font-mono tabular-nums"
@@ -1439,6 +1528,31 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       );
     }
 
+    if (displayMode === "rail") {
+      return (
+        <div className="grid grid-cols-[max-content_1fr] sm:grid-cols-[76px_1fr]">
+          {topLevel.map((entry, idx) => {
+            if (entry.type === "timeblock") {
+              return renderTimeBlock(
+                entry,
+                blockChildren.get(entry.id) || [],
+                contextDayKey,
+              );
+            }
+            const isFirst =
+              idx === 0 || topLevel[idx - 1]?.type === "timeblock";
+            const isLast =
+              idx === topLevel.length - 1 ||
+              topLevel[idx + 1]?.type === "timeblock";
+            return renderEntryRow(entry, false, contextDayKey, {
+              isFirst,
+              isLast,
+            });
+          })}
+        </div>
+      );
+    }
+
     return (
       <div
         className={`relative ${
@@ -1453,13 +1567,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           <div
             className={`absolute ${spineLeftClass} top-4 bottom-4 w-px`}
             style={{ backgroundColor: "var(--spine-line)" }}
-            aria-hidden="true"
-          />
-        )}
-        {displayMode === "rail" && topLevel.length > 0 && (
-          <div
-            className="hidden sm:block absolute left-[76px] top-1.5 bottom-1.5 w-px pointer-events-none"
-            style={{ backgroundColor: "var(--border-subtle)" }}
             aria-hidden="true"
           />
         )}

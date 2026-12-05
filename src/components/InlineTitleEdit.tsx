@@ -6,6 +6,8 @@ interface InlineTitleEditProps {
   onContinueToBody?: () => void;
   allowMobileEdit?: boolean;
   disabled?: boolean;
+  seamless?: boolean;
+  singleLine?: boolean;
   className?: string;
   style?: React.CSSProperties;
   placeholder?: string;
@@ -17,6 +19,8 @@ export const InlineTitleEdit: React.FC<InlineTitleEditProps> = ({
   onContinueToBody,
   allowMobileEdit = false,
   disabled = false,
+  seamless = false,
+  singleLine = false,
   className = '',
   style,
   placeholder = 'Untitled',
@@ -105,7 +109,11 @@ export const InlineTitleEdit: React.FC<InlineTitleEditProps> = ({
           }
         }}
         placeholder={placeholder}
-        className={`w-full resize-none overflow-hidden bg-[var(--bg-surface-subtle)] border-0 outline-none rounded-md px-1.5 -mx-1.5 py-0.5 m-0 leading-snug ring-1 ring-[var(--accent)]/40 transition-colors ${className}`}
+        className={
+          seamless
+            ? `w-full resize-none overflow-hidden bg-transparent border-0 outline-none ring-0 focus:ring-0 focus:outline-none rounded-none px-0 py-0.5 m-0 leading-snug ${className}`
+            : `w-full resize-none overflow-hidden bg-[var(--bg-surface-subtle)] border-0 outline-none rounded-md px-1.5 -mx-1.5 py-0.5 m-0 leading-snug ring-1 ring-[var(--accent)]/40 transition-colors ${className}`
+        }
         style={{
           color: 'var(--text-primary)',
           ...style,
@@ -117,11 +125,21 @@ export const InlineTitleEdit: React.FC<InlineTitleEditProps> = ({
   return (
     <span
       onClick={startEditing}
-      className={`block break-words leading-snug rounded-md px-1.5 -mx-1.5 py-0.5 transition-colors ${
-        !disabled ? 'sm:cursor-text sm:hover:bg-[var(--bg-surface-hover)]/75' : ''
+      className={`block ${singleLine ? 'truncate' : 'break-words'} leading-snug ${
+        seamless
+          ? 'px-0 py-0.5'
+          : 'rounded-md px-1.5 -mx-1.5 py-0.5 transition-colors'
+      } ${
+        !disabled
+          ? seamless
+            ? 'sm:cursor-text'
+            : 'sm:cursor-text sm:hover:bg-[var(--bg-surface-hover)]/75'
+          : ''
       } ${
         allowMobileEdit && !disabled
-          ? 'cursor-text hover:bg-[var(--bg-surface-hover)]/75'
+          ? seamless
+            ? 'cursor-text'
+            : 'cursor-text hover:bg-[var(--bg-surface-hover)]/75'
           : ''
       } ${className}`}
       style={style}

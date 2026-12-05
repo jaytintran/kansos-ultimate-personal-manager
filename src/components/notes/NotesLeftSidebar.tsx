@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowLeft,
   BookOpen,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -23,7 +24,6 @@ import {
   Search,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
@@ -35,6 +35,7 @@ import {
   wouldCreateNotebookCycle,
   wouldCreateParentCycle,
 } from "../../lib/noteGraphUtils";
+import { isVisibleOnTimeline } from "../../utils/date";
 import type { Entry, NoteNotebook } from "../../types";
 import {
   makeNotebookTabKey,
@@ -48,6 +49,7 @@ export const MAX_NOTES_SIDEBAR_WIDTH = 380;
 
 export type NotesScope =
   | { kind: "all" }
+  | { kind: "timeline" }
   | { kind: "book_notes" }
   | { kind: "list_notes" }
   | { kind: "unfiled" }
@@ -71,6 +73,7 @@ export interface NotesWorkspaceTreeProps {
   openTabIds?: string[];
   onSelectScope: (scope: NotesScope) => void;
   onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
+  onOpenQuickSwitcher?: () => void;
   onPinScopeTab?: (tabKey: string) => void;
   onCreateNote: (options: {
     notebookId?: string | null;
@@ -187,6 +190,7 @@ const NotesWorkspaceTreeBody: React.FC<
   openTabIds = [],
   onSelectScope,
   onOpenNote,
+  onOpenQuickSwitcher,
   onPinScopeTab,
   onCreateNote,
   onOpenTemplateModal,
@@ -207,7 +211,6 @@ const NotesWorkspaceTreeBody: React.FC<
   onReorderNoteSibling,
 }) => {
   const isTab = variant === "tab";
-  const [sidebarSearch, setSidebarSearch] = useState("");
   const [sectionsCollapsed, setSectionsCollapsed] = useState<{
     smart: boolean;
     notebooks: boolean;
@@ -296,7 +299,7 @@ const NotesWorkspaceTreeBody: React.FC<
   );
   const openTabIdSet = useMemo(() => new Set(openTabIds), [openTabIds]);
 
-  const normalizedSidebarSearch = sidebarSearch.trim().toLowerCase();
+  const normalizedSidebarSearch = "";
 
   const focusedNotebook = useMemo(
     () => (focusedNotebookId ? notebookMap.get(focusedNotebookId) ?? null : null),
@@ -400,7 +403,10 @@ const NotesWorkspaceTreeBody: React.FC<
   const unfiledNotes = useMemo(
     () =>
       allNotes.filter(
-        (n) => (!n.notebookId || !notebookMap.has(n.notebookId)) && !n.bookLink,
+        (n) =>
+          (!n.notebookId || !notebookMap.has(n.notebookId)) &&
+          !n.bookLink &&
+          !isVisibleOnTimeline(n),
       ),
     [allNotes, notebookMap],
   );
@@ -1402,6 +1408,11 @@ const NotesWorkspaceTreeBody: React.FC<
         icon: BookOpen,
       },
       {
+        kind: "timeline" as const,
+        label: "Timeline",
+        icon: CalendarDays,
+      },
+      {
         kind: "book_notes" as const,
         label: "Books",
         icon: Library,
@@ -1418,11 +1429,8 @@ const NotesWorkspaceTreeBody: React.FC<
         isDropUnfiled: true as const,
       },
     ];
-    if (!normalizedSidebarSearch) return base;
-    return base.filter((item) =>
-      item.label.toLowerCase().includes(normalizedSidebarSearch),
-    );
-  }, [normalizedSidebarSearch]);
+    return base;
+  }, []);
 
   const visibleRootNotebooks = useMemo(
     () =>
@@ -1460,50 +1468,48 @@ const NotesWorkspaceTreeBody: React.FC<
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Sidebar Quick-Search Box (matches Lists View Find list...) */}
+      {/* Master Search Quick Switcher Trigger */}
       <div className={isTab ? "px-4 pt-3 pb-1 shrink-0" : "px-2.5 pt-2.5 pb-1 shrink-0"}>
-        <div
-          className={`${
+        <button
+          type="button"
+          onClick={() => onOpenQuickSwitcher?.()}
+          title="Master Search (Ctrl+K)"
+          aria-label="Master Search"
+          className={`w-full ${
             isTab ? "h-9 px-3" : "h-8 px-2.5"
-          } rounded-lg border flex items-center gap-2`}
+          } rounded-lg border flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer`}
           style={{
             backgroundColor: isTab ? "var(--bg-surface)" : "var(--bg-canvas)",
             borderColor: "var(--border-subtle)",
+            color: "var(--text-secondary)",
           }}
         >
-          <Search
-            className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-            style={{ color: "var(--text-muted)" }}
-          />
-          <input
-            type="text"
-            value={sidebarSearch}
-            onChange={(e) => setSidebarSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && sidebarSearch) {
-                e.stopPropagation();
-                setSidebarSearch("");
-              }
-            }}
-            placeholder="Find notebook or page..."
-            aria-label="Filter notebooks and pages in workspace"
-            className={`flex-1 min-w-0 bg-transparent outline-none placeholder:opacity-60 ${
-              isTab ? "text-[13px]" : "text-xs"
-            }`}
-            style={{ color: "var(--text-primary)" }}
-          />
-          {sidebarSearch && (
-            <button
-              type="button"
-              onClick={() => setSidebarSearch("")}
-              aria-label="Clear sidebar search"
-              className="opacity-70 hover:opacity-100 cursor-pointer"
+          <span className="flex items-center gap-2 min-w-0">
+            <Search
+              className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
               style={{ color: "var(--text-muted)" }}
+            />
+            <span
+              className={`font-medium truncate ${
+                isTab ? "text-[13px]" : "text-xs"
+              }`}
+              style={{ color: "var(--text-primary)" }}
             >
-              <X className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
-            </button>
+              Master Search
+            </span>
+          </span>
+          {!isTab && (
+            <kbd
+              className="text-[10px] font-mono px-1 rounded border shrink-0"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
+              }}
+            >
+              ⌘K
+            </kbd>
           )}
-        </div>
+        </button>
       </div>
 
       <div
@@ -1861,7 +1867,7 @@ const NotesWorkspaceTreeBody: React.FC<
                 <div className={isTab ? "space-y-1" : "space-y-0.5"}>
                   {visibleRootNotebooks.map((nb) => renderNotebookNode(nb, 0))}
 
-                  {notebooks.length === 0 && !normalizedSidebarSearch && (
+                  {notebooks.length === 0 && (
                     <p
                       className="px-2 py-1 text-xs"
                       style={{ color: "var(--text-muted)" }}
@@ -1869,17 +1875,6 @@ const NotesWorkspaceTreeBody: React.FC<
                       No notebooks yet
                     </p>
                   )}
-                  {normalizedSidebarSearch &&
-                    visibleRootNotebooks.length === 0 &&
-                    visibleUnfiledRootPages.length === 0 &&
-                    smartViewItems.length === 0 && (
-                      <p
-                        className="px-2 py-3 text-xs text-center"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        No notebooks or pages match &ldquo;{sidebarSearch.trim()}&rdquo;
-                      </p>
-                    )}
                 </div>
               )}
             </div>

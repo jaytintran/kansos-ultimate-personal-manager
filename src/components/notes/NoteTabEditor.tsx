@@ -1584,16 +1584,17 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             <button
               type="button"
               onClick={onOpenQuickSwitcher}
-              title="Quick Switcher (Ctrl+K)"
-              aria-label="Open Quick Switcher"
-              className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              title="Master Search (Ctrl+K)"
+              aria-label="Master Search"
+              className="inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-secondary)",
               }}
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span>Master Search</span>
             </button>
           )}
 
