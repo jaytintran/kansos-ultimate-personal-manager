@@ -151,6 +151,9 @@ export function useVaultStreamDrag({
   const pendingRef = useRef<PendingDragState | null>(null);
   const activeDragRef = useRef<ActiveStreamDragState | null>(null);
   const activeDropRef = useRef<VaultPointerDropTarget | null>(null);
+  const pointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const previewElRef = useRef<HTMLDivElement | null>(null);
+  const hitTestRafRef = useRef<number>(0);
   const heldKeysRef = useRef<{ up: boolean; down: boolean }>({
     up: false,
     down: false,
@@ -262,6 +265,27 @@ export function useVaultStreamDrag({
     [resolveDropTargetAtPoint],
   );
 
+  const cancelScheduledDropUpdate = useCallback(() => {
+    if (hitTestRafRef.current) {
+      window.cancelAnimationFrame(hitTestRafRef.current);
+      hitTestRafRef.current = 0;
+    }
+  }, []);
+
+  const scheduleDropTargetUpdate = useCallback(
+    (streamIds: string[]) => {
+      if (hitTestRafRef.current) return;
+      hitTestRafRef.current = window.requestAnimationFrame(() => {
+        hitTestRafRef.current = 0;
+        const active = activeDragRef.current;
+        if (!active) return;
+        const { x, y } = pointerPosRef.current;
+        updateDropTarget(x, y, streamIds);
+      });
+    },
+    [updateDropTarget],
+  );
+
   const clearPending = useCallback(() => {
     const p = pendingRef.current;
     if (p?.holdTimerId !== null && p?.holdTimerId !== undefined) {
@@ -273,6 +297,7 @@ export function useVaultStreamDrag({
   const stopActiveDrag = useCallback(
     (markJustDragged: boolean) => {
       clearPending();
+      cancelScheduledDropUpdate();
       activeDragRef.current = null;
       activeDropRef.current = null;
       heldKeysRef.current.up = false;
@@ -287,7 +312,7 @@ export function useVaultStreamDrag({
         justDraggedUntilRef.current = Date.now() + 260;
       }
     },
-    [clearPending],
+    [clearPending, cancelScheduledDropUpdate],
   );
 
   const activateDrag = useCallback(
@@ -317,6 +342,7 @@ export function useVaultStreamDrag({
           // Ignore haptics errors
         }
       }
+      pointerPosRef.current = { x: pending.lastX, y: pending.lastY };
       const nextState: ActiveStreamDragState = {
         streamIds: pending.streamIds,
         leadStream: pending.leadStream,
@@ -409,14 +435,14 @@ export function useVaultStreamDrag({
       const active = activeDragRef.current;
       if (!active) return;
 
-      const updated: ActiveStreamDragState = {
-        ...active,
-        clientX: e.clientX,
-        clientY: e.clientY,
-      };
-      activeDragRef.current = updated;
-      setDragState(updated);
-      updateDropTarget(e.clientX, e.clientY, active.streamIds);
+      pointerPosRef.current.x = e.clientX;
+      pointerPosRef.current.y = e.clientY;
+      if (previewElRef.current) {
+        const offsetY = active.pointerType === "touch" ? -56 : 14;
+        const offsetX = active.pointerType === "touch" ? -80 : 14;
+        previewElRef.current.style.transform = `translate3d(${Math.round(e.clientX + offsetX)}px, ${Math.round(e.clientY + offsetY)}px, 0)`;
+      }
+      scheduleDropTargetUpdate(active.streamIds);
     };
 
     const commitDropAndStop = (clientX: number, clientY: number) => {
@@ -489,7 +515,7 @@ export function useVaultStreamDrag({
       if (dy !== 0) {
         e.preventDefault();
         target.el.scrollTop += dy;
-        updateDropTarget(active.clientX, active.clientY, active.streamIds);
+        scheduleDropTargetUpdate(active.streamIds);
       }
     };
 
@@ -551,6 +577,7 @@ export function useVaultStreamDrag({
     window.addEventListener("blur", onWindowBlur);
 
     return () => {
+      cancelScheduledDropUpdate();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
@@ -564,11 +591,12 @@ export function useVaultStreamDrag({
   }, [
     enabled,
     activateDrag,
+    cancelScheduledDropUpdate,
     clearPending,
     getScrollTargetForPoint,
     resolveDropTargetAtPoint,
+    scheduleDropTargetUpdate,
     stopActiveDrag,
-    updateDropTarget,
   ]);
 
   // Smooth rAF loop for edge auto-scrolling & held W/S keyboard scrolling
@@ -586,7 +614,7 @@ export function useVaultStreamDrag({
       const active = activeDragRef.current;
       if (!active) return;
 
-      const { clientX, clientY } = active;
+      const { x: clientX, y: clientY } = pointerPosRef.current;
       let didScroll = false;
 
       const keyDir =
@@ -793,19 +821,23 @@ export function useVaultStreamDrag({
       }
     })();
 
+    const initialX = pointerPosRef.current.x || dragState.clientX;
+    const initialY = pointerPosRef.current.y || dragState.clientY;
+
     return createPortal(
       <div
+        ref={previewElRef}
         aria-hidden="true"
-        className="fixed top-0 left-0 z-[95] pointer-events-none select-none"
+        className="fixed top-0 left-0 z-[95] pointer-events-none select-none will-change-transform"
         style={{
-          transform: `translate3d(${Math.round(dragState.clientX + offsetX)}px, ${Math.round(dragState.clientY + offsetY)}px, 0)`,
+          transform: `translate3d(${Math.round(initialX + offsetX)}px, ${Math.round(initialY + offsetY)}px, 0)`,
         }}
       >
         <div
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border shadow-xl max-w-[260px] transition-colors ${
+          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border shadow-xl max-w-[260px] ${
             activeDropTarget
               ? "border-[var(--accent)] bg-[var(--bg-elevated)]"
-              : "border-[var(--border-strong)] bg-[var(--bg-elevated)]/95"
+              : "border-[var(--border-strong)] bg-[var(--bg-elevated)]"
           }`}
           style={{ boxShadow: "var(--shadow-popover)" }}
         >

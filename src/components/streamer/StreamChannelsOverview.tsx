@@ -66,6 +66,7 @@ interface StreamChannelsOverviewProps {
   onBrokenThumb: (streamId: string) => void;
   activeStreamDropTarget: VaultPointerDropTarget | null;
   activeDragStreamIds: Set<string>;
+  isDraggingStreams?: boolean;
   onStreamPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressStreamClick: () => boolean;
   draggingChannelName: string | null;
@@ -77,6 +78,7 @@ interface StreamChannelsOverviewProps {
     e: React.PointerEvent,
   ) => void;
   shouldSuppressChannelClick: () => boolean;
+  mainScrollRef?: React.RefObject<HTMLDivElement | null>;
   splitListScrollRef?: React.RefObject<HTMLDivElement | null>;
   onToggleSelectStream: (streamId: string) => void;
   onToggleSelectChannel: (channelName: string) => void;
@@ -107,6 +109,454 @@ interface StreamChannelsOverviewProps {
   onOpenChannelDelete: (channelName: string) => void;
 }
 
+const CHANNEL_BATCH_SIZE = 48;
+
+function renderChannelGlyph(ch: ChannelSummaryEntry, sizeClass = 'w-4 h-4') {
+  const iconColor = ch.meta.color || 'var(--accent)';
+  if (ch.meta.icon) {
+    return (
+      <DynamicIcon
+        name={ch.meta.icon}
+        className={`${sizeClass} shrink-0`}
+        style={{ color: iconColor }}
+      />
+    );
+  }
+  return <Tv className={`${sizeClass} shrink-0`} style={{ color: iconColor }} />;
+}
+
+interface ChannelStreamCardProps {
+  item: StreamItem;
+  inGrid: boolean;
+  isSelected: boolean;
+  isBeingDragged: boolean;
+  reorderPosition: 'before' | 'after' | null;
+  isBrokenThumb: boolean;
+  cardDensity: 'standard' | 'compact';
+  bulkMode: boolean;
+  isCustomStreamSort: boolean;
+  isDraggingAny: boolean;
+  onPointerDown: (streamId: string, e: React.PointerEvent) => void;
+  shouldSuppressClick: () => boolean;
+  onToggleSelect: (streamId: string) => void;
+  onEditStream: (streamId: string) => void;
+  onBrokenThumb: (streamId: string) => void;
+  onStackStream: (streamId: string) => void;
+  onToggleFavorite: (streamId: string, nextFavorite: boolean) => void;
+}
+
+const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
+  item,
+  inGrid,
+  isSelected,
+  isBeingDragged,
+  reorderPosition,
+  isBrokenThumb,
+  cardDensity,
+  bulkMode,
+  isCustomStreamSort,
+  isDraggingAny,
+  onPointerDown,
+  shouldSuppressClick,
+  onToggleSelect,
+  onEditStream,
+  onBrokenThumb,
+  onStackStream,
+  onToggleFavorite,
+}) => (
+  <div
+    data-vault-reorder-id={item.id}
+    data-vault-reorder-axis="x"
+    onPointerDown={(e) => onPointerDown(item.id, e)}
+    className={`relative ${cardDensity === 'compact' ? 'w-52' : 'w-64'} shrink-0 rounded-xl border flex flex-col [content-visibility:auto] ${
+      isDraggingAny ? '' : 'transition-colors duration-150'
+    } ${isBeingDragged ? 'opacity-45' : ''} ${
+      isSelected ? 'ring-2 ring-[var(--accent)]' : ''
+    } ${reorderPosition ? 'ring-1 ring-[var(--accent)]/60' : ''}`}
+    style={{
+      containIntrinsicSize: cardDensity === 'compact' ? '208px 230px' : '256px 270px',
+      backgroundColor: 'var(--bg-surface)',
+      borderColor: reorderPosition || isSelected || inGrid ? 'var(--accent)' : 'var(--border-subtle)',
+    }}
+  >
+    {reorderPosition && (
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute top-1.5 bottom-1.5 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
+          reorderPosition === 'before' ? 'left-0.5' : 'right-0.5'
+        }`}
+      />
+    )}
+
+    <div className="rounded-[11px] overflow-hidden flex-1 flex flex-col">
+      <div className="relative aspect-video w-full overflow-hidden bg-[var(--bg-surface-subtle)]">
+        <button
+          type="button"
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
+          onClick={() => {
+            if (shouldSuppressClick()) return;
+            if (bulkMode) {
+              onToggleSelect(item.id);
+            } else {
+              onEditStream(item.id);
+            }
+          }}
+          className="w-full h-full text-left group select-none"
+        >
+          {!isBrokenThumb ? (
+            <img
+              src={item.thumbnailUrl}
+              alt={item.customLabel || item.title}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onError={() => onBrokenThumb(item.id)}
+              className="w-full h-full object-cover pointer-events-none select-none"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)] pointer-events-none">
+              <MonitorPlay className="w-6 h-6" />
+            </div>
+          )}
+        </button>
+
+        {(bulkMode || isSelected) && (
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelect(item.id);
+            }}
+            className="absolute top-2 left-2 w-5 h-5 rounded-md border flex items-center justify-center z-20 shadow-md cursor-pointer"
+            style={{
+              backgroundColor: isSelected ? 'var(--accent)' : 'var(--bg-surface)',
+              borderColor: isSelected ? 'var(--accent)' : 'var(--border-strong)',
+              color: 'var(--accent-fg)',
+            }}
+            aria-label="Select stream"
+          >
+            {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+          </button>
+        )}
+
+        {inGrid && !bulkMode && !isSelected && (
+          <span
+            className="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-tight pointer-events-none"
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            Stacked
+          </span>
+        )}
+      </div>
+
+      <div className={`${cardDensity === 'compact' ? 'p-2.5' : 'p-3'} flex-1 flex flex-col justify-between gap-2`}>
+        <div className="flex items-start gap-1.5 min-w-0">
+          {isCustomStreamSort && (
+            <div
+              aria-hidden="true"
+              title="Drag to reorder stream"
+              className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+            >
+              <GripVertical className="w-3.5 h-3.5" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (shouldSuppressClick()) return;
+                if (bulkMode) {
+                  onToggleSelect(item.id);
+                } else {
+                  onEditStream(item.id);
+                }
+              }}
+              className="text-left w-full"
+            >
+              <h4 className="text-xs font-semibold leading-snug line-clamp-2">
+                {item.customLabel || item.title}
+              </h4>
+            </button>
+            <p
+              className="text-[11px] truncate mt-0.5"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {item.category || 'General'}
+            </p>
+          </div>
+        </div>
+
+        <div
+          className="flex items-center justify-between gap-1 pt-1.5 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={() => onStackStream(item.id)}
+            className="h-6 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+            style={{
+              backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
+              borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
+              color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
+            }}
+          >
+            <Plus className="w-2.5 h-2.5" />
+            <span>{inGrid ? 'Layer' : 'Stack'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={() => onToggleFavorite(item.id, !item.favorite)}
+            className="h-6 w-6 rounded-md flex items-center justify-center cursor-pointer"
+            style={{
+              color: item.favorite ? 'var(--warning)' : 'var(--text-muted)',
+            }}
+            aria-label={item.favorite ? 'Unfavorite' : 'Favorite'}
+          >
+            <Star className={`w-3 h-3 ${item.favorite ? 'fill-current' : ''}`} />
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+));
+
+interface ChannelDetailRowProps {
+  item: StreamItem;
+  inGrid: boolean;
+  isSelected: boolean;
+  isBeingDragged: boolean;
+  reorderPosition: 'before' | 'after' | null;
+  isBrokenThumb: boolean;
+  bulkMode: boolean;
+  isCustomStreamSort: boolean;
+  isDraggingAny: boolean;
+  onPointerDown: (streamId: string, e: React.PointerEvent) => void;
+  shouldSuppressClick: () => boolean;
+  onToggleSelect: (streamId: string) => void;
+  onEditStream: (streamId: string) => void;
+  onBrokenThumb: (streamId: string) => void;
+  onIncrementListen: (streamId: string) => void;
+  onToggleFavorite: (streamId: string, nextFavorite: boolean) => void;
+  onToggleInGrid: (streamId: string) => void;
+  onStackStream: (streamId: string) => void;
+}
+
+const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
+  item,
+  inGrid,
+  isSelected,
+  isBeingDragged,
+  reorderPosition,
+  isBrokenThumb,
+  bulkMode,
+  isCustomStreamSort,
+  isDraggingAny,
+  onPointerDown,
+  shouldSuppressClick,
+  onToggleSelect,
+  onEditStream,
+  onBrokenThumb,
+  onIncrementListen,
+  onToggleFavorite,
+  onToggleInGrid,
+  onStackStream,
+}) => {
+  const dropShadow = reorderPosition
+    ? reorderPosition === 'before'
+      ? 'inset 0 2.5px 0 var(--accent)'
+      : 'inset 0 -2.5px 0 var(--accent)'
+    : undefined;
+
+  return (
+    <div
+      data-vault-reorder-id={item.id}
+      data-vault-reorder-axis="y"
+      onPointerDown={(e) => onPointerDown(item.id, e)}
+      className={`px-4 py-2.5 flex items-center justify-between gap-3 [content-visibility:auto] ${
+        isDraggingAny ? '' : 'hover:bg-[var(--bg-surface-hover)]/50 transition-colors'
+      } ${isBeingDragged ? 'opacity-45' : ''}`}
+      style={{
+        containIntrinsicSize: 'auto 58px',
+        boxShadow: dropShadow,
+        backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
+      }}
+    >
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        {(bulkMode || isSelected) && (
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelect(item.id);
+            }}
+            className="w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer"
+            style={{
+              backgroundColor: isSelected ? 'var(--accent)' : 'var(--bg-surface)',
+              borderColor: isSelected ? 'var(--accent)' : 'var(--border-strong)',
+              color: 'var(--accent-fg)',
+            }}
+            aria-label="Select stream"
+          >
+            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+          </button>
+        )}
+
+        {isCustomStreamSort && (
+          <div
+            aria-hidden="true"
+            title="Drag to reorder stream"
+            className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+          >
+            <GripVertical className="w-3.5 h-3.5" />
+          </div>
+        )}
+
+        <button
+          type="button"
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
+          onClick={() => {
+            if (shouldSuppressClick()) return;
+            if (bulkMode) {
+              onToggleSelect(item.id);
+            } else {
+              onEditStream(item.id);
+            }
+          }}
+          className="w-16 h-9 rounded-md overflow-hidden border shrink-0 bg-[var(--bg-surface-subtle)] select-none"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {!isBrokenThumb ? (
+            <img
+              src={item.thumbnailUrl}
+              alt={item.customLabel || item.title}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onError={() => onBrokenThumb(item.id)}
+              className="w-full h-full object-cover pointer-events-none select-none"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center pointer-events-none">
+              <MonitorPlay className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
+            </div>
+          )}
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => {
+              if (shouldSuppressClick()) return;
+              if (bulkMode) {
+                onToggleSelect(item.id);
+              } else {
+                onEditStream(item.id);
+              }
+            }}
+            className="text-xs font-semibold truncate block max-w-full text-left hover:underline"
+          >
+            {item.customLabel || item.title}
+          </button>
+          <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+            {[
+              item.category || 'General',
+              item.tags.length > 0 ? item.tags.slice(0, 3).map((t) => `#${t}`).join(' ') : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          data-no-stream-drag="true"
+          onClick={() => onIncrementListen(item.id)}
+          className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          style={{ color: 'var(--text-muted)' }}
+          title="Log +1 listen"
+        >
+          <Headphones className="w-3 h-3" />
+          <span>{item.listenCount ?? 0}</span>
+        </button>
+
+        <button
+          type="button"
+          data-no-stream-drag="true"
+          onClick={() => onToggleFavorite(item.id, !item.favorite)}
+          className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer"
+          style={{
+            color: item.favorite ? 'var(--warning)' : 'var(--text-muted)',
+          }}
+          aria-label={item.favorite ? 'Unfavorite' : 'Favorite'}
+        >
+          <Star className={`w-3.5 h-3.5 ${item.favorite ? 'fill-current' : ''}`} />
+        </button>
+
+        {inGrid ? (
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={() => onToggleInGrid(item.id)}
+            className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--accent)',
+              color: 'var(--accent)',
+            }}
+          >
+            <Check className="w-3 h-3" />
+            <span>Stacked</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={() => onStackStream(item.id)}
+            className="h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-surface-subtle)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Plus className="w-3 h-3" />
+            <span>Stack</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-no-stream-drag="true"
+          onClick={() => onEditStream(item.id)}
+          className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+          aria-label="Edit stream details"
+        >
+          <Pencil className="w-3 h-3" />
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   channels,
   viewMode,
@@ -125,12 +575,14 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   onBrokenThumb,
   activeStreamDropTarget,
   activeDragStreamIds,
+  isDraggingStreams = false,
   onStreamPointerDown,
   shouldSuppressStreamClick,
   draggingChannelName,
   activeChannelDropTarget,
   onChannelPointerDown,
   shouldSuppressChannelClick,
+  mainScrollRef,
   splitListScrollRef,
   onToggleSelectStream,
   onToggleSelectChannel,
@@ -156,6 +608,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   onOpenChannelBatchEdit,
   onOpenChannelDelete,
 }) => {
+  const isDraggingAny = Boolean(isDraggingStreams || draggingChannelName);
   const [renamingChannel, setRenamingChannel] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [selectedSplitChannel, setSelectedSplitChannel] = useState<string | null>(
@@ -170,8 +623,56 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   const [splitPickerQuery, setSplitPickerQuery] = useState('');
   const [splitSearchQuery, setSplitSearchQuery] = useState('');
   const [splitPinnedOnly, setSplitPinnedOnly] = useState(false);
+  const [channelBatchLimit, setChannelBatchLimit] = useState(CHANNEL_BATCH_SIZE);
+  const [splitStreamLimit, setSplitStreamLimit] = useState(CHANNEL_BATCH_SIZE);
+  const [splitChannelListLimit, setSplitChannelListLimit] = useState(CHANNEL_BATCH_SIZE);
+  const [expandedCarousels, setExpandedCarousels] = useState<Record<string, boolean>>({});
+  const [singleDirectoryCol, setSingleDirectoryCol] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false,
+  );
   const mobileStripBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const directoryGridRef = useRef<HTMLDivElement | null>(null);
+  const channelLoadMoreRef = useRef<HTMLDivElement | null>(null);
+  const splitStreamLoadMoreRef = useRef<HTMLDivElement | null>(null);
+  const splitListLoadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setChannelBatchLimit(CHANNEL_BATCH_SIZE);
+  }, [viewMode, searchQuery]);
+
+  useEffect(() => {
+    setSplitStreamLimit(CHANNEL_BATCH_SIZE);
+  }, [selectedSplitChannel]);
+
+  useEffect(() => {
+    setSplitChannelListLimit(CHANNEL_BATCH_SIZE);
+  }, [splitSearchQuery, splitPinnedOnly, viewMode]);
+
+  useEffect(() => {
+    if (viewMode !== 'directory') return;
+    const updateCols = () => {
+      const grid = directoryGridRef.current;
+      if (grid) {
+        const cols = getComputedStyle(grid)
+          .gridTemplateColumns.split(' ')
+          .filter(Boolean).length;
+        if (cols > 0) {
+          setSingleDirectoryCol(cols === 1);
+          return;
+        }
+      }
+      setSingleDirectoryCol(typeof window !== 'undefined' ? window.innerWidth < 640 : false);
+    };
+    updateCols();
+    const gridEl = directoryGridRef.current;
+    if (gridEl && typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateCols);
+      ro.observe(gridEl);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateCols);
+    return () => window.removeEventListener('resize', updateCols);
+  }, [viewMode, cardDensity, channels.length]);
 
   // Keep split selection valid when channels list changes (search, rename, delete)
   useEffect(() => {
@@ -203,6 +704,70 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   );
   const hasPinnedSplit = pinnedChannels.length > 0 && unpinnedChannels.length > 0;
 
+  const visiblePinnedChannels = useMemo(
+    () => pinnedChannels.slice(0, channelBatchLimit),
+    [pinnedChannels, channelBatchLimit],
+  );
+  const visibleUnpinnedChannels = useMemo(() => {
+    const remaining = Math.max(0, channelBatchLimit - visiblePinnedChannels.length);
+    return unpinnedChannels.slice(0, remaining);
+  }, [unpinnedChannels, channelBatchLimit, visiblePinnedChannels.length]);
+
+  const totalVisibleChannelItems =
+    pinnedChannels.length + (hasPinnedSplit && collapseUnpinned ? 0 : unpinnedChannels.length);
+  const hasMoreChannels =
+    (viewMode === 'directory' || viewMode === 'carousels') &&
+    totalVisibleChannelItems > channelBatchLimit;
+
+  useEffect(() => {
+    if (!hasMoreChannels) return;
+    const sentinel = channelLoadMoreRef.current;
+    const rootEl = mainScrollRef?.current ?? null;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setChannelBatchLimit((prev) => prev + CHANNEL_BATCH_SIZE);
+        }
+      },
+      { root: rootEl, rootMargin: '420px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreChannels, channelBatchLimit, mainScrollRef]);
+
+  const activeSplitChannel = useMemo(
+    () => channels.find((c) => c.name === selectedSplitChannel) ?? channels[0] ?? null,
+    [channels, selectedSplitChannel],
+  );
+  const hasMoreSplitStreams =
+    viewMode === 'split' &&
+    Boolean(activeSplitChannel && activeSplitChannel.streams.length > splitStreamLimit);
+
+  useEffect(() => {
+    if (!hasMoreSplitStreams) return;
+    const sentinel = splitStreamLoadMoreRef.current;
+    const rootEl = mainScrollRef?.current ?? null;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setSplitStreamLimit((prev) => prev + CHANNEL_BATCH_SIZE);
+        }
+      },
+      { root: rootEl, rootMargin: '420px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreSplitStreams, splitStreamLimit, mainScrollRef]);
+
+  const handleToggleFavorite = React.useCallback(
+    (streamId: string, nextFavorite: boolean) => {
+      onUpdateStream(streamId, { favorite: nextFavorite });
+    },
+    [onUpdateStream],
+  );
+
   const startInlineRename = (channelName: string) => {
     setRenamingChannel(channelName);
     setRenameDraft(channelName === 'Unknown Channel' ? '' : channelName);
@@ -221,30 +786,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
     setRenameDraft('');
   };
 
-  const isSingleDirectoryColumn = () => {
-    const grid = directoryGridRef.current;
-    if (grid) {
-      const cols = getComputedStyle(grid)
-        .gridTemplateColumns.split(' ')
-        .filter(Boolean).length;
-      if (cols > 0) return cols === 1;
-    }
-    return typeof window !== 'undefined' ? window.innerWidth < 640 : false;
-  };
-
-  const renderChannelIcon = (ch: ChannelSummaryEntry, sizeClass = 'w-4 h-4') => {
-    const iconColor = ch.meta.color || 'var(--accent)';
-    if (ch.meta.icon) {
-      return (
-        <DynamicIcon
-          name={ch.meta.icon}
-          className={`${sizeClass} shrink-0`}
-          style={{ color: iconColor }}
-        />
-      );
-    }
-    return <Tv className={`${sizeClass} shrink-0`} style={{ color: iconColor }} />;
-  };
+  const renderChannelIcon = renderChannelGlyph;
 
   if (channels.length === 0) {
     return (
@@ -659,192 +1201,55 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
           data-no-channel-drag="true"
           className="overflow-x-auto flex gap-3.5 pb-2.5 pt-0.5 scrollbar-none"
         >
-          {ch.streams.map((item) => {
-            const inGrid = activeIdSet.has(item.id);
-            const isSelected = selectedStreamIds.has(item.id);
-            const isBeingDragged = activeDragStreamIds.has(item.id);
+          {(expandedCarousels[ch.name] ? ch.streams : ch.streams.slice(0, CHANNEL_BATCH_SIZE)).map((item) => {
             const reorderTarget =
               activeStreamDropTarget?.kind === 'stream-reorder' &&
               activeStreamDropTarget.streamId === item.id
-                ? activeStreamDropTarget
+                ? activeStreamDropTarget.position
                 : null;
 
             return (
-              <div
+              <ChannelCarouselStreamCard
                 key={item.id}
-                data-vault-reorder-id={item.id}
-                data-vault-reorder-axis="x"
-                onPointerDown={(e) => onStreamPointerDown(item.id, e)}
-                className={`relative ${cardDensity === 'compact' ? 'w-52' : 'w-64'} shrink-0 rounded-xl border flex flex-col transition-all duration-150 ${
-                  isBeingDragged ? 'opacity-45 scale-[0.98]' : ''
-                } ${isSelected ? 'ring-2 ring-[var(--accent)]' : ''} ${
-                  reorderTarget ? 'ring-1 ring-[var(--accent)]/60' : ''
-                }`}
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: reorderTarget
-                    ? 'var(--accent)'
-                    : isSelected || inGrid
-                      ? 'var(--accent)'
-                      : 'var(--border-subtle)',
-                }}
-              >
-                {reorderTarget && (
-                  <div
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute top-1.5 bottom-1.5 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                      reorderTarget.position === 'before' ? '-left-2' : '-right-2'
-                    }`}
-                  />
-                )}
-
-                <div className="rounded-[11px] overflow-hidden flex-1 flex flex-col">
-                  {/* Thumbnail */}
-                  <div className="relative aspect-video w-full overflow-hidden bg-[var(--bg-surface-subtle)]">
-                    <button
-                      type="button"
-                      draggable={false}
-                      onDragStart={(e) => e.preventDefault()}
-                      onClick={() => {
-                        if (shouldSuppressStreamClick()) return;
-                        if (bulkMode) {
-                          onToggleSelectStream(item.id);
-                        } else {
-                          onEditStream(item.id);
-                        }
-                      }}
-                      className="w-full h-full text-left group select-none"
-                    >
-                      {!brokenThumbs[item.id] ? (
-                        <img
-                          src={item.thumbnailUrl}
-                          alt={item.customLabel || item.title}
-                          draggable={false}
-                          referrerPolicy="no-referrer"
-                          onError={() => onBrokenThumb(item.id)}
-                          className="w-full h-full object-cover pointer-events-none select-none"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)] pointer-events-none">
-                          <MonitorPlay className="w-6 h-6" />
-                        </div>
-                      )}
-                    </button>
-
-                    {(bulkMode || isSelected) && (
-                      <button
-                        type="button"
-                        data-no-stream-drag="true"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleSelectStream(item.id);
-                        }}
-                        className="absolute top-2 left-2 w-5 h-5 rounded-md border flex items-center justify-center z-20 shadow-md cursor-pointer"
-                        style={{
-                          backgroundColor: isSelected ? 'var(--accent)' : 'var(--bg-surface)',
-                          borderColor: isSelected ? 'var(--accent)' : 'var(--border-strong)',
-                          color: 'var(--accent-fg)',
-                        }}
-                        aria-label="Select stream"
-                      >
-                        {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                      </button>
-                    )}
-
-                    {inGrid && !bulkMode && !isSelected && (
-                      <span
-                        className="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-tight pointer-events-none"
-                        style={{
-                          backgroundColor: 'var(--accent)',
-                          color: 'var(--accent-fg)',
-                        }}
-                      >
-                        Stacked
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Card Content */}
-                  <div className={`${cardDensity === 'compact' ? 'p-2.5' : 'p-3'} flex-1 flex flex-col justify-between gap-2`}>
-                    <div className="flex items-start gap-1.5 min-w-0">
-                      {isCustomStreamSort && (
-                        <div
-                          aria-hidden="true"
-                          title="Drag to reorder stream"
-                          className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-                        >
-                          <GripVertical className="w-3.5 h-3.5" />
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (shouldSuppressStreamClick()) return;
-                            if (bulkMode) {
-                              onToggleSelectStream(item.id);
-                            } else {
-                              onEditStream(item.id);
-                            }
-                          }}
-                          className="text-left w-full"
-                        >
-                          <h4 className="text-xs font-semibold leading-snug line-clamp-2">
-                            {item.customLabel || item.title}
-                          </h4>
-                        </button>
-                        <p
-                          className="text-[11px] truncate mt-0.5"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          {item.category || 'General'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div
-                      className="flex items-center justify-between gap-1 pt-1.5 border-t"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
-                      <button
-                        type="button"
-                        data-no-stream-drag="true"
-                        onClick={() => onStackStream(item.id)}
-                        className="h-6 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                        style={{
-                          backgroundColor: inGrid
-                            ? 'var(--accent-soft)'
-                            : 'var(--bg-surface-subtle)',
-                          borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
-                          color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
-                        }}
-                      >
-                        <Plus className="w-2.5 h-2.5" />
-                        <span>{inGrid ? 'Layer' : 'Stack'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        data-no-stream-drag="true"
-                        onClick={() =>
-                          onUpdateStream(item.id, { favorite: !item.favorite })
-                        }
-                        className="h-6 w-6 rounded-md flex items-center justify-center cursor-pointer"
-                        style={{
-                          color: item.favorite ? 'var(--warning)' : 'var(--text-muted)',
-                        }}
-                        aria-label={item.favorite ? 'Unfavorite' : 'Favorite'}
-                      >
-                        <Star
-                          className={`w-3 h-3 ${item.favorite ? 'fill-current' : ''}`}
-                        />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
+                item={item}
+                inGrid={activeIdSet.has(item.id)}
+                isSelected={selectedStreamIds.has(item.id)}
+                isBeingDragged={activeDragStreamIds.has(item.id)}
+                reorderPosition={reorderTarget}
+                isBrokenThumb={Boolean(brokenThumbs[item.id])}
+                cardDensity={cardDensity}
+                bulkMode={bulkMode}
+                isCustomStreamSort={isCustomStreamSort}
+                isDraggingAny={isDraggingAny}
+                onPointerDown={onStreamPointerDown}
+                shouldSuppressClick={shouldSuppressStreamClick}
+                onToggleSelect={onToggleSelectStream}
+                onEditStream={onEditStream}
+                onBrokenThumb={onBrokenThumb}
+                onStackStream={onStackStream}
+                onToggleFavorite={handleToggleFavorite}
+              />
             );
           })}
+          {!expandedCarousels[ch.name] && ch.streams.length > CHANNEL_BATCH_SIZE && (
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedCarousels((prev) => ({ ...prev, [ch.name]: true }))
+              }
+              className="w-36 shrink-0 rounded-xl border border-dashed flex flex-col items-center justify-center gap-1 text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <span>+{ch.streams.length - CHANNEL_BATCH_SIZE} more</span>
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Show all
+              </span>
+            </button>
+          )}
         </div>
       </section>
     );
@@ -860,7 +1265,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
     const isDraggingThisChannel = draggingChannelName === ch.name;
     const channelDropTarget =
       activeChannelDropTarget?.channelName === ch.name ? activeChannelDropTarget : null;
-    const singleCol = isSingleDirectoryColumn();
+    const singleCol = singleDirectoryCol;
     const validThumbs = ch.previewThumbnails.filter((t) => !brokenThumbs[t.id]).slice(0, 4);
 
     return (
@@ -872,12 +1277,13 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
         onPointerDown={(e) =>
           onChannelPointerDown(ch.name, ch.streams.length, isPinned, e)
         }
-        className={`relative rounded-xl border flex flex-col transition-all duration-150 ${
-          isDraggingThisChannel ? 'opacity-45 scale-[0.98]' : ''
-        } ${isChannelSelected ? 'ring-2 ring-[var(--accent)]' : ''} ${
-          channelDropTarget ? 'ring-1 ring-[var(--accent)]/60' : ''
-        }`}
+        className={`relative rounded-xl border flex flex-col [content-visibility:auto] ${
+          isDraggingAny ? '' : 'transition-colors duration-150'
+        } ${isDraggingThisChannel ? 'opacity-45' : ''} ${
+          isChannelSelected ? 'ring-2 ring-[var(--accent)]' : ''
+        } ${channelDropTarget ? 'ring-1 ring-[var(--accent)]/60' : ''}`}
         style={{
+          containIntrinsicSize: cardDensity === 'compact' ? '220px 240px' : '280px 300px',
           backgroundColor: 'var(--bg-surface)',
           borderColor:
             channelDropTarget || isChannelSelected
@@ -891,10 +1297,10 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             className={
               singleCol
                 ? `pointer-events-none absolute inset-x-2 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                    channelDropTarget.position === 'before' ? '-top-1.5' : '-bottom-1.5'
+                    channelDropTarget.position === 'before' ? 'top-0.5' : 'bottom-0.5'
                   }`
                 : `pointer-events-none absolute top-1.5 bottom-1.5 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                    channelDropTarget.position === 'before' ? '-left-1.5' : '-right-1.5'
+                    channelDropTarget.position === 'before' ? 'left-0.5' : 'right-0.5'
                   }`
             }
           />
@@ -924,6 +1330,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       key={t.id}
                       src={t.url}
                       alt={ch.name}
+                      loading="lazy"
+                      decoding="async"
                       draggable={false}
                       referrerPolicy="no-referrer"
                       onError={() => onBrokenThumb(t.id)}
@@ -938,6 +1346,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       key={t.id}
                       src={t.url}
                       alt={ch.name}
+                      loading="lazy"
+                      decoding="async"
                       draggable={false}
                       referrerPolicy="no-referrer"
                       onError={() => onBrokenThumb(t.id)}
@@ -949,6 +1359,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 <img
                   src={validThumbs[0].url}
                   alt={ch.name}
+                  loading="lazy"
+                  decoding="async"
                   draggable={false}
                   referrerPolicy="no-referrer"
                   onError={() => onBrokenThumb(validThumbs[0].id)}
@@ -1302,6 +1714,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
               <img
                 src={firstThumb.url}
                 alt={ch.name}
+                loading="lazy"
+                decoding="async"
                 draggable={false}
                 referrerPolicy="no-referrer"
                 onError={() => onBrokenThumb(firstThumb.id)}
@@ -1573,6 +1987,14 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
 
             <div
               ref={splitListScrollRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 280) {
+                  setSplitChannelListLimit((prev) =>
+                    prev >= splitDesktopFiltered.length ? prev : prev + CHANNEL_BATCH_SIZE,
+                  );
+                }
+              }}
               className="p-1.5 space-y-0.5 overflow-y-auto flex-1"
             >
               {splitDesktopFiltered.length === 0 ? (
@@ -1597,43 +2019,77 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 </div>
               ) : (
                 <>
-                  {splitPinnedChannels.length > 0 && (
-                    <>
-                      {hasSplitPinnedSection && (
-                        <div
-                          className="px-2 pt-1 pb-0.5 text-[10px] font-semibold tracking-wide"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          Pinned
-                        </div>
-                      )}
-                      {splitPinnedChannels.map(renderSplitChannelRow)}
-                    </>
-                  )}
-                  {splitUnpinnedChannels.length > 0 && (
-                    <>
-                      {hasSplitPinnedSection && (
-                        <button
-                          type="button"
-                          onClick={() => onToggleCollapseUnpinned?.()}
-                          className="w-full px-2 pt-2 pb-0.5 text-[10px] font-semibold tracking-wide border-t mt-1 flex items-center justify-between hover:opacity-80 cursor-pointer"
-                          style={{
-                            color: 'var(--text-muted)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        >
-                          <span>Channels ({splitUnpinnedChannels.length})</span>
-                          {collapseUnpinned && !normalizedSplitQuery ? (
-                            <ChevronRight className="w-3 h-3" />
-                          ) : (
-                            <ChevronDown className="w-3 h-3" />
-                          )}
-                        </button>
-                      )}
-                      {showSplitUnpinnedRows &&
-                        splitUnpinnedChannels.map(renderSplitChannelRow)}
-                    </>
-                  )}
+                  {(() => {
+                    const visibleSplitPinned = splitPinnedChannels.slice(0, splitChannelListLimit);
+                    const remainingForUnpinned = Math.max(
+                      0,
+                      splitChannelListLimit - visibleSplitPinned.length,
+                    );
+                    const visibleSplitUnpinned = splitUnpinnedChannels.slice(0, remainingForUnpinned);
+                    const hasMoreSplitChannels =
+                      splitPinnedChannels.length +
+                        (showSplitUnpinnedRows ? splitUnpinnedChannels.length : 0) >
+                      splitChannelListLimit;
+
+                    return (
+                      <>
+                        {visibleSplitPinned.length > 0 && (
+                          <>
+                            {hasSplitPinnedSection && (
+                              <div
+                                className="px-2 pt-1 pb-0.5 text-[10px] font-semibold tracking-wide"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                Pinned
+                              </div>
+                            )}
+                            {visibleSplitPinned.map(renderSplitChannelRow)}
+                          </>
+                        )}
+                        {splitUnpinnedChannels.length > 0 && (
+                          <>
+                            {hasSplitPinnedSection && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleCollapseUnpinned?.()}
+                                className="w-full px-2 pt-2 pb-0.5 text-[10px] font-semibold tracking-wide border-t mt-1 flex items-center justify-between hover:opacity-80 cursor-pointer"
+                                style={{
+                                  color: 'var(--text-muted)',
+                                  borderColor: 'var(--border-subtle)',
+                                }}
+                              >
+                                <span>Channels ({splitUnpinnedChannels.length})</span>
+                                {collapseUnpinned && !normalizedSplitQuery ? (
+                                  <ChevronRight className="w-3 h-3" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" />
+                                )}
+                              </button>
+                            )}
+                            {showSplitUnpinnedRows &&
+                              visibleSplitUnpinned.map(renderSplitChannelRow)}
+                          </>
+                        )}
+                        {hasMoreSplitChannels && (
+                          <div ref={splitListLoadMoreRef} className="py-2 flex justify-center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSplitChannelListLimit((prev) => prev + CHANNEL_BATCH_SIZE)
+                              }
+                              className="h-7 px-2.5 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              Load more channels
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </>
               )}
             </div>
@@ -1858,215 +2314,57 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
 
           {/* Detail Stream Catalog Rows (supports stream drag reorder) */}
           <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-            {activeChannel.streams.map((item) => {
-              const inGrid = activeIdSet.has(item.id);
-              const isSelected = selectedStreamIds.has(item.id);
-              const isBeingDragged = activeDragStreamIds.has(item.id);
+            {activeChannel.streams.slice(0, splitStreamLimit).map((item) => {
               const reorderTarget =
                 activeStreamDropTarget?.kind === 'stream-reorder' &&
                 activeStreamDropTarget.streamId === item.id
-                  ? activeStreamDropTarget
+                  ? activeStreamDropTarget.position
                   : null;
-              const dropShadow = reorderTarget
-                ? reorderTarget.position === 'before'
-                  ? 'inset 0 2.5px 0 var(--accent)'
-                  : 'inset 0 -2.5px 0 var(--accent)'
-                : undefined;
 
               return (
-                <div
+                <ChannelDetailStreamRow
                   key={item.id}
-                  data-vault-reorder-id={item.id}
-                  data-vault-reorder-axis="y"
-                  onPointerDown={(e) => onStreamPointerDown(item.id, e)}
-                  className={`px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-surface-hover)]/50 transition-colors ${
-                    isBeingDragged ? 'opacity-45' : ''
-                  }`}
-                  style={{
-                    boxShadow: dropShadow,
-                    backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
-                  }}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    {(bulkMode || isSelected) && (
-                      <button
-                        type="button"
-                        data-no-stream-drag="true"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleSelectStream(item.id);
-                        }}
-                        className="w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer"
-                        style={{
-                          backgroundColor: isSelected
-                            ? 'var(--accent)'
-                            : 'var(--bg-surface)',
-                          borderColor: isSelected
-                            ? 'var(--accent)'
-                            : 'var(--border-strong)',
-                          color: 'var(--accent-fg)',
-                        }}
-                        aria-label="Select stream"
-                      >
-                        {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                      </button>
-                    )}
-
-                    {isCustomStreamSort && (
-                      <div
-                        aria-hidden="true"
-                        title="Drag to reorder stream"
-                        className="w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-                      >
-                        <GripVertical className="w-3.5 h-3.5" />
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      draggable={false}
-                      onDragStart={(e) => e.preventDefault()}
-                      onClick={() => {
-                        if (shouldSuppressStreamClick()) return;
-                        if (bulkMode) {
-                          onToggleSelectStream(item.id);
-                        } else {
-                          onEditStream(item.id);
-                        }
-                      }}
-                      className="w-16 h-9 rounded-md overflow-hidden border shrink-0 bg-[var(--bg-surface-subtle)] select-none"
-                      style={{ borderColor: 'var(--border-subtle)' }}
-                    >
-                      {!brokenThumbs[item.id] ? (
-                        <img
-                          src={item.thumbnailUrl}
-                          alt={item.customLabel || item.title}
-                          draggable={false}
-                          referrerPolicy="no-referrer"
-                          onError={() => onBrokenThumb(item.id)}
-                          className="w-full h-full object-cover pointer-events-none select-none"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center pointer-events-none">
-                          <MonitorPlay
-                            className="w-4 h-4"
-                            style={{ color: 'var(--text-muted)' }}
-                          />
-                        </div>
-                      )}
-                    </button>
-
-                    <div className="min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (shouldSuppressStreamClick()) return;
-                          if (bulkMode) {
-                            onToggleSelectStream(item.id);
-                          } else {
-                            onEditStream(item.id);
-                          }
-                        }}
-                        className="text-xs font-semibold truncate block max-w-full text-left hover:underline"
-                      >
-                        {item.customLabel || item.title}
-                      </button>
-                      <div
-                        className="text-[11px] truncate"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        {[
-                          item.category || 'General',
-                          item.tags.length > 0
-                            ? item.tags.slice(0, 3).map((t) => `#${t}`).join(' ')
-                            : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      data-no-stream-drag="true"
-                      onClick={() => onIncrementListen(item.id)}
-                      className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: 'var(--text-muted)' }}
-                      title="Log +1 listen"
-                    >
-                      <Headphones className="w-3 h-3" />
-                      <span>{item.listenCount ?? 0}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      data-no-stream-drag="true"
-                      onClick={() =>
-                        onUpdateStream(item.id, { favorite: !item.favorite })
-                      }
-                      className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer"
-                      style={{
-                        color: item.favorite ? 'var(--warning)' : 'var(--text-muted)',
-                      }}
-                      aria-label={item.favorite ? 'Unfavorite' : 'Favorite'}
-                    >
-                      <Star
-                        className={`w-3.5 h-3.5 ${item.favorite ? 'fill-current' : ''}`}
-                      />
-                    </button>
-
-                    {inGrid ? (
-                      <button
-                        type="button"
-                        data-no-stream-drag="true"
-                        onClick={() => onToggleStreamInGrid(item.id)}
-                        className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                        style={{
-                          backgroundColor: 'var(--accent-soft)',
-                          borderColor: 'var(--accent)',
-                          color: 'var(--accent)',
-                        }}
-                      >
-                        <Check className="w-3 h-3" />
-                        <span>Stacked</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        data-no-stream-drag="true"
-                        onClick={() => onStackStream(item.id)}
-                        className="h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-subtle)',
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--text-primary)',
-                        }}
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Stack</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      data-no-stream-drag="true"
-                      onClick={() => onEditStream(item.id)}
-                      className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-secondary)',
-                      }}
-                      aria-label="Edit stream details"
-                    >
-                      <Pencil className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
+                  item={item}
+                  inGrid={activeIdSet.has(item.id)}
+                  isSelected={selectedStreamIds.has(item.id)}
+                  isBeingDragged={activeDragStreamIds.has(item.id)}
+                  reorderPosition={reorderTarget}
+                  isBrokenThumb={Boolean(brokenThumbs[item.id])}
+                  bulkMode={bulkMode}
+                  isCustomStreamSort={isCustomStreamSort}
+                  isDraggingAny={isDraggingAny}
+                  onPointerDown={onStreamPointerDown}
+                  shouldSuppressClick={shouldSuppressStreamClick}
+                  onToggleSelect={onToggleSelectStream}
+                  onEditStream={onEditStream}
+                  onBrokenThumb={onBrokenThumb}
+                  onIncrementListen={onIncrementListen}
+                  onToggleFavorite={handleToggleFavorite}
+                  onToggleInGrid={onToggleStreamInGrid}
+                  onStackStream={onStackStream}
+                />
               );
             })}
+            {activeChannel.streams.length > splitStreamLimit && (
+              <div ref={splitStreamLoadMoreRef} className="py-3 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSplitStreamLimit((prev) =>
+                      Math.min(activeChannel.streams.length, prev + CHANNEL_BATCH_SIZE),
+                    )
+                  }
+                  className="h-7 px-3 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  Load more ({activeChannel.streams.length - splitStreamLimit} remaining)
+                </button>
+              </div>
+            )}
           </div>
         </div>
         </div>
@@ -2085,7 +2383,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
       <div
         role="region"
         aria-label="Channel bulk selection actions"
-        className="fixed bottom-3 md:bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] sm:max-w-4xl w-full flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 rounded-2xl border shadow-2xl backdrop-blur-md overflow-x-auto scrollbar-none"
+        className="fixed bottom-3 md:bottom-6 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] sm:max-w-4xl w-full flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 rounded-2xl border shadow-2xl overflow-x-auto scrollbar-none"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-strong)',
@@ -2470,7 +2768,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
     return (
       <>
         <div className="space-y-6 max-w-[1800px] pb-16">
-          {pinnedChannels.length > 0 && (
+          {visiblePinnedChannels.length > 0 && (
             <div className="space-y-2.5">
               {hasPinnedSplit && (
                 <div
@@ -2489,7 +2787,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                     : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4'
                 }
               >
-                {pinnedChannels.map(renderDirectoryCard)}
+                {visiblePinnedChannels.map(renderDirectoryCard)}
               </div>
             </div>
           )}
@@ -2514,18 +2812,37 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   )}
                 </button>
               )}
-              {(!hasPinnedSplit || !collapseUnpinned) && (
+              {(!hasPinnedSplit || !collapseUnpinned) && visibleUnpinnedChannels.length > 0 && (
                 <div
-                  ref={pinnedChannels.length === 0 ? directoryGridRef : undefined}
+                  ref={visiblePinnedChannels.length === 0 ? directoryGridRef : undefined}
                   className={
                     cardDensity === 'compact'
                       ? 'grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5'
                       : 'grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4'
                   }
                 >
-                  {unpinnedChannels.map(renderDirectoryCard)}
+                  {visibleUnpinnedChannels.map(renderDirectoryCard)}
                 </div>
               )}
+            </div>
+          )}
+
+          {hasMoreChannels && (
+            <div ref={channelLoadMoreRef} className="py-4 flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() =>
+                  setChannelBatchLimit((prev) => prev + CHANNEL_BATCH_SIZE)
+                }
+                className="h-8 px-3.5 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Load more channels ({totalVisibleChannelItems - channelBatchLimit} remaining)
+              </button>
             </div>
           )}
         </div>
@@ -2538,7 +2855,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   return (
     <>
       <div className="space-y-7 max-w-[1800px] pb-16">
-        {pinnedChannels.length > 0 && (
+        {visiblePinnedChannels.length > 0 && (
           <div className="space-y-7">
             {hasPinnedSplit && (
               <div
@@ -2549,7 +2866,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 <span>Pinned Channels</span>
               </div>
             )}
-            {pinnedChannels.map(renderCarouselSection)}
+            {visiblePinnedChannels.map(renderCarouselSection)}
           </div>
         )}
 
@@ -2574,7 +2891,26 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
               </button>
             )}
             {(!hasPinnedSplit || !collapseUnpinned) &&
-              unpinnedChannels.map(renderCarouselSection)}
+              visibleUnpinnedChannels.map(renderCarouselSection)}
+          </div>
+        )}
+
+        {hasMoreChannels && (
+          <div ref={channelLoadMoreRef} className="py-4 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() =>
+                setChannelBatchLimit((prev) => prev + CHANNEL_BATCH_SIZE)
+              }
+              className="h-8 px-3.5 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              Load more channels ({totalVisibleChannelItems - channelBatchLimit} remaining)
+            </button>
           </div>
         )}
       </div>

@@ -50,6 +50,7 @@ const EXPANDED_FOLDERS_KEY = "kanso_streamer_playlist_folders_expanded_v1";
 const ACTIVE_SECTION_KEY = "kanso_streamer_sidebar_section_v1";
 const PLAYLIST_DRAG_MIME = "application/x-kanso-stream-playlist-id";
 const FOLDER_DRAG_MIME = "application/x-kanso-stream-playlist-folder-id";
+const VAULT_SIDEBAR_BATCH_SIZE = 48;
 
 type SidebarSectionTab = "pinned" | "playlists" | "vault";
 
@@ -243,6 +244,130 @@ function resolvePlaylistEntries(
   }));
 }
 
+interface SidebarVaultRowProps {
+  stream: StreamItem;
+  alreadyStacked: boolean;
+  isBrokenThumb: boolean;
+  hasActions: boolean;
+  onStackStream: (streamId: string) => void;
+  onBrokenThumb: (streamId: string) => void;
+  onOpenMenu: (
+    e: React.MouseEvent<HTMLButtonElement>,
+    streamId: string,
+  ) => void;
+}
+
+const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
+  ({
+    stream,
+    alreadyStacked,
+    isBrokenThumb,
+    hasActions,
+    onStackStream,
+    onBrokenThumb,
+    onOpenMenu,
+  }) => {
+    const displayTitle = stream.customLabel || stream.title;
+
+    return (
+      <div
+        className="group rounded-lg p-1.5 flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] [content-visibility:auto]"
+        style={{ containIntrinsicSize: "auto 44px" }}
+      >
+        <button
+          type="button"
+          onClick={() => onStackStream(stream.id)}
+          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+          title={
+            alreadyStacked
+              ? `Add another layer of "${displayTitle}" to active tab`
+              : `Add "${displayTitle}" to active tab`
+          }
+        >
+          <div
+            className="w-10 h-7 rounded overflow-hidden shrink-0 border"
+            style={{
+              backgroundColor: "var(--bg-surface-subtle)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {!isBrokenThumb ? (
+              <img
+                src={stream.thumbnailUrl}
+                alt={displayTitle}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => onBrokenThumb(stream.id)}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div
+                className="w-full h-full flex items-center justify-center"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <MonitorPlay className="w-3.5 h-3.5" />
+              </div>
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div
+              className="text-xs font-medium truncate"
+              style={{
+                color: alreadyStacked ? "var(--accent)" : "var(--text-primary)",
+              }}
+            >
+              {displayTitle}
+            </div>
+            <div
+              className="text-[10px] truncate"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {[stream.channel || "YouTube", stream.category]
+                .filter(Boolean)
+                .join(" · ")}
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onStackStream(stream.id)}
+          className="h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
+          style={{
+            backgroundColor: alreadyStacked
+              ? "var(--accent-soft)"
+              : "var(--bg-surface-subtle)",
+            borderColor: alreadyStacked
+              ? "var(--accent)"
+              : "var(--border-subtle)",
+            color: alreadyStacked ? "var(--accent)" : "var(--text-secondary)",
+          }}
+          title={alreadyStacked ? "Add layer to active tab" : "Add to active tab"}
+        >
+          <Plus className="w-3 h-3" />
+          <span>{alreadyStacked ? "Layer" : "Add"}</span>
+        </button>
+
+        {hasActions && (
+          <button
+            type="button"
+            data-streamer-sidebar-menu-trigger="true"
+            onClick={(e) => onOpenMenu(e, stream.id)}
+            className="h-6 w-6 rounded flex items-center justify-center shrink-0 opacity-75 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
+            style={{ color: "var(--text-muted)" }}
+            title="Stream actions"
+            aria-label={`Actions for ${displayTitle}`}
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  },
+);
+
 interface SidebarContentProps extends StreamerLeftSidebarProps {
   isMobileDrawer: boolean;
 }
@@ -283,6 +408,11 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   const [activeSection, setActiveSection] =
     useState<SidebarSectionTab>(loadActiveSection);
   const [vaultFolderFilter, setVaultFolderFilter] = useState("all");
+  const [vaultVisibleLimit, setVaultVisibleLimit] = useState(
+    VAULT_SIDEBAR_BATCH_SIZE,
+  );
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
+  const vaultLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
   const [expandedFolders, setExpandedFolders] =
     useState<Record<string, boolean>>(loadExpandedMap);
@@ -1230,109 +1360,64 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     );
   };
 
-  const renderVaultRow = (stream: StreamItem) => {
-    const alreadyStacked = activeStreamIdSet.has(stream.id);
-    const displayTitle = stream.customLabel || stream.title;
+  useEffect(() => {
+    setVaultVisibleLimit(VAULT_SIDEBAR_BATCH_SIZE);
+  }, [normalizedQuery, vaultFolderFilter, activeSection]);
 
-    return (
-      <div
-        key={stream.id}
-        className="group rounded-lg p-1.5 flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)]"
-      >
-        <button
-          type="button"
-          onClick={() => onStackStream(stream.id)}
-          className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
-          title={
-            alreadyStacked
-              ? `Add another layer of "${displayTitle}" to active tab`
-              : `Add "${displayTitle}" to active tab`
-          }
-        >
-          <div
-            className="w-10 h-7 rounded overflow-hidden shrink-0 border"
-            style={{
-              backgroundColor: "var(--bg-surface-subtle)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            {!brokenThumbs[stream.id] ? (
-              <img
-                src={stream.thumbnailUrl}
-                alt={displayTitle}
-                referrerPolicy="no-referrer"
-                onError={() =>
-                  setBrokenThumbs((prev) => ({ ...prev, [stream.id]: true }))
-                }
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div
-                className="w-full h-full flex items-center justify-center"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <MonitorPlay className="w-3.5 h-3.5" />
-              </div>
-            )}
-          </div>
+  const hasMoreSidebarVault =
+    activeSection === "vault" &&
+    matchingVaultStreams.length > vaultVisibleLimit;
 
-          <div className="min-w-0 flex-1">
-            <div
-              className="text-xs font-medium truncate"
-              style={{
-                color: alreadyStacked ? "var(--accent)" : "var(--text-primary)",
-              }}
-            >
-              {displayTitle}
-            </div>
-            <div
-              className="text-[10px] truncate"
-              style={{ color: "var(--text-muted)" }}
-            >
-              {[stream.channel || "YouTube", stream.category]
-                .filter(Boolean)
-                .join(" · ")}
-            </div>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onStackStream(stream.id)}
-          className="h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface)] cursor-pointer"
-          style={{
-            backgroundColor: alreadyStacked
-              ? "var(--accent-soft)"
-              : "var(--bg-surface-subtle)",
-            borderColor: alreadyStacked
-              ? "var(--accent)"
-              : "var(--border-subtle)",
-            color: alreadyStacked ? "var(--accent)" : "var(--text-secondary)",
-          }}
-          title={alreadyStacked ? "Add layer to active tab" : "Add to active tab"}
-        >
-          <Plus className="w-3 h-3" />
-          <span>{alreadyStacked ? "Layer" : "Add"}</span>
-        </button>
-
-        {(onEditStream || onDeleteStream) && (
-          <button
-            type="button"
-            data-streamer-sidebar-menu-trigger="true"
-            onClick={(e) =>
-              openPortalMenu(e, { kind: "vault", streamId: stream.id })
-            }
-            className="h-6 w-6 rounded flex items-center justify-center shrink-0 opacity-75 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-            title="Stream actions"
-            aria-label={`Actions for ${displayTitle}`}
-          >
-            <MoreHorizontal className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
+  useEffect(() => {
+    if (!hasMoreSidebarVault) return;
+    const sentinel = vaultLoadMoreRef.current;
+    const rootEl = bodyScrollRef.current;
+    if (!sentinel || !rootEl || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVaultVisibleLimit((prev) =>
+            prev >= matchingVaultStreams.length
+              ? prev
+              : prev + VAULT_SIDEBAR_BATCH_SIZE,
+          );
+        }
+      },
+      { root: rootEl, rootMargin: "240px 0px" },
     );
-  };
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreSidebarVault, matchingVaultStreams.length, vaultVisibleLimit]);
+
+  const handleBrokenVaultThumb = React.useCallback((streamId: string) => {
+    setBrokenThumbs((prev) =>
+      prev[streamId] ? prev : { ...prev, [streamId]: true },
+    );
+  }, []);
+
+  const handleOpenVaultRowMenu = React.useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>, streamId: string) => {
+      openPortalMenu(e, { kind: "vault", streamId });
+    },
+    [],
+  );
+
+  const hasVaultRowActions = Boolean(onEditStream || onDeleteStream);
+
+  const renderVaultRow = (stream: StreamItem) => (
+    <SidebarVaultRow
+      key={stream.id}
+      stream={stream}
+      alreadyStacked={activeStreamIdSet.has(stream.id)}
+      isBrokenThumb={Boolean(brokenThumbs[stream.id])}
+      hasActions={hasVaultRowActions}
+      onStackStream={onStackStream}
+      onBrokenThumb={handleBrokenVaultThumb}
+      onOpenMenu={handleOpenVaultRowMenu}
+    />
+  );
 
   const infoPreset = useMemo(
     () =>
@@ -1477,7 +1562,21 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
       </div>
 
       {/* Scrollable Active Section Body (Full Vertical Height Dedicated to Active Pill) */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
+      <div
+        ref={bodyScrollRef}
+        onScroll={(e) => {
+          if (!hasMoreSidebarVault) return;
+          const el = e.currentTarget;
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 260) {
+            setVaultVisibleLimit((prev) =>
+              prev >= matchingVaultStreams.length
+                ? prev
+                : prev + VAULT_SIDEBAR_BATCH_SIZE,
+            );
+          }
+        }}
+        className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5"
+      >
         {activeSection === "pinned" && (
           <section className="space-y-1.5" aria-label="Pinned playlists">
             <div className="px-1 flex items-center justify-between">
@@ -1872,7 +1971,31 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               </div>
             ) : (
               <div className="space-y-0.5">
-                {matchingVaultStreams.map(renderVaultRow)}
+                {matchingVaultStreams
+                  .slice(0, vaultVisibleLimit)
+                  .map(renderVaultRow)}
+                {hasMoreSidebarVault && (
+                  <div ref={vaultLoadMoreRef} className="pt-1.5 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVaultVisibleLimit((prev) =>
+                          Math.min(
+                            matchingVaultStreams.length,
+                            prev + VAULT_SIDEBAR_BATCH_SIZE,
+                          ),
+                        )
+                      }
+                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      Load more ({matchingVaultStreams.length - vaultVisibleLimit})
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </section>

@@ -100,6 +100,9 @@ export function useVaultChannelDrag({
   const pendingRef = useRef<PendingChannelDragState | null>(null);
   const activeDragRef = useRef<ActiveChannelDragState | null>(null);
   const activeDropRef = useRef<ChannelPointerDropTarget | null>(null);
+  const pointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const previewElRef = useRef<HTMLDivElement | null>(null);
+  const hitTestRafRef = useRef<number>(0);
   const justDraggedUntilRef = useRef(0);
   const onReorderRef = useRef(onReorderChannels);
   onReorderRef.current = onReorderChannels;
@@ -167,6 +170,27 @@ export function useVaultChannelDrag({
     [resolveDropTargetAtPoint],
   );
 
+  const cancelScheduledDropUpdate = useCallback(() => {
+    if (hitTestRafRef.current) {
+      window.cancelAnimationFrame(hitTestRafRef.current);
+      hitTestRafRef.current = 0;
+    }
+  }, []);
+
+  const scheduleDropTargetUpdate = useCallback(
+    (draggedChannelName: string, draggedPinned: boolean) => {
+      if (hitTestRafRef.current) return;
+      hitTestRafRef.current = window.requestAnimationFrame(() => {
+        hitTestRafRef.current = 0;
+        const active = activeDragRef.current;
+        if (!active) return;
+        const { x, y } = pointerPosRef.current;
+        updateDropTarget(x, y, draggedChannelName, draggedPinned);
+      });
+    },
+    [updateDropTarget],
+  );
+
   const clearPending = useCallback(() => {
     const p = pendingRef.current;
     if (p?.holdTimerId !== null && p?.holdTimerId !== undefined) {
@@ -178,6 +202,7 @@ export function useVaultChannelDrag({
   const stopActiveDrag = useCallback(
     (markJustDragged: boolean) => {
       clearPending();
+      cancelScheduledDropUpdate();
       activeDragRef.current = null;
       activeDropRef.current = null;
       setDragState(null);
@@ -190,7 +215,7 @@ export function useVaultChannelDrag({
         justDraggedUntilRef.current = Date.now() + 260;
       }
     },
-    [clearPending],
+    [clearPending, cancelScheduledDropUpdate],
   );
 
   const activateDrag = useCallback(
@@ -209,6 +234,7 @@ export function useVaultChannelDrag({
         document.body.style.userSelect = "none";
         document.body.style.webkitUserSelect = "none";
       }
+      pointerPosRef.current = { x: pending.lastX, y: pending.lastY };
       const nextState: ActiveChannelDragState = {
         channelName: pending.channelName,
         streamCount: pending.streamCount,
@@ -257,19 +283,14 @@ export function useVaultChannelDrag({
       const active = activeDragRef.current;
       if (!active) return;
 
-      const updated: ActiveChannelDragState = {
-        ...active,
-        clientX: e.clientX,
-        clientY: e.clientY,
-      };
-      activeDragRef.current = updated;
-      setDragState(updated);
-      updateDropTarget(
-        e.clientX,
-        e.clientY,
-        active.channelName,
-        active.pinned,
-      );
+      pointerPosRef.current.x = e.clientX;
+      pointerPosRef.current.y = e.clientY;
+      if (previewElRef.current) {
+        const offsetY = active.pointerType === "touch" ? -48 : 14;
+        const offsetX = active.pointerType === "touch" ? -72 : 14;
+        previewElRef.current.style.transform = `translate3d(${Math.round(e.clientX + offsetX)}px, ${Math.round(e.clientY + offsetY)}px, 0)`;
+      }
+      scheduleDropTargetUpdate(active.channelName, active.pinned);
     };
 
     const onPointerUp = (e: PointerEvent) => {
@@ -333,12 +354,7 @@ export function useVaultChannelDrag({
       if (dy !== 0) {
         e.preventDefault();
         scroller.scrollTop += dy;
-        updateDropTarget(
-          active.clientX,
-          active.clientY,
-          active.channelName,
-          active.pinned,
-        );
+        scheduleDropTargetUpdate(active.channelName, active.pinned);
       }
     };
 
@@ -363,6 +379,7 @@ export function useVaultChannelDrag({
     window.addEventListener("blur", onWindowBlur);
 
     return () => {
+      cancelScheduledDropUpdate();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerCancel);
@@ -373,12 +390,13 @@ export function useVaultChannelDrag({
   }, [
     enabled,
     activateDrag,
+    cancelScheduledDropUpdate,
     clearPending,
     resolveDropTargetAtPoint,
+    scheduleDropTargetUpdate,
     scrollContainerRef,
     secondaryScrollRef,
     stopActiveDrag,
-    updateDropTarget,
   ]);
 
   const isDraggingChannel = dragState !== null;
@@ -393,6 +411,7 @@ export function useVaultChannelDrag({
       const active = activeDragRef.current;
       if (!active) return;
 
+      const { x: clientX, y: clientY } = pointerPosRef.current;
       const secondary = secondaryScrollRef?.current;
       const primary = scrollContainerRef.current;
       const secondaryRect = secondary?.getBoundingClientRect();
@@ -401,7 +420,7 @@ export function useVaultChannelDrag({
         secondaryRect &&
         secondaryRect.width > 0 &&
         secondary.scrollHeight > secondary.clientHeight + 2 &&
-        isPointInsideRect(active.clientX, active.clientY, secondaryRect, 16, 28)
+        isPointInsideRect(clientX, clientY, secondaryRect, 16, 28)
           ? secondary
           : primary;
 
@@ -409,10 +428,10 @@ export function useVaultChannelDrag({
         const rect = scroller.getBoundingClientRect();
         if (
           scroller.scrollHeight > scroller.clientHeight + 2 &&
-          isPointInsideRect(active.clientX, active.clientY, rect, 24, 36)
+          isPointInsideRect(clientX, clientY, rect, 24, 36)
         ) {
           const vy = computeEdgeVelocity(
-            active.clientY,
+            clientY,
             rect.top,
             rect.bottom,
             72,
@@ -423,8 +442,8 @@ export function useVaultChannelDrag({
             scroller.scrollTop += vy * dt;
             if (scroller.scrollTop !== prevTop) {
               updateDropTarget(
-                active.clientX,
-                active.clientY,
+                clientX,
+                clientY,
                 active.channelName,
                 active.pinned,
               );
@@ -496,12 +515,16 @@ export function useVaultChannelDrag({
     const offsetY = dragState.pointerType === "touch" ? -48 : 14;
     const offsetX = dragState.pointerType === "touch" ? -72 : 14;
 
+    const initialX = pointerPosRef.current.x || dragState.clientX;
+    const initialY = pointerPosRef.current.y || dragState.clientY;
+
     return createPortal(
       <div
+        ref={previewElRef}
         aria-hidden="true"
-        className="fixed top-0 left-0 z-[95] pointer-events-none select-none"
+        className="fixed top-0 left-0 z-[95] pointer-events-none select-none will-change-transform"
         style={{
-          transform: `translate3d(${Math.round(dragState.clientX + offsetX)}px, ${Math.round(dragState.clientY + offsetY)}px, 0)`,
+          transform: `translate3d(${Math.round(initialX + offsetX)}px, ${Math.round(initialY + offsetY)}px, 0)`,
         }}
       >
         <div

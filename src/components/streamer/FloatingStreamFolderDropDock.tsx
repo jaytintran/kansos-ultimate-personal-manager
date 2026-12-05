@@ -140,7 +140,7 @@ export const FloatingStreamFolderDropDock: React.FC<
     >
       <div
         ref={dockScrollRef}
-        className="pointer-events-auto w-full max-w-[960px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/96 backdrop-blur-md shadow-2xl p-2.5 flex items-stretch gap-2.5 animate-folio-sheet-up"
+        className="pointer-events-auto w-full max-w-[960px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-2.5 flex items-stretch gap-2.5 animate-folio-sheet-up"
         style={{ boxShadow: "var(--shadow-popover)" }}
       >
         {/* Left/Main Wrapped Minimal Folder Cards (all Vault folders, capped at 3 rows) */}
