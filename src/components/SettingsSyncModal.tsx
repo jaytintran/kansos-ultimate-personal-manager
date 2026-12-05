@@ -279,6 +279,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     syncBusy: bookSyncBusy,
     clearSyncError: clearBookSyncError,
   } = useBookSync();
+  const [timelineLocalPrefs, updateTimelineLocalPrefs] =
+    useTimelineLocalPrefs();
 
   const [tab, setTab] = useState<SettingsModalTab>(initialTab);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
@@ -1229,9 +1231,6 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     100,
     Math.max(1, (totalLocalStorageBytes / (5 * 1024 * 1024)) * 100),
   );
-
-  const [timelineLocalPrefs, updateTimelineLocalPrefs] =
-    useTimelineLocalPrefs();
 
   const showNavCounts = workspace.settings.showNavCounts ?? true;
   const defaultView = workspace.settings.defaultView ?? "focus";
