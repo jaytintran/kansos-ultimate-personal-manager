@@ -2618,7 +2618,7 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
           />
 
           <div
-            className="relative z-10 w-full max-h-[85dvh] rounded-t-2xl border-t flex flex-col overflow-hidden shadow-2xl"
+            className="relative z-10 w-full h-[80dvh] rounded-t-2xl border-t flex flex-col overflow-hidden shadow-2xl"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-strong)",
