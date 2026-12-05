@@ -41,9 +41,11 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  StickyNote,
   Table2,
   Tag,
   Trash2,
+  WrapText,
   X,
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../components/IconLibrary";
@@ -130,9 +132,18 @@ type NoteSortDir = "asc" | "desc";
 type NotesViewMode = "grid" | "list";
 type NoteGroupBy = "none" | "date" | "notebook" | "tag";
 type TableColumnKey = "title" | "context" | "tags" | "words" | "updated";
-type NoteVisiblePropertyKey = "context" | "tags" | "words" | "updated" | "preview";
+type NoteVisiblePropertyKey =
+  | "icon"
+  | "wrapTitle"
+  | "context"
+  | "tags"
+  | "words"
+  | "updated"
+  | "preview";
 
 interface NoteVisibleProperties {
+  icon: boolean;
+  wrapTitle: boolean;
   context: boolean;
   tags: boolean;
   words: boolean;
@@ -141,6 +152,8 @@ interface NoteVisibleProperties {
 }
 
 const DEFAULT_VISIBLE_PROPS: NoteVisibleProperties = {
+  icon: true,
+  wrapTitle: true,
   context: true,
   tags: true,
   words: true,
@@ -419,6 +432,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
         const parsed = JSON.parse(raw) as Partial<NoteVisibleProperties>;
         if (parsed && typeof parsed === "object") {
           return {
+            icon: parsed.icon ?? DEFAULT_VISIBLE_PROPS.icon,
+            wrapTitle: parsed.wrapTitle ?? DEFAULT_VISIBLE_PROPS.wrapTitle,
             context: parsed.context ?? DEFAULT_VISIBLE_PROPS.context,
             tags: parsed.tags ?? DEFAULT_VISIBLE_PROPS.tags,
             words: parsed.words ?? DEFAULT_VISIBLE_PROPS.words,
@@ -440,6 +455,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
             : null;
         if (firstEntry && typeof firstEntry === "object") {
           return {
+            icon: firstEntry.icon ?? DEFAULT_VISIBLE_PROPS.icon,
+            wrapTitle: firstEntry.wrapTitle ?? DEFAULT_VISIBLE_PROPS.wrapTitle,
             context: firstEntry.context ?? DEFAULT_VISIBLE_PROPS.context,
             tags: firstEntry.tags ?? DEFAULT_VISIBLE_PROPS.tags,
             words: firstEntry.words ?? DEFAULT_VISIBLE_PROPS.words,
@@ -794,6 +811,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           const parsed = JSON.parse(rawProps) as Partial<NoteVisibleProperties>;
           if (parsed && typeof parsed === "object") {
             setVisibleProps({
+              icon: parsed.icon ?? DEFAULT_VISIBLE_PROPS.icon,
+              wrapTitle: parsed.wrapTitle ?? DEFAULT_VISIBLE_PROPS.wrapTitle,
               context: parsed.context ?? DEFAULT_VISIBLE_PROPS.context,
               tags: parsed.tags ?? DEFAULT_VISIBLE_PROPS.tags,
               words: parsed.words ?? DEFAULT_VISIBLE_PROPS.words,
@@ -1034,7 +1053,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, []);
 
   const hiddenPropsCount = (
-    ["context", "tags", "words", "updated", "preview"] as NoteVisiblePropertyKey[]
+    [
+      "icon",
+      "wrapTitle",
+      "context",
+      "tags",
+      "words",
+      "updated",
+      "preview",
+    ] as NoteVisiblePropertyKey[]
   ).filter((k) => !visibleProps[k]).length;
 
   const currentGroupScopeKey =
@@ -4587,6 +4614,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           {(
                             [
                               {
+                                key: "icon",
+                                label: "Page icon",
+                                icon: StickyNote,
+                              },
+                              {
+                                key: "wrapTitle",
+                                label: "Wrap title",
+                                icon: WrapText,
+                                isToggle: true,
+                              },
+                              {
                                 key: "context",
                                 label: "Notebook / Context",
                                 icon: FolderOpen,
@@ -4613,8 +4651,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               label: string;
                               icon: React.ComponentType<{ className?: string }>;
                               hint?: string;
+                              isToggle?: boolean;
                             }>
-                          ).map(({ key, label, icon: PropIcon, hint }) => {
+                          ).map(({ key, label, icon: PropIcon, hint, isToggle }) => {
                             const isShown = visibleProps[key];
                             return (
                               <button
@@ -4641,7 +4680,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                     </span>
                                   )}
                                 </span>
-                                {isShown ? (
+                                {isToggle ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-7 h-4 rounded-full p-0.5 inline-flex items-center transition-colors shrink-0"
+                                    style={{
+                                      backgroundColor: isShown
+                                        ? "var(--accent)"
+                                        : "var(--border-strong)",
+                                      justifyContent: isShown
+                                        ? "flex-end"
+                                        : "flex-start",
+                                    }}
+                                  >
+                                    <span
+                                      className="w-3 h-3 rounded-full"
+                                      style={{
+                                        backgroundColor: isShown
+                                          ? "var(--accent-fg)"
+                                          : "var(--bg-canvas)",
+                                      }}
+                                    />
+                                  </span>
+                                ) : isShown ? (
                                   <Eye
                                     className="w-3.5 h-3.5 shrink-0"
                                     style={{ color: "var(--accent)" }}
@@ -4853,6 +4914,35 @@ export const NotesView: React.FC<NotesViewProps> = ({
               const isSelected = selectedNoteIds.has(note.id);
               const showCheckbox = selectionMode || isSelected;
 
+              const footerItems: React.ReactNode[] = [];
+              if (visibleProps.updated) {
+                footerItems.push(<span key="updated">{updatedDay}</span>);
+              }
+              if (visibleProps.words) {
+                footerItems.push(<span key="words">{words}w</span>);
+              }
+              if (
+                visibleProps.context &&
+                effectiveScope.kind === "all" &&
+                noteNotebook
+              ) {
+                footerItems.push(<span key="ctx">{noteNotebook.name}</span>);
+              }
+              if (visibleProps.tags && note.tags.length > 0) {
+                footerItems.push(
+                  <span key="tags">
+                    {note.tags.map((t) => `#${t}`).join(" ")}
+                  </span>,
+                );
+              }
+              const hasQuote = Boolean(listGroupContext?.quote);
+              const hasBodySection =
+                visibleProps.preview || hasQuote || footerItems.length > 0;
+              const hasRightHeaderBadges =
+                (subCount > 0 && !note.archived) ||
+                totalLinksCount > 0 ||
+                note.archived;
+
               return (
                 <article
                   key={note.id}
@@ -4939,7 +5029,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     setFocusedNoteId(note.id);
                     onOpenContextMenu({ kind: "entry", entry: note }, e);
                   }}
-                  className={`group relative rounded-xl border flex flex-col cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] min-h-[164px] ${
+                  className={`group relative rounded-xl border flex flex-col cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] ${
+                    visibleProps.preview ? "min-h-[164px]" : ""
+                  } ${
                     !note.archived ? "cursor-grab active:cursor-grabbing" : ""
                   } ${isBeingDragged ? "opacity-45 scale-[0.98]" : ""} ${
                     isSelected
@@ -4974,15 +5066,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     />
                   )}
 
-                  {/* Top Card Header Bar: Page Icon + Pin + Actions */}
+                  {/* Top Card Header Bar: Page Icon + Note Title + Badges/Archive Actions */}
                   <div
-                    className="rounded-t-[11px] px-3 py-1.5 border-b flex items-center justify-between gap-2 shrink-0"
+                    className={`${
+                      hasBodySection
+                        ? "rounded-t-[11px] border-b"
+                        : "rounded-[11px]"
+                    } px-3 py-2 flex items-start justify-between gap-2 shrink-0`}
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                     }}
                   >
-                    <div className="flex items-center gap-1 min-w-0">
+                    <div className="flex items-start gap-1.5 min-w-0 flex-1">
                       {showCheckbox && !note.archived && (
                         <button
                           type="button"
@@ -4991,7 +5087,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             toggleNoteSelection(note.id);
                           }}
                           aria-label={isSelected ? "Deselect note" : "Select note"}
-                          className="w-5 h-5 rounded border flex items-center justify-center mr-1 shrink-0 cursor-pointer"
+                          className="w-5 h-5 mt-0.5 rounded border flex items-center justify-center mr-0.5 shrink-0 cursor-pointer"
                           style={{
                             backgroundColor: isSelected
                               ? "var(--accent)"
@@ -5005,266 +5101,91 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           {isSelected && <Check className="w-3 h-3" />}
                         </button>
                       )}
-                      {!note.archived && (
+
+                      {visibleProps.icon && (
                         <div
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`Reorder ${note.title || "Untitled Note"}`}
+                          className="relative shrink-0"
                           onClick={(e) => e.stopPropagation()}
-                          onPointerDown={(e) => {
-                            if (e.pointerType === "mouse") return;
-                            e.stopPropagation();
-                            e.currentTarget.setPointerCapture(e.pointerId);
-                            activeDragNoteIdRef.current = note.id;
-                            setDraggingNoteId(note.id);
-                            setNoteDropTarget(null);
-                            setNoteFileDropTargetId(null);
-                          }}
-                          onPointerMove={(e) => {
-                            if (
-                              e.pointerType === "mouse" ||
-                              draggingNoteId !== note.id
-                            ) {
-                              return;
-                            }
-                            const resolved = resolveTouchDrop(
-                              e.clientX,
-                              e.clientY,
-                              note.id,
-                            );
-                            setNoteDropTarget(resolved.noteTarget);
-                            setNoteFileDropTargetId(resolved.notebookTargetId);
-                          }}
-                          onPointerUp={(e) => {
-                            if (e.pointerType === "mouse") return;
-                            e.stopPropagation();
-                            if (draggingNoteId === note.id) {
-                              const resolved = resolveTouchDrop(
-                                e.clientX,
-                                e.clientY,
-                                note.id,
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIconPickerTarget((prev) =>
+                                prev?.noteId === note.id &&
+                                prev.anchorKey === iconAnchorKey
+                                  ? null
+                                  : { noteId: note.id, anchorKey: iconAnchorKey },
                               );
-                              const nbTarget =
-                                resolved.notebookTargetId ?? noteFileDropTargetId;
-                              const cardTarget =
-                                resolved.noteTarget ?? noteDropTarget;
-                              clearAllDragStates();
-                              if (nbTarget) {
-                                handleMoveNoteToNotebook(
-                                  note.id,
-                                  nbTarget === "__unfiled__" ? null : nbTarget,
-                                );
-                              } else if (
-                                cardTarget &&
-                                cardTarget.noteId !== note.id
-                              ) {
-                                handleReorderNotes(
-                                  note.id,
-                                  cardTarget.noteId,
-                                  cardTarget.position,
-                                );
-                              }
-                            } else {
-                              clearAllDragStates();
+                            }}
+                            title={
+                              isBulkIconTarget(note.id)
+                                ? `Change icon for ${selectedNoteIds.size} selected notes`
+                                : note.icon
+                                  ? "Change page icon"
+                                  : "Add page icon"
                             }
-                          }}
-                          onPointerCancel={clearAllDragStates}
-                          className={`touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0 transition-opacity ${
-                            isCustomSort
-                              ? "opacity-90"
-                              : "opacity-45 sm:opacity-0 sm:group-hover:opacity-85"
-                          }`}
-                        >
-                          <GripVertical className="w-3.5 h-3.5" />
-                        </div>
-                      )}
-
-                      <div
-                        className="relative shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIconPickerTarget((prev) =>
-                              prev?.noteId === note.id &&
-                              prev.anchorKey === iconAnchorKey
-                                ? null
-                                : { noteId: note.id, anchorKey: iconAnchorKey },
-                            );
-                          }}
-                          title={
-                            isBulkIconTarget(note.id)
-                              ? `Change icon for ${selectedNoteIds.size} selected notes`
-                              : note.icon
-                                ? "Change page icon"
-                                : "Add page icon"
-                          }
-                          aria-label={
-                            note.icon ? "Change page icon" : "Add page icon"
-                          }
-                          aria-expanded={
-                            iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.anchorKey === iconAnchorKey
-                          }
-                          className={`w-6 h-6 -ml-1 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                            iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.anchorKey === iconAnchorKey
-                              ? "bg-[var(--bg-surface-hover)]"
-                              : ""
-                          }`}
-                          style={{
-                            color: note.icon
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
-                          }}
-                        >
-                          <NotePageIcon icon={note.icon} className="w-3.5 h-3.5" />
-                        </button>
-
-                        <IconPickerPopover
-                          open={
-                            iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.anchorKey === iconAnchorKey
-                          }
-                          onClose={() => setIconPickerTarget(null)}
-                          value={note.icon}
-                          onChange={(nextIcon) =>
-                            handleApplyNoteIcon(note.id, nextIcon)
-                          }
-                          onClear={() => handleApplyNoteIcon(note.id, "")}
-                          allowClear
-                          clearLabel="Default"
-                          title={
-                            isBulkIconTarget(note.id)
-                              ? `Page Icon (${selectedNoteIds.size} selected)`
-                              : "Page Icon"
-                          }
-                          align="left"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-0.5 shrink-0 -mr-1">
-                      {subCount > 0 && !note.archived && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSearch("");
-                            setSelectedTag("all");
-                            setDrilledParentId(note.id);
-                          }}
-                          className="h-6 px-1 inline-flex items-center gap-1 rounded-md text-[11px] font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] cursor-pointer shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                          title={`${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"} (click to open)`}
-                          aria-label={`Open ${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"}`}
-                        >
-                          <span>{subCount}</span>
-                          <GitBranch className="w-3 h-3" />
-                        </button>
-                      )}
-                      {totalLinksCount > 0 && (
-                        <span
-                          className="inline-flex items-center gap-1 px-1 text-[11px] font-mono tabular-nums shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                          title={linkSummaryTooltip}
-                          aria-label={`${totalLinksCount} ${totalLinksCount === 1 ? "link" : "links"}`}
-                        >
-                          <span>{totalLinksCount}</span>
-                          <Link2 className="w-3 h-3" />
-                        </span>
-                      )}
-                      {note.archived ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              archiveNotePage(note.id, false, "promote");
-                              pushToast("Note restored", "success");
-                            }}
-                            title="Restore note"
-                            aria-label="Restore note"
-                            className="h-6 px-1.5 flex items-center gap-1 rounded-md text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                            style={{ color: "var(--accent)" }}
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>Restore</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              deleteNotePage(note.id, "promote");
-                              pushToast("Note permanently deleted");
-                            }}
-                            title="Delete permanently"
-                            aria-label="Delete permanently"
-                            className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                            style={{ color: "var(--danger)" }}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              updateEntry(note.id, { pinned: !note.pinned });
-                            }}
-                            className={`h-6 w-6 flex items-center justify-center rounded-md transition-all hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                              note.pinned
-                                ? "opacity-100"
-                                : "opacity-60 hover:opacity-100"
+                            aria-label={
+                              note.icon ? "Change page icon" : "Add page icon"
+                            }
+                            aria-expanded={
+                              iconPickerTarget?.noteId === note.id &&
+                              iconPickerTarget.anchorKey === iconAnchorKey
+                            }
+                            className={`w-6 h-6 -ml-1 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                              iconPickerTarget?.noteId === note.id &&
+                              iconPickerTarget.anchorKey === iconAnchorKey
+                                ? "bg-[var(--bg-surface-hover)]"
+                                : ""
                             }`}
                             style={{
-                              color: note.pinned
+                              color: note.icon
                                 ? "var(--accent)"
                                 : "var(--text-muted)",
                             }}
-                            title={
-                              note.pinned
-                                ? "Pinned note (click to unpin)"
-                                : "Pin note"
-                            }
-                            aria-label={
-                              note.pinned ? "Unpin note" : "Pin note"
-                            }
-                            aria-pressed={Boolean(note.pinned)}
                           >
-                            <Pin className="w-3.5 h-3.5" />
+                            <NotePageIcon icon={note.icon} className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setFocusedNoteId(note.id);
-                              onOpenContextMenu({ kind: "entry", entry: note }, e);
-                            }}
-                            className="h-6 w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                            aria-label="Note actions"
-                          >
-                            <MoreVertical className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
 
-                  <div className="p-3 pt-2.5 flex-1 flex flex-col justify-between gap-2.5 min-w-0">
-                    <div className="space-y-1.5 min-w-0">
-                      <div className="min-w-0">
-                        <TruncatedNoteTitle
-                          as="h2"
-                          title={note.title || "Untitled Note"}
-                          className="text-sm font-medium leading-snug min-w-0"
-                          style={{ color: "var(--text-primary)" }}
-                        />
+                          <IconPickerPopover
+                            open={
+                              iconPickerTarget?.noteId === note.id &&
+                              iconPickerTarget.anchorKey === iconAnchorKey
+                            }
+                            onClose={() => setIconPickerTarget(null)}
+                            value={note.icon}
+                            onChange={(nextIcon) =>
+                              handleApplyNoteIcon(note.id, nextIcon)
+                            }
+                            onClear={() => handleApplyNoteIcon(note.id, "")}
+                            allowClear
+                            clearLabel="Default"
+                            title={
+                              isBulkIconTarget(note.id)
+                                ? `Page Icon (${selectedNoteIds.size} selected)`
+                                : "Page Icon"
+                            }
+                            align="left"
+                          />
+                        </div>
+                      )}
+
+                      <div className="min-w-0 flex-1 pt-[2px]">
+                        {visibleProps.wrapTitle ? (
+                          <h2
+                            className="text-sm font-medium leading-snug break-words"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {note.title || "Untitled Note"}
+                          </h2>
+                        ) : (
+                          <TruncatedNoteTitle
+                            as="h2"
+                            title={note.title || "Untitled Note"}
+                            className="text-sm font-medium leading-snug min-w-0"
+                            style={{ color: "var(--text-primary)" }}
+                          />
+                        )}
                         {hasActiveSearchOrTag && parentNote && (
                           <div
                             className="text-[11px] truncate mt-0.5"
@@ -5274,57 +5195,110 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           </div>
                         )}
                       </div>
-
-                      {visibleProps.preview &&
-                        (cachedHtml ? (
-                          <RichContent
-                            html={cachedHtml}
-                            className="line-clamp-6 text-xs"
-                          />
-                        ) : note.contentPreview ? (
-                          <p
-                            className="line-clamp-6 text-xs leading-relaxed"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            {note.contentPreview}
-                          </p>
-                        ) : (
-                          <p
-                            className="text-xs italic"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            Empty note...
-                          </p>
-                        ))}
                     </div>
 
-                    {(() => {
-                      const footerItems: React.ReactNode[] = [];
-                      if (visibleProps.updated) {
-                        footerItems.push(<span key="updated">{updatedDay}</span>);
-                      }
-                      if (visibleProps.words) {
-                        footerItems.push(<span key="words">{words}w</span>);
-                      }
-                      if (
-                        visibleProps.context &&
-                        effectiveScope.kind === "all" &&
-                        noteNotebook
-                      ) {
-                        footerItems.push(
-                          <span key="ctx">{noteNotebook.name}</span>,
-                        );
-                      }
-                      if (visibleProps.tags && note.tags.length > 0) {
-                        footerItems.push(
-                          <span key="tags">
-                            {note.tags.map((t) => `#${t}`).join(" ")}
-                          </span>,
-                        );
-                      }
-                      const hasQuote = Boolean(listGroupContext?.quote);
-                      if (!hasQuote && footerItems.length === 0) return null;
-                      return (
+                    {hasRightHeaderBadges && (
+                      <div className="flex items-center gap-0.5 shrink-0 -mr-1">
+                        {subCount > 0 && !note.archived && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSearch("");
+                              setSelectedTag("all");
+                              setDrilledParentId(note.id);
+                            }}
+                            className="h-6 px-1 inline-flex items-center gap-1 rounded-md text-[11px] font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] cursor-pointer shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                            title={`${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"} (click to open)`}
+                            aria-label={`Open ${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"}`}
+                          >
+                            <span>{subCount}</span>
+                            <GitBranch className="w-3 h-3" />
+                          </button>
+                        )}
+                        {totalLinksCount > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 px-1 h-6 text-[11px] font-mono tabular-nums shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                            title={linkSummaryTooltip}
+                            aria-label={`${totalLinksCount} ${totalLinksCount === 1 ? "link" : "links"}`}
+                          >
+                            <span>{totalLinksCount}</span>
+                            <Link2 className="w-3 h-3" />
+                          </span>
+                        )}
+                        {note.archived && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                archiveNotePage(note.id, false, "promote");
+                                pushToast("Note restored", "success");
+                              }}
+                              title="Restore note"
+                              aria-label="Restore note"
+                              className="h-6 px-1.5 flex items-center gap-1 rounded-md text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Restore</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteNotePage(note.id, "promote");
+                                pushToast("Note permanently deleted");
+                              }}
+                              title="Delete permanently"
+                              aria-label="Delete permanently"
+                              className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{ color: "var(--danger)" }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {hasBodySection && (
+                    <div
+                      className={`${
+                        visibleProps.preview
+                          ? "p-3 pt-2.5 flex-1 flex flex-col justify-between gap-2.5"
+                          : "px-3 py-2 flex flex-col gap-1.5"
+                      } min-w-0`}
+                    >
+                      {visibleProps.preview && (
+                        <div className="min-w-0">
+                          {cachedHtml ? (
+                            <RichContent
+                              html={cachedHtml}
+                              className="line-clamp-6 text-xs"
+                            />
+                          ) : note.contentPreview ? (
+                            <p
+                              className="line-clamp-6 text-xs leading-relaxed"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              {note.contentPreview}
+                            </p>
+                          ) : (
+                            <p
+                              className="text-xs italic"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Empty note...
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {(hasQuote || footerItems.length > 0) && (
                         <div className="space-y-1.5 min-w-0">
                           {hasQuote && (
                             <blockquote
@@ -5340,7 +5314,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
                           {footerItems.length > 0 && (
                             <div
-                              className="pt-2 border-t text-[11px] font-mono tabular-nums truncate"
+                              className={`${
+                                visibleProps.preview ? "pt-2 border-t " : ""
+                              }text-[11px] font-mono tabular-nums truncate`}
                               style={{
                                 borderColor: "var(--border-subtle)",
                                 color: "var(--text-muted)",
@@ -5355,9 +5331,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             </div>
                           )}
                         </div>
-                      );
-                    })()}
-                  </div>
+                      )}
+                    </div>
+                  )}
                 </article>
               );
             };
@@ -5642,6 +5618,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           {(
                             [
                               {
+                                key: "icon",
+                                label: "Page icon",
+                                icon: StickyNote,
+                              },
+                              {
+                                key: "wrapTitle",
+                                label: "Wrap title",
+                                icon: WrapText,
+                                isToggle: true,
+                              },
+                              {
                                 key: "context",
                                 label: secondColLabel,
                                 icon: FolderOpen,
@@ -5668,8 +5655,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               label: string;
                               icon: React.ComponentType<{ className?: string }>;
                               hint?: string;
+                              isToggle?: boolean;
                             }>
-                          ).map(({ key, label, icon: PropIcon, hint }) => {
+                          ).map(({ key, label, icon: PropIcon, hint, isToggle }) => {
                             const isShown = visibleProps[key];
                             return (
                               <button
@@ -5696,7 +5684,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                     </span>
                                   )}
                                 </span>
-                                {isShown ? (
+                                {isToggle ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className="w-7 h-4 rounded-full p-0.5 inline-flex items-center transition-colors shrink-0"
+                                    style={{
+                                      backgroundColor: isShown
+                                        ? "var(--accent)"
+                                        : "var(--border-strong)",
+                                      justifyContent: isShown
+                                        ? "flex-end"
+                                        : "flex-start",
+                                    }}
+                                  >
+                                    <span
+                                      className="w-3 h-3 rounded-full"
+                                      style={{
+                                        backgroundColor: isShown
+                                          ? "var(--accent-fg)"
+                                          : "var(--bg-canvas)",
+                                      }}
+                                    />
+                                  </span>
+                                ) : isShown ? (
                                   <Eye
                                     className="w-3.5 h-3.5 shrink-0"
                                     style={{ color: "var(--accent)" }}
@@ -5851,7 +5861,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         }
                       : undefined),
                   }}
-                  className={`group min-h-[38px] px-3 py-1.5 flex items-center gap-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+                  className={`group min-h-[38px] px-3 py-1.5 flex ${
+                    visibleProps.wrapTitle ? "items-start" : "items-center"
+                  } gap-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
                     !note.archived ? "cursor-grab active:cursor-grabbing" : ""
                   } ${isBeingDragged ? "opacity-45 bg-[var(--accent-soft)]" : ""} ${
                     isKeyboardFocused
@@ -5860,7 +5872,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   }`}
                 >
                   {/* Column 1: Page Title + Context + Sub-pages */}
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <div
+                    className={`flex ${
+                      visibleProps.wrapTitle ? "items-start" : "items-center"
+                    } gap-2 min-w-0 flex-1`}
+                  >
                     {showCheckbox && !note.archived && (
                       <button
                         type="button"
@@ -5869,7 +5885,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           toggleNoteSelection(note.id);
                         }}
                         aria-label={isSelected ? "Deselect note" : "Select note"}
-                        className="w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer"
+                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
+                          visibleProps.wrapTitle ? "mt-1" : ""
+                        }`}
                         style={{
                           backgroundColor: isSelected
                             ? "var(--accent)"
@@ -5951,79 +5969,96 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       </div>
                     )}
 
-                    <div
-                      className="relative shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setIconPickerTarget((prev) =>
-                            prev?.noteId === note.id &&
-                            prev.anchorKey === iconAnchorKey
-                              ? null
-                              : { noteId: note.id, anchorKey: iconAnchorKey },
-                          );
-                        }}
-                        title={
-                          isBulkIconTarget(note.id)
-                            ? `Change icon for ${selectedNoteIds.size} selected notes`
-                            : note.icon
-                              ? "Change page icon"
-                              : "Add page icon"
-                        }
-                        aria-label={
-                          note.icon ? "Change page icon" : "Add page icon"
-                        }
-                        aria-expanded={
-                          iconPickerTarget?.noteId === note.id &&
-                          iconPickerTarget.anchorKey === iconAnchorKey
-                        }
-                        className={`w-6 h-6 -ml-1 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                          iconPickerTarget?.noteId === note.id &&
-                          iconPickerTarget.anchorKey === iconAnchorKey
-                            ? "bg-[var(--bg-surface-hover)]"
-                            : ""
-                        }`}
-                        style={{
-                          color: note.icon
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                        }}
+                    {visibleProps.icon && (
+                      <div
+                        className="relative shrink-0"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <NotePageIcon icon={note.icon} className="w-3.5 h-3.5" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIconPickerTarget((prev) =>
+                              prev?.noteId === note.id &&
+                              prev.anchorKey === iconAnchorKey
+                                ? null
+                                : { noteId: note.id, anchorKey: iconAnchorKey },
+                            );
+                          }}
+                          title={
+                            isBulkIconTarget(note.id)
+                              ? `Change icon for ${selectedNoteIds.size} selected notes`
+                              : note.icon
+                                ? "Change page icon"
+                                : "Add page icon"
+                          }
+                          aria-label={
+                            note.icon ? "Change page icon" : "Add page icon"
+                          }
+                          aria-expanded={
+                            iconPickerTarget?.noteId === note.id &&
+                            iconPickerTarget.anchorKey === iconAnchorKey
+                          }
+                          className={`w-6 h-6 -ml-1 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                            iconPickerTarget?.noteId === note.id &&
+                            iconPickerTarget.anchorKey === iconAnchorKey
+                              ? "bg-[var(--bg-surface-hover)]"
+                              : ""
+                          }`}
+                          style={{
+                            color: note.icon
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          <NotePageIcon icon={note.icon} className="w-3.5 h-3.5" />
+                        </button>
 
-                      <IconPickerPopover
-                        open={
-                          iconPickerTarget?.noteId === note.id &&
-                          iconPickerTarget.anchorKey === iconAnchorKey
-                        }
-                        onClose={() => setIconPickerTarget(null)}
-                        value={note.icon}
-                        onChange={(nextIcon) =>
-                          handleApplyNoteIcon(note.id, nextIcon)
-                        }
-                        onClear={() => handleApplyNoteIcon(note.id, "")}
-                        allowClear
-                        clearLabel="Default"
-                        title={
-                          isBulkIconTarget(note.id)
-                            ? `Page Icon (${selectedNoteIds.size} selected)`
-                            : "Page Icon"
-                        }
-                        align="left"
-                      />
-                    </div>
+                        <IconPickerPopover
+                          open={
+                            iconPickerTarget?.noteId === note.id &&
+                            iconPickerTarget.anchorKey === iconAnchorKey
+                          }
+                          onClose={() => setIconPickerTarget(null)}
+                          value={note.icon}
+                          onChange={(nextIcon) =>
+                            handleApplyNoteIcon(note.id, nextIcon)
+                          }
+                          onClear={() => handleApplyNoteIcon(note.id, "")}
+                          allowClear
+                          clearLabel="Default"
+                          title={
+                            isBulkIconTarget(note.id)
+                              ? `Page Icon (${selectedNoteIds.size} selected)`
+                              : "Page Icon"
+                          }
+                          align="left"
+                        />
+                      </div>
+                    )}
 
-                    <div className="flex items-baseline gap-2 min-w-0 flex-1">
-                      <TruncatedNoteTitle
-                        as="span"
-                        title={note.title || "Untitled Note"}
-                        className="text-[13px] font-medium leading-snug"
-                        style={{ color: "var(--text-primary)" }}
-                      />
+                    <div
+                      className={`flex ${
+                        visibleProps.wrapTitle
+                          ? "flex-wrap gap-x-2 gap-y-0.5 pt-[3px]"
+                          : "gap-2"
+                      } items-baseline min-w-0 flex-1`}
+                    >
+                      {visibleProps.wrapTitle ? (
+                        <span
+                          className="text-[13px] font-medium leading-snug break-words"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {note.title || "Untitled Note"}
+                        </span>
+                      ) : (
+                        <TruncatedNoteTitle
+                          as="span"
+                          title={note.title || "Untitled Note"}
+                          className="text-[13px] font-medium leading-snug"
+                          style={{ color: "var(--text-primary)" }}
+                        />
+                      )}
                       {parentNote &&
                         (hasActiveSearchOrTag ||
                           (effectiveScope.kind === "notebook" &&
@@ -6054,7 +6089,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           setSelectedTag("all");
                           setDrilledParentId(note.id);
                         }}
-                        className="h-5 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] cursor-pointer shrink-0"
+                        className={`h-5 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] cursor-pointer shrink-0 ${
+                          visibleProps.wrapTitle ? "mt-0.5" : ""
+                        }`}
                         style={{ color: "var(--text-muted)" }}
                         title={`${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"} (click to open)`}
                         aria-label={`Open ${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"}`}
@@ -6067,7 +6104,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
                   {/* Column 2: Notebook / Book Location / Book+Page / List Item+List */}
                   {visibleProps.context && (
-                  <div className="hidden md:flex items-center w-[184px] shrink-0 min-w-0">
+                  <div
+                    className={`hidden md:flex items-center w-[184px] shrink-0 min-w-0 ${
+                      visibleProps.wrapTitle ? "min-h-6" : ""
+                    }`}
+                  >
                     {secondColMode === "book_title_page" && note.bookLink ? (
                       (() => {
                         const bLink = note.bookLink;
@@ -6245,7 +6286,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
                   {/* Column 3: Tags (unboxed zero-pill style) */}
                   {visibleProps.tags && (
-                  <div className="hidden lg:flex items-center gap-1.5 w-[150px] shrink-0 overflow-hidden">
+                  <div
+                    className={`hidden lg:flex items-center gap-1.5 w-[150px] shrink-0 overflow-hidden ${
+                      visibleProps.wrapTitle ? "min-h-6" : ""
+                    }`}
+                  >
                     {note.tags && note.tags.length > 0 ? (
                       note.tags.slice(0, 3).map((tag) => (
                         <button
@@ -6280,7 +6325,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   {/* Column 4: Words */}
                   {visibleProps.words && (
                   <span
-                    className="hidden xl:block w-[72px] shrink-0 text-right text-[11px] font-mono tabular-nums"
+                    className={`hidden xl:flex items-center justify-end w-[72px] shrink-0 text-right text-[11px] font-mono tabular-nums ${
+                      visibleProps.wrapTitle ? "min-h-6" : ""
+                    }`}
                     style={{ color: "var(--text-muted)" }}
                   >
                     {words}w
@@ -6290,7 +6337,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   {/* Column 5: Updated */}
                   {visibleProps.updated && (
                   <span
-                    className="w-[92px] shrink-0 text-right text-[11px] font-mono tabular-nums"
+                    className={`flex items-center justify-end w-[92px] shrink-0 text-right text-[11px] font-mono tabular-nums ${
+                      visibleProps.wrapTitle ? "min-h-6" : ""
+                    }`}
                     style={{ color: "var(--text-muted)" }}
                   >
                     {updatedDay}
@@ -7435,28 +7484,51 @@ export const NotesView: React.FC<NotesViewProps> = ({
                                 newTab: e.ctrlKey || e.metaKey,
                               })
                             }
-                            className="h-7 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 max-w-[240px] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setFocusedNoteId(pn.id);
+                              onOpenContextMenu({ kind: "entry", entry: pn }, e);
+                            }}
+                            className={`${
+                              visibleProps.wrapTitle
+                                ? "min-h-7 py-1 items-start max-w-[260px] text-left"
+                                : "h-7 items-center max-w-[240px]"
+                            } px-2.5 rounded-lg border text-xs inline-flex gap-1.5 transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer`}
                             style={{
                               backgroundColor: "var(--bg-canvas)",
                               borderColor: "var(--border-subtle)",
                               color: "var(--text-primary)",
                             }}
                           >
-                            <NotePageIcon
-                              icon={pn.icon}
-                              className="w-3 h-3 shrink-0"
-                              style={{
-                                color: pn.icon
-                                  ? "var(--accent)"
-                                  : "var(--text-muted)",
-                              }}
-                            />
-                            <span className="truncate font-medium">
-                              {pn.title || "Untitled Note"}
-                            </span>
+                            {visibleProps.icon && (
+                              <NotePageIcon
+                                icon={pn.icon}
+                                className={`w-3 h-3 shrink-0 ${
+                                  visibleProps.wrapTitle ? "mt-[2px]" : ""
+                                }`}
+                                style={{
+                                  color: pn.icon
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                                }}
+                              />
+                            )}
+                            {visibleProps.wrapTitle ? (
+                              <span className="font-medium leading-snug break-words min-w-0">
+                                {pn.title || "Untitled Note"}
+                              </span>
+                            ) : (
+                              <TruncatedNoteTitle
+                                as="span"
+                                title={pn.title || "Untitled Note"}
+                                className="font-medium min-w-0"
+                              />
+                            )}
                             {pnNb && (
                               <span
-                                className="text-[11px] truncate max-w-[80px] shrink-0"
+                                className={`text-[11px] truncate max-w-[80px] shrink-0 ${
+                                  visibleProps.wrapTitle ? "mt-[1px]" : ""
+                                }`}
                                 style={{ color: "var(--text-muted)" }}
                               >
                                 · {pnNb.name}

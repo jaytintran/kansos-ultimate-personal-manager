@@ -447,6 +447,30 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
 
           {freshEntry &&
             freshEntry.type === 'note' &&
+            !freshEntry.archived && (
+              <button
+                type="button"
+                onClick={() => {
+                  updateEntry(freshEntry.id, { pinned: !freshEntry.pinned });
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Pin
+                  className="w-3.5 h-3.5"
+                  style={{
+                    color: freshEntry.pinned
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)',
+                  }}
+                />
+                <span>{freshEntry.pinned ? 'Unpin' : 'Pin'}</span>
+              </button>
+            )}
+
+          {freshEntry &&
+            freshEntry.type === 'note' &&
             !freshEntry.archived &&
             onSelectNote && (
               <button
