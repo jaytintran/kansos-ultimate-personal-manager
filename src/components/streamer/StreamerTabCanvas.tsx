@@ -19,6 +19,12 @@ import {
   reportAndroidBackgroundPauseNotice,
 } from "../../utils/androidSaf";
 import {
+  getOdyseeEmbedUrl,
+  getStreamPlatform,
+  getStreamWatchUrl,
+  resolveOdyseeStream,
+} from "../../utils/streamMedia";
+import {
   parseYouTubeMessage,
   registerYouTubeListener,
   sendYouTubeCommand,
@@ -242,6 +248,21 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   } | null>(null);
 
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
+  const [odyseeEngineStates, setOdyseeEngineStates] = useState<
+    Record<
+      string,
+      {
+        streamUrl: string;
+        status: "loading" | "native" | "iframe";
+        mediaUrl?: string;
+        embedUrl: string;
+        retryCount: number;
+      }
+    >
+  >({});
+  const odyseeEngineStatesRef = useRef(odyseeEngineStates);
+  odyseeEngineStatesRef.current = odyseeEngineStates;
   const pausedSlotIdsRef = useRef<string[]>([]);
   const handshakeTimersRef = useRef<Record<string, number[]>>({});
   const allPausedRef = useRef(allPaused);
@@ -354,7 +375,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       iframe: HTMLIFrameElement | null,
       fadeMult = sleepFadeRef.current,
     ) => {
-      if (!iframe) return;
       const effectiveVol = Math.max(
         0,
         Math.min(
@@ -364,6 +384,15 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       );
       const shouldMute =
         viewMutedRef.current || slot.muted || effectiveVol === 0;
+
+      const video = videoRefs.current[slot.slotId] || null;
+      if (video) {
+        video.muted = shouldMute;
+        video.volume = shouldMute ? 0 : effectiveVol / 100;
+        return;
+      }
+
+      if (!iframe) return;
       if (shouldMute) {
         sendYouTubeCommand(iframe, "mute", [], slot.slotId);
       } else {
@@ -374,11 +403,61 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [],
   );
 
+  const controlSlotPlay = useCallback(
+    (slot: StackSlot) => {
+      const video = videoRefs.current[slot.slotId] || null;
+      if (video) {
+        applySlotAudio(slot, null, sleepFadeRef.current);
+        void video.play().catch(() => {});
+        return;
+      }
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
+    },
+    [applySlotAudio],
+  );
+
+  const controlSlotPause = useCallback((slotId: string) => {
+    const video = videoRefs.current[slotId] || null;
+    if (video) {
+      video.pause();
+      return;
+    }
+    const iframe = iframeRefs.current[slotId] || null;
+    sendYouTubeCommand(iframe, "pauseVideo", [], slotId);
+  }, []);
+
+  const controlSlotSeek = useCallback((slotId: string, seconds: number) => {
+    const safeSeconds = Math.max(0, seconds);
+    const video = videoRefs.current[slotId] || null;
+    if (video) {
+      const dur = video.duration;
+      video.currentTime =
+        Number.isFinite(dur) && dur > 0
+          ? Math.min(dur, safeSeconds)
+          : safeSeconds;
+      return;
+    }
+    const iframe = iframeRefs.current[slotId] || null;
+    sendYouTubeCommand(iframe, "seekTo", [safeSeconds, true], slotId);
+  }, []);
+
+  const controlSlotMute = useCallback((slotId: string) => {
+    const video = videoRefs.current[slotId] || null;
+    if (video) {
+      video.muted = true;
+      return;
+    }
+    const iframe = iframeRefs.current[slotId] || null;
+    sendYouTubeCommand(iframe, "mute", [], slotId);
+  }, []);
+
   // Re-sync volume/mute commands whenever slot volumes, mutes, masterVolume, viewMuted, or fade changes
   useEffect(() => {
     for (const slot of activeSlots) {
       const iframe = iframeRefs.current[slot.slotId] || null;
-      if (iframe) {
+      const video = videoRefs.current[slot.slotId] || null;
+      if (iframe || video) {
         applySlotAudio(slot, iframe, sleepFadeMultiplier);
       }
     }
@@ -389,6 +468,71 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     sleepFadeMultiplier,
     applySlotAudio,
   ]);
+
+  // Resolve Odysee direct playable stream URLs with automatic iframe fallback
+  useEffect(() => {
+    let cancelled = false;
+    const toResolve: Array<{ slotId: string; stream: StreamItem }> = [];
+
+    for (const slot of activeSlots) {
+      const stream = streamById.get(slot.streamId);
+      if (!stream || getStreamPlatform(stream) !== "odysee") continue;
+      const existing = odyseeEngineStatesRef.current[slot.slotId];
+      if (!existing || existing.streamUrl !== stream.url) {
+        toResolve.push({ slotId: slot.slotId, stream });
+      }
+    }
+
+    if (toResolve.length > 0) {
+      setOdyseeEngineStates((prev) => {
+        const next = { ...prev };
+        for (const { slotId, stream } of toResolve) {
+          next[slotId] = {
+            streamUrl: stream.url,
+            status: "loading",
+            embedUrl: getOdyseeEmbedUrl(stream),
+            retryCount: 0,
+          };
+        }
+        return next;
+      });
+
+      for (const { slotId, stream } of toResolve) {
+        void resolveOdyseeStream(stream.url).then((resolved) => {
+          if (cancelled) return;
+          setOdyseeEngineStates((prev) => {
+            const cur = prev[slotId];
+            if (!cur || cur.streamUrl !== stream.url) return prev;
+            if (resolved?.streamMediaUrl) {
+              return {
+                ...prev,
+                [slotId]: {
+                  streamUrl: stream.url,
+                  status: "native",
+                  mediaUrl: resolved.streamMediaUrl,
+                  embedUrl: resolved.embedUrl,
+                  retryCount: cur.retryCount,
+                },
+              };
+            }
+            return {
+              ...prev,
+              [slotId]: {
+                streamUrl: stream.url,
+                status: "iframe",
+                embedUrl: resolved?.embedUrl || getOdyseeEmbedUrl(stream),
+                retryCount: cur.retryCount,
+              },
+            };
+          });
+        });
+      }
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSlots, streamById]);
 
   // Apply YouTube quality hint ('tiny' in Low-Power mode, 'default' otherwise)
   useEffect(() => {
@@ -462,6 +606,16 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         }
       }
     }
+
+    setOdyseeEngineStates((prev) => {
+      let changed = false;
+      const next: typeof prev = {};
+      for (const key of Object.keys(prev)) {
+        if (activeSlotIdSet.has(key)) next[key] = prev[key];
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
 
     if (activeSlots.length === 0) {
       setViewMuted(false);
@@ -840,6 +994,170 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [applySlotAudio],
   );
 
+  // Native HTMLVideoElement lifecycle handlers for Odysee streams
+  const handleVideoLoadedMetadata = useCallback(
+    (slot: StackSlot, video: HTMLVideoElement) => {
+      applySlotAudio(slot, null, sleepFadeRef.current);
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      const cur = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+      if (dur > 0 || cur > 0) {
+        setPlaybackProgress((prev) => ({
+          ...prev,
+          [slot.slotId]: { currentTime: cur, duration: dur },
+        }));
+      }
+      if (playingIntentsRef.current.has(slot.slotId)) {
+        void video.play().catch(() => {});
+      }
+    },
+    [applySlotAudio],
+  );
+
+  const handleVideoPlay = useCallback(
+    (slot: StackSlot) => {
+      playingIntentsRef.current.add(slot.slotId);
+      setAllPaused(false);
+      applySlotAudio(slot, null, sleepFadeRef.current);
+      setPlayerStates((prev) =>
+        prev[slot.slotId] === 1 ? prev : { ...prev, [slot.slotId]: 1 },
+      );
+    },
+    [applySlotAudio],
+  );
+
+  const handleVideoPause = useCallback(
+    (slot: StackSlot, video: HTMLVideoElement) => {
+      if (video.ended) return;
+      playingIntentsRef.current.delete(slot.slotId);
+      setPlayerStates((prev) =>
+        prev[slot.slotId] === 2 ? prev : { ...prev, [slot.slotId]: 2 },
+      );
+    },
+    [],
+  );
+
+  const handleVideoEnded = useCallback(
+    (slot: StackSlot, video: HTMLVideoElement) => {
+      const nextCount = (completedLoopsRef.current[slot.slotId] || 0) + 1;
+      completedLoopsRef.current = {
+        ...completedLoopsRef.current,
+        [slot.slotId]: nextCount,
+      };
+      setCompletedLoops((prev) => ({
+        ...prev,
+        [slot.slotId]: nextCount,
+      }));
+
+      if (slot.loopMode === "infinite" || nextCount < slot.loopCount) {
+        playingIntentsRef.current.add(slot.slotId);
+        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+        video.currentTime = 0;
+        applySlotAudio(slot, null, sleepFadeRef.current);
+        void video.play().catch(() => {});
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+      } else {
+        playingIntentsRef.current.delete(slot.slotId);
+        markIntentionalPause();
+        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: true }));
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+      }
+    },
+    [applySlotAudio, markIntentionalPause],
+  );
+
+  const handleVideoTimeUpdate = useCallback(
+    (slot: StackSlot, video: HTMLVideoElement) => {
+      const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+      const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      pendingProgressRef.current[slot.slotId] = { currentTime, duration };
+
+      const now = Date.now();
+      const lastCommit = lastProgressCommitAtRef.current[slot.slotId] || 0;
+      const minIntervalMs = shouldThrottleProgressRef.current ? 30_000 : 250;
+      if (now - lastCommit < minIntervalMs) {
+        return;
+      }
+
+      lastProgressCommitAtRef.current[slot.slotId] = now;
+      delete pendingProgressRef.current[slot.slotId];
+
+      setPlaybackProgress((prev) => {
+        const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
+        if (
+          Math.abs(cur.currentTime - currentTime) < 0.2 &&
+          cur.duration === duration
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [slot.slotId]: { currentTime, duration },
+        };
+      });
+    },
+    [],
+  );
+
+  const handleVideoError = useCallback((slot: StackSlot, stream: StreamItem) => {
+    const curState = odyseeEngineStatesRef.current[slot.slotId];
+    if (!curState || curState.retryCount >= 1) {
+      setOdyseeEngineStates((prev) => ({
+        ...prev,
+        [slot.slotId]: {
+          streamUrl: stream.url,
+          status: "iframe",
+          embedUrl: curState?.embedUrl || getOdyseeEmbedUrl(stream),
+          retryCount: (curState?.retryCount ?? 0) + 1,
+        },
+      }));
+      return;
+    }
+
+    setOdyseeEngineStates((prev) => ({
+      ...prev,
+      [slot.slotId]: {
+        ...(prev[slot.slotId] || {
+          streamUrl: stream.url,
+          status: "loading" as const,
+          embedUrl: getOdyseeEmbedUrl(stream),
+        }),
+        status: "loading",
+        retryCount: 1,
+      },
+    }));
+
+    void resolveOdyseeStream(stream.url, { forceRefresh: true }).then((resolved) => {
+      setOdyseeEngineStates((prev) => {
+        const latest = prev[slot.slotId];
+        if (!latest || latest.streamUrl !== stream.url) return prev;
+        if (
+          resolved?.streamMediaUrl &&
+          resolved.streamMediaUrl !== curState.mediaUrl
+        ) {
+          return {
+            ...prev,
+            [slot.slotId]: {
+              streamUrl: stream.url,
+              status: "native",
+              mediaUrl: resolved.streamMediaUrl,
+              embedUrl: resolved.embedUrl,
+              retryCount: 1,
+            },
+          };
+        }
+        return {
+          ...prev,
+          [slot.slotId]: {
+            streamUrl: stream.url,
+            status: "iframe",
+            embedUrl: resolved?.embedUrl || getOdyseeEmbedUrl(stream),
+            retryCount: 2,
+          },
+        };
+      });
+    });
+  }, []);
+
   // Derived audio & playback summary for this tab
   const allIndividuallyMuted = useMemo(
     () =>
@@ -927,14 +1245,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     if (activeSlotsRef.current.length === 0) return;
     setViewMuted(true);
     for (const sl of activeSlotsRef.current) {
-      sendYouTubeCommand(
-        iframeRefs.current[sl.slotId] || null,
-        "mute",
-        [],
-        sl.slotId,
-      );
+      controlSlotMute(sl.slotId);
     }
-  }, []);
+  }, [controlSlotMute]);
 
   const handleToggleViewMute = useCallback(
     (silentToast = false) => {
@@ -1004,12 +1317,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         pausedSlotIdsRef.current = currentlyPlayingIds;
       }
       for (const sl of currentSlots) {
-        sendYouTubeCommand(
-          iframeRefs.current[sl.slotId] || null,
-          "pauseVideo",
-          [],
-          sl.slotId,
-        );
+        controlSlotPause(sl.slotId);
       }
       allPausedRef.current = true;
       setAllPaused(true);
@@ -1046,17 +1354,17 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       for (const slotId of targets) {
         playingIntentsRef.current.add(slotId);
         const slot = currentSlots.find((sl) => sl.slotId === slotId);
-        const iframe = iframeRefs.current[slotId] || null;
         if (
           slot &&
           slot.loopMode === "count" &&
           (completedLoopsRef.current[slotId] || 0) >= slot.loopCount
         ) {
           resetSlotIds.push(slotId);
-          sendYouTubeCommand(iframe, "seekTo", [0, true], slotId);
+          controlSlotSeek(slotId, 0);
         }
-        sendYouTubeCommand(iframe, "playVideo", [], slotId);
-        if (slot) applySlotAudio(slot, iframe, sleepFadeRef.current);
+        if (slot) {
+          controlSlotPlay(slot);
+        }
       }
       if (resetSlotIds.length > 0) {
         const nextLoops = { ...completedLoopsRef.current };
@@ -1085,7 +1393,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       });
       if (!silentToast) onNotify("Playing streams in tab");
     },
-    [applySlotAudio, onNotify],
+    [controlSlotPlay, controlSlotSeek, onNotify],
   );
 
   const handleTogglePauseAll = useCallback(
@@ -1119,10 +1427,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     if (activeSlots.length === 0) return;
     for (const slot of activeSlots) {
       playingIntentsRef.current.add(slot.slotId);
-      const iframe = iframeRefs.current[slot.slotId] || null;
-      sendYouTubeCommand(iframe, "seekTo", [0, true], slot.slotId);
-      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
-      applySlotAudio(slot, iframe, sleepFadeRef.current);
+      controlSlotSeek(slot.slotId, 0);
+      controlSlotPlay(slot);
     }
     setAllPaused(false);
     completedLoopsRef.current = {};
@@ -1142,7 +1448,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       return next;
     });
     onNotify("Synced all streams to 0:00", "success");
-  }, [activeSlots, applySlotAudio, onNotify]);
+  }, [activeSlots, controlSlotPlay, controlSlotSeek, onNotify]);
 
   const stopAllStreams = useCallback(
     (silentToast = false) => {
@@ -1158,9 +1464,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       setLoopDoneMap({});
 
       for (const sl of currentSlots) {
-        const iframe = iframeRefs.current[sl.slotId] || null;
-        sendYouTubeCommand(iframe, "pauseVideo", [], sl.slotId);
-        sendYouTubeCommand(iframe, "seekTo", [0, true], sl.slotId);
+        controlSlotPause(sl.slotId);
+        controlSlotSeek(sl.slotId, 0);
       }
 
       setPlayerStates((prev) => {
@@ -1183,7 +1488,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         onNotify("Stopped and reset streams");
       }
     },
-    [markIntentionalPause, onNotify],
+    [controlSlotPause, controlSlotSeek, markIntentionalPause, onNotify],
   );
 
   // Register imperative controller for parent StreamerView
@@ -1218,7 +1523,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   // Reset finite loop count to 0 and restart
   const handleResetSlotLoop = useCallback(
     (slot: StackSlot) => {
-      const iframe = iframeRefs.current[slot.slotId] || null;
       allPausedRef.current = false;
       setAllPaused(false);
 
@@ -1237,18 +1541,16 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       });
 
       playingIntentsRef.current.add(slot.slotId);
-      sendYouTubeCommand(iframe, "seekTo", [0, true], slot.slotId);
-      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
-      applySlotAudio(slot, iframe, sleepFadeRef.current);
+      controlSlotSeek(slot.slotId, 0);
+      controlSlotPlay(slot);
       setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
     },
-    [applySlotAudio],
+    [controlSlotPlay, controlSlotSeek],
   );
 
   // Restart single slot from 0:00 without resetting finite loop counter
   const handleRestartSlotFromStart = useCallback(
     (slot: StackSlot) => {
-      const iframe = iframeRefs.current[slot.slotId] || null;
       allPausedRef.current = false;
       setAllPaused(false);
       setLoopDoneMap((prev) =>
@@ -1262,25 +1564,23 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         };
       });
       playingIntentsRef.current.add(slot.slotId);
-      sendYouTubeCommand(iframe, "seekTo", [0, true], slot.slotId);
-      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
-      applySlotAudio(slot, iframe, sleepFadeRef.current);
+      controlSlotSeek(slot.slotId, 0);
+      controlSlotPlay(slot);
       setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
     },
-    [applySlotAudio],
+    [controlSlotPlay, controlSlotSeek],
   );
 
   // Per-card Play/Pause toggle
   const handleToggleCardPlayPause = useCallback(
     (slot: StackSlot) => {
-      const iframe = iframeRefs.current[slot.slotId] || null;
       const st = playerStatesRef.current[slot.slotId];
       const currentlyPlaying = st === 1 || st === 3;
       if (currentlyPlaying) {
         intentionalPauseUntilRef.current = Date.now() + 1200;
         playingIntentsRef.current.delete(slot.slotId);
         preBackgroundPlayingRef.current.delete(slot.slotId);
-        sendYouTubeCommand(iframe, "pauseVideo", [], slot.slotId);
+        controlSlotPause(slot.slotId);
         setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
       } else {
         const finishedFinite =
@@ -1297,31 +1597,32 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
         );
         playingIntentsRef.current.add(slot.slotId);
-        sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
-        applySlotAudio(slot, iframe, sleepFadeRef.current);
+        controlSlotPlay(slot);
         setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
       }
     },
-    [applySlotAudio, handleResetSlotLoop, loopDoneMap],
+    [controlSlotPause, controlSlotPlay, handleResetSlotLoop, loopDoneMap],
   );
 
-  const handleSeekSlot = useCallback((slot: StackSlot, targetSeconds: number) => {
-    const iframe = iframeRefs.current[slot.slotId] || null;
-    const safeSeconds = Math.max(0, targetSeconds);
-    setLoopDoneMap((prev) =>
-      prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
-    );
-    setPlaybackProgress((prev) => {
-      const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
-      const clamped =
-        cur.duration > 0 ? Math.min(cur.duration, safeSeconds) : safeSeconds;
-      return {
-        ...prev,
-        [slot.slotId]: { ...cur, currentTime: clamped },
-      };
-    });
-    sendYouTubeCommand(iframe, "seekTo", [safeSeconds, true], slot.slotId);
-  }, []);
+  const handleSeekSlot = useCallback(
+    (slot: StackSlot, targetSeconds: number) => {
+      const safeSeconds = Math.max(0, targetSeconds);
+      setLoopDoneMap((prev) =>
+        prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
+      );
+      setPlaybackProgress((prev) => {
+        const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
+        const clamped =
+          cur.duration > 0 ? Math.min(cur.duration, safeSeconds) : safeSeconds;
+        return {
+          ...prev,
+          [slot.slotId]: { ...cur, currentTime: clamped },
+        };
+      });
+      controlSlotSeek(slot.slotId, safeSeconds);
+    },
+    [controlSlotSeek],
+  );
 
   const handleToggleCardMute = useCallback(
     (slot: StackSlot) => {
@@ -1395,10 +1696,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleCopyStreamUrl = useCallback(
     async (stream: StreamItem) => {
-      const url = `https://www.youtube.com/watch?v=${stream.videoId}`;
+      const url = getStreamWatchUrl(stream);
+      const platform = getStreamPlatform(stream);
       try {
         await navigator.clipboard.writeText(url);
-        onNotify("YouTube URL copied", "success");
+        onNotify(
+          platform === "odysee" ? "Odysee URL copied" : "YouTube URL copied",
+          "success",
+        );
       } catch {
         onNotify("Could not copy URL", "error");
       }
@@ -1590,8 +1895,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               className="text-xs leading-relaxed"
               style={{ color: "var(--text-secondary)" }}
             >
-              Paste a YouTube URL or 11-character ID above, or pick tracks from
-              Vault in the sidebar to add them directly to this tab.
+              Paste a YouTube or Odysee URL above, or pick tracks from Vault in
+              the sidebar to add them directly to this tab.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1932,6 +2237,16 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   iframeRefs.current[slot.slotId] = el;
                 }}
                 onIframeLoad={(el) => handleIframeLoad(slot, el)}
+                odyseeEngineState={odyseeEngineStates[slot.slotId]}
+                videoRef={(el) => {
+                  videoRefs.current[slot.slotId] = el;
+                }}
+                onVideoLoadedMetadata={(video) => handleVideoLoadedMetadata(slot, video)}
+                onVideoPlay={() => handleVideoPlay(slot)}
+                onVideoPause={(video) => handleVideoPause(slot, video)}
+                onVideoEnded={(video) => handleVideoEnded(slot, video)}
+                onVideoTimeUpdate={(video) => handleVideoTimeUpdate(slot, video)}
+                onVideoError={() => handleVideoError(slot, stream)}
                 onDragStart={(e) => {
                   const streamTitle = stream.customLabel || stream.title;
                   const payload: ActiveStreamSlotDrag = {

@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Headphones,
   Infinity as InfinityIcon,
+  Loader2,
   Maximize2,
   Minimize2,
   Pause,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { StackSlot, StreamItem, StreamViewMode } from '../../types';
+import { getOdyseeEmbedUrl, getStreamPlatform, getStreamWatchUrl } from '../../utils/streamMedia';
 import { buildYouTubeEmbedUrl } from '../../utils/youtube';
 
 interface StreamSlotCardProps {
@@ -44,6 +46,18 @@ interface StreamSlotCardProps {
   cardRef?: (el: HTMLElement | null) => void;
   iframeRef: (el: HTMLIFrameElement | null) => void;
   onIframeLoad: (iframe: HTMLIFrameElement | null) => void;
+  odyseeEngineState?: {
+    status: 'loading' | 'native' | 'iframe';
+    mediaUrl?: string;
+    embedUrl: string;
+  };
+  videoRef?: (el: HTMLVideoElement | null) => void;
+  onVideoLoadedMetadata?: (video: HTMLVideoElement) => void;
+  onVideoPlay?: (video: HTMLVideoElement) => void;
+  onVideoPause?: (video: HTMLVideoElement) => void;
+  onVideoEnded?: (video: HTMLVideoElement) => void;
+  onVideoTimeUpdate?: (video: HTMLVideoElement) => void;
+  onVideoError?: () => void;
   onDragStart: (e: React.DragEvent) => void;
   onDragOver: (e: React.DragEvent) => void;
   onDragLeave: (e: React.DragEvent) => void;
@@ -103,6 +117,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   cardRef,
   iframeRef,
   onIframeLoad,
+  odyseeEngineState,
+  videoRef,
+  onVideoLoadedMetadata,
+  onVideoPlay,
+  onVideoPause,
+  onVideoEnded,
+  onVideoTimeUpdate,
+  onVideoError,
   onDragStart,
   onDragOver,
   onDragLeave,
@@ -140,9 +162,15 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   const isMobileTable = isTable && !isDesktopGridViewport;
   const isMobileMixer = isMixer && !isDesktopGridViewport;
 
+  const platform = getStreamPlatform(stream);
+  const isOdysee = platform === 'odysee';
+  const isOdyseeIframeFallback = isOdysee && odyseeEngineState?.status === 'iframe';
+  const isOdyseeNative = isOdysee && odyseeEngineState?.status === 'native' && Boolean(odyseeEngineState.mediaUrl);
+  const isOdyseeLoading = isOdysee && !isOdyseeIframeFallback && !isOdyseeNative;
+
   const displayTitle = stream.customLabel || stream.title;
   const subtitleParts = [
-    stream.channel || 'YouTube',
+    stream.channel || (isOdysee ? 'Odysee' : 'YouTube'),
     stream.category || 'General',
     isMobileTable || isMobileMixer ? '' : loopStatusText,
   ].filter(Boolean);
@@ -156,9 +184,10 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     }
   }, [isTable, isDesktopGridViewport]);
 
-  const watchUrl = `https://www.youtube.com/watch?v=${stream.videoId}`;
+  const watchUrl = getStreamWatchUrl(stream);
   const fallbackThumbUrl =
-    stream.thumbnailUrl || `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg`;
+    stream.thumbnailUrl ||
+    (!isOdysee ? `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg` : '');
   const [thumbFailed, setThumbFailed] = useState(false);
 
   useEffect(() => {
@@ -1156,29 +1185,92 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         >
           <div className="relative w-full aspect-video bg-black">
             <div className="absolute inset-0 overflow-hidden">
-              <iframe
-                ref={iframeRef}
-                onLoad={(e) => onIframeLoad(e.currentTarget)}
-                src={buildYouTubeEmbedUrl(stream.videoId, cleanPlayer)}
-                title={displayTitle}
-                className={
-                  lowPowerMode
-                    ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
-                    : `absolute inset-0 w-full h-full border-0 ${
-                        cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
-                          ? 'pointer-events-none'
-                          : ''
-                      }`
-                }
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-              />
+              {!isOdysee ? (
+                <iframe
+                  ref={iframeRef}
+                  onLoad={(e) => onIframeLoad(e.currentTarget)}
+                  src={buildYouTubeEmbedUrl(stream.videoId, cleanPlayer)}
+                  title={displayTitle}
+                  className={
+                    lowPowerMode
+                      ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
+                      : `absolute inset-0 w-full h-full border-0 ${
+                          cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
+                            ? 'pointer-events-none'
+                            : ''
+                        }`
+                  }
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                />
+              ) : isOdyseeNative ? (
+                <video
+                  ref={videoRef}
+                  src={odyseeEngineState!.mediaUrl}
+                  poster={fallbackThumbUrl || undefined}
+                  playsInline
+                  preload="metadata"
+                  controls={
+                    !cleanPlayer &&
+                    !lowPowerMode &&
+                    !isAnyDragging &&
+                    (!isTable || isTableExpanded) &&
+                    !isMobileMixer
+                  }
+                  onLoadedMetadata={(e) => onVideoLoadedMetadata?.(e.currentTarget)}
+                  onPlay={(e) => onVideoPlay?.(e.currentTarget)}
+                  onPause={(e) => onVideoPause?.(e.currentTarget)}
+                  onEnded={(e) => onVideoEnded?.(e.currentTarget)}
+                  onTimeUpdate={(e) => onVideoTimeUpdate?.(e.currentTarget)}
+                  onError={() => onVideoError?.()}
+                  className={
+                    lowPowerMode
+                      ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none'
+                      : `absolute inset-0 w-full h-full object-contain bg-black ${
+                          cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
+                            ? 'pointer-events-none'
+                            : ''
+                        }`
+                  }
+                />
+              ) : isOdyseeIframeFallback ? (
+                <iframe
+                  src={odyseeEngineState?.embedUrl || getOdyseeEmbedUrl(stream)}
+                  title={displayTitle}
+                  className={
+                    lowPowerMode
+                      ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
+                      : `absolute inset-0 w-full h-full border-0 ${
+                          isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
+                            ? 'pointer-events-none'
+                            : ''
+                        }`
+                  }
+                  allow="autoplay; fullscreen; picture-in-picture"
+                  allowFullScreen
+                />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center bg-neutral-950">
+                  {fallbackThumbUrl && !thumbFailed && (
+                    <img
+                      src={fallbackThumbUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      onError={() => setThumbFailed(true)}
+                      className="w-full h-full object-cover opacity-55"
+                    />
+                  )}
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <Loader2 className="w-5 h-5 text-white/80 animate-spin" />
+                  </div>
+                </div>
+              )}
               {lowPowerMode && (
                 <div
                   aria-hidden="true"
                   className="absolute inset-0 z-[5] bg-neutral-950 select-none overflow-hidden"
                 >
-                  {!thumbFailed ? (
+                  {!thumbFailed && fallbackThumbUrl ? (
                     <img
                       src={fallbackThumbUrl}
                       alt=""
@@ -1260,7 +1352,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 )
               ) : (
                 /* Clean-player, Low-Power & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
-                (cleanPlayer || lowPowerMode || isAnyDragging) && (
+                (!isOdyseeIframeFallback && !isOdyseeLoading && (cleanPlayer || lowPowerMode || isAnyDragging)) && (
                   <div
                     role={cleanPlayer || lowPowerMode ? 'button' : undefined}
                     tabIndex={cleanPlayer || lowPowerMode ? 0 : undefined}
@@ -1308,6 +1400,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
             {/* Top-left Play/Pause pill on the video frame in Clean or Low-Power mode (hidden on collapsed Table & Mobile Mixer mini preview) */}
             {(cleanPlayer || lowPowerMode) &&
+              !isOdyseeIframeFallback &&
+              !isOdyseeLoading &&
               !isAnyDragging &&
               (!isTable || isTableExpanded) &&
               !isMobileMixer && (
@@ -1356,6 +1450,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
             {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge (hidden in Table & Mobile Mixer mini thumb) */}
             {(cleanPlayer || lowPowerMode) &&
+              !isOdyseeIframeFallback &&
+              !isOdyseeLoading &&
               !isAnyDragging &&
               !isTable &&
               !isMobileMixer &&
@@ -1484,8 +1580,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 onClick={(e) => e.stopPropagation()}
                 className="h-7 w-7 hidden md:flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
                 style={{ color: 'var(--text-muted)' }}
-                title="Open video on YouTube"
-                aria-label={`Open ${displayTitle} on YouTube`}
+                title={isOdysee ? 'Open video on Odysee' : 'Open video on YouTube'}
+                aria-label={`Open ${displayTitle} on ${isOdysee ? 'Odysee' : 'YouTube'}`}
               >
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
@@ -1578,8 +1674,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   onClick={(e) => e.stopPropagation()}
                   className="h-7 w-7 hidden md:flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
                   style={{ color: 'var(--text-muted)' }}
-                  title="Open video on YouTube"
-                  aria-label={`Open ${displayTitle} on YouTube`}
+                  title={isOdysee ? 'Open video on Odysee' : 'Open video on YouTube'}
+                  aria-label={`Open ${displayTitle} on ${isOdysee ? 'Odysee' : 'YouTube'}`}
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>

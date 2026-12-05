@@ -212,7 +212,7 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           }}
           className="w-full h-full text-left group select-none"
         >
-          {!isBrokenThumb ? (
+          {!isBrokenThumb && item.thumbnailUrl ? (
             <img
               src={item.thumbnailUrl}
               alt={item.customLabel || item.title}
@@ -450,7 +450,7 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
           className="w-16 h-9 rounded-md overflow-hidden border shrink-0 bg-[var(--bg-surface-subtle)] select-none"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
-          {!isBrokenThumb ? (
+          {!isBrokenThumb && item.thumbnailUrl ? (
             <img
               src={item.thumbnailUrl}
               alt={item.customLabel || item.title}

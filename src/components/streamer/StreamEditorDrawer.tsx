@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { StreamFolder, StreamItem } from '../../types';
 import { ensureRichHtml, isEmptyRichHtml } from '../../utils/noteMarkdown';
-import { fetchYouTubeMetadata, parseYouTubeUrl } from '../../utils/youtube';
+import { fetchStreamMetadata, getStreamWatchUrl, parseStreamUrl } from '../../utils/streamMedia';
 import { TiptapEditor } from '../TiptapEditor';
 import { compareStreamFolders } from './StreamVaultSidebar';
 
@@ -100,6 +100,9 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
   const [favorite, setFavorite] = useState(false);
   const [addToGridOnSave, setAddToGridOnSave] = useState(true);
 
+  const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [resolvedEmbedUrl, setResolvedEmbedUrl] = useState('');
+  const [resolvedMediaUrl, setResolvedMediaUrl] = useState('');
   const [fetching, setFetching] = useState(false);
   const [thumbBroken, setThumbBroken] = useState(false);
   const [quickFolderName, setQuickFolderName] = useState('');
@@ -121,6 +124,9 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
       setRating(stream.rating ?? 0);
       setListenCount(stream.listenCount ?? 0);
       setFavorite(stream.favorite);
+      setThumbnailUrl(stream.thumbnailUrl || '');
+      setResolvedEmbedUrl(stream.embedUrl || '');
+      setResolvedMediaUrl(stream.streamMediaUrl || '');
     } else {
       setUrl('');
       setTitle('');
@@ -135,6 +141,9 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
       setListenCount(0);
       setFavorite(false);
       setAddToGridOnSave(true);
+      setThumbnailUrl('');
+      setResolvedEmbedUrl('');
+      setResolvedMediaUrl('');
     }
   }, [mode, stream, defaultFolderId, defaultTopic, defaultChannel]);
 
@@ -147,13 +156,16 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const parsedUrl = useMemo(() => parseYouTubeUrl(url), [url]);
+  const parsedUrl = useMemo(() => parseStreamUrl(url), [url]);
 
   const duplicateStream = useMemo(() => {
     if (!parsedUrl) return null;
     return (
       allStreams.find(
-        (s) => s.videoId === parsedUrl.videoId && (mode === 'create' || s.id !== stream?.id)
+        (s) =>
+          (s.videoId === parsedUrl.videoId ||
+            getStreamWatchUrl(s).toLowerCase() === parsedUrl.normalizedUrl.toLowerCase()) &&
+          (mode === 'create' || s.id !== stream?.id)
       ) || null
     );
   }, [parsedUrl, allStreams, mode, stream?.id]);
@@ -200,22 +212,25 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
   const flatFolders = useMemo(() => flattenFolders(folders), [folders]);
 
   const handleFetchMetadata = async () => {
-    const parsed = parseYouTubeUrl(url);
+    const parsed = parseStreamUrl(url);
     if (!parsed) {
-      onNotify('Enter a valid YouTube URL or 11-character video ID', 'error');
+      onNotify('Enter a valid YouTube or Odysee URL', 'error');
       return;
     }
     setFetching(true);
     setThumbBroken(false);
     try {
-      const meta = await fetchYouTubeMetadata(url);
+      const meta = await fetchStreamMetadata(url);
       if (meta) {
         setTitle(meta.title);
         if (meta.channel) setChannel(meta.channel);
+        if (meta.thumbnailUrl) setThumbnailUrl(meta.thumbnailUrl);
+        if (meta.embedUrl) setResolvedEmbedUrl(meta.embedUrl);
+        if (meta.streamMediaUrl) setResolvedMediaUrl(meta.streamMediaUrl);
         if (!meta.fetchedOnline) {
           onNotify('Offline mode: edit title & channel manually');
         } else {
-          onNotify('Fetched video title & channel', 'success');
+          onNotify('Fetched stream title, channel & thumbnail', 'success');
         }
       }
     } finally {
@@ -253,7 +268,7 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
     if (!target) return;
     try {
       await navigator.clipboard.writeText(target);
-      onNotify('YouTube URL copied', 'success');
+      onNotify('Stream URL copied', 'success');
     } catch {
       onNotify('Could not copy URL', 'error');
     }
@@ -261,24 +276,35 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsed = parseYouTubeUrl(url);
+    const parsed = parseStreamUrl(url);
     if (!parsed) {
-      onNotify('Paste a valid YouTube URL (watch, youtu.be, live, shorts, or ID)', 'error');
+      onNotify('Paste a valid YouTube or Odysee URL (odysee.com, embed, or lbry://)', 'error');
       return;
     }
 
     let resolvedTitle = title.trim();
     let resolvedChannel = channel.trim();
-    let resolvedThumb = parsed.thumbnailUrl;
+    let resolvedThumb = thumbnailUrl.trim() || parsed.thumbnailUrl;
+    let nextNormalizedUrl = parsed.normalizedUrl;
+    let nextVideoId = parsed.videoId;
+    let nextEmbed = resolvedEmbedUrl || parsed.embedUrl || '';
+    let nextMedia = resolvedMediaUrl || '';
 
-    if (!resolvedTitle) {
+    const needsOdyseeFetch =
+      parsed.platform === 'odysee' && (!resolvedTitle || !resolvedThumb || !nextMedia);
+
+    if (!resolvedTitle || needsOdyseeFetch) {
       setFetching(true);
       try {
-        const meta = await fetchYouTubeMetadata(url);
+        const meta = await fetchStreamMetadata(url);
         if (meta) {
-          resolvedTitle = meta.title;
+          resolvedTitle = resolvedTitle || meta.title;
           resolvedChannel = resolvedChannel || meta.channel;
-          resolvedThumb = meta.thumbnailUrl;
+          resolvedThumb = resolvedThumb || meta.thumbnailUrl;
+          if (meta.normalizedUrl) nextNormalizedUrl = meta.normalizedUrl;
+          if (meta.videoId) nextVideoId = meta.videoId;
+          if (meta.embedUrl) nextEmbed = meta.embedUrl;
+          if (meta.streamMediaUrl) nextMedia = meta.streamMediaUrl;
         }
       } finally {
         setFetching(false);
@@ -297,9 +323,16 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
     if (mode === 'create') {
       onCreate(
         {
-          url: parsed.normalizedUrl,
-          videoId: parsed.videoId,
-          title: resolvedTitle || `YouTube Stream (${parsed.videoId})`,
+          url: nextNormalizedUrl,
+          videoId: nextVideoId,
+          sourcePlatform: parsed.platform,
+          streamMediaUrl: nextMedia || undefined,
+          embedUrl: nextEmbed || undefined,
+          title:
+            resolvedTitle ||
+            (parsed.platform === 'odysee'
+              ? 'Odysee Stream'
+              : `YouTube Stream (${parsed.videoId})`),
           channel: resolvedChannel,
           customLabel: customLabel.trim(),
           thumbnailUrl: resolvedThumb,
@@ -321,9 +354,12 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
 
     if (stream) {
       onUpdate(stream.id, {
-        url: parsed.normalizedUrl,
-        videoId: parsed.videoId,
-        thumbnailUrl: parsed.thumbnailUrl,
+        url: nextNormalizedUrl,
+        videoId: nextVideoId,
+        sourcePlatform: parsed.platform,
+        streamMediaUrl: nextMedia || undefined,
+        embedUrl: nextEmbed || undefined,
+        thumbnailUrl: resolvedThumb,
         title: resolvedTitle || stream.title,
         channel: resolvedChannel,
         customLabel: customLabel.trim(),
@@ -341,7 +377,7 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
     }
   };
 
-  const previewThumb = parsedUrl?.thumbnailUrl || stream?.thumbnailUrl || '';
+  const previewThumb = thumbnailUrl || parsedUrl?.thumbnailUrl || stream?.thumbnailUrl || '';
 
   return (
     <div
@@ -375,8 +411,8 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
             </h2>
             <p className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
               {mode === 'create'
-                ? 'Paste any YouTube link, assign stacks, and log affirmations.'
-                : stream?.channel || 'YouTube stream metadata'}
+                ? 'Paste a YouTube or Odysee link, assign stacks, and log affirmations.'
+                : stream?.channel || 'Stream metadata'}
             </p>
           </div>
 
@@ -427,7 +463,7 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
                 {!thumbBroken ? (
                   <img
                     src={previewThumb}
-                    alt={customLabel || title || 'YouTube preview'}
+                    alt={customLabel || title || 'Stream preview'}
                     referrerPolicy="no-referrer"
                     onError={() => setThumbBroken(true)}
                     className="w-full h-full object-cover"
@@ -459,7 +495,7 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
                       className="h-7 px-2.5 rounded-lg bg-black/70 text-white text-[11px] font-medium inline-flex items-center gap-1 hover:bg-black/85"
                     >
                       <ExternalLink className="w-3 h-3" />
-                      <span>YouTube</span>
+                      <span>{parsedUrl.platform === 'odysee' ? 'Odysee' : 'YouTube'}</span>
                     </a>
                   </div>
                 )}
@@ -468,17 +504,23 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
 
             <div className="space-y-1">
               <label className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
-                YouTube URL or Video ID
+                YouTube or Odysee URL
               </label>
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
                   value={url}
                   onChange={(e) => {
-                    setUrl(e.target.value);
+                    const nextVal = e.target.value;
+                    setUrl(nextVal);
                     setThumbBroken(false);
+                    if (mode === 'create' || nextVal.trim() !== stream?.url) {
+                      setThumbnailUrl('');
+                      setResolvedEmbedUrl('');
+                      setResolvedMediaUrl('');
+                    }
                   }}
-                  placeholder="https://www.youtube.com/watch?v=..."
+                  placeholder="https://youtube.com/... or https://odysee.com/..."
                   autoFocus={mode === 'create'}
                   className="flex-1 min-w-0 h-9 px-3 rounded-lg border text-xs font-mono outline-none"
                   style={{

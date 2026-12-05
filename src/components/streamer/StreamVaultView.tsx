@@ -296,7 +296,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
           className="relative aspect-video w-full overflow-hidden text-left group select-none"
           style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
         >
-          {!isBrokenThumb ? (
+          {!isBrokenThumb && item.thumbnailUrl ? (
             <img
               src={item.thumbnailUrl}
               alt={item.customLabel || item.title}
@@ -729,7 +729,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
           borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
         }}
       >
-        {!isBrokenThumb ? (
+        {!isBrokenThumb && item.thumbnailUrl ? (
           <img
             src={item.thumbnailUrl}
             alt={item.customLabel || item.title}
@@ -991,7 +991,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
               borderColor: 'var(--border-subtle)',
             }}
           >
-            {!isBrokenThumb ? (
+            {!isBrokenThumb && item.thumbnailUrl ? (
               <img
                 src={item.thumbnailUrl}
                 alt={item.customLabel || item.title}

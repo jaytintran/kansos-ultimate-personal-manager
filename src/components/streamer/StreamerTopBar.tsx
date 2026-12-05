@@ -183,14 +183,14 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
             type="text"
             value={quickUrl}
             onChange={(e) => setQuickUrl(e.target.value)}
-            placeholder="Paste YouTube URL or 11-char ID..."
+            placeholder="Paste YouTube or Odysee URL..."
             className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
               color: "var(--text-primary)",
             }}
-            aria-label="Paste YouTube URL or 11-character ID"
+            aria-label="Paste YouTube or Odysee URL"
           />
           <button
             type="submit"

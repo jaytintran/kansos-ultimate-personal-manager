@@ -399,6 +399,9 @@ export interface StreamItem {
   id: string;
   url: string;
   videoId: string;
+  sourcePlatform?: "youtube" | "odysee";
+  streamMediaUrl?: string;
+  embedUrl?: string;
   title: string;
   channel: string;
   customLabel: string;

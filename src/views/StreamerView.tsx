@@ -74,7 +74,11 @@ import {
   ActiveStreamSlotDrag,
   StreamSlotDropHover,
 } from "../utils/streamerSlotDrag";
-import { fetchYouTubeMetadata, parseYouTubeUrl } from "../utils/youtube";
+import {
+  fetchStreamMetadata,
+  getStreamWatchUrl,
+  parseStreamUrl,
+} from "../utils/streamMedia";
 
 export interface StreamerPlaybackSummary {
   activeCount: number;
@@ -1032,19 +1036,21 @@ export const StreamerView = forwardRef<
     [globalToggleMute, globalTogglePauseAll, globalStopAll],
   );
 
-  // Quick-Add URL / 11-char ID handler (adds to Vault + active tab)
+  // Quick-Add URL handler (YouTube or Odysee; adds to Vault + active tab)
   const handleQuickAddUrl = useCallback(
     async (rawUrl: string): Promise<boolean> => {
-      const parsed = parseYouTubeUrl(rawUrl);
+      const parsed = parseStreamUrl(rawUrl);
       if (!parsed) {
-        pushToast(
-          "Enter a valid YouTube URL or 11-character video ID",
-          "error",
-        );
+        pushToast("Enter a valid YouTube or Odysee URL", "error");
         return false;
       }
 
-      const existing = streams.find((s) => s.videoId === parsed.videoId);
+      const existing = streams.find(
+        (s) =>
+          s.videoId === parsed.videoId ||
+          getStreamWatchUrl(s).toLowerCase() ===
+            parsed.normalizedUrl.toLowerCase(),
+      );
       if (existing) {
         addStreamSlot(existing.id, undefined, activeTabKey);
         pushToast(
@@ -1054,12 +1060,36 @@ export const StreamerView = forwardRef<
         return true;
       }
 
-      const meta = await fetchYouTubeMetadata(rawUrl);
+      const meta = await fetchStreamMetadata(rawUrl);
+      const duplicateByCanonical =
+        meta?.normalizedUrl &&
+        streams.find(
+          (s) =>
+            getStreamWatchUrl(s).toLowerCase() ===
+            meta.normalizedUrl.toLowerCase(),
+        );
+      if (duplicateByCanonical) {
+        addStreamSlot(duplicateByCanonical.id, undefined, activeTabKey);
+        pushToast(
+          `Added "${duplicateByCanonical.customLabel || duplicateByCanonical.title}" to active tab`,
+          "success",
+        );
+        return true;
+      }
+
+      const fallbackTitle =
+        parsed.platform === "odysee"
+          ? "Odysee Stream"
+          : `YouTube Stream (${parsed.videoId})`;
+
       addStream(
         {
-          url: parsed.normalizedUrl,
-          videoId: parsed.videoId,
-          title: meta?.title || `YouTube Stream (${parsed.videoId})`,
+          url: meta?.normalizedUrl || parsed.normalizedUrl,
+          videoId: meta?.videoId || parsed.videoId,
+          sourcePlatform: parsed.platform,
+          streamMediaUrl: meta?.streamMediaUrl,
+          embedUrl: meta?.embedUrl || parsed.embedUrl,
+          title: meta?.title || fallbackTitle,
           channel: meta?.channel || "",
           customLabel: "",
           thumbnailUrl: meta?.thumbnailUrl || parsed.thumbnailUrl,

@@ -18,6 +18,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { StackSlot, StreamItem } from "../../types";
+import { getStreamPlatform, getStreamWatchUrl } from "../../utils/streamMedia";
 
 interface StreamCardContextMenuProps {
   x: number;
@@ -78,7 +79,8 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
   const [loopSubmenuOpen, setLoopSubmenuOpen] = useState(false);
 
   const displayTitle = stream.customLabel || stream.title;
-  const watchUrl = `https://www.youtube.com/watch?v=${stream.videoId}`;
+  const platform = getStreamPlatform(stream);
+  const watchUrl = getStreamWatchUrl(stream);
   const isInfinite = slot.loopMode === "infinite";
 
   // Clamp main menu within viewport
@@ -447,10 +449,10 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
             className="w-3.5 h-3.5 shrink-0"
             style={{ color: "var(--text-secondary)" }}
           />
-          <span>Copy YouTube URL</span>
+          <span>{platform === "odysee" ? "Copy Odysee URL" : "Copy YouTube URL"}</span>
         </button>
 
-        {/* Open on YouTube */}
+        {/* Open external */}
         <a
           href={watchUrl}
           target="_blank"
@@ -464,7 +466,7 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
             className="w-3.5 h-3.5 shrink-0"
             style={{ color: "var(--text-secondary)" }}
           />
-          <span>Open on YouTube</span>
+          <span>{platform === "odysee" ? "Open on Odysee" : "Open on YouTube"}</span>
         </a>
 
         <div
