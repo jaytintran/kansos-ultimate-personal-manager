@@ -4,11 +4,18 @@ import {
   Check,
   FileCode2,
   FileText,
+  Folder,
+  Layers,
   Loader2,
   Upload,
   X,
 } from "lucide-react";
-import type { ResumeCareerBank, ResumeRecord } from "../../types/resume";
+import type {
+  ResumeBankFolder,
+  ResumeCareerBank,
+  ResumeRecord,
+  ResumeTemplateId,
+} from "../../types/resume";
 import {
   extractTextFromDocxFile,
   extractTextFromPdfFile,
@@ -16,10 +23,12 @@ import {
   parseResumePortableBundle,
   type ParsedResumeImportDraft,
 } from "../../lib/resumeImportExport";
+import { RESUME_TEMPLATE_OPTIONS } from "../../lib/resumeUtils";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 
 interface ResumeImportModalProps {
   open: boolean;
+  existingFolders?: ResumeBankFolder[];
   onClose: () => void;
   onCommitImport: (payload: {
     bank: ResumeCareerBank;
@@ -33,6 +42,9 @@ type ImportPreviewState =
       kind: "document";
       draft: ParsedResumeImportDraft;
       selectedKinds: Set<string>;
+      createResume: boolean;
+      templateId: ResumeTemplateId;
+      targetFolderId: string;
     }
   | {
       kind: "bundle";
@@ -44,6 +56,7 @@ type ImportPreviewState =
 
 export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
   open,
+  existingFolders = [],
   onClose,
   onCommitImport,
 }) => {
@@ -63,6 +76,17 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
     setError(null);
     onClose();
   };
+
+  const makeDocumentPreview = (
+    draft: ParsedResumeImportDraft,
+  ): ImportPreviewState => ({
+    kind: "document",
+    draft,
+    selectedKinds: new Set(draft.items.map((i) => i.id)),
+    createResume: true,
+    templateId: draft.resume.style.templateId,
+    targetFolderId: "",
+  });
 
   const handleFilePicked = async (file: File | null) => {
     if (!file) return;
@@ -87,31 +111,22 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
             "No selectable text found in this PDF. Try pasting the resume text directly.",
           );
         }
-        const draft = parsePlainTextToResumeDraft(text, file.name);
-        setPreview({
-          kind: "document",
-          draft,
-          selectedKinds: new Set(draft.items.map((i) => i.id)),
-        });
+        setPreview(
+          makeDocumentPreview(parsePlainTextToResumeDraft(text, file.name)),
+        );
       } else if (lower.endsWith(".docx")) {
         const text = await extractTextFromDocxFile(file);
         if (!text.trim()) {
           throw new Error("DOCX file appears empty.");
         }
-        const draft = parsePlainTextToResumeDraft(text, file.name);
-        setPreview({
-          kind: "document",
-          draft,
-          selectedKinds: new Set(draft.items.map((i) => i.id)),
-        });
+        setPreview(
+          makeDocumentPreview(parsePlainTextToResumeDraft(text, file.name)),
+        );
       } else if (lower.endsWith(".txt") || lower.endsWith(".md")) {
         const text = await file.text();
-        const draft = parsePlainTextToResumeDraft(text, file.name);
-        setPreview({
-          kind: "document",
-          draft,
-          selectedKinds: new Set(draft.items.map((i) => i.id)),
-        });
+        setPreview(
+          makeDocumentPreview(parsePlainTextToResumeDraft(text, file.name)),
+        );
       } else {
         throw new Error(
           "Unsupported file format. Choose a PDF, DOCX, TXT, MD, or Kanso JSON file.",
@@ -131,11 +146,7 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
     }
     setError(null);
     const draft = parsePlainTextToResumeDraft(pasteText, "Pasted Resume");
-    setPreview({
-      kind: "document",
-      draft,
-      selectedKinds: new Set(draft.items.map((i) => i.id)),
-    });
+    setPreview(makeDocumentPreview(draft));
   };
 
   const handleConfirmCommit = () => {
@@ -150,8 +161,19 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
       return;
     }
 
-    const { draft, selectedKinds } = preview;
-    const keptItems = draft.items.filter((it) => selectedKinds.has(it.id));
+    const { draft, selectedKinds, createResume, templateId, targetFolderId } =
+      preview;
+    const chosenFolder = targetFolderId
+      ? existingFolders.find((f) => f.id === targetFolderId)
+      : undefined;
+
+    const keptItems = draft.items
+      .filter((it) => selectedKinds.has(it.id))
+      .map((it) =>
+        chosenFolder && chosenFolder.kind === it.kind
+          ? { ...it, folderId: chosenFolder.id }
+          : it,
+      );
     const keptItemIds = new Set(keptItems.map((it) => it.id));
 
     const filteredResume: ResumeRecord = {
@@ -159,6 +181,10 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
       title: draft.resumeTitle.trim() || "Imported Resume",
       targetRole: draft.targetRole.trim(),
       companyName: draft.companyName.trim(),
+      style: {
+        ...draft.resume.style,
+        templateId,
+      },
       sections: draft.resume.sections
         .map((sec) =>
           sec.kind === "header"
@@ -178,9 +204,10 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
         headers: [draft.header],
         defaultHeaderId: draft.header.id,
         customSections: [],
+        folders: [],
         items: keptItems,
       },
-      resumes: [filteredResume],
+      resumes: createResume ? [filteredResume] : [],
       mode: "merge",
     });
     resetAndClose();
@@ -209,9 +236,14 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <Upload className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+            <Upload
+              className="w-4 h-4 shrink-0"
+              style={{ color: "var(--accent)" }}
+            />
             <h2 className="text-sm font-semibold truncate">
-              {preview ? "Review Imported Resume" : "Import Resume or JSON Bundle"}
+              {preview
+                ? "Review & Choose Destinations"
+                : "Import Resume or JSON Bundle"}
             </h2>
           </div>
           <button
@@ -230,7 +262,8 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
             <div
               className="px-3 py-2.5 rounded-xl border flex items-start gap-2 text-xs"
               style={{
-                backgroundColor: "color-mix(in srgb, var(--danger) 8%, var(--bg-surface))",
+                backgroundColor:
+                  "color-mix(in srgb, var(--danger) 8%, var(--bg-surface))",
                 borderColor: "var(--danger)",
                 color: "var(--danger)",
               }}
@@ -290,8 +323,8 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
                       className="text-[11px]"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      PDF &amp; Word resumes are automatically split into reusable
-                      Career Bank pieces
+                      PDF &amp; Word resumes are automatically split into
+                      reusable Resume Bank pieces
                     </div>
                   </div>
                 )}
@@ -353,8 +386,9 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
                     className="text-[11px] font-mono-tabular mt-0.5"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    {preview.resumes.length} resumes · {preview.bank.items.length}{" "}
-                    career pieces · {preview.bank.headers.length} headers
+                    {preview.resumes.length} resumes ·{" "}
+                    {preview.bank.items.length} bank pieces ·{" "}
+                    {preview.bank.headers.length} headers
                   </div>
                 </div>
               </div>
@@ -367,12 +401,12 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
                       {
                         id: "merge",
                         title: "Merge & Add",
-                        desc: "Keep your existing resumes & merge Career Bank items safely.",
+                        desc: "Keep existing resumes & merge Resume Bank pieces safely.",
                       },
                       {
                         id: "replace",
                         title: "Replace All",
-                        desc: "Replace your current Career Bank and Resumes with this bundle.",
+                        desc: "Replace your current Resume Bank and Resumes with this bundle.",
                       },
                     ] as const
                   ).map((opt) => {
@@ -409,79 +443,183 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <label className="space-y-1">
-                  <span
-                    className="text-[11px] font-medium block"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Resume Title
-                  </span>
+              {/* Destination Choices */}
+              <div
+                className="p-3 rounded-xl border space-y-2.5"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Import Destination</span>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
                   <input
-                    type="text"
-                    value={preview.draft.resumeTitle}
+                    type="checkbox"
+                    checked={preview.createResume}
                     onChange={(e) =>
-                      setPreview({
-                        ...preview,
-                        draft: { ...preview.draft, resumeTitle: e.target.value },
-                      })
+                      setPreview({ ...preview, createResume: e.target.checked })
                     }
-                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
-                    }}
+                    className="accent-[var(--accent)]"
                   />
-                </label>
-                <label className="space-y-1">
-                  <span
-                    className="text-[11px] font-medium block"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Target Role
+                  <span>
+                    Create a new Resume on shelf linked to these imported Bank
+                    pieces
                   </span>
-                  <input
-                    type="text"
-                    value={preview.draft.targetRole}
-                    onChange={(e) =>
-                      setPreview({
-                        ...preview,
-                        draft: { ...preview.draft, targetRole: e.target.value },
-                      })
-                    }
-                    placeholder="e.g. Product Designer"
-                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  />
                 </label>
-                <label className="space-y-1">
-                  <span
-                    className="text-[11px] font-medium block"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Company
-                  </span>
-                  <input
-                    type="text"
-                    value={preview.draft.companyName}
-                    onChange={(e) =>
-                      setPreview({
-                        ...preview,
-                        draft: { ...preview.draft, companyName: e.target.value },
-                      })
-                    }
-                    placeholder="Optional"
-                    className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  />
-                </label>
+
+                {existingFolders.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <span
+                      className="text-[11px] inline-flex items-center gap-1"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <Folder className="w-3 h-3" />
+                      <span>Optional Bank folder (matching category):</span>
+                    </span>
+                    <select
+                      value={preview.targetFolderId}
+                      onChange={(e) =>
+                        setPreview({
+                          ...preview,
+                          targetFolderId: e.target.value,
+                        })
+                      }
+                      className="h-7.5 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <option value="">Root (category default)</option>
+                      {existingFolders.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.kind}: {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
+
+              {preview.createResume && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  <label className="space-y-1">
+                    <span
+                      className="text-[11px] font-medium block"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Resume Title
+                    </span>
+                    <input
+                      type="text"
+                      value={preview.draft.resumeTitle}
+                      onChange={(e) =>
+                        setPreview({
+                          ...preview,
+                          draft: {
+                            ...preview.draft,
+                            resumeTitle: e.target.value,
+                          },
+                        })
+                      }
+                      className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span
+                      className="text-[11px] font-medium block"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Target Role
+                    </span>
+                    <input
+                      type="text"
+                      value={preview.draft.targetRole}
+                      onChange={(e) =>
+                        setPreview({
+                          ...preview,
+                          draft: {
+                            ...preview.draft,
+                            targetRole: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder="e.g. Product Designer"
+                      className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span
+                      className="text-[11px] font-medium block"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Company
+                    </span>
+                    <input
+                      type="text"
+                      value={preview.draft.companyName}
+                      onChange={(e) =>
+                        setPreview({
+                          ...preview,
+                          draft: {
+                            ...preview.draft,
+                            companyName: e.target.value,
+                          },
+                        })
+                      }
+                      placeholder="Optional"
+                      className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span
+                      className="text-[11px] font-medium block"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Template
+                    </span>
+                    <select
+                      value={preview.templateId}
+                      onChange={(e) =>
+                        setPreview({
+                          ...preview,
+                          templateId: e.target.value as ResumeTemplateId,
+                        })
+                      }
+                      className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      {RESUME_TEMPLATE_OPTIONS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
 
               {/* Detected Header */}
               <div
@@ -491,8 +629,11 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
                   borderColor: "var(--border-subtle)",
                 }}
               >
-                <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-                  Detected Header Variant
+                <div
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Detected Header Profile
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
@@ -542,18 +683,19 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
                 </div>
               </div>
 
-              {/* Detected Career Bank Pieces */}
+              {/* Detected Resume Bank Pieces */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold">
-                    Extracted Career Pieces ({preview.selectedKinds.size}/
+                    Extracted Pieces ({preview.selectedKinds.size}/
                     {preview.draft.items.length})
                   </span>
                   <button
                     type="button"
                     onClick={() => {
                       const allSelected =
-                        preview.selectedKinds.size === preview.draft.items.length;
+                        preview.selectedKinds.size ===
+                        preview.draft.items.length;
                       setPreview({
                         ...preview,
                         selectedKinds: allSelected
@@ -570,7 +712,7 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
                   </button>
                 </div>
 
-                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                   {preview.draft.items.map((item) => {
                     const checked = preview.selectedKinds.has(item.id);
                     const v = item.variants[0];
@@ -683,7 +825,11 @@ export const ResumeImportModal: React.FC<ResumeImportModalProps> = ({
                 }}
               >
                 <Check className="w-3.5 h-3.5" />
-                <span>Import into Career Bank &amp; Resumes</span>
+                <span>
+                  {preview.kind === "document" && !preview.createResume
+                    ? "Import into Resume Bank"
+                    : "Import into Resume Bank & Resumes"}
+                </span>
               </button>
             </>
           ) : (

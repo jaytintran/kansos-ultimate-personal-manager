@@ -10199,6 +10199,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         companyName: draft?.companyName?.trim() || "",
         jobUrl: draft?.jobUrl,
         coverNote: draft?.coverNote,
+        tags: draft?.tags ?? [],
         status: draft?.status ?? "drafting",
         archived: Boolean(draft?.archived),
         paletteIndex: draft?.paletteIndex,

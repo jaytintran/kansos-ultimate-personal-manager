@@ -1,18 +1,31 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
+  Edit3,
+  ExternalLink,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GripVertical,
   Layers,
   Link2,
+  Menu,
   Plus,
   Search,
   Star,
+  Tag,
   Trash2,
+  UserCheck,
+  X,
 } from "lucide-react";
 import type {
+  ResumeBankFolder,
   ResumeBankItem,
   ResumeBankItemKind,
   ResumeBankItemVariant,
@@ -25,18 +38,28 @@ import {
   createResumeUid,
   getHeaderVariantUsageCount,
   getResumesUsingBankItem,
+  RESUME_STATUS_MAP,
   structuredCloneSafe,
 } from "../../lib/resumeUtils";
+import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 
 interface CareerBankViewProps {
   bank: ResumeCareerBank;
   resumes: ResumeRecord[];
   onUpdateBank: (updater: (prev: ResumeCareerBank) => ResumeCareerBank) => void;
-  onBackToShelf: () => void;
   onOpenResume: (resumeId: string) => void;
+  createTrigger?: number;
 }
 
-type BankTabKey = "headers" | Exclude<ResumeBankItemKind, "custom"> | `custom:${string}`;
+type DirectoryNode =
+  | { type: "all" }
+  | { type: "headers" }
+  | {
+      type: "category";
+      kind: ResumeBankItemKind;
+      customSectionId?: string;
+      folderId?: string | null;
+    };
 
 const STANDARD_KINDS: Array<Exclude<ResumeBankItemKind, "custom">> = [
   "summary",
@@ -49,47 +72,169 @@ const STANDARD_KINDS: Array<Exclude<ResumeBankItemKind, "custom">> = [
   "links",
 ];
 
+function reorderArr<T>(arr: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= arr.length || to >= arr.length) {
+    return arr;
+  }
+  const next = [...arr];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
+
 export const CareerBankView: React.FC<CareerBankViewProps> = ({
   bank,
   resumes,
   onUpdateBank,
-  onBackToShelf,
   onOpenResume,
+  createTrigger = 0,
 }) => {
-  const [activeTab, setActiveTab] = useState<BankTabKey>("experience");
+  const [node, setNode] = useState<DirectoryNode>({ type: "all" });
   const [search, setSearch] = useState("");
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(
+    () => bank.items[0]?.id ?? null,
+  );
+  const [selectedHeaderId, setSelectedHeaderId] = useState<string | null>(
+    () => bank.defaultHeaderId || bank.headers[0]?.id || null,
+  );
   const [selectedVariantByItem, setSelectedVariantByItem] = useState<
     Record<string, string>
   >({});
-  const [usagePopoverKey, setUsagePopoverKey] = useState<string | null>(null);
-  const [newCustomLabel, setNewCustomLabel] = useState("");
+
+  // Mobile navigation: directory drawer & detail pane toggle
+  const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+
+  // Tree expansion & inline creation states
+  const [expandedCats, setExpandedCats] = useState<Set<string>>(
+    () => new Set(["experience", "projects", "skills"]),
+  );
+  const [creatingFolderKey, setCreatingFolderKey] = useState<string | null>(null);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [renameFolderDraft, setRenameFolderDraft] = useState("");
   const [addingCustomSec, setAddingCustomSec] = useState(false);
+  const [newCustomLabel, setNewCustomLabel] = useState("");
+  const [confirmDeletePieceId, setConfirmDeletePieceId] = useState<string | null>(null);
+
+  const [dragBulletIdx, setDragBulletIdx] = useState<number | null>(null);
+  const [dragPieceId, setDragPieceId] = useState<string | null>(null);
+
+  useBackHandler(mobileTreeOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileTreeOpen(false);
+  });
+
+  useBackHandler(mobileDetailOpen, BACK_PRIORITY.SUBSCREEN, () => {
+    setMobileDetailOpen(false);
+  });
+
+  useBackHandler(Boolean(confirmDeletePieceId), BACK_PRIORITY.CONFIRM, () => {
+    setConfirmDeletePieceId(null);
+  });
+
+  const folders = bank.folders ?? [];
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of bank.items) {
+      const seenInItem = new Set<string>();
+      for (const v of item.variants) {
+        for (const t of v.tags) {
+          const clean = t.trim();
+          if (clean && !seenInItem.has(clean)) {
+            seenInItem.add(clean);
+            counts.set(clean, (counts.get(clean) ?? 0) + 1);
+          }
+        }
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 24);
+  }, [bank.items]);
+
+  const getDescendantFolderIds = (rootFolderId: string): Set<string> => {
+    const set = new Set<string>([rootFolderId]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const f of folders) {
+        if (f.parentId && set.has(f.parentId) && !set.has(f.id)) {
+          set.add(f.id);
+          added = true;
+        }
+      }
+    }
+    return set;
+  };
 
   const visibleItems = useMemo(() => {
+    if (node.type === "headers") return [];
     const q = search.trim().toLowerCase();
+    const folderIds =
+      node.type === "category" && node.folderId
+        ? getDescendantFolderIds(node.folderId)
+        : null;
+
     return bank.items.filter((item) => {
-      if (activeTab === "headers") return false;
-      if (activeTab.startsWith("custom:")) {
-        const customId = activeTab.slice("custom:".length);
-        if (item.kind !== "custom" || item.customSectionId !== customId) {
+      if (node.type === "category") {
+        if (item.kind !== node.kind) return false;
+        if (
+          node.kind === "custom" &&
+          node.customSectionId &&
+          item.customSectionId !== node.customSectionId
+        ) {
           return false;
         }
-      } else if (item.kind !== activeTab) {
-        return false;
+        if (folderIds && (!item.folderId || !folderIds.has(item.folderId))) {
+          return false;
+        }
       }
+
+      if (activeTag) {
+        const hasTag = item.variants.some((v) =>
+          v.tags.some((t) => t.trim() === activeTag),
+        );
+        if (!hasTag) return false;
+      }
+
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
         item.subtitle.toLowerCase().includes(q) ||
+        item.location.toLowerCase().includes(q) ||
         item.variants.some(
           (v) =>
+            v.name.toLowerCase().includes(q) ||
             v.summary.toLowerCase().includes(q) ||
             v.bullets.some((b) => b.text.toLowerCase().includes(q)) ||
             v.tags.some((t) => t.toLowerCase().includes(q)),
         )
       );
     });
-  }, [bank.items, activeTab, search]);
+  }, [bank.items, node, search, activeTag, folders]);
+
+  // Keep selection synced to visible list on desktop when switching categories
+  useEffect(() => {
+    if (node.type === "headers") {
+      if (
+        !selectedHeaderId ||
+        !bank.headers.some((h) => h.id === selectedHeaderId)
+      ) {
+        setSelectedHeaderId(bank.defaultHeaderId || bank.headers[0]?.id || null);
+      }
+      return;
+    }
+    if (
+      visibleItems.length > 0 &&
+      (!selectedItemId || !visibleItems.some((i) => i.id === selectedItemId))
+    ) {
+      setSelectedItemId(visibleItems[0].id);
+    } else if (visibleItems.length === 0) {
+      setSelectedItemId(null);
+    }
+  }, [node, visibleItems, bank.headers, bank.defaultHeaderId]);
 
   const handleAddHeader = () => {
     const now = new Date().toISOString();
@@ -110,25 +255,28 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
       headers: [...prev.headers, newHeader],
       defaultHeaderId: prev.defaultHeaderId || newHeader.id,
     }));
+    setSelectedHeaderId(newHeader.id);
+    setMobileDetailOpen(true);
   };
 
-  const handleAddItem = () => {
+  const handleAddItem = (forcedKind?: ResumeBankItemKind) => {
     const now = new Date().toISOString();
-    const isCustom = activeTab.startsWith("custom:");
-    const kind: ResumeBankItemKind = isCustom
-      ? "custom"
-      : activeTab === "headers"
-        ? "experience"
-        : (activeTab as Exclude<ResumeBankItemKind, "custom">);
-    const customSectionId = isCustom
-      ? activeTab.slice("custom:".length)
-      : undefined;
+    const kind: ResumeBankItemKind =
+      forcedKind ??
+      (node.type === "category" ? node.kind : "experience");
+    const customSectionId =
+      node.type === "category" && node.kind === "custom"
+        ? node.customSectionId
+        : undefined;
+    const folderId =
+      node.type === "category" && node.folderId ? node.folderId : undefined;
     const varId = createResumeUid("var");
 
     const newItem: ResumeBankItem = {
       id: createResumeUid("bit"),
       kind,
       ...(customSectionId ? { customSectionId } : {}),
+      ...(folderId ? { folderId } : {}),
       title:
         kind === "summary"
           ? "Tailored Summary"
@@ -147,7 +295,7 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
             kind === "experience" || kind === "projects"
               ? [{ id: createResumeUid("blt"), text: "" }]
               : [],
-          tags: [],
+          tags: activeTag ? [activeTag] : [],
           updatedAt: now,
         },
       ],
@@ -160,8 +308,20 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
       ...prev,
       items: [newItem, ...prev.items],
     }));
+    setSelectedItemId(newItem.id);
     setSelectedVariantByItem((prev) => ({ ...prev, [newItem.id]: varId }));
+    setMobileDetailOpen(true);
   };
+
+  // Triggered from top ResumesHeader "+ New Piece"
+  useEffect(() => {
+    if (createTrigger === 0) return;
+    if (node.type === "headers") {
+      handleAddHeader();
+    } else {
+      handleAddItem();
+    }
+  }, [createTrigger]);
 
   const handleCreateCustomSection = () => {
     const trimmed = newCustomLabel.trim();
@@ -181,7 +341,85 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
     }));
     setNewCustomLabel("");
     setAddingCustomSec(false);
-    setActiveTab(`custom:${id}`);
+    setNode({ type: "category", kind: "custom", customSectionId: id, folderId: null });
+    setExpandedCats((prev) => new Set(prev).add(`custom:${id}`));
+  };
+
+  const handleCreateFolder = (
+    kind: ResumeBankItemKind,
+    customSectionId?: string,
+    parentId: string | null = null,
+  ) => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed) {
+      setCreatingFolderKey(null);
+      return;
+    }
+    const newFolder: ResumeBankFolder = {
+      id: createResumeUid("rbf"),
+      kind,
+      ...(customSectionId ? { customSectionId } : {}),
+      parentId,
+      name: trimmed,
+      sortOrder: folders.length,
+      createdAt: new Date().toISOString(),
+    };
+    onUpdateBank((prev) => ({
+      ...prev,
+      folders: [...(prev.folders ?? []), newFolder],
+    }));
+    setNewFolderName("");
+    setCreatingFolderKey(null);
+    const catKey = customSectionId ? `custom:${customSectionId}` : kind;
+    setExpandedCats((prev) => new Set(prev).add(catKey));
+    setNode({
+      type: "category",
+      kind,
+      ...(customSectionId ? { customSectionId } : {}),
+      folderId: newFolder.id,
+    });
+  };
+
+  const handleRenameFolder = (folderId: string) => {
+    const trimmed = renameFolderDraft.trim();
+    if (!trimmed) {
+      setRenamingFolderId(null);
+      return;
+    }
+    onUpdateBank((prev) => ({
+      ...prev,
+      folders: (prev.folders ?? []).map((f) =>
+        f.id === folderId ? { ...f, name: trimmed } : f,
+      ),
+    }));
+    setRenamingFolderId(null);
+  };
+
+  const handleDeleteFolder = (folderId: string) => {
+    const target = folders.find((f) => f.id === folderId);
+    onUpdateBank((prev) => ({
+      ...prev,
+      folders: (prev.folders ?? [])
+        .filter((f) => f.id !== folderId)
+        .map((f) =>
+          f.parentId === folderId
+            ? { ...f, parentId: target?.parentId ?? null }
+            : f,
+        ),
+      items: prev.items.map((it) =>
+        it.folderId === folderId
+          ? { ...it, folderId: target?.parentId ?? undefined }
+          : it,
+      ),
+    }));
+    if (node.type === "category" && node.folderId === folderId) {
+      setNode({
+        type: "category",
+        kind: node.kind,
+        customSectionId: node.customSectionId,
+        folderId: target?.parentId ?? null,
+      });
+    }
   };
 
   const updateItem = (
@@ -211,160 +449,471 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
     }));
   };
 
-  return (
-    <div className="flex-1 min-h-0 flex flex-col">
-      {/* Header */}
-      <div
-        className="px-4 sm:px-6 py-3.5 border-b shrink-0 flex flex-wrap items-center justify-between gap-3"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={onBackToShelf}
-            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+  const selectedItem =
+    node.type !== "headers"
+      ? visibleItems.find((i) => i.id === selectedItemId) ??
+        bank.items.find((i) => i.id === selectedItemId) ??
+        null
+      : null;
+
+  const selectedHeader =
+    node.type === "headers"
+      ? bank.headers.find((h) => h.id === selectedHeaderId) ?? null
+      : null;
+
+  const breadcrumbLabel = useMemo(() => {
+    if (node.type === "all") return "Resume Bank / All Pieces";
+    if (node.type === "headers") return "Resume Bank / Headers & Contact";
+    const catLabel =
+      node.kind === "custom"
+        ? bank.customSections.find((c) => c.id === node.customSectionId)
+            ?.label || "Custom"
+        : BANK_KIND_META[node.kind].pluralLabel;
+    if (!node.folderId) return `Resume Bank / ${catLabel}`;
+    const folderName =
+      folders.find((f) => f.id === node.folderId)?.name || "Folder";
+    return `Resume Bank / ${catLabel} / ${folderName}`;
+  }, [node, bank.customSections, folders]);
+
+  const renderFolderTree = (
+    kind: ResumeBankItemKind,
+    customSectionId: string | undefined,
+    parentId: string | null,
+    depth = 0,
+  ) => {
+    const childFolders = folders.filter(
+      (f) =>
+        f.kind === kind &&
+        (f.customSectionId ?? undefined) === customSectionId &&
+        (f.parentId ?? null) === parentId,
+    );
+    if (childFolders.length === 0) return null;
+
+    return childFolders.map((folder) => {
+      const isSelected =
+        node.type === "category" &&
+        node.kind === kind &&
+        node.customSectionId === customSectionId &&
+        node.folderId === folder.id;
+      const folderCount = bank.items.filter(
+        (it) => it.folderId === folder.id,
+      ).length;
+      const isRenaming = renamingFolderId === folder.id;
+
+      return (
+        <div key={folder.id}>
+          <div
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragPieceId) {
+                updateItem(dragPieceId, (it) => ({
+                  ...it,
+                  folderId: folder.id,
+                }));
+                setDragPieceId(null);
+              }
+            }}
+            className="group flex items-center gap-1 rounded-lg pr-1"
             style={{
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
+              paddingLeft: `${12 + depth * 12}px`,
+              backgroundColor: isSelected
+                ? "var(--accent-soft)"
+                : "transparent",
             }}
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Resumes</span>
-          </button>
-          <div className="min-w-0">
-            <h1 className="font-display text-base sm:text-lg font-bold tracking-tight truncate flex items-center gap-2">
-              <Layers className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
-              <span>Master Career Bank</span>
-            </h1>
-            <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-              Edits sync live to linked resumes unless overridden per resume
-            </p>
+            {isRenaming ? (
+              <input
+                type="text"
+                value={renameFolderDraft}
+                onChange={(e) => setRenameFolderDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleRenameFolder(folder.id);
+                  if (e.key === "Escape") setRenamingFolderId(null);
+                }}
+                onBlur={() => handleRenameFolder(folder.id)}
+                autoFocus
+                className="flex-1 h-6.5 px-1.5 my-0.5 rounded border text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--accent)",
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setNode({
+                    type: "category",
+                    kind,
+                    ...(customSectionId ? { customSectionId } : {}),
+                    folderId: folder.id,
+                  });
+                  setMobileTreeOpen(false);
+                }}
+                className="flex-1 min-w-0 h-7 flex items-center gap-1.5 text-left text-xs cursor-pointer"
+                style={{
+                  color: isSelected
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                  fontWeight: isSelected ? 600 : 400,
+                }}
+              >
+                {isSelected ? (
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Folder className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                )}
+                <span className="truncate flex-1">{folder.name}</span>
+                {folderCount > 0 && (
+                  <span className="text-[10px] font-mono-tabular opacity-70">
+                    {folderCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setRenamingFolderId(folder.id);
+                  setRenameFolderDraft(folder.name);
+                }}
+                className="p-0.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+                title="Rename folder"
+              >
+                <Edit3 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteFolder(folder.id)}
+                className="p-0.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer"
+                style={{ color: "var(--danger)" }}
+                title="Delete folder (keeps pieces)"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
           </div>
+          {renderFolderTree(kind, customSectionId, folder.id, depth + 1)}
         </div>
+      );
+    });
+  };
 
-        <div className="flex items-center gap-2">
-          <div className="relative w-44 sm:w-56">
-            <Search
-              className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-              style={{ color: "var(--text-muted)" }}
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search pieces…"
-              className="w-full h-8 pl-8 pr-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-              style={{
-                backgroundColor: "var(--bg-surface-subtle)",
-                borderColor: "var(--border-subtle)",
-              }}
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={activeTab === "headers" ? handleAddHeader : handleAddItem}
-            className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-            style={{
-              backgroundColor: "var(--accent)",
-              color: "var(--accent-fg)",
-            }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{activeTab === "headers" ? "Add Header" : "Add Piece"}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Category Tabs Strip */}
-      <div
-        className="px-4 sm:px-6 py-2 border-b shrink-0 flex items-center gap-1.5 overflow-x-auto"
-        style={{
-          backgroundColor: "var(--bg-surface-subtle)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
+  const renderDirectorySidebar = () => (
+    <div className="flex flex-col h-full overflow-y-auto p-2.5 space-y-3">
+      {/* Overview Nodes */}
+      <div className="space-y-0.5">
         <button
           type="button"
-          onClick={() => setActiveTab("headers")}
-          className="h-7.5 px-3 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+          onClick={() => {
+            setNode({ type: "all" });
+            setMobileTreeOpen(false);
+          }}
+          className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between text-xs font-medium cursor-pointer"
           style={{
             backgroundColor:
-              activeTab === "headers" ? "var(--bg-surface)" : "transparent",
+              node.type === "all" ? "var(--accent-soft)" : "transparent",
             color:
-              activeTab === "headers"
-                ? "var(--accent)"
-                : "var(--text-secondary)",
-            border:
-              activeTab === "headers"
-                ? "1px solid var(--border-subtle)"
-                : "1px solid transparent",
+              node.type === "all" ? "var(--accent)" : "var(--text-primary)",
           }}
         >
-          <span>Headers &amp; Links</span>
-          <span className="font-mono-tabular text-[11px] opacity-70">
-            {bank.headers.length}
+          <span className="flex items-center gap-2 truncate">
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span>All Pieces</span>
+          </span>
+          <span className="text-[11px] font-mono-tabular opacity-75">
+            {bank.items.length}
           </span>
         </button>
 
+        <button
+          type="button"
+          onClick={() => {
+            setNode({ type: "headers" });
+            setMobileTreeOpen(false);
+          }}
+          className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between text-xs font-medium cursor-pointer"
+          style={{
+            backgroundColor:
+              node.type === "headers" ? "var(--accent-soft)" : "transparent",
+            color:
+              node.type === "headers"
+                ? "var(--accent)"
+                : "var(--text-primary)",
+          }}
+        >
+          <span className="flex items-center gap-2 truncate">
+            <UserCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>Headers &amp; Contact</span>
+          </span>
+          <span className="text-[11px] font-mono-tabular opacity-75">
+            {bank.headers.length}
+          </span>
+        </button>
+      </div>
+
+      {/* Category Directories + Custom Folders */}
+      <div className="space-y-0.5">
+        <div
+          className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider"
+          style={{ color: "var(--text-muted)" }}
+        >
+          Categories &amp; Folders
+        </div>
+
         {STANDARD_KINDS.map((kind) => {
+          const catKey = kind;
+          const isExpanded = expandedCats.has(catKey);
           const count = bank.items.filter((i) => i.kind === kind).length;
-          const active = activeTab === kind;
+          const catFolders = folders.filter(
+            (f) => f.kind === kind && !f.customSectionId,
+          );
+          const isSelected =
+            node.type === "category" &&
+            node.kind === kind &&
+            !node.folderId;
+          const isCreatingFolder = creatingFolderKey === catKey;
+
           return (
-            <button
-              key={kind}
-              type="button"
-              onClick={() => setActiveTab(kind)}
-              className="h-7.5 px-3 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 shrink-0"
-              style={{
-                backgroundColor: active ? "var(--bg-surface)" : "transparent",
-                color: active ? "var(--accent)" : "var(--text-secondary)",
-                border: active
-                  ? "1px solid var(--border-subtle)"
-                  : "1px solid transparent",
-              }}
-            >
-              <span>{BANK_KIND_META[kind].pluralLabel}</span>
-              <span className="font-mono-tabular text-[11px] opacity-70">
-                {count}
-              </span>
-            </button>
+            <div key={kind} className="space-y-0.5">
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragPieceId) {
+                    updateItem(dragPieceId, (it) => ({
+                      ...it,
+                      kind,
+                      customSectionId: undefined,
+                      folderId: undefined,
+                    }));
+                    setDragPieceId(null);
+                  }
+                }}
+                className="group flex items-center gap-0.5 rounded-lg pr-1"
+                style={{
+                  backgroundColor: isSelected
+                    ? "var(--accent-soft)"
+                    : "transparent",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedCats((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(catKey)) next.delete(catKey);
+                      else next.add(catKey);
+                      return next;
+                    })
+                  }
+                  className="h-7 w-5 flex items-center justify-center shrink-0 cursor-pointer"
+                  style={{ color: "var(--text-muted)" }}
+                  aria-label={`Toggle ${BANK_KIND_META[kind].pluralLabel} folders`}
+                >
+                  {catFolders.length > 0 ? (
+                    isExpanded ? (
+                      <ChevronDown className="w-3 h-3" />
+                    ) : (
+                      <ChevronRight className="w-3 h-3" />
+                    )
+                  ) : (
+                    <span className="w-1 h-1 rounded-full bg-current opacity-40" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNode({ type: "category", kind, folderId: null });
+                    setMobileTreeOpen(false);
+                  }}
+                  className="flex-1 min-w-0 h-7 flex items-center justify-between text-left text-xs font-medium cursor-pointer"
+                  style={{
+                    color: isSelected
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                  }}
+                >
+                  <span className="truncate">
+                    {BANK_KIND_META[kind].pluralLabel}
+                  </span>
+                  <span className="text-[10.5px] font-mono-tabular opacity-70 ml-1">
+                    {count}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingFolderKey(catKey);
+                    setNewFolderName("");
+                  }}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 rounded hover:bg-[var(--bg-surface)] cursor-pointer shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                  title={`New folder in ${BANK_KIND_META[kind].pluralLabel}`}
+                >
+                  <FolderPlus className="w-3 h-3" />
+                </button>
+              </div>
+
+              {isCreatingFolder && (
+                <div className="pl-5 pr-1 py-0.5 flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleCreateFolder(kind);
+                      if (e.key === "Escape") setCreatingFolderKey(null);
+                    }}
+                    placeholder="Folder name…"
+                    autoFocus
+                    className="flex-1 min-w-0 h-6.5 px-2 rounded border text-xs outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--accent)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleCreateFolder(kind)}
+                    className="h-6.5 px-2 rounded text-[11px] font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
+
+              {isExpanded && renderFolderTree(kind, undefined, null)}
+            </div>
           );
         })}
 
+        {/* Custom Sections */}
         {bank.customSections.map((csec) => {
-          const tabKey: BankTabKey = `custom:${csec.id}`;
+          const catKey = `custom:${csec.id}`;
+          const isExpanded = expandedCats.has(catKey);
           const count = bank.items.filter(
             (i) => i.kind === "custom" && i.customSectionId === csec.id,
           ).length;
-          const active = activeTab === tabKey;
+          const isSelected =
+            node.type === "category" &&
+            node.kind === "custom" &&
+            node.customSectionId === csec.id &&
+            !node.folderId;
+
           return (
-            <button
-              key={csec.id}
-              type="button"
-              onClick={() => setActiveTab(tabKey)}
-              className="h-7.5 px-3 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5 shrink-0"
-              style={{
-                backgroundColor: active ? "var(--bg-surface)" : "transparent",
-                color: active ? "var(--accent)" : "var(--text-secondary)",
-                border: active
-                  ? "1px solid var(--border-subtle)"
-                  : "1px solid transparent",
-              }}
-            >
-              <span>{csec.label}</span>
-              <span className="font-mono-tabular text-[11px] opacity-70">
-                {count}
-              </span>
-            </button>
+            <div key={csec.id} className="space-y-0.5">
+              <div
+                className="group flex items-center gap-0.5 rounded-lg pr-1"
+                style={{
+                  backgroundColor: isSelected
+                    ? "var(--accent-soft)"
+                    : "transparent",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedCats((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(catKey)) next.delete(catKey);
+                      else next.add(catKey);
+                      return next;
+                    })
+                  }
+                  className="h-7 w-5 flex items-center justify-center shrink-0 cursor-pointer"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {isExpanded ? (
+                    <ChevronDown className="w-3 h-3" />
+                  ) : (
+                    <ChevronRight className="w-3 h-3" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNode({
+                      type: "category",
+                      kind: "custom",
+                      customSectionId: csec.id,
+                      folderId: null,
+                    });
+                    setMobileTreeOpen(false);
+                  }}
+                  className="flex-1 min-w-0 h-7 flex items-center justify-between text-left text-xs font-medium cursor-pointer"
+                  style={{
+                    color: isSelected
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                  }}
+                >
+                  <span className="truncate">{csec.label}</span>
+                  <span className="text-[10.5px] font-mono-tabular opacity-70 ml-1">
+                    {count}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatingFolderKey(catKey);
+                    setNewFolderName("");
+                  }}
+                  className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[var(--bg-surface)] cursor-pointer"
+                  style={{ color: "var(--text-muted)" }}
+                  title="New folder"
+                >
+                  <FolderPlus className="w-3 h-3" />
+                </button>
+              </div>
+              {creatingFolderKey === catKey && (
+                <div className="pl-5 pr-1 py-0.5 flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleCreateFolder("custom", csec.id);
+                      if (e.key === "Escape") setCreatingFolderKey(null);
+                    }}
+                    placeholder="Folder name…"
+                    autoFocus
+                    className="flex-1 min-w-0 h-6.5 px-2 rounded border text-xs outline-none"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--accent)",
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleCreateFolder("custom", csec.id)}
+                    className="h-6.5 px-2 rounded text-[11px] font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
+              {isExpanded && renderFolderTree("custom", csec.id, null)}
+            </div>
           );
         })}
 
         {addingCustomSec ? (
-          <div className="inline-flex items-center gap-1 shrink-0">
+          <div className="px-1 pt-1 flex items-center gap-1">
             <input
               type="text"
               value={newCustomLabel}
@@ -375,7 +924,7 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
               }}
               placeholder="Section name…"
               autoFocus
-              className="h-7 px-2 rounded-lg border text-xs w-32 outline-none"
+              className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--accent)",
@@ -384,7 +933,7 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
             <button
               type="button"
               onClick={handleCreateCustomSection}
-              className="h-7 px-2 rounded-lg text-xs font-semibold cursor-pointer"
+              className="h-7 px-2 rounded-lg text-[11px] font-semibold cursor-pointer"
               style={{
                 backgroundColor: "var(--accent)",
                 color: "var(--accent-fg)",
@@ -397,7 +946,7 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
           <button
             type="button"
             onClick={() => setAddingCustomSec(true)}
-            className="h-7.5 px-2.5 rounded-lg border border-dashed text-xs font-medium whitespace-nowrap cursor-pointer inline-flex items-center gap-1 shrink-0"
+            className="w-full h-7 px-2.5 mt-1 rounded-lg border border-dashed text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
             style={{
               borderColor: "var(--border-subtle)",
               color: "var(--text-muted)",
@@ -409,22 +958,234 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
         )}
       </div>
 
-      {/* Editor List */}
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <div className="max-w-4xl mx-auto space-y-4">
-          {activeTab === "headers" ? (
+      {/* Tags Filter */}
+      {allTags.length > 0 && (
+        <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+          <div className="px-2 flex items-center justify-between">
+            <span
+              className="text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <Tag className="w-3 h-3" />
+              <span>Tags</span>
+            </span>
+            {activeTag && (
+              <button
+                type="button"
+                onClick={() => setActiveTag(null)}
+                className="text-[10px] font-medium cursor-pointer"
+                style={{ color: "var(--accent)" }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1 px-1">
+            {allTags.map(([tag, count]) => {
+              const selected = activeTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => {
+                    setActiveTag(selected ? null : tag);
+                    if (node.type === "headers") setNode({ type: "all" });
+                    setMobileTreeOpen(false);
+                  }}
+                  className="px-1.5 py-0.5 rounded border text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    backgroundColor: selected
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: selected
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: selected
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  }}
+                >
+                  <span>{tag}</span>
+                  <span className="font-mono-tabular opacity-65 text-[9.5px]">
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="flex-1 min-h-0 flex overflow-hidden relative">
+      {/* Desktop Left Directory Tree */}
+      <aside
+        className="hidden md:flex w-60 lg:w-64 shrink-0 border-r flex-col overflow-hidden"
+        style={{
+          backgroundColor: "var(--bg-surface-subtle)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        {renderDirectorySidebar()}
+      </aside>
+
+      {/* Mobile Directory Drawer */}
+      {mobileTreeOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex bg-black/45"
+          onClick={() => setMobileTreeOpen(false)}
+        >
+          <div
+            className="w-72 max-w-[84vw] h-full border-r flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-3 py-2.5 border-b flex items-center justify-between"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <span className="text-xs font-bold uppercase tracking-wider">
+                Resume Bank Directory
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileTreeOpen(false)}
+                className="p-1 rounded-lg"
+                aria-label="Close directory"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {renderDirectorySidebar()}
+          </div>
+        </div>
+      )}
+
+      {/* Middle Items Workspace */}
+      <section
+        className={`${
+          mobileDetailOpen ? "hidden lg:flex" : "flex"
+        } w-full lg:w-[330px] xl:w-[360px] shrink-0 border-r flex-col min-h-0 overflow-hidden`}
+        style={{
+          backgroundColor: "var(--bg-canvas)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        {/* Breadcrumb + Search + Add */}
+        <div
+          className="p-3 border-b space-y-2 shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileTreeOpen(true)}
+                className="md:hidden h-7.5 w-7.5 rounded-lg border flex items-center justify-center shrink-0 cursor-pointer"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+                aria-label="Open directory tree"
+              >
+                <Menu className="w-3.5 h-3.5" />
+              </button>
+              <span
+                className="text-[11px] font-medium truncate"
+                style={{ color: "var(--text-muted)" }}
+                title={breadcrumbLabel}
+              >
+                {breadcrumbLabel}
+              </span>
+            </div>
+
+            {node.type === "category" && node.kind !== "custom" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingFolderKey(node.kind);
+                  setNewFolderName("");
+                  setMobileTreeOpen(true);
+                }}
+                className="hidden md:inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer shrink-0"
+                style={{ color: "var(--text-muted)" }}
+                title="New subfolder in this category"
+              >
+                <FolderPlus className="w-3 h-3" />
+                <span>Folder</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {node.type !== "headers" && (
+              <div className="relative flex-1 min-w-0">
+                <Search
+                  className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  style={{ color: "var(--text-muted)" }}
+                />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filter pieces…"
+                  className="w-full h-8 pl-8 pr-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={node.type === "headers" ? handleAddHeader : () => handleAddItem()}
+              className="h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{node.type === "headers" ? "Add Header" : "Add Piece"}</span>
+            </button>
+          </div>
+
+          {activeTag && (
+            <div className="flex items-center justify-between text-[11px]">
+              <span style={{ color: "var(--accent)" }}>
+                Tag filter: <strong>{activeTag}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTag(null)}
+                className="underline cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* List Rows */}
+        <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+          {node.type === "headers" ? (
             bank.headers.length === 0 ? (
               <div
-                className="p-6 rounded-xl border text-center space-y-2"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
+                className="p-6 text-center text-xs space-y-2"
+                style={{ color: "var(--text-muted)" }}
               >
-                <div className="text-sm font-semibold">No header profiles yet</div>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Create reusable identity headers (e.g. Product IC vs Engineering Lead).
-                </p>
+                <p>No header profiles yet.</p>
                 <button
                   type="button"
                   onClick={handleAddHeader}
@@ -434,11 +1195,12 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                     color: "var(--accent-fg)",
                   }}
                 >
-                  Create First Header
+                  Create Header Profile
                 </button>
               </div>
             ) : (
               bank.headers.map((hdr) => {
+                const selected = hdr.id === selectedHeaderId;
                 const isDefault = bank.defaultHeaderId === hdr.id;
                 const usage = getHeaderVariantUsageCount(
                   hdr.id,
@@ -446,8 +1208,573 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                   bank.defaultHeaderId,
                 );
                 return (
-                  <div
+                  <button
                     key={hdr.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedHeaderId(hdr.id);
+                      setMobileDetailOpen(true);
+                    }}
+                    className="w-full p-2.5 rounded-xl border text-left space-y-1 cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: selected
+                        ? "var(--bg-surface)"
+                        : "var(--bg-surface-subtle)",
+                      borderColor: selected
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold truncate">
+                        {hdr.name}
+                      </span>
+                      {isDefault && (
+                        <span
+                          className="text-[10px] font-medium px-1.5 py-0.5 rounded"
+                          style={{
+                            backgroundColor: "var(--accent-soft)",
+                            color: "var(--accent)",
+                          }}
+                        >
+                          Default
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className="text-[11px] truncate"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {hdr.fullName || "Unnamed"}
+                      {hdr.headline ? ` · ${hdr.headline}` : ""}
+                    </div>
+                    <div
+                      className="text-[10px] font-mono-tabular"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Used in {usage} {usage === 1 ? "resume" : "resumes"}
+                    </div>
+                  </button>
+                );
+              })
+            )
+          ) : visibleItems.length === 0 ? (
+            <div
+              className="p-6 text-center text-xs space-y-2.5"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <p>No pieces match this folder or filter.</p>
+              <button
+                type="button"
+                onClick={() => handleAddItem()}
+                className="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                + Add Piece Here
+              </button>
+            </div>
+          ) : (
+            visibleItems.map((item) => {
+              const selected = item.id === selectedItemId;
+              const usageList = getResumesUsingBankItem(item.id, resumes);
+              const folderName = item.folderId
+                ? folders.find((f) => f.id === item.folderId)?.name
+                : null;
+              const kindLabel =
+                item.kind === "custom"
+                  ? bank.customSections.find(
+                      (c) => c.id === item.customSectionId,
+                    )?.label || "Custom"
+                  : BANK_KIND_META[item.kind].label;
+
+              return (
+                <div
+                  key={item.id}
+                  draggable
+                  onDragStart={() => setDragPieceId(item.id)}
+                  onDragEnd={() => setDragPieceId(null)}
+                  onClick={() => {
+                    setSelectedItemId(item.id);
+                    setMobileDetailOpen(true);
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedItemId(item.id);
+                      setMobileDetailOpen(true);
+                    }
+                  }}
+                  className="p-2.5 rounded-xl border text-left space-y-1 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: selected
+                      ? "var(--bg-surface)"
+                      : "var(--bg-surface-subtle)",
+                    borderColor: selected
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-semibold line-clamp-1">
+                      {item.title}
+                    </span>
+                    <span
+                      className="text-[10px] font-mono-tabular shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {item.variants.length}v
+                    </span>
+                  </div>
+                  {(item.subtitle || item.dateText) && (
+                    <div
+                      className="text-[11px] truncate"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {[item.subtitle, item.dateText].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
+                  <div
+                    className="flex items-center justify-between gap-2 text-[10px] font-mono-tabular"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span className="truncate">
+                      {kindLabel}
+                      {folderName ? ` / ${folderName}` : ""}
+                    </span>
+                    <span className="shrink-0">
+                      {usageList.length > 0
+                        ? `Used in ${usageList.length}`
+                        : "Unused"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+
+      {/* Right Master-Detail Inspector */}
+      <main
+        className={`${
+          mobileDetailOpen ? "flex" : "hidden lg:flex"
+        } flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
+        style={{ backgroundColor: "var(--bg-canvas)" }}
+      >
+        {/* Mobile Back to List bar */}
+        <div
+          className="lg:hidden px-3 py-2 border-b flex items-center justify-between shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileDetailOpen(false)}
+            className="h-7.5 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Pieces</span>
+          </button>
+          <span
+            className="text-[11px] truncate ml-2"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {node.type === "headers"
+              ? selectedHeader?.name
+              : selectedItem?.title}
+          </span>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          {node.type === "headers" ? (
+            !selectedHeader ? (
+              <div
+                className="max-w-md mx-auto mt-12 text-center text-xs"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Select or create a Header profile from the list to inspect and
+                edit its fields.
+              </div>
+            ) : (
+              <div className="max-w-2xl mx-auto space-y-5">
+                <div
+                  className="p-4 rounded-xl border space-y-3"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={selectedHeader.name}
+                      onChange={(e) =>
+                        onUpdateBank((prev) => ({
+                          ...prev,
+                          headers: prev.headers.map((h) =>
+                            h.id === selectedHeader.id
+                              ? {
+                                  ...h,
+                                  name: e.target.value,
+                                  updatedAt: new Date().toISOString(),
+                                }
+                              : h,
+                          ),
+                        }))
+                      }
+                      className="h-8 px-2.5 rounded-lg border text-xs font-semibold outline-none focus:border-[var(--accent)]"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    />
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateBank((prev) => ({
+                            ...prev,
+                            defaultHeaderId: selectedHeader.id,
+                          }))
+                        }
+                        className="h-7.5 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            bank.defaultHeaderId === selectedHeader.id
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface-subtle)",
+                          borderColor:
+                            bank.defaultHeaderId === selectedHeader.id
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                          color:
+                            bank.defaultHeaderId === selectedHeader.id
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
+                        <Star className="w-3 h-3" />
+                        <span>
+                          {bank.defaultHeaderId === selectedHeader.id
+                            ? "Default"
+                            : "Set Default"}
+                        </span>
+                      </button>
+
+                      {bank.headers.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateBank((prev) => {
+                              const remaining = prev.headers.filter(
+                                (h) => h.id !== selectedHeader.id,
+                              );
+                              return {
+                                ...prev,
+                                headers: remaining,
+                                defaultHeaderId:
+                                  prev.defaultHeaderId === selectedHeader.id
+                                    ? (remaining[0]?.id ?? "")
+                                    : prev.defaultHeaderId,
+                              };
+                            })
+                          }
+                          className="h-7.5 w-7.5 rounded-lg border flex items-center justify-center cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--danger)",
+                          }}
+                          aria-label="Delete header profile"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        ["fullName", "Full Name"],
+                        ["headline", "Professional Headline"],
+                        ["email", "Email"],
+                        ["phone", "Phone"],
+                        ["location", "Location"],
+                        ["website", "Website"],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <label key={field} className="space-y-1">
+                        <span
+                          className="text-[11px] font-medium block"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {label}
+                        </span>
+                        <input
+                          type="text"
+                          value={selectedHeader[field] ?? ""}
+                          onChange={(e) =>
+                            onUpdateBank((prev) => ({
+                              ...prev,
+                              headers: prev.headers.map((h) =>
+                                h.id === selectedHeader.id
+                                  ? {
+                                      ...h,
+                                      [field]: e.target.value,
+                                      updatedAt: new Date().toISOString(),
+                                    }
+                                  : h,
+                              ),
+                            }))
+                          }
+                          className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between">
+                      <span
+                        className="text-[11px] font-medium"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Header Links ({selectedHeader.links.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateBank((prev) => ({
+                            ...prev,
+                            headers: prev.headers.map((h) =>
+                              h.id === selectedHeader.id
+                                ? {
+                                    ...h,
+                                    links: [
+                                      ...h.links,
+                                      {
+                                        id: createResumeUid("hl"),
+                                        label: "GitHub",
+                                        url: "https://",
+                                      },
+                                    ],
+                                    updatedAt: new Date().toISOString(),
+                                  }
+                                : h,
+                            ),
+                          }))
+                        }
+                        className="text-[11px] font-medium cursor-pointer"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        + Add Link
+                      </button>
+                    </div>
+                    {selectedHeader.links.map((lnk) => (
+                      <div key={lnk.id} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={lnk.label}
+                          onChange={(e) =>
+                            onUpdateBank((prev) => ({
+                              ...prev,
+                              headers: prev.headers.map((h) =>
+                                h.id === selectedHeader.id
+                                  ? {
+                                      ...h,
+                                      links: h.links.map((l) =>
+                                        l.id === lnk.id
+                                          ? { ...l, label: e.target.value }
+                                          : l,
+                                      ),
+                                    }
+                                  : h,
+                              ),
+                            }))
+                          }
+                          placeholder="Label"
+                          className="w-28 h-7.5 px-2 rounded-lg border text-xs outline-none"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        />
+                        <input
+                          type="text"
+                          value={lnk.url}
+                          onChange={(e) =>
+                            onUpdateBank((prev) => ({
+                              ...prev,
+                              headers: prev.headers.map((h) =>
+                                h.id === selectedHeader.id
+                                  ? {
+                                      ...h,
+                                      links: h.links.map((l) =>
+                                        l.id === lnk.id
+                                          ? { ...l, url: e.target.value }
+                                          : l,
+                                      ),
+                                    }
+                                  : h,
+                              ),
+                            }))
+                          }
+                          placeholder="https://…"
+                          className="flex-1 h-7.5 px-2 rounded-lg border text-xs outline-none"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateBank((prev) => ({
+                              ...prev,
+                              headers: prev.headers.map((h) =>
+                                h.id === selectedHeader.id
+                                  ? {
+                                      ...h,
+                                      links: h.links.filter(
+                                        (l) => l.id !== lnk.id,
+                                      ),
+                                    }
+                                  : h,
+                              ),
+                            }))
+                          }
+                          className="h-7.5 w-7.5 rounded-lg flex items-center justify-center cursor-pointer"
+                          style={{ color: "var(--danger)" }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Linked Resumes Using This Header */}
+                {(() => {
+                  const usingHeaders = resumes.filter((r) => {
+                    const hs = r.sections.find((s) => s.kind === "header");
+                    return (
+                      (hs?.headerVariantId || bank.defaultHeaderId) ===
+                      selectedHeader.id
+                    );
+                  });
+                  return (
+                    <div
+                      className="p-4 rounded-xl border space-y-2"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between text-xs font-semibold">
+                        <span className="flex items-center gap-1.5">
+                          <Link2
+                            className="w-3.5 h-3.5"
+                            style={{ color: "var(--accent)" }}
+                          />
+                          <span>Reused in {usingHeaders.length} resumes</span>
+                        </span>
+                      </div>
+                      {usingHeaders.length === 0 ? (
+                        <p
+                          className="text-xs"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          No resumes currently reference this header profile.
+                        </p>
+                      ) : (
+                        <div className="space-y-1">
+                          {usingHeaders.map((r) => (
+                            <button
+                              key={r.id}
+                              type="button"
+                              onClick={() => onOpenResume(r.id)}
+                              className="w-full px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 text-left text-xs hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              <span className="font-medium truncate">
+                                {r.title}
+                              </span>
+                              <ExternalLink
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            )
+          ) : !selectedItem ? (
+            <div
+              className="max-w-md mx-auto mt-12 text-center text-xs space-y-2"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <p>Select a piece from the list or create a new one.</p>
+              <button
+                type="button"
+                onClick={() => handleAddItem()}
+                className="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                + New Piece
+              </button>
+            </div>
+          ) : (
+            (() => {
+              const activeVarId =
+                selectedVariantByItem[selectedItem.id] &&
+                selectedItem.variants.some(
+                  (v) => v.id === selectedVariantByItem[selectedItem.id],
+                )
+                  ? selectedVariantByItem[selectedItem.id]
+                  : selectedItem.defaultVariantId ||
+                    selectedItem.variants[0]?.id;
+              const activeVar =
+                selectedItem.variants.find((v) => v.id === activeVarId) ??
+                selectedItem.variants[0];
+              const linkedResumes = getResumesUsingBankItem(
+                selectedItem.id,
+                resumes,
+              );
+              const compatibleFolders = folders.filter(
+                (f) =>
+                  f.kind === selectedItem.kind &&
+                  (f.customSectionId ?? undefined) ===
+                    selectedItem.customSectionId,
+              );
+              const isConfirmDelete = confirmDeletePieceId === selectedItem.id;
+
+              return (
+                <div className="max-w-3xl mx-auto space-y-4">
+                  {/* Shared Piece Metadata */}
+                  <div
                     className="p-4 rounded-xl border space-y-3"
                     style={{
                       backgroundColor: "var(--bg-surface)",
@@ -455,710 +1782,377 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                     }}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <input
-                          type="text"
-                          value={hdr.name}
-                          onChange={(e) =>
-                            onUpdateBank((prev) => ({
-                              ...prev,
-                              headers: prev.headers.map((h) =>
-                                h.id === hdr.id
-                                  ? {
-                                      ...h,
-                                      name: e.target.value,
-                                      updatedAt: new Date().toISOString(),
-                                    }
-                                  : h,
-                              ),
-                            }))
-                          }
-                          className="h-8 px-2.5 rounded-lg border text-xs font-semibold outline-none focus:border-[var(--accent)]"
-                          style={{
-                            backgroundColor: "var(--bg-surface-subtle)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        />
-                        <span
-                          className="text-[11px] font-mono-tabular"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Used in {usage}
-                        </span>
-                      </div>
+                      <span
+                        className="text-[11px] font-semibold uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {selectedItem.kind === "custom"
+                          ? bank.customSections.find(
+                              (c) => c.id === selectedItem.customSectionId,
+                            )?.label || "Custom Piece"
+                          : BANK_KIND_META[selectedItem.kind].label}
+                        {" · "}
+                        Live-linked across Resume Bank
+                      </span>
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateBank((prev) => ({
-                              ...prev,
-                              defaultHeaderId: hdr.id,
-                            }))
-                          }
-                          className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                          style={{
-                            backgroundColor: isDefault
-                              ? "var(--accent-soft)"
-                              : "var(--bg-surface-subtle)",
-                            borderColor: isDefault
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                            color: isDefault
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
-                          }}
-                        >
-                          <Star className="w-3 h-3" />
-                          <span>{isDefault ? "Default" : "Set Default"}</span>
-                        </button>
-                        {bank.headers.length > 1 && (
+                      <div className="flex items-center gap-2">
+                        {compatibleFolders.length > 0 && (
+                          <select
+                            value={selectedItem.folderId ?? ""}
+                            onChange={(e) =>
+                              updateItem(selectedItem.id, (it) => ({
+                                ...it,
+                                folderId: e.target.value || undefined,
+                              }))
+                            }
+                            aria-label="Assign folder"
+                            className="h-7.5 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <option value="">Root / Unfiled</option>
+                            {compatibleFolders.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                Folder: {f.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {isConfirmDelete ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateBank((prev) => ({
+                                ...prev,
+                                items: prev.items.filter(
+                                  (i) => i.id !== selectedItem.id,
+                                ),
+                              }));
+                              setConfirmDeletePieceId(null);
+                              setMobileDetailOpen(false);
+                            }}
+                            className="h-7.5 px-2.5 rounded-lg text-xs font-semibold text-white cursor-pointer"
+                            style={{ backgroundColor: "var(--danger)" }}
+                          >
+                            Confirm Delete
+                          </button>
+                        ) : (
                           <button
                             type="button"
                             onClick={() =>
-                              onUpdateBank((prev) => {
-                                const nextHeaders = prev.headers.filter(
-                                  (h) => h.id !== hdr.id,
-                                );
-                                return {
-                                  ...prev,
-                                  headers: nextHeaders,
-                                  defaultHeaderId:
-                                    prev.defaultHeaderId === hdr.id
-                                      ? (nextHeaders[0]?.id ?? "")
-                                      : prev.defaultHeaderId,
-                                };
-                              })
+                              setConfirmDeletePieceId(selectedItem.id)
                             }
-                            className="h-7 w-7 rounded-lg border flex items-center justify-center cursor-pointer"
+                            className="h-7.5 px-2 rounded-lg border text-xs inline-flex items-center gap-1 cursor-pointer"
                             style={{
                               borderColor: "var(--border-subtle)",
                               color: "var(--danger)",
                             }}
-                            aria-label="Delete header variant"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
                           </button>
                         )}
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {(
-                        [
-                          ["fullName", "Full Name"],
-                          ["headline", "Professional Headline"],
-                          ["email", "Email"],
-                          ["phone", "Phone"],
-                          ["location", "Location"],
-                          ["website", "Website"],
-                        ] as const
-                      ).map(([field, label]) => (
-                        <label key={field} className="space-y-1">
-                          <span
-                            className="text-[11px] font-medium block"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {label}
-                          </span>
-                          <input
-                            type="text"
-                            value={hdr[field] ?? ""}
-                            onChange={(e) =>
-                              onUpdateBank((prev) => ({
-                                ...prev,
-                                headers: prev.headers.map((h) =>
-                                  h.id === hdr.id
-                                    ? {
-                                        ...h,
-                                        [field]: e.target.value,
-                                        updatedAt: new Date().toISOString(),
-                                      }
-                                    : h,
-                                ),
-                              }))
-                            }
-                            className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
-                        </label>
-                      ))}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
+                      <label className="space-y-1">
                         <span
-                          className="text-[11px] font-medium"
+                          className="text-[11px] font-medium block"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          Header Links ({hdr.links.length})
+                          Title / Role / Group
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateBank((prev) => ({
-                              ...prev,
-                              headers: prev.headers.map((h) =>
-                                h.id === hdr.id
-                                  ? {
-                                      ...h,
-                                      links: [
-                                        ...h.links,
-                                        {
-                                          id: createResumeUid("hl"),
-                                          label: "GitHub",
-                                          url: "https://",
-                                        },
-                                      ],
-                                      updatedAt: new Date().toISOString(),
-                                    }
-                                  : h,
-                              ),
+                        <input
+                          type="text"
+                          value={selectedItem.title}
+                          onChange={(e) =>
+                            updateItem(selectedItem.id, (it) => ({
+                              ...it,
+                              title: e.target.value,
                             }))
                           }
-                          className="text-[11px] font-medium cursor-pointer"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          + Add Link
-                        </button>
-                      </div>
-                      {hdr.links.map((lnk) => (
-                        <div key={lnk.id} className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={lnk.label}
-                            onChange={(e) =>
-                              onUpdateBank((prev) => ({
-                                ...prev,
-                                headers: prev.headers.map((h) =>
-                                  h.id === hdr.id
-                                    ? {
-                                        ...h,
-                                        links: h.links.map((l) =>
-                                          l.id === lnk.id
-                                            ? { ...l, label: e.target.value }
-                                            : l,
-                                        ),
-                                      }
-                                    : h,
-                                ),
-                              }))
-                            }
-                            placeholder="Label"
-                            className="w-28 h-7.5 px-2 rounded-lg border text-xs outline-none"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
-                          <input
-                            type="text"
-                            value={lnk.url}
-                            onChange={(e) =>
-                              onUpdateBank((prev) => ({
-                                ...prev,
-                                headers: prev.headers.map((h) =>
-                                  h.id === hdr.id
-                                    ? {
-                                        ...h,
-                                        links: h.links.map((l) =>
-                                          l.id === lnk.id
-                                            ? { ...l, url: e.target.value }
-                                            : l,
-                                        ),
-                                      }
-                                    : h,
-                                ),
-                              }))
-                            }
-                            placeholder="https://…"
-                            className="flex-1 h-7.5 px-2 rounded-lg border text-xs outline-none"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateBank((prev) => ({
-                                ...prev,
-                                headers: prev.headers.map((h) =>
-                                  h.id === hdr.id
-                                    ? {
-                                        ...h,
-                                        links: h.links.filter(
-                                          (l) => l.id !== lnk.id,
-                                        ),
-                                      }
-                                    : h,
-                                ),
-                              }))
-                            }
-                            className="h-7.5 w-7.5 rounded-lg flex items-center justify-center cursor-pointer"
-                            style={{ color: "var(--danger)" }}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })
-            )
-          ) : (
-            <>
-              {activeTab.startsWith("custom:") && (
-                <div
-                  className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <span className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                    Custom Section:{" "}
-                    <strong>
-                      {bank.customSections.find(
-                        (c) => c.id === activeTab.slice("custom:".length),
-                      )?.label ?? ""}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const customId = activeTab.slice("custom:".length);
-                      onUpdateBank((prev) => ({
-                        ...prev,
-                        customSections: prev.customSections.filter(
-                          (c) => c.id !== customId,
-                        ),
-                        items: prev.items.filter(
-                          (it) =>
-                            !(
-                              it.kind === "custom" &&
-                              it.customSectionId === customId
-                            ),
-                        ),
-                      }));
-                      setActiveTab("experience");
-                    }}
-                    className="h-7 px-2.5 rounded-lg border text-[11px] font-medium cursor-pointer"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--danger)",
-                    }}
-                  >
-                    Delete Custom Section
-                  </button>
-                </div>
-              )}
-
-              {visibleItems.length === 0 ? (
-                <div
-                  className="p-6 rounded-xl border text-center space-y-2"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <div className="text-sm font-semibold">
-                    No career pieces here yet
-                  </div>
-                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                    Add reusable pieces with multiple named variants to plug into
-                    any resume.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleAddItem}
-                    className="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    + Add Career Piece
-                  </button>
-                </div>
-              ) : (
-                visibleItems.map((item) => {
-                  const activeVarId =
-                    selectedVariantByItem[item.id] &&
-                    item.variants.some(
-                      (v) => v.id === selectedVariantByItem[item.id],
-                    )
-                      ? selectedVariantByItem[item.id]
-                      : item.defaultVariantId || item.variants[0]?.id;
-                  const activeVar =
-                    item.variants.find((v) => v.id === activeVarId) ??
-                    item.variants[0];
-                  const linkedResumes = getResumesUsingBankItem(
-                    item.id,
-                    resumes,
-                  );
-                  const popoverOpen = usagePopoverKey === item.id;
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="p-4 rounded-xl border space-y-3"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      {/* Top row: Shared Metadata + Usage Counter */}
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1 min-w-[240px]">
-                          <input
-                            type="text"
-                            value={item.title}
-                            onChange={(e) =>
-                              updateItem(item.id, (it) => ({
-                                ...it,
-                                title: e.target.value,
-                              }))
-                            }
-                            placeholder="Title / Role / Skill Group"
-                            className="h-8 px-2.5 rounded-lg border text-xs font-semibold outline-none focus:border-[var(--accent)]"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
-                          <input
-                            type="text"
-                            value={item.subtitle}
-                            onChange={(e) =>
-                              updateItem(item.id, (it) => ({
-                                ...it,
-                                subtitle: e.target.value,
-                              }))
-                            }
-                            placeholder="Company / School / Org"
-                            className="h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
-                          <input
-                            type="text"
-                            value={item.location}
-                            onChange={(e) =>
-                              updateItem(item.id, (it) => ({
-                                ...it,
-                                location: e.target.value,
-                              }))
-                            }
-                            placeholder="Location"
-                            className="h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
-                          <input
-                            type="text"
-                            value={item.dateText}
-                            onChange={(e) =>
-                              updateItem(item.id, (it) => ({
-                                ...it,
-                                dateText: e.target.value,
-                              }))
-                            }
-                            placeholder="Date range (e.g. 2022 — Present)"
-                            className="h-8 px-2.5 rounded-lg border text-xs font-mono-tabular outline-none focus:border-[var(--accent)]"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
-                        </div>
-
-                        <div className="relative flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setUsagePopoverKey(popoverOpen ? null : item.id)
-                            }
-                            className="h-8 px-2.5 rounded-lg border text-[11px] font-mono-tabular inline-flex items-center gap-1.5 cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--bg-surface-subtle)",
-                              borderColor: "var(--border-subtle)",
-                              color:
-                                linkedResumes.length > 0
-                                  ? "var(--accent)"
-                                  : "var(--text-muted)",
-                            }}
-                            title="Show linked resumes"
-                          >
-                            <Link2 className="w-3 h-3" />
-                            <span>
-                              Used in {linkedResumes.length}{" "}
-                              {linkedResumes.length === 1 ? "resume" : "resumes"}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateBank((prev) => ({
-                                ...prev,
-                                items: prev.items.filter(
-                                  (i) => i.id !== item.id,
-                                ),
-                              }))
-                            }
-                            className="h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer"
-                            style={{
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--danger)",
-                            }}
-                            aria-label="Delete career piece"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-
-                          {popoverOpen && (
-                            <div
-                              className="absolute right-0 top-9 z-30 w-60 p-2 rounded-xl border shadow-lg space-y-1"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: "var(--border-subtle)",
-                              }}
-                            >
-                              <div
-                                className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                Linked Resumes
-                              </div>
-                              {linkedResumes.length === 0 ? (
-                                <div
-                                  className="text-xs px-1.5 py-1"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  Not linked to any resume yet.
-                                </div>
-                              ) : (
-                                linkedResumes.map((r) => (
-                                  <button
-                                    key={r.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setUsagePopoverKey(null);
-                                      onOpenResume(r.id);
-                                    }}
-                                    className="w-full text-left px-2 py-1.5 rounded-lg text-xs hover:bg-[var(--bg-surface-subtle)] truncate cursor-pointer"
-                                  >
-                                    {r.title}
-                                  </button>
-                                ))
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Named Variant Switcher Pills */}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                        <span
-                          className="text-[11px] font-medium mr-1"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          Variants:
-                        </span>
-                        {item.variants.map((v) => {
-                          const isSelected = v.id === activeVar?.id;
-                          const isDefaultVar = v.id === item.defaultVariantId;
-                          return (
-                            <button
-                              key={v.id}
-                              type="button"
-                              onClick={() =>
-                                setSelectedVariantByItem((prev) => ({
-                                  ...prev,
-                                  [item.id]: v.id,
-                                }))
-                              }
-                              className="h-7 px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
-                              style={{
-                                backgroundColor: isSelected
-                                  ? "var(--accent-soft)"
-                                  : "var(--bg-surface-subtle)",
-                                borderColor: isSelected
-                                  ? "var(--accent)"
-                                  : "var(--border-subtle)",
-                                color: isSelected
-                                  ? "var(--accent)"
-                                  : "var(--text-secondary)",
-                              }}
-                            >
-                              {isDefaultVar && (
-                                <Check className="w-3 h-3 shrink-0" />
-                              )}
-                              <span>{v.name}</span>
-                            </button>
-                          );
-                        })}
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newVarId = createResumeUid("var");
-                            const cloned: ResumeBankItemVariant = activeVar
-                              ? {
-                                  ...structuredCloneSafe(activeVar),
-                                  id: newVarId,
-                                  name: `Variant ${item.variants.length + 1}`,
-                                  bullets: activeVar.bullets.map((b) => ({
-                                    ...b,
-                                    id: createResumeUid("blt"),
-                                  })),
-                                  updatedAt: new Date().toISOString(),
-                                }
-                              : {
-                                  id: newVarId,
-                                  name: `Variant ${item.variants.length + 1}`,
-                                  summary: "",
-                                  bullets: [],
-                                  tags: [],
-                                  updatedAt: new Date().toISOString(),
-                                };
-                            updateItem(item.id, (it) => ({
-                              ...it,
-                              variants: [...it.variants, cloned],
-                            }));
-                            setSelectedVariantByItem((prev) => ({
-                              ...prev,
-                              [item.id]: newVarId,
-                            }));
-                          }}
-                          className="h-7 px-2 rounded-full border border-dashed text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                          style={{
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          <Copy className="w-3 h-3" />
-                          <span>New Variant</span>
-                        </button>
-                      </div>
-
-                      {/* Active Variant Editor */}
-                      {activeVar && (
-                        <div
-                          className="p-3 rounded-xl border space-y-2.5"
+                          className="w-full h-8.5 px-2.5 rounded-lg border text-xs font-semibold outline-none focus:border-[var(--accent)]"
                           style={{
                             backgroundColor: "var(--bg-surface-subtle)",
                             borderColor: "var(--border-subtle)",
                           }}
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span
+                          className="text-[11px] font-medium block"
+                          style={{ color: "var(--text-muted)" }}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="text-[11px]"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                Variant Name:
-                              </span>
-                              <input
-                                type="text"
-                                value={activeVar.name}
-                                onChange={(e) =>
-                                  updateVariant(item.id, activeVar.id, (v) => ({
-                                    ...v,
-                                    name: e.target.value,
+                          Company / School / Org
+                        </span>
+                        <input
+                          type="text"
+                          value={selectedItem.subtitle}
+                          onChange={(e) =>
+                            updateItem(selectedItem.id, (it) => ({
+                              ...it,
+                              subtitle: e.target.value,
+                            }))
+                          }
+                          className="w-full h-8.5 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span
+                          className="text-[11px] font-medium block"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Location
+                        </span>
+                        <input
+                          type="text"
+                          value={selectedItem.location}
+                          onChange={(e) =>
+                            updateItem(selectedItem.id, (it) => ({
+                              ...it,
+                              location: e.target.value,
+                            }))
+                          }
+                          className="w-full h-8.5 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span
+                          className="text-[11px] font-medium block"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Date Range
+                        </span>
+                        <input
+                          type="text"
+                          value={selectedItem.dateText}
+                          onChange={(e) =>
+                            updateItem(selectedItem.id, (it) => ({
+                              ...it,
+                              dateText: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g. 2022 — Present"
+                          className="w-full h-8.5 px-2.5 rounded-lg border text-xs font-mono-tabular outline-none focus:border-[var(--accent)]"
+                          style={{
+                            backgroundColor: "var(--bg-surface-subtle)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Variants & Active Variant Content */}
+                  <div
+                    className="p-4 rounded-xl border space-y-3"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="text-[11px] font-semibold mr-1"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Variants:
+                      </span>
+                      {selectedItem.variants.map((v) => {
+                        const active = v.id === activeVar?.id;
+                        const isDef = v.id === selectedItem.defaultVariantId;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() =>
+                              setSelectedVariantByItem((prev) => ({
+                                ...prev,
+                                [selectedItem.id]: v.id,
+                              }))
+                            }
+                            className="h-7 px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface-subtle)",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                            }}
+                          >
+                            {isDef && <Check className="w-3 h-3 shrink-0" />}
+                            <span>{v.name}</span>
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newVarId = createResumeUid("var");
+                          const cloned: ResumeBankItemVariant = activeVar
+                            ? {
+                                ...structuredCloneSafe(activeVar),
+                                id: newVarId,
+                                name: `Variant ${selectedItem.variants.length + 1}`,
+                                bullets: activeVar.bullets.map((b) => ({
+                                  ...b,
+                                  id: createResumeUid("blt"),
+                                })),
+                                updatedAt: new Date().toISOString(),
+                              }
+                            : {
+                                id: newVarId,
+                                name: `Variant ${selectedItem.variants.length + 1}`,
+                                summary: "",
+                                bullets: [],
+                                tags: [],
+                                updatedAt: new Date().toISOString(),
+                              };
+                          updateItem(selectedItem.id, (it) => ({
+                            ...it,
+                            variants: [...it.variants, cloned],
+                          }));
+                          setSelectedVariantByItem((prev) => ({
+                            ...prev,
+                            [selectedItem.id]: newVarId,
+                          }));
+                        }}
+                        className="h-7 px-2.5 rounded-full border border-dashed text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>New Variant</span>
+                      </button>
+                    </div>
+
+                    {activeVar && (
+                      <div
+                        className="p-3 rounded-xl border space-y-3"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="text-[11px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Variant Name:
+                            </span>
+                            <input
+                              type="text"
+                              value={activeVar.name}
+                              onChange={(e) =>
+                                updateVariant(
+                                  selectedItem.id,
+                                  activeVar.id,
+                                  (v) => ({ ...v, name: e.target.value }),
+                                )
+                              }
+                              className="h-7 px-2 rounded-lg border text-xs font-medium outline-none w-44"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            />
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {selectedItem.defaultVariantId !== activeVar.id && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateItem(selectedItem.id, (it) => ({
+                                    ...it,
+                                    defaultVariantId: activeVar.id,
                                   }))
                                 }
-                                className="h-7 px-2 rounded-lg border text-xs font-medium outline-none w-40"
+                                className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
                                 style={{
                                   backgroundColor: "var(--bg-surface)",
                                   borderColor: "var(--border-subtle)",
+                                  color: "var(--text-secondary)",
                                 }}
-                              />
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              {item.defaultVariantId !== activeVar.id && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateItem(item.id, (it) => ({
+                              >
+                                Set Default
+                              </button>
+                            )}
+                            {selectedItem.variants.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateItem(selectedItem.id, (it) => {
+                                    const remaining = it.variants.filter(
+                                      (v) => v.id !== activeVar.id,
+                                    );
+                                    return {
                                       ...it,
-                                      defaultVariantId: activeVar.id,
-                                    }))
-                                  }
-                                  className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: "var(--text-secondary)",
-                                  }}
-                                >
-                                  Set Default
-                                </button>
-                              )}
-                              {item.variants.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    updateItem(item.id, (it) => {
-                                      const remaining = it.variants.filter(
-                                        (v) => v.id !== activeVar.id,
-                                      );
-                                      return {
-                                        ...it,
-                                        variants: remaining,
-                                        defaultVariantId:
-                                          it.defaultVariantId === activeVar.id
-                                            ? remaining[0].id
-                                            : it.defaultVariantId,
-                                      };
-                                    });
-                                  }}
-                                  className="h-7 px-2 rounded-lg border text-[11px] cursor-pointer"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: "var(--danger)",
-                                  }}
-                                >
-                                  Remove Variant
-                                </button>
-                              )}
-                            </div>
+                                      variants: remaining,
+                                      defaultVariantId:
+                                        it.defaultVariantId === activeVar.id
+                                          ? remaining[0].id
+                                          : it.defaultVariantId,
+                                    };
+                                  })
+                                }
+                                className="h-7 px-2 rounded-lg border text-[11px] cursor-pointer"
+                                style={{
+                                  backgroundColor: "var(--bg-surface)",
+                                  borderColor: "var(--border-subtle)",
+                                  color: "var(--danger)",
+                                }}
+                              >
+                                Remove Variant
+                              </button>
+                            )}
                           </div>
+                        </div>
 
-                          <textarea
-                            value={activeVar.summary}
-                            onChange={(e) =>
-                              updateVariant(item.id, activeVar.id, (v) => ({
-                                ...v,
-                                summary: e.target.value,
-                              }))
-                            }
-                            rows={item.kind === "summary" ? 3 : 2}
-                            placeholder={
-                              item.kind === "summary"
-                                ? "Write tailored professional summary…"
-                                : "Optional brief summary / context…"
-                            }
-                            className="w-full p-2.5 rounded-lg border text-xs leading-relaxed outline-none focus:border-[var(--accent)]"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-subtle)",
-                            }}
-                          />
+                        <textarea
+                          value={activeVar.summary}
+                          onChange={(e) =>
+                            updateVariant(
+                              selectedItem.id,
+                              activeVar.id,
+                              (v) => ({ ...v, summary: e.target.value }),
+                            )
+                          }
+                          rows={selectedItem.kind === "summary" ? 4 : 2}
+                          placeholder={
+                            selectedItem.kind === "summary"
+                              ? "Write tailored professional summary…"
+                              : "Optional brief summary / context…"
+                          }
+                          className="w-full p-2.5 rounded-lg border text-xs leading-relaxed outline-none focus:border-[var(--accent)]"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        />
 
-                          {/* Bullets Editor */}
-                          {item.kind !== "summary" && item.kind !== "skills" && (
+                        {selectedItem.kind !== "summary" &&
+                          selectedItem.kind !== "skills" && (
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between">
                                 <span
@@ -1171,7 +2165,7 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                                   type="button"
                                   onClick={() =>
                                     updateVariant(
-                                      item.id,
+                                      selectedItem.id,
                                       activeVar.id,
                                       (v) => ({
                                         ...v,
@@ -1185,7 +2179,7 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                                       }),
                                     )
                                   }
-                                  className="text-[11px] font-medium cursor-pointer"
+                                  className="text-[11px] font-semibold cursor-pointer"
                                   style={{ color: "var(--accent)" }}
                                 >
                                   + Add Bullet
@@ -1195,13 +2189,37 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                               {activeVar.bullets.map((b, bIdx) => (
                                 <div
                                   key={b.id}
+                                  draggable
+                                  onDragStart={() => setDragBulletIdx(bIdx)}
+                                  onDragOver={(e) => e.preventDefault()}
+                                  onDrop={() => {
+                                    if (dragBulletIdx !== null) {
+                                      updateVariant(
+                                        selectedItem.id,
+                                        activeVar.id,
+                                        (v) => ({
+                                          ...v,
+                                          bullets: reorderArr(
+                                            v.bullets,
+                                            dragBulletIdx,
+                                            bIdx,
+                                          ),
+                                        }),
+                                      );
+                                    }
+                                    setDragBulletIdx(null);
+                                  }}
+                                  onDragEnd={() => setDragBulletIdx(null)}
                                   className="flex items-start gap-1.5"
                                 >
+                                  <span className="cursor-grab pt-2 text-[var(--text-muted)]">
+                                    <GripVertical className="w-3.5 h-3.5" />
+                                  </span>
                                   <textarea
                                     value={b.text}
                                     onChange={(e) =>
                                       updateVariant(
-                                        item.id,
+                                        selectedItem.id,
                                         activeVar.id,
                                         (v) => ({
                                           ...v,
@@ -1227,14 +2245,16 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                                       disabled={bIdx === 0}
                                       onClick={() =>
                                         updateVariant(
-                                          item.id,
+                                          selectedItem.id,
                                           activeVar.id,
-                                          (v) => {
-                                            const copy = [...v.bullets];
-                                            const [m] = copy.splice(bIdx, 1);
-                                            copy.splice(bIdx - 1, 0, m);
-                                            return { ...v, bullets: copy };
-                                          },
+                                          (v) => ({
+                                            ...v,
+                                            bullets: reorderArr(
+                                              v.bullets,
+                                              bIdx,
+                                              bIdx - 1,
+                                            ),
+                                          }),
                                         )
                                       }
                                       className="h-6 w-6 rounded border flex items-center justify-center disabled:opacity-30 cursor-pointer"
@@ -1252,14 +2272,16 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                                       }
                                       onClick={() =>
                                         updateVariant(
-                                          item.id,
+                                          selectedItem.id,
                                           activeVar.id,
-                                          (v) => {
-                                            const copy = [...v.bullets];
-                                            const [m] = copy.splice(bIdx, 1);
-                                            copy.splice(bIdx + 1, 0, m);
-                                            return { ...v, bullets: copy };
-                                          },
+                                          (v) => ({
+                                            ...v,
+                                            bullets: reorderArr(
+                                              v.bullets,
+                                              bIdx,
+                                              bIdx + 1,
+                                            ),
+                                          }),
                                         )
                                       }
                                       className="h-6 w-6 rounded border flex items-center justify-center disabled:opacity-30 cursor-pointer"
@@ -1275,7 +2297,7 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                                     type="button"
                                     onClick={() =>
                                       updateVariant(
-                                        item.id,
+                                        selectedItem.id,
                                         activeVar.id,
                                         (v) => ({
                                           ...v,
@@ -1296,46 +2318,130 @@ export const CareerBankView: React.FC<CareerBankViewProps> = ({
                             </div>
                           )}
 
-                          {/* Tags / Skills input */}
-                          <label className="block space-y-1">
-                            <span
-                              className="text-[11px] font-medium block"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              {item.kind === "skills"
-                                ? "Skills (comma-separated)"
-                                : "Tags (comma-separated)"}
-                            </span>
-                            <input
-                              type="text"
-                              value={activeVar.tags.join(", ")}
-                              onChange={(e) =>
-                                updateVariant(item.id, activeVar.id, (v) => ({
+                        <label className="block space-y-1">
+                          <span
+                            className="text-[11px] font-medium block"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {selectedItem.kind === "skills"
+                              ? "Skills (comma-separated)"
+                              : "Tags (comma-separated)"}
+                          </span>
+                          <input
+                            type="text"
+                            value={activeVar.tags.join(", ")}
+                            onChange={(e) =>
+                              updateVariant(
+                                selectedItem.id,
+                                activeVar.id,
+                                (v) => ({
                                   ...v,
                                   tags: e.target.value
                                     .split(",")
                                     .map((t) => t.trim())
                                     .filter(Boolean),
-                                }))
-                              }
-                              placeholder="TypeScript, React, Systems Design"
-                              className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-                              style={{
-                                backgroundColor: "var(--bg-surface)",
-                                borderColor: "var(--border-subtle)",
-                              }}
-                            />
-                          </label>
-                        </div>
-                      )}
+                                }),
+                              )
+                            }
+                            placeholder="TypeScript, React, Systems Design"
+                            className="w-full h-8 px-2.5 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Subtle Usage Count & Clickable Linked Resumes */}
+                  <div
+                    className="p-4 rounded-xl border space-y-2.5"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold flex items-center gap-1.5">
+                        <Link2
+                          className="w-3.5 h-3.5"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <span>
+                          Reused in {linkedResumes.length}{" "}
+                          {linkedResumes.length === 1 ? "resume" : "resumes"}
+                        </span>
+                      </span>
                     </div>
-                  );
-                })
-              )}
-            </>
+
+                    {linkedResumes.length === 0 ? (
+                      <p
+                        className="text-xs"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Not linked to any resume yet. Open a resume and click
+                        &ldquo;Link Piece&rdquo; to reuse this item.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {linkedResumes.map((r) => {
+                          const st =
+                            RESUME_STATUS_MAP[r.status] ??
+                            RESUME_STATUS_MAP.drafting;
+                          const matchedEntries = r.sections
+                            .flatMap((s) => s.entries)
+                            .filter((e) => e.bankItemId === selectedItem.id);
+                          const hasOverride = matchedEntries.some((e) =>
+                            Boolean(e.override),
+                          );
+                          const usedVarName =
+                            selectedItem.variants.find(
+                              (v) => v.id === matchedEntries[0]?.variantId,
+                            )?.name ?? "Default";
+
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              onClick={() => onOpenResume(r.id)}
+                              className="w-full px-3 py-2 rounded-lg border flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold truncate flex items-center gap-2">
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: st.color }}
+                                  />
+                                  <span className="truncate">{r.title}</span>
+                                </div>
+                                <div
+                                  className="text-[11px] truncate pl-3.5"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  Variant: {usedVarName}
+                                  {hasOverride ? " · Local override" : " · Live"}
+                                  {r.companyName ? ` · ${r.companyName}` : ""}
+                                </div>
+                              </div>
+                              <ExternalLink
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()
           )}
         </div>
-      </div>
+      </main>
     </div>
   );
 };

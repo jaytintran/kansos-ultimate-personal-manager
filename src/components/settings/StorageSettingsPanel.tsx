@@ -501,8 +501,8 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
       },
       {
         id: "resume",
-        label: "Resumes & Master Career Bank",
-        summary: `${workspace.resumes?.length ?? 0} resumes · ${workspace.resumeBank?.items?.length ?? 0} career pieces`,
+        label: "Resumes & Resume Bank",
+        summary: `${workspace.resumes?.length ?? 0} resumes · ${workspace.resumeBank?.items?.length ?? 0} bank pieces`,
         bytes: domainMetrics.resumeBytes,
         count: domainMetrics.resumeCount,
         icon: Briefcase,

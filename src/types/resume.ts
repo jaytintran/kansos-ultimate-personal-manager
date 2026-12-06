@@ -71,10 +71,21 @@ export interface ResumeBankItemVariant {
   updatedAt: string;
 }
 
+export interface ResumeBankFolder {
+  id: string;
+  kind: ResumeBankItemKind;
+  customSectionId?: string;
+  parentId: string | null;
+  name: string;
+  sortOrder?: number;
+  createdAt: string;
+}
+
 export interface ResumeBankItem {
   id: string;
   kind: ResumeBankItemKind;
   customSectionId?: string;
+  folderId?: string | null;
   title: string;
   subtitle: string;
   location: string;
@@ -97,6 +108,7 @@ export interface ResumeCareerBank {
   headers: ResumeHeaderVariant[];
   defaultHeaderId: string;
   customSections: ResumeCustomSectionDef[];
+  folders?: ResumeBankFolder[];
   items: ResumeBankItem[];
 }
 
@@ -167,6 +179,7 @@ export interface ResumeRecord {
   companyName: string;
   jobUrl?: string;
   coverNote?: string;
+  tags?: string[];
   status: ResumeStatus;
   archived?: boolean;
   paletteIndex?: number;

@@ -8,10 +8,18 @@ import {
   type ResolvedResumeSection,
 } from "../../lib/resumeUtils";
 
+export type ResumeCanvasTarget =
+  | { kind: "header" }
+  | { kind: "entry"; sectionId: string; entryId: string };
+
 interface ResumePaperCanvasProps {
   resume: ResumeRecord;
   bank: ResumeCareerBank;
   showPageBreaks?: boolean;
+  interactive?: boolean;
+  selectedTarget?: ResumeCanvasTarget | null;
+  onSelectHeader?: () => void;
+  onSelectEntry?: (sectionId: string, entryId: string) => void;
   onMeasureHeight?: (heightPx: number, pageCount: number) => void;
   className?: string;
 }
@@ -20,6 +28,10 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
   resume,
   bank,
   showPageBreaks = true,
+  interactive = false,
+  selectedTarget = null,
+  onSelectHeader,
+  onSelectEntry,
   onMeasureHeight,
   className = "",
 }) => {
@@ -55,6 +67,26 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
   );
 
   const showHeader = resolved.header && (resolved.headerSection?.visible ?? true);
+  const headerSelected =
+    interactive && selectedTarget?.kind === "header";
+
+  const getInteractiveEntryProps = (sectionId: string, entryId: string) => {
+    if (!interactive) return {};
+    const isSelected =
+      selectedTarget?.kind === "entry" && selectedTarget.entryId === entryId;
+    return {
+      onClick: (e: React.MouseEvent) => {
+        e.stopPropagation();
+        onSelectEntry?.(sectionId, entryId);
+      },
+      title: "Click to edit this piece",
+      className: `cursor-pointer rounded-sm transition-shadow ${
+        isSelected
+          ? "ring-2 ring-sky-500/70 ring-offset-2 ring-offset-white bg-sky-500/[0.04]"
+          : "hover:ring-1 hover:ring-sky-500/45 hover:ring-offset-2 hover:ring-offset-white"
+      }`,
+    };
+  };
 
   const renderSectionBlock = (
     sec: ResolvedResumeSection,
@@ -98,10 +130,16 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
 
         <div className="space-y-2">
           {visEntries.map((item) => {
+            const interactiveProps = getInteractiveEntryProps(
+              sec.section.id,
+              item.entry.id,
+            );
+
             if (sec.section.kind === "summary") {
               return (
                 <p
                   key={item.entry.id}
+                  {...interactiveProps}
                   style={{
                     fontSize: `${baseFontPx}px`,
                     lineHeight: style.lineHeight,
@@ -115,7 +153,11 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
 
             if (sec.section.kind === "skills") {
               return (
-                <div key={item.entry.id} style={{ lineHeight: style.lineHeight }}>
+                <div
+                  key={item.entry.id}
+                  {...interactiveProps}
+                  style={{ lineHeight: style.lineHeight }}
+                >
                   {item.title && (
                     <span
                       style={{
@@ -148,7 +190,11 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
                 : [item.location, item.dateText].filter(Boolean);
 
             return (
-              <div key={item.entry.id} className="break-inside-avoid">
+              <div
+                key={item.entry.id}
+                {...interactiveProps}
+                className={`break-inside-avoid ${interactiveProps.className ?? ""}`}
+              >
                 <div className="flex items-baseline justify-between gap-3">
                   <div className="min-w-0">
                     <span
@@ -310,7 +356,7 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
             className="kanso-print-hide pointer-events-none absolute inset-x-0 border-t border-dashed border-amber-500/70 flex justify-end pr-2 z-10"
             style={{ top: `${paper.height * pageIdx}px` }}
           >
-            <span className=" -translate-y-2.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[9px] font-mono-tabular border border-amber-200">
+            <span className="-translate-y-2.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[9px] font-mono-tabular border border-amber-200">
               Page {pageIdx} break
             </span>
           </div>
@@ -319,6 +365,24 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
       {/* Modern Executive Banner Header */}
       {showHeader && isModern && resolved.header && (
         <header
+          onClick={
+            interactive
+              ? (e) => {
+                  e.stopPropagation();
+                  onSelectHeader?.();
+                }
+              : undefined
+          }
+          title={interactive ? "Click to edit header & identity" : undefined}
+          className={
+            interactive
+              ? `cursor-pointer transition-shadow ${
+                  headerSelected
+                    ? "ring-2 ring-sky-400 ring-inset"
+                    : "hover:brightness-105"
+                }`
+              : undefined
+          }
           style={{
             backgroundColor: accent,
             color: "#ffffff",
@@ -361,6 +425,24 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
         {/* Classic ATS / Minimal Editorial / Two-Column Header */}
         {showHeader && !isModern && resolved.header && (
           <header
+            onClick={
+              interactive
+                ? (e) => {
+                    e.stopPropagation();
+                    onSelectHeader?.();
+                  }
+                : undefined
+            }
+            title={interactive ? "Click to edit header & identity" : undefined}
+            className={
+              interactive
+                ? `cursor-pointer rounded-sm transition-shadow ${
+                    headerSelected
+                      ? "ring-2 ring-sky-500/70 ring-offset-2 ring-offset-white"
+                      : "hover:ring-1 hover:ring-sky-500/45 hover:ring-offset-2 hover:ring-offset-white"
+                  }`
+                : undefined
+            }
             style={{
               textAlign: style.headerAlign === "center" ? "center" : "left",
               paddingBottom: "10px",

@@ -5494,7 +5494,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               }}
               onPurgeResume={() => {
                 purgeWorkspaceSection(
-                  "Cleared Resumes & Career Bank pieces",
+                  "Cleared Resumes & Resume Bank pieces",
                   (prev) => ({
                     ...prev,
                     resumes: [],
@@ -5502,6 +5502,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       headers: [],
                       defaultHeaderId: "",
                       customSections: [],
+                      folders: [],
                       items: [],
                     },
                   }),

@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useWorkspace } from "../context/WorkspaceContext";
-import {
-  RESUME_COVER_CHANGE_EVENT,
-  resumeCoversDb,
-} from "../lib/db";
+import { RESUME_COVER_CHANGE_EVENT, resumeCoversDb } from "../lib/db";
 import {
   buildResumePortableBundle,
   downloadTextFile,
@@ -12,6 +9,7 @@ import {
 } from "../lib/resumeImportExport";
 import {
   DEFAULT_RESUME_CAREER_BANK,
+  DEFAULT_RESUME_STYLE,
   normalizeResumeCareerBank,
 } from "../lib/resumeUtils";
 import type {
@@ -22,8 +20,16 @@ import type {
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 import { CareerBankView } from "../components/resume/CareerBankView";
+import {
+  ResumeCreateModal,
+  type ResumeCreateDraftPayload,
+} from "../components/resume/ResumeCreateModal";
 import { ResumeImportModal } from "../components/resume/ResumeImportModal";
 import { ResumePaperCanvas } from "../components/resume/ResumePaperCanvas";
+import {
+  ResumesHeader,
+  type ResumeTopSubView,
+} from "../components/resume/ResumesHeader";
 import { ResumesShelf } from "../components/resume/ResumesShelf";
 import { ResumeStudio } from "../components/resume/ResumeStudio";
 
@@ -79,7 +85,9 @@ export const ResumeView: React.FC = () => {
   const [screen, setScreen] = useState<"shelf" | "studio" | "bank">("shelf");
   const [bankOrigin, setBankOrigin] = useState<"shelf" | "studio">("shelf");
   const [activeResumeId, setActiveResumeId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [bankCreateTrigger, setBankCreateTrigger] = useState(0);
   const [coversMap, setCoversMap] = useState<Record<string, string>>({});
   const [printingResume, setPrintingResume] = useState<ResumeRecord | null>(
     null,
@@ -154,15 +162,28 @@ export const ResumeView: React.FC = () => {
     setScreen("studio");
   }, []);
 
-  const handleCreateResume = useCallback(() => {
-    const created = addResume({
-      title: `Tailored Resume ${resumes.length + 1}`,
-      populateFromBank: true,
-    });
-    setActiveResumeId(created.id);
-    setScreen("studio");
-    pushToast("Created new resume linked to your Career Bank", "success");
-  }, [addResume, resumes.length, pushToast]);
+  const handleCommitCreateResume = useCallback(
+    (payload: ResumeCreateDraftPayload) => {
+      const created = addResume({
+        title: payload.title,
+        targetRole: payload.targetRole,
+        companyName: payload.companyName,
+        tags: payload.tags,
+        style: {
+          ...DEFAULT_RESUME_STYLE,
+          templateId: payload.templateId,
+          accentColor: payload.accentColor,
+        },
+        sections: payload.sections,
+        populateFromBank: false,
+      });
+      setCreateOpen(false);
+      setActiveResumeId(created.id);
+      setScreen("studio");
+      pushToast(`Created "${created.title}" linked to Resume Bank`, "success");
+    },
+    [addResume, pushToast],
+  );
 
   const handleDuplicateResume = useCallback(
     (resumeId: string) => {
@@ -205,13 +226,42 @@ export const ResumeView: React.FC = () => {
       "application/json",
     );
     pushToast(
-      `Exported ${resumes.length} resume(s) & ${bank.items.length} Career Bank pieces`,
+      `Exported ${resumes.length} resume(s) & ${bank.items.length} Resume Bank pieces`,
       "success",
     );
   }, [resumes, bank, pushToast]);
 
+  const handleTopSubViewChange = (nextSub: ResumeTopSubView) => {
+    if (nextSub === "resumes") {
+      setScreen("shelf");
+      setActiveResumeId(null);
+    } else {
+      setBankOrigin("shelf");
+      setScreen("bank");
+    }
+  };
+
+  const activeResumeCount = useMemo(
+    () => resumes.filter((r) => !r.archived).length,
+    [resumes],
+  );
+
   return (
     <div className="flex-1 min-h-0 h-full w-full flex flex-col overflow-hidden">
+      {/* Dual Resumes | Bank Header (hidden when stepped into focused Resume Editor) */}
+      {screen !== "studio" && (
+        <ResumesHeader
+          subView={screen === "bank" ? "bank" : "resumes"}
+          onChangeSubView={handleTopSubViewChange}
+          activeResumeCount={activeResumeCount}
+          bankPieceCount={bank.items.length}
+          onCreateResume={() => setCreateOpen(true)}
+          onOpenImport={() => setImportOpen(true)}
+          onExportFullBundle={handleExportFullBundle}
+          onCreateBankPiece={() => setBankCreateTrigger((n) => n + 1)}
+        />
+      )}
+
       {screen === "shelf" && (
         <ResumesShelf
           resumes={resumes}
@@ -222,7 +272,7 @@ export const ResumeView: React.FC = () => {
           onChangeViewMode={(viewMode) => persistPrefs({ ...prefs, viewMode })}
           onChangeGroupBy={(groupBy) => persistPrefs({ ...prefs, groupBy })}
           onOpenResume={handleOpenResume}
-          onCreateResume={handleCreateResume}
+          onCreateResume={() => setCreateOpen(true)}
           onDuplicateResume={handleDuplicateResume}
           onToggleArchiveResume={(resumeId) => {
             const target = resumes.find((r) => r.id === resumeId);
@@ -242,11 +292,20 @@ export const ResumeView: React.FC = () => {
             if (target) handlePrintResume(target);
           }}
           onOpenImport={() => setImportOpen(true)}
-          onOpenCareerBank={() => {
-            setBankOrigin("shelf");
-            setScreen("bank");
+          onToast={(msg, tone) => pushToast(msg, tone)}
+        />
+      )}
+
+      {screen === "bank" && (
+        <CareerBankView
+          bank={bank}
+          resumes={resumes}
+          onUpdateBank={updateResumeBank}
+          onOpenResume={(resumeId) => {
+            setActiveResumeId(resumeId);
+            setScreen("studio");
           }}
-          onExportFullBundle={handleExportFullBundle}
+          createTrigger={bankCreateTrigger}
         />
       )}
 
@@ -278,39 +337,37 @@ export const ResumeView: React.FC = () => {
         />
       )}
 
-      {screen === "bank" && (
-        <CareerBankView
-          bank={bank}
-          resumes={resumes}
-          onUpdateBank={updateResumeBank}
-          onBackToShelf={() => {
-            if (bankOrigin === "studio" && activeResume) {
-              setScreen("studio");
-            } else {
-              setScreen("shelf");
-            }
-          }}
-          onOpenResume={(resumeId) => {
-            setActiveResumeId(resumeId);
-            setScreen("studio");
-          }}
-        />
-      )}
+      <ResumeCreateModal
+        open={createOpen}
+        bank={bank}
+        existingResumes={resumes}
+        onClose={() => setCreateOpen(false)}
+        onCreate={handleCommitCreateResume}
+      />
 
       <ResumeImportModal
         open={importOpen}
+        existingFolders={bank.folders ?? []}
         onClose={() => setImportOpen(false)}
         onCommitImport={(payload) => {
           const addedCount = importResumeData(payload);
           setImportOpen(false);
-          if (payload.resumes.length === 1 && payload.mode === "merge") {
-            // Focus shelf so user sees newly imported resume cleanly
-            setScreen("shelf");
+          if (payload.resumes.length === 0) {
+            setBankOrigin("shelf");
+            setScreen("bank");
+            pushToast(
+              `Imported ${payload.bank.items.length} piece(s) into Resume Bank`,
+              "success",
+            );
+          } else {
+            if (payload.resumes.length === 1 && payload.mode === "merge") {
+              setScreen("shelf");
+            }
+            pushToast(
+              `Imported ${addedCount} resume(s) into Resume Bank & Resumes`,
+              "success",
+            );
           }
-          pushToast(
-            `Imported ${addedCount} resume(s) into Career Bank & Shelf`,
-            "success",
-          );
         }}
       />
 

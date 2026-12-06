@@ -1,4 +1,5 @@
 import type {
+  ResumeBankFolder,
   ResumeBankItem,
   ResumeBankItemKind,
   ResumeBankItemVariant,
@@ -43,6 +44,7 @@ export const DEFAULT_RESUME_CAREER_BANK: ResumeCareerBank = {
   headers: [],
   defaultHeaderId: "",
   customSections: [],
+  folders: [],
   items: [],
 };
 
@@ -647,6 +649,7 @@ export function normalizeResumeCareerBank(
       headers: [],
       defaultHeaderId: "",
       customSections: [],
+      folders: [],
       items: [],
     };
   }
@@ -696,6 +699,25 @@ export function normalizeResumeCareerBank(
               ? c.layoutHint
               : "list",
           createdAt: typeof c.createdAt === "string" ? c.createdAt : now,
+        }))
+    : [];
+
+  const folders: ResumeBankFolder[] = Array.isArray(raw.folders)
+    ? raw.folders
+        .filter(
+          (f): f is ResumeBankFolder =>
+            Boolean(f && typeof f === "object" && typeof f.name === "string"),
+        )
+        .map((f) => ({
+          id: typeof f.id === "string" && f.id ? f.id : createResumeUid("rbf"),
+          kind: f.kind || "experience",
+          ...(typeof f.customSectionId === "string"
+            ? { customSectionId: f.customSectionId }
+            : {}),
+          parentId: typeof f.parentId === "string" && f.parentId ? f.parentId : null,
+          name: f.name.trim() || "Folder",
+          ...(typeof f.sortOrder === "number" ? { sortOrder: f.sortOrder } : {}),
+          createdAt: typeof f.createdAt === "string" ? f.createdAt : now,
         }))
     : [];
 
@@ -763,6 +785,9 @@ export function normalizeResumeCareerBank(
             ...(typeof it.customSectionId === "string"
               ? { customSectionId: it.customSectionId }
               : {}),
+            ...(typeof it.folderId === "string" && it.folderId
+              ? { folderId: it.folderId }
+              : {}),
             title: typeof it.title === "string" ? it.title : "Untitled",
             subtitle: typeof it.subtitle === "string" ? it.subtitle : "",
             location: typeof it.location === "string" ? it.location : "",
@@ -780,6 +805,7 @@ export function normalizeResumeCareerBank(
     headers,
     defaultHeaderId,
     customSections,
+    folders,
     items,
   };
 }
@@ -841,6 +867,9 @@ export function normalizeResumeRecord(raw: ResumeRecord): ResumeRecord {
       raw.status === "offer"
         ? raw.status
         : "drafting",
+    tags: Array.isArray(raw.tags)
+      ? raw.tags.filter((t): t is string => typeof t === "string" && Boolean(t.trim()))
+      : [],
     archived: Boolean(raw.archived),
     style: normalizeResumeStyle(raw.style),
     sections: Array.isArray(raw.sections) ? raw.sections : [],
@@ -897,12 +926,19 @@ export function mergeResumeCareerBanks(
     }
   }
 
+  const folderMap = new Map<string, ResumeBankFolder>();
+  for (const f of r.folders ?? []) folderMap.set(f.id, f);
+  for (const f of l.folders ?? []) {
+    if (!folderMap.has(f.id)) folderMap.set(f.id, f);
+  }
+
   const mergedHeaders = Array.from(headerMap.values());
   return {
     headers: mergedHeaders,
     defaultHeaderId:
       l.defaultHeaderId || r.defaultHeaderId || mergedHeaders[0]?.id || "",
     customSections: Array.from(customMap.values()),
+    folders: Array.from(folderMap.values()),
     items: Array.from(itemMap.values()),
   };
 }
@@ -1003,6 +1039,16 @@ export function createSeedResumeData(todayKey: string): {
         createdAt: nowIso,
       },
     ],
+    folders: [
+      {
+        id: "rbf-exp-lead",
+        kind: "experience",
+        parentId: null,
+        name: "Product & Systems Roles",
+        sortOrder: 0,
+        createdAt: nowIso,
+      },
+    ],
     items: [
       {
         id: "bit-sum-1",
@@ -1038,6 +1084,7 @@ export function createSeedResumeData(todayKey: string): {
       {
         id: "bit-exp-1",
         kind: "experience",
+        folderId: "rbf-exp-lead",
         title: "Senior Product Engineer",
         subtitle: "Northstar Workspace",
         location: "San Francisco, CA",
@@ -1242,6 +1289,7 @@ export function createSeedResumeData(todayKey: string): {
       jobUrl: "https://stripe.com/jobs",
       coverNote:
         "Emphasize local-first reliability, latency reduction, and design systems craft.",
+      tags: ["Fintech", "Full-Stack", "ATS"],
       status: "ready",
       archived: false,
       paletteIndex: 0,
@@ -1350,6 +1398,7 @@ export function createSeedResumeData(todayKey: string): {
       title: "Staff Design Systems — Linear",
       targetRole: "Staff Frontend Engineer",
       companyName: "Linear",
+      tags: ["Design Systems", "Two-Col"],
       status: "interviewing",
       archived: false,
       paletteIndex: 2,
