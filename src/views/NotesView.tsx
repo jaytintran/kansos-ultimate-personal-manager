@@ -110,6 +110,7 @@ import {
   isVisibleOnTimeline,
   toLocalDateKey,
 } from "../utils/date";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 import {
   getEffectiveEntryContent,
@@ -1806,6 +1807,82 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const target = navHistoryRef.current[nextIdx];
     if (target) applyHistoryEntry(target);
   }, [applyHistoryEntry]);
+
+  useBackHandler(Boolean(notebookCardMenu), BACK_PRIORITY.POPOVER, () => {
+    setNotebookCardMenu(null);
+  });
+  useBackHandler(displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setDisplayPopoverOpen(false);
+  });
+  useBackHandler(headerMoreOpen, BACK_PRIORITY.POPOVER, () => {
+    setHeaderMoreOpen(false);
+  });
+  useBackHandler(breadcrumbMoreOpen, BACK_PRIORITY.POPOVER, () => {
+    setBreadcrumbMoreOpen(false);
+  });
+  useBackHandler(Boolean(openColumnMenu), BACK_PRIORITY.POPOVER, () => {
+    setOpenColumnMenu(null);
+  });
+  useBackHandler(Boolean(openTablePropsMenuKey), BACK_PRIORITY.POPOVER, () => {
+    setOpenTablePropsMenuKey(null);
+  });
+  useBackHandler(Boolean(iconPickerTarget), BACK_PRIORITY.POPOVER, () => {
+    setIconPickerTarget(null);
+  });
+  useBackHandler(headerIconPickerOpen, BACK_PRIORITY.POPOVER, () => {
+    setHeaderIconPickerOpen(false);
+  });
+
+  useBackHandler(Boolean(branchPrompt), BACK_PRIORITY.CONFIRM, () => {
+    setBranchPrompt(null);
+  });
+
+  useBackHandler(Boolean(notebookModal), BACK_PRIORITY.MODAL, () => {
+    setNotebookModal(null);
+  });
+  useBackHandler(templateModalOpen, BACK_PRIORITY.MODAL, () => {
+    setTemplateModalOpen(false);
+  });
+  useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
+    setQuickSwitcherOpen(false);
+  });
+
+  useBackHandler(mobileConnOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileConnOpen(false);
+  });
+
+  useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
+    setSelectionMode(false);
+    setSelectedNoteIds(new Set());
+  });
+  useBackHandler(isWorkspaceTab, BACK_PRIORITY.SUBSCREEN, () => {
+    setIsWorkspaceTab(false);
+  });
+  useBackHandler(Boolean(activeTabId), BACK_PRIORITY.SUBSCREEN, () => {
+    setActiveTabId(null);
+  });
+  useBackHandler(
+    !activeTabId && Boolean(drilledParentId),
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      setDrilledParentId(null);
+    },
+  );
+  useBackHandler(
+    !activeTabId && !drilledParentId && (canGoBack || scope.kind !== "all"),
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      if (canGoBack) {
+        handleGoBack();
+        return true;
+      }
+      if (scope.kind !== "all") {
+        setScope({ kind: "all" });
+        return true;
+      }
+      return false;
+    },
+  );
 
   const handleReorderNoteTabs = useCallback(
     (draggedId: string, targetId: string, position: "before" | "after") => {

@@ -90,6 +90,11 @@ import {
   useAndroidPowerPrefs,
   type AndroidOvernightPauseNotice,
 } from "./utils/androidSaf";
+import {
+  BACK_PRIORITY,
+  ensureAndroidBackListener,
+  useBackHandler,
+} from "./utils/androidBackNav";
 import { getEntryDayKey, getTodayKey, isVisibleOnTimeline } from "./utils/date";
 import type {
   AudioControllerHandle,
@@ -347,6 +352,9 @@ const KansoShell: React.FC = () => {
     workspace.settings.defaultView,
   );
   const [activeView, setActiveView] = useState<ViewId>(initialView);
+  const activeViewRef = useRef<ViewId>(activeView);
+  activeViewRef.current = activeView;
+  const viewHistoryRef = useRef<ViewId[]>([]);
 
   // Track whether Library, Streamer, and Audio have ever been opened, so we can keep them mounted -> audio keeps running | book tabs persist
   const [hasVisitedStreamer, setHasVisitedStreamer] = useState(
@@ -741,7 +749,7 @@ const KansoShell: React.FC = () => {
     [],
   );
 
-  const navigateToView = useCallback((view: ViewId) => {
+  const activateViewDirect = useCallback((view: ViewId) => {
     preloadView(view);
     if (view === "streamer") {
       setHasVisitedStreamer(true);
@@ -757,6 +765,55 @@ const KansoShell: React.FC = () => {
     }
     setActiveView(view);
   }, []);
+
+  const navigateToView = useCallback(
+    (view: ViewId) => {
+      const current = activeViewRef.current;
+      if (view !== current) {
+        const stack = viewHistoryRef.current;
+        if (stack[stack.length - 1] !== current) {
+          stack.push(current);
+          if (stack.length > 25) {
+            stack.splice(0, stack.length - 25);
+          }
+        }
+      }
+      activateViewDirect(view);
+    },
+    [activateViewDirect],
+  );
+
+  useEffect(() => {
+    ensureAndroidBackListener();
+  }, []);
+
+  useBackHandler(Boolean(contextMenu), BACK_PRIORITY.POPOVER, () => {
+    setContextMenu(null);
+  });
+
+  useBackHandler(Boolean(timestampsState), BACK_PRIORITY.MODAL, () => {
+    setTimestampsState(null);
+  });
+
+  useBackHandler(Boolean(detailTarget), BACK_PRIORITY.SHEET, () => {
+    setDetailTarget(null);
+  });
+
+  useBackHandler(moreSheetOpen, BACK_PRIORITY.SHEET, () => {
+    setMoreSheetOpen(false);
+  });
+
+  useBackHandler(true, BACK_PRIORITY.VIEW_HISTORY, () => {
+    const stack = viewHistoryRef.current;
+    while (stack.length > 0) {
+      const prev = stack.pop()!;
+      if (prev !== activeViewRef.current && !navConfig.hiddenSet.has(prev)) {
+        activateViewDirect(prev);
+        return true;
+      }
+    }
+    return false;
+  });
 
   // Gently prefetch lightweight primary nav chunks during idle foreground time
   useEffect(() => {

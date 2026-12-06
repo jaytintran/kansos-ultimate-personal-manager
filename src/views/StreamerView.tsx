@@ -60,6 +60,7 @@ import {
   useAndroidBackgroundState,
   useAndroidPowerPrefs,
 } from "../utils/androidSaf";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import {
   loadStreamerLocalTabLayouts,
   resolveStreamerTabLocalLayout,
@@ -281,6 +282,19 @@ export const StreamerView = forwardRef<
   const [quickEditStreamId, setQuickEditStreamId] = useState<string | null>(
     null,
   );
+
+  useBackHandler(Boolean(quickEditStreamId), BACK_PRIORITY.MODAL, () => {
+    setQuickEditStreamId(null);
+  });
+  useBackHandler(Boolean(editingStreamId), BACK_PRIORITY.SHEET, () => {
+    setEditingStreamId(null);
+  });
+  useBackHandler(mobileSidebarOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileSidebarOpen(false);
+  });
+  useBackHandler(subView !== "grid", BACK_PRIORITY.SUBSCREEN, () => {
+    setSubView("grid");
+  });
 
   // Drag-and-drop canvas stream slot -> playlist tab / sidebar row state
   const [activeSlotDrag, setActiveSlotDrag] =

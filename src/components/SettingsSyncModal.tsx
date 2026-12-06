@@ -73,6 +73,7 @@ import {
   TimelineContentLength,
   ViewId,
 } from "../types";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import {
   getAndroidImportMode,
   getAndroidLinkedFolders,
@@ -724,6 +725,40 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
       ? "GitHub Gist · Connected"
       : "GitHub Gist · Not configured";
   }, [syncProvider, isR2WorkspaceConfigured, gistConfig.token, gistConfig.gistId]);
+
+  useBackHandler(open && showR2GuideModal, BACK_PRIORITY.CONFIRM, () => {
+    setShowR2GuideModal(false);
+  });
+
+  useBackHandler(open && Boolean(pullPreview), BACK_PRIORITY.CONFIRM, () => {
+    setPullPreview(null);
+  });
+
+  useBackHandler(open && Boolean(r2PullPreview), BACK_PRIORITY.CONFIRM, () => {
+    setR2PullPreview(null);
+  });
+
+  useBackHandler(
+    open && Boolean(confirmActionKey),
+    BACK_PRIORITY.CONFIRM,
+    () => {
+      setConfirmActionKey(null);
+    },
+  );
+
+  useBackHandler(open && confirmClear, BACK_PRIORITY.CONFIRM, () => {
+    setConfirmClear(false);
+  });
+
+  useBackHandler(open, BACK_PRIORITY.MODAL, () => {
+    if (isMobileViewport && mobileView === "detail") {
+      setMobileSlideDir(-1);
+      setMobileView("hub");
+      return true;
+    }
+    onClose();
+    return true;
+  });
 
   if (!open) return null;
 

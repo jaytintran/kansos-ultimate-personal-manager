@@ -78,6 +78,7 @@ import {
   type ReflowableNavHandle,
 } from "./ReflowableViewport";
 import { StudyPane } from "./StudyPane";
+import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import { TypographyPopover } from "./TypographyPopover";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
@@ -250,6 +251,30 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const jumpRequestRef = useRef(jumpRequest);
   jumpRequestRef.current = jumpRequest;
   const lastHandledJumpNonceRef = useRef<number | null>(null);
+
+  useBackHandler(typographyOpen, BACK_PRIORITY.POPOVER, () => {
+    setTypographyOpen(false);
+  });
+
+  useBackHandler(voiceSettingsOpen, BACK_PRIORITY.MODAL, () => {
+    setVoiceSettingsOpen(false);
+  });
+
+  useBackHandler(audiobookExpanded, BACK_PRIORITY.SHEET, () => {
+    setAudiobookExpanded(false);
+  });
+
+  useBackHandler(drawerOpen, BACK_PRIORITY.SHEET, () => {
+    setDrawerOpen(false);
+  });
+
+  useBackHandler(studyPaneOpen, BACK_PRIORITY.SUBSCREEN + 5, () => {
+    setStudyPaneOpen(false);
+  });
+
+  useBackHandler(zenMode, BACK_PRIORITY.SUBSCREEN + 4, () => {
+    onToggleZenMode?.();
+  });
 
   // Reset per-book reader state cleanly when switching tabs
   useEffect(() => {

@@ -152,9 +152,12 @@ export interface Entry {
 
 export interface ScratchpadCard {
   id: string;
+  title?: string;
   content: string;
   paletteIndex: number; // 0..4
   pinned: boolean;
+  archived?: boolean;
+  labels?: string[];
   sortOrder?: number;
   createdAt: string;
   updatedAt: string;

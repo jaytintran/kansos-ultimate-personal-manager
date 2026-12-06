@@ -50,6 +50,7 @@ import {
   getTodayKey,
   parseLocalDateKey,
 } from "../utils/date";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 
 type EventCatFilter = "all" | "official" | "personal";
@@ -151,6 +152,19 @@ export const EventsView: React.FC<EventsViewProps> = ({
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(todayKey);
   const [openedFromDayKey, setOpenedFromDayKey] = useState<string | null>(null);
   const [focusCreateNonce, setFocusCreateNonce] = useState(0);
+
+  useBackHandler(composerStyleMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setComposerStyleMenuOpen(false);
+  });
+  useBackHandler(filterOpen, BACK_PRIORITY.SHEET, () => {
+    setFilterOpen(false);
+  });
+  useBackHandler(composerOpen, BACK_PRIORITY.SHEET, () => {
+    setComposerOpen(false);
+  });
+  useBackHandler(Boolean(selectedEventId), BACK_PRIORITY.SUBSCREEN, () => {
+    setSelectedEventId(null);
+  });
 
   const [calendarMonth, setCalendarMonth] = useState<{
     year: number;

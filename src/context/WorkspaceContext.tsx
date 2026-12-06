@@ -153,6 +153,7 @@ import {
   releaseAndroidUri,
   useAndroidBackgroundState,
 } from "../utils/androidSaf";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import {
   fetchRemoteGistUpdatedAt,
   type GistPullValidBodyIds,
@@ -1453,10 +1454,26 @@ interface WorkspaceContextValue {
   moveEntryToDate: (id: string, dateKey: string) => void;
 
   // Scratchpad actions
-  addScratchpad: (paletteIndex?: number) => ScratchpadCard;
+  addScratchpad: (
+    paletteIndex?: number,
+    initial?: Partial<
+      Pick<
+        ScratchpadCard,
+        "title" | "content" | "pinned" | "archived" | "labels" | "sortOrder"
+      >
+    >,
+  ) => ScratchpadCard;
   updateScratchpad: (id: string, patch: Partial<ScratchpadCard>) => void;
+  batchUpdateScratchpads: (
+    ids: string[],
+    patchOrUpdater:
+      | Partial<ScratchpadCard>
+      | ((card: ScratchpadCard) => Partial<ScratchpadCard>),
+  ) => void;
   reorderScratchpads: (sortOrderById: Record<string, number>) => void;
   deleteScratchpad: (id: string) => void;
+  deleteScratchpads: (ids: string[]) => void;
+  duplicateScratchpads: (ids: string[]) => ScratchpadCard[];
   sendScratchpadToTimeline: (id: string) => Entry | null;
   sendScratchpadToXActive: (
     id: string,
@@ -4190,13 +4207,28 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Scratchpad actions
   const addScratchpad = useCallback(
-    (paletteIndex = 0): ScratchpadCard => {
+    (
+      paletteIndex = 0,
+      initial?: Partial<
+        Pick<
+          ScratchpadCard,
+          "title" | "content" | "pinned" | "archived" | "labels" | "sortOrder"
+        >
+      >,
+    ): ScratchpadCard => {
       const nowIso = new Date().toISOString();
       const card: ScratchpadCard = {
         id: uid("pad"),
-        content: "",
-        paletteIndex: paletteIndex % 5,
-        pinned: false,
+        title: initial?.title?.trim() ? initial.title.trim() : undefined,
+        content: initial?.content ?? "",
+        paletteIndex: ((paletteIndex % 5) + 5) % 5,
+        pinned: Boolean(initial?.pinned),
+        archived: initial?.archived ? true : undefined,
+        labels:
+          initial?.labels && initial.labels.length > 0
+            ? Array.from(new Set(initial.labels))
+            : undefined,
+        sortOrder: initial?.sortOrder,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -4217,6 +4249,31 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         scratchpads: (prev.scratchpads ?? []).map((c) =>
           c.id === id ? { ...c, ...patch, updatedAt: nowIso } : c,
         ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const batchUpdateScratchpads = useCallback(
+    (
+      ids: string[],
+      patchOrUpdater:
+        | Partial<ScratchpadCard>
+        | ((card: ScratchpadCard) => Partial<ScratchpadCard>),
+    ) => {
+      const targetSet = new Set(ids);
+      if (targetSet.size === 0) return;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        scratchpads: (prev.scratchpads ?? []).map((c) => {
+          if (!targetSet.has(c.id)) return c;
+          const patch =
+            typeof patchOrUpdater === "function"
+              ? patchOrUpdater(c)
+              : patchOrUpdater;
+          return { ...c, ...patch, updatedAt: nowIso };
+        }),
       }));
     },
     [mutateWorkspace],
@@ -4247,31 +4304,98 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const deleteScratchpads = useCallback(
+    (ids: string[]) => {
+      const targetSet = new Set(ids);
+      if (targetSet.size === 0) return;
+      mutateWorkspace((prev) => ({
+        ...prev,
+        scratchpads: (prev.scratchpads ?? []).filter(
+          (c) => !targetSet.has(c.id),
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const duplicateScratchpads = useCallback(
+    (ids: string[]): ScratchpadCard[] => {
+      const targetSet = new Set(ids);
+      if (targetSet.size === 0) return [];
+      const current = latestWorkspaceRef.current.scratchpads ?? [];
+      const sources = current.filter((c) => targetSet.has(c.id));
+      if (sources.length === 0) return [];
+      const nowIso = new Date().toISOString();
+      const clones: ScratchpadCard[] = sources.map((src) => ({
+        id: uid("pad"),
+        title: src.title,
+        content: src.content,
+        paletteIndex: src.paletteIndex,
+        pinned: false,
+        archived: src.archived ? true : undefined,
+        labels: src.labels ? [...src.labels] : undefined,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }));
+      mutateWorkspace((prev) => ({
+        ...prev,
+        scratchpads: [...clones, ...(prev.scratchpads ?? [])],
+      }));
+      pushToast(
+        clones.length === 1
+          ? "Created copy of sticky note"
+          : `Created ${clones.length} copies`,
+        "success",
+      );
+      return clones;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const scratchpadBodyToHtml = (lines: string[]): string =>
+    lines
+      .map((raw) => {
+        const m = raw.match(/^(\s*)-\s*\[([ xX]?)\](.*)$/);
+        const displayLine = m
+          ? `${(m[2] || "").toLowerCase() === "x" ? "☑" : "☐"} ${(m[3] || "").trim()}`
+          : raw;
+        const escaped = displayLine
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+        return `<p>${escaped}</p>`;
+      })
+      .join("");
+
   const sendScratchpadToTimeline = useCallback(
     (id: string): Entry | null => {
       const card = (latestWorkspaceRef.current.scratchpads ?? []).find(
         (c) => c.id === id,
       );
       if (!card) return null;
-      if (
-        !card.content.trim() ||
-        /[\r\n]/.test(card.content) ||
-        /^\s*-\s*\[[ xX]?\]/m.test(card.content)
-      ) {
-        return null;
-      }
-      const lines = card.content
-        .split("\n")
+      const explicitTitle = card.title?.trim() || "";
+      const rawLines = card.content
+        .split(/\r?\n/)
         .map((l) => l.trim())
         .filter(Boolean);
-      const title = lines[0]?.slice(0, 90) || "Scratchpad Note";
-      const bodyLines = lines.length > 1 ? lines.slice(1) : lines;
-      const htmlContent = bodyLines
-        .map(
-          (l) =>
-            `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`,
-        )
-        .join("");
+      if (!explicitTitle && rawLines.length === 0) {
+        return null;
+      }
+      const stripCheckPrefix = (s: string) =>
+        s.replace(/^-\s*\[[ xX]?\]\s*/, "").trim();
+      const title =
+        explicitTitle.slice(0, 120) ||
+        stripCheckPrefix(rawLines[0] || "").slice(0, 120) ||
+        "Scratchpad Note";
+      const bodyLines = explicitTitle
+        ? rawLines
+        : rawLines.length > 1
+          ? rawLines.slice(1)
+          : [];
+      const htmlContent = scratchpadBodyToHtml(bodyLines);
+      const tags = Array.from(
+        new Set(["scratchpad", ...(card.labels ?? []).map((l) => l.trim()).filter(Boolean)]),
+      );
       const nowIso = new Date().toISOString();
       const noteEntry = prepareEntryForState(
         {
@@ -4288,7 +4412,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           focusBucket: null,
           source: "timeline",
           syncToTimeline: true,
-          tags: ["scratchpad"],
+          tags,
           listIds: [],
         },
         true,
@@ -4312,11 +4436,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const currentWs = latestWorkspaceRef.current;
       const card = (currentWs.scratchpads ?? []).find((c) => c.id === id);
       if (!card) return { ok: false, reason: "not_found" };
-      if (
-        !card.content.trim() ||
-        /[\r\n]/.test(card.content) ||
-        /^\s*-\s*\[[ xX]?\]/m.test(card.content)
-      ) {
+      const explicitTitle = card.title?.trim() || "";
+      const rawLines = card.content
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (!explicitTitle && rawLines.length === 0) {
         return { ok: false, reason: "not_found" };
       }
 
@@ -4333,29 +4458,31 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         return { ok: false, reason: "capacity" };
       }
 
-      const lines = card.content
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean);
-      const firstLine = lines[0]?.slice(0, 120) || "Scratchpad Task";
+      const stripCheckPrefix = (s: string) =>
+        s.replace(/^-\s*\[[ xX]?\]\s*/, "").trim();
+      const titleSource =
+        explicitTitle.slice(0, 120) ||
+        stripCheckPrefix(rawLines[0] || "").slice(0, 120) ||
+        "Scratchpad Task";
       const parsed = parseNlpInput(
-        firstLine,
+        titleSource,
         getTodayKey(),
         currentWs.settings.timeFormat,
       );
-      const bodyLines = lines.slice(1);
-      const htmlContent = bodyLines
-        .map(
-          (l) =>
-            `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`,
-        )
-        .join("");
+      const bodyLines = explicitTitle ? rawLines : rawLines.slice(1);
+      const htmlContent = scratchpadBodyToHtml(bodyLines);
+      const mergedTags = Array.from(
+        new Set([
+          ...parsed.tags,
+          ...(card.labels ?? []).map((l) => l.trim()).filter(Boolean),
+        ]),
+      );
       const nowIso = new Date().toISOString();
       const xEntry = prepareEntryForState(
         {
           id: uid("ent"),
           type: "task",
-          title: parsed.cleanTitle || firstLine,
+          title: parsed.cleanTitle || titleSource,
           content: htmlContent,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -4365,7 +4492,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           completed: false,
           focusBucket: "x-active",
           source: "focus-active",
-          tags: parsed.tags,
+          tags: mergedTags,
           listIds: [],
         },
         true,
@@ -11021,6 +11148,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     ],
   );
 
+  useBackHandler(
+    Boolean(r2PushConflictPrompt && !r2PushConflictPrompt.busyAction),
+    BACK_PRIORITY.CONFIRM,
+    () => {
+      void handleR2PushConflictAction("cancel");
+    },
+  );
+
   const quickPushR2 = useCallback(
     async (options?: {
       forceFull?: boolean;
@@ -11313,8 +11448,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       moveEntryToDate,
       addScratchpad,
       updateScratchpad,
+      batchUpdateScratchpads,
       reorderScratchpads,
       deleteScratchpad,
+      deleteScratchpads,
+      duplicateScratchpads,
       sendScratchpadToTimeline,
       sendScratchpadToXActive,
       addCustomTab,
@@ -11522,8 +11660,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       moveEntryToDate,
       addScratchpad,
       updateScratchpad,
+      batchUpdateScratchpads,
       reorderScratchpads,
       deleteScratchpad,
+      deleteScratchpads,
+      duplicateScratchpads,
       sendScratchpadToTimeline,
       sendScratchpadToXActive,
       addCustomTab,

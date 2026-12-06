@@ -80,6 +80,7 @@ import {
   getAiFolderDescendantIds,
 } from "../components/ai-vault/aiVaultUiUtils";
 import { NotePageIcon, SHARED_ICON_CATALOG } from "../components/IconLibrary";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { addDaysToKey, getTodayKey, toLocalDateKey } from "../utils/date";
 
 const AI_VAULT_PREFS_KEY = "kanso_ai_vault_prefs_v1";
@@ -610,6 +611,53 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       updatePrefs({ activeTabKey: null });
     },
     [updatePrefs],
+  );
+
+  useBackHandler(filterPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setFilterPopoverOpen(false);
+  });
+  useBackHandler(Boolean(confirmDelete), BACK_PRIORITY.CONFIRM, () => {
+    setConfirmDelete(null);
+  });
+  useBackHandler(importModalState.open, BACK_PRIORITY.MODAL, () => {
+    setImportModalState({ open: false });
+  });
+  useBackHandler(Boolean(reimportChat), BACK_PRIORITY.MODAL, () => {
+    setReimportChat(null);
+  });
+  useBackHandler(Boolean(appendChat), BACK_PRIORITY.MODAL, () => {
+    setAppendChat(null);
+  });
+  useBackHandler(Boolean(folderModal), BACK_PRIORITY.MODAL, () => {
+    setFolderModal(null);
+  });
+  useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
+    setQuickSwitcherOpen(false);
+  });
+  useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  });
+  useBackHandler(isWorkspaceTab, BACK_PRIORITY.SUBSCREEN, () => {
+    setIsWorkspaceTab(false);
+  });
+  useBackHandler(Boolean(activeChat), BACK_PRIORITY.SUBSCREEN, () => {
+    updatePrefs({ activeTabKey: null });
+  });
+  useBackHandler(
+    !activeChat && (canGoBack || scope.kind !== "all"),
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      if (canGoBack) {
+        handleGoBack();
+        return true;
+      }
+      if (scope.kind !== "all") {
+        setScope({ kind: "all" });
+        return true;
+      }
+      return false;
+    },
   );
 
   const handlePinScopeTab = useCallback(

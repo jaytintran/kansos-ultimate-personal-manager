@@ -42,6 +42,7 @@ import {
   type DomainJumpPayload,
 } from "../lib/crossViewBacklinks";
 import { formatCompactDayHeading, getTodayKey } from "../utils/date";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { stripHtmlToText } from "../utils/noteMarkdown";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 
@@ -147,6 +148,17 @@ export const FinanceView: React.FC = () => {
   const [quickPrefill, setQuickPrefill] =
     useState<ParsedFinanceQuickInput | null>(null);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
+
+  useBackHandler(csvModalOpen, BACK_PRIORITY.MODAL, () => {
+    setCsvModalOpen(false);
+  });
+  useBackHandler(drawerOpen, BACK_PRIORITY.SHEET, () => {
+    setDrawerOpen(false);
+    setEditingTx(null);
+  });
+  useBackHandler(prefs.subTab !== "ledger", BACK_PRIORITY.SUBSCREEN, () => {
+    setPrefs((prev) => ({ ...prev, subTab: "ledger" }));
+  });
 
   // Persist prefs
   useEffect(() => {

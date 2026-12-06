@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.Window;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -57,6 +58,22 @@ public class MainActivity extends BridgeActivity {
         }
 
         configureWebViewForMedia();
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                dispatchBackPressedToWebView();
+            }
+        });
+    }
+
+    private void dispatchBackPressedToWebView() {
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            return;
+        }
+        final WebView webView = this.bridge.getWebView();
+        final String js = "window.dispatchEvent(new CustomEvent('kanso:android-back'));";
+        webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
     private void dispatchImeChangeToWebView(boolean open) {

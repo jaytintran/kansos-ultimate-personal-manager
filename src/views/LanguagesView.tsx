@@ -49,6 +49,7 @@ import type {
   LanguageProfile,
 } from "../types/languages";
 import { getTodayKey } from "../utils/date";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { stripHtmlToText } from "../utils/noteMarkdown";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 
@@ -153,6 +154,24 @@ export const LanguagesView: React.FC = () => {
   const [importExportOpen, setImportExportOpen] = useState(false);
   const [newDeckOpen, setNewDeckOpen] = useState(false);
   const [newDeckName, setNewDeckName] = useState("");
+
+  useBackHandler(setupModalOpen, BACK_PRIORITY.MODAL, () => {
+    setSetupModalOpen(false);
+    setEditingLanguage(null);
+  });
+  useBackHandler(importExportOpen, BACK_PRIORITY.MODAL, () => {
+    setImportExportOpen(false);
+  });
+  useBackHandler(newDeckOpen, BACK_PRIORITY.MODAL, () => {
+    setNewDeckOpen(false);
+  });
+  useBackHandler(Boolean(selectedItemId), BACK_PRIORITY.SHEET, () => {
+    setSelectedItemId(null);
+    setInspectorStartEdit(false);
+  });
+  useBackHandler(studioTab !== "vault", BACK_PRIORITY.SUBSCREEN, () => {
+    setStudioTab("vault");
+  });
 
   useEffect(() => {
     try {

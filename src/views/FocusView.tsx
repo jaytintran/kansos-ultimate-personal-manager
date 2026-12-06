@@ -21,6 +21,14 @@ import { FocusCustomTab } from "../components/focus/FocusCustomTab";
 import { FocusScratchpadTab } from "../components/focus/FocusScratchpadTab";
 import { FocusSpotlightBanner } from "../components/focus/FocusSpotlightBanner";
 import { PinnedScratchpadRail } from "../components/focus/PinnedScratchpadRail";
+import {
+  ScratchpadKeepModal,
+  type ScratchpadModalSession,
+} from "../components/focus/ScratchpadKeepModal";
+import {
+  getAllScratchpadLabels,
+  hasPromotableScratchpadContent,
+} from "../components/focus/scratchpadUtils";
 import { SwapXActiveModal } from "../components/focus/SwapXActiveModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
@@ -30,6 +38,7 @@ import {
   Entry,
   ViewId,
 } from "../types";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import {
   formatCompactDayHeading,
   formatTime,
@@ -96,8 +105,11 @@ export const FocusView: React.FC<FocusViewProps> = ({
     toggleEntryCompleted,
     addScratchpad,
     updateScratchpad,
+    batchUpdateScratchpads,
     reorderScratchpads,
     deleteScratchpad,
+    deleteScratchpads,
+    duplicateScratchpads,
     sendScratchpadToTimeline,
     sendScratchpadToXActive,
     addCustomTab,
@@ -137,6 +149,32 @@ export const FocusView: React.FC<FocusViewProps> = ({
     name: string;
     color: string;
   } | null>(null);
+
+  // Google Keep scratchpad single-note modal state (create or edit)
+  const [scratchpadModalSession, setScratchpadModalSession] =
+    useState<ScratchpadModalSession | null>(null);
+  const [scratchpadDockEl, setScratchpadDockEl] =
+    useState<HTMLDivElement | null>(null);
+
+  useBackHandler(Boolean(tabModal), BACK_PRIORITY.MODAL, () => {
+    setTabModal(null);
+  });
+
+  useBackHandler(pendingSwap !== null, BACK_PRIORITY.MODAL, () => {
+    setPendingSwap(null);
+  });
+
+  useBackHandler(activeTab !== "today", BACK_PRIORITY.SUBSCREEN, () => {
+    setActiveTab("today");
+  });
+
+  useBackHandler(
+    activeTab === "today" && mobileSection !== "all",
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      setMobileSection("all");
+    },
+  );
 
   // Auto-swap Scratchpad palette between dark and light via MutationObserver
   useEffect(() => {
@@ -383,10 +421,20 @@ export const FocusView: React.FC<FocusViewProps> = ({
     [workspace.scratchpads],
   );
 
+  const activeScratchpadCount = useMemo(
+    () => scratchpads.filter((c) => !c.archived).length,
+    [scratchpads],
+  );
+
+  const allScratchpadLabels = useMemo(
+    () => getAllScratchpadLabels(scratchpads),
+    [scratchpads],
+  );
+
   const pinnedScratchpads = useMemo(
     () =>
       scratchpads
-        .filter((c) => c.pinned)
+        .filter((c) => c.pinned && !c.archived)
         .sort((a, b) => {
           const ao =
             typeof a.sortOrder === "number" && Number.isFinite(a.sortOrder)
@@ -496,15 +544,17 @@ export const FocusView: React.FC<FocusViewProps> = ({
   const handlePromoteScratchpadToXActive = useCallback(
     (cardId: string) => {
       const card = scratchpads.find((c) => c.id === cardId);
-      if (!card || !card.content.trim()) return;
+      if (!card || !hasPromotableScratchpadContent(card)) return;
       const res = sendScratchpadToXActive(cardId);
       if (!res.ok && res.reason === "capacity") {
         const firstLine =
+          card.title?.trim() ||
           card.content
             .split("\n")
             .map((l) => l.trim())
             .find(Boolean)
-            ?.slice(0, 80) || "Scratchpad Task";
+            ?.slice(0, 80) ||
+          "Scratchpad Task";
         setPendingSwap({
           kind: "promote-scratchpad",
           scratchpadId: cardId,
@@ -553,11 +603,13 @@ export const FocusView: React.FC<FocusViewProps> = ({
     setTabModal(null);
   };
 
-  const handleQuickAddPinned = useCallback((): string => {
-    const created = addScratchpad(scratchpads.length % 5);
-    updateScratchpad(created.id, { pinned: true });
-    return created.id;
-  }, [addScratchpad, updateScratchpad, scratchpads.length]);
+  const handleOpenCreatePinned = useCallback(() => {
+    setScratchpadModalSession({
+      mode: "create",
+      initialPinned: true,
+      initialPaletteIndex: scratchpads.length % 5,
+    });
+  }, [scratchpads.length]);
 
   const showActiveSection =
     mobileSection === "all" || mobileSection === "active";
@@ -704,7 +756,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                         : "var(--text-muted)",
                   }}
                 >
-                  {scratchpads.length}
+                  {activeScratchpadCount}
                 </span>
               </button>
 
@@ -796,11 +848,11 @@ export const FocusView: React.FC<FocusViewProps> = ({
                   pinnedCards={pinnedScratchpads}
                   isDark={isDark}
                   onUpdateScratchpad={updateScratchpad}
-                  onDeleteScratchpad={deleteScratchpad}
                   onReorderScratchpads={reorderScratchpads}
-                  onPromoteToXActive={handlePromoteScratchpadToXActive}
-                  onPromoteToTimeline={sendScratchpadToTimeline}
-                  onQuickAddPinned={handleQuickAddPinned}
+                  onOpenCard={(card) =>
+                    setScratchpadModalSession({ mode: "edit", cardId: card.id })
+                  }
+                  onQuickAddPinned={handleOpenCreatePinned}
                 />
               </div>
 
@@ -1372,13 +1424,21 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <FocusScratchpadTab
               scratchpads={scratchpads}
               isDark={isDark}
-              timeFormat={timeFormat}
-              onAddScratchpad={(paletteIndex) => addScratchpad(paletteIndex)}
+              bulkDockContainer={scratchpadDockEl}
               onUpdateScratchpad={updateScratchpad}
-              onDeleteScratchpad={deleteScratchpad}
+              onBatchUpdateScratchpads={batchUpdateScratchpads}
+              onDeleteScratchpads={deleteScratchpads}
+              onDuplicateScratchpads={duplicateScratchpads}
               onReorderScratchpads={reorderScratchpads}
-              onPromoteToTimeline={sendScratchpadToTimeline}
-              onPromoteToXActive={handlePromoteScratchpadToXActive}
+              onOpenCreateModal={(options) =>
+                setScratchpadModalSession({
+                  mode: "create",
+                  ...options,
+                })
+              }
+              onOpenEditModal={(card) =>
+                setScratchpadModalSession({ mode: "edit", cardId: card.id })
+              }
             />
           )}
 
@@ -1435,6 +1495,14 @@ export const FocusView: React.FC<FocusViewProps> = ({
             />
           </div>
         </div>
+      )}
+
+      {/* Floating Bottom Dock Portal Host for Scratchpad Bulk Edit Mode */}
+      {activeTab === "scratchpad" && (
+        <div
+          ref={setScratchpadDockEl}
+          className="shrink-0 z-30 pointer-events-none lg:sticky lg:bottom-4"
+        />
       )}
 
       {/* Custom Tab Create / Edit Modal */}
@@ -1549,6 +1617,22 @@ export const FocusView: React.FC<FocusViewProps> = ({
           </form>
         </div>
       )}
+
+      {/* Google Keep Scratchpad Single-Note Modal (Create & Edit) */}
+      <ScratchpadKeepModal
+        session={scratchpadModalSession}
+        cards={scratchpads}
+        allLabels={allScratchpadLabels}
+        isDark={isDark}
+        timeFormat={timeFormat}
+        onClose={() => setScratchpadModalSession(null)}
+        onCreateScratchpad={addScratchpad}
+        onUpdateScratchpad={updateScratchpad}
+        onDeleteScratchpad={deleteScratchpad}
+        onDuplicateScratchpad={(id) => duplicateScratchpads([id])}
+        onPromoteToXActive={handlePromoteScratchpadToXActive}
+        onPromoteToTimeline={sendScratchpadToTimeline}
+      />
 
       {/* X-Active Capacity Swap Modal */}
       <SwapXActiveModal

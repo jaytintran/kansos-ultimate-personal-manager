@@ -74,6 +74,7 @@ import {
   stripHtmlToText,
   toLocalDateKey,
 } from "../utils/date";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { useTimelineLocalPrefs } from "../utils/timelineLocalPrefs";
 import { DayPicker } from "react-day-picker";
 import "react-day-picker/dist/style.css";
@@ -228,6 +229,22 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     workspace.settings.defaultTimelineType || "task",
   );
   const [carryOverCollapsed, setCarryOverCollapsed] = useState(false);
+
+  useBackHandler(calendarPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setCalendarPopoverOpen(false);
+  });
+  useBackHandler(filterMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setFilterMenuOpen(false);
+  });
+  useBackHandler(displayMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setDisplayMenuOpen(false);
+  });
+  useBackHandler(Boolean(editingBodyId), BACK_PRIORITY.SUBSCREEN, () => {
+    setEditingBodyId(null);
+  });
+  useBackHandler(subview !== "day", BACK_PRIORITY.SUBSCREEN, () => {
+    setSubview("day");
+  });
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);

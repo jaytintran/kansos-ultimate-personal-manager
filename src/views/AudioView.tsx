@@ -112,6 +112,7 @@ import {
   type AndroidLinkedFolder,
   type AndroidSafPickedFile,
 } from "../utils/androidSaf";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 
 export type { AudioControllerHandle, AudioPlaybackSummary };
 
@@ -297,6 +298,54 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
     const singleReplaceInputRef = useRef<HTMLInputElement>(null);
     const replaceTargetIdRef = useRef<string | null>(null);
     const fileDragCounterRef = useRef(0);
+
+    useBackHandler(Boolean(contextMenu), BACK_PRIORITY.POPOVER, () => {
+      setContextMenu(null);
+    });
+    useBackHandler(displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+      setDisplayPopoverOpen(false);
+    });
+    useBackHandler(tracksPendingDelete.length > 0, BACK_PRIORITY.CONFIRM, () => {
+      setTracksPendingDelete([]);
+    });
+    useBackHandler(pendingDuplicates.length > 0, BACK_PRIORITY.CONFIRM, () => {
+      setPendingDuplicates([]);
+    });
+    useBackHandler(Boolean(pendingAndroidPick), BACK_PRIORITY.CONFIRM, () => {
+      setPendingAndroidPick(null);
+    });
+    useBackHandler(Boolean(bulkEditTargets), BACK_PRIORITY.MODAL, () => {
+      setBulkEditTargets(null);
+    });
+    useBackHandler(storageManagerOpen, BACK_PRIORITY.MODAL, () => {
+      setStorageManagerOpen(false);
+    });
+    useBackHandler(Boolean(pendingBackupArchive), BACK_PRIORITY.MODAL, () => {
+      setPendingBackupArchive(null);
+    });
+    useBackHandler(androidFolderManagerOpen, BACK_PRIORITY.MODAL, () => {
+      setAndroidFolderManagerOpen(false);
+    });
+    useBackHandler(Boolean(mobileActionTrack), BACK_PRIORITY.SHEET, () => {
+      setMobileActionTrack(null);
+    });
+    useBackHandler(mobileFilterSheetOpen, BACK_PRIORITY.SHEET, () => {
+      setMobileFilterSheetOpen(false);
+    });
+    useBackHandler(
+      inspectorOpen || Boolean(editingTrackId),
+      BACK_PRIORITY.SHEET,
+      () => {
+        setEditingTrackId(null);
+        setInspectorOpen(false);
+      },
+    );
+    useBackHandler(mobileSidebarOpen, BACK_PRIORITY.SHEET, () => {
+      setMobileSidebarOpen(false);
+    });
+    useBackHandler(selectedIds.size > 0, BACK_PRIORITY.SUBSCREEN, () => {
+      setSelectedIds(new Set());
+    });
 
     // Clear broken SAF missing track audit periodically or when tracks change
     const runMissingAudit = useCallback(async () => {

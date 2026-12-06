@@ -126,6 +126,7 @@ import {
   type AndroidLinkedFolder,
   type AndroidSafPickedFile,
 } from "../utils/androidSaf";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import type {
   BookJumpRequest,
   BookNoteLink,
@@ -408,6 +409,104 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   >(new Map());
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useBackHandler(Boolean(contextMenu), BACK_PRIORITY.POPOVER, () => {
+    setContextMenu(null);
+  });
+  useBackHandler(displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setDisplayPopoverOpen(false);
+  });
+  useBackHandler(tagsPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setTagsPopoverOpen(false);
+  });
+  useBackHandler(androidImportMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setAndroidImportMenuOpen(false);
+  });
+
+  useBackHandler(booksPendingDelete.length > 0, BACK_PRIORITY.CONFIRM, () => {
+    setBooksPendingDelete([]);
+  });
+  useBackHandler(pendingDuplicates.length > 0, BACK_PRIORITY.CONFIRM, () => {
+    setPendingDuplicates([]);
+  });
+  useBackHandler(Boolean(pendingFolderDrop), BACK_PRIORITY.CONFIRM, () => {
+    setPendingFolderDrop(null);
+  });
+  useBackHandler(Boolean(androidChoicePrompt), BACK_PRIORITY.CONFIRM, () => {
+    androidChoiceResolverRef.current?.(null);
+    androidChoiceResolverRef.current = null;
+    setAndroidChoicePrompt(null);
+  });
+
+  useBackHandler(Boolean(folderModal), BACK_PRIORITY.MODAL, () => {
+    setFolderModal(null);
+  });
+  useBackHandler(bulkEditOpen, BACK_PRIORITY.MODAL, () => {
+    setBulkEditOpen(false);
+  });
+  useBackHandler(commandPaletteOpen, BACK_PRIORITY.MODAL, () => {
+    setCommandPaletteOpen(false);
+  });
+  useBackHandler(storageManagerOpen, BACK_PRIORITY.MODAL, () => {
+    setStorageManagerOpen(false);
+  });
+  useBackHandler(Boolean(pendingBackupArchive), BACK_PRIORITY.MODAL, () => {
+    setPendingBackupArchive(null);
+  });
+  useBackHandler(Boolean(addingBooksToViewFolder), BACK_PRIORITY.MODAL, () => {
+    setAddingBooksToViewFolder(null);
+  });
+  useBackHandler(Boolean(organizeTargetIds), BACK_PRIORITY.MODAL, () => {
+    setOrganizeTargetIds(null);
+  });
+  useBackHandler(androidFolderManagerOpen, BACK_PRIORITY.MODAL, () => {
+    setAndroidFolderManagerOpen(false);
+  });
+
+  useBackHandler(Boolean(mobileActionBook), BACK_PRIORITY.SHEET, () => {
+    setMobileActionBook(null);
+  });
+  useBackHandler(mobileFilterSheetOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileFilterSheetOpen(false);
+  });
+  useBackHandler(
+    inspectorOpen || Boolean(editingBookId),
+    BACK_PRIORITY.SHEET,
+    () => {
+      setEditingBookId(null);
+      setInspectorOpen(false);
+    },
+  );
+  useBackHandler(mobileWorkspaceOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileWorkspaceOpen(false);
+  });
+
+  useBackHandler(Boolean(activeBookId), BACK_PRIORITY.SUBSCREEN, () => {
+    setActiveBookId(null);
+  });
+  useBackHandler(
+    !activeBookId && selectedIds.size > 0,
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      setSelectedIds(new Set());
+    },
+  );
+  useBackHandler(
+    !activeBookId && Boolean(drilledViewFolderId),
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      setDrilledViewFolderId(null);
+    },
+  );
+  useBackHandler(
+    !activeBookId &&
+      !drilledViewFolderId &&
+      (activeFilter.kind !== "smart" || activeFilter.id !== "all"),
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      setActiveFilter({ kind: "smart", id: "all" });
+    },
+  );
 
   const notify = useCallback(
     (

@@ -115,6 +115,7 @@ import {
   ListItemJumpRequest,
   ListItemStatus,
 } from "../types";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import {
   formatCompactDayHeading,
   getEntryDayKey,
@@ -1725,6 +1726,74 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setNavHistoryIndex(nextIdx);
     applyNavEntry(navHistory[nextIdx]);
   }, [canGoForward, navHistoryIndex, navHistory, applyNavEntry]);
+
+  useBackHandler(headerMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setHeaderMenuOpen(false);
+  });
+  useBackHandler(headerIconPickerOpen, BACK_PRIORITY.POPOVER, () => {
+    setHeaderIconPickerOpen(false);
+  });
+  useBackHandler(statusDropdownOpen, BACK_PRIORITY.POPOVER, () => {
+    setStatusDropdownOpen(false);
+  });
+  useBackHandler(tagDropdownOpen, BACK_PRIORITY.POPOVER, () => {
+    setTagDropdownOpen(false);
+  });
+  useBackHandler(displayMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setDisplayMenuOpen(false);
+  });
+  useBackHandler(Boolean(statusPickerItemId), BACK_PRIORITY.POPOVER, () => {
+    setStatusPickerItemId(null);
+  });
+  useBackHandler(bulkTagOpen, BACK_PRIORITY.POPOVER, () => {
+    setBulkTagOpen(false);
+  });
+
+  useBackHandler(Boolean(deleteTargetList), BACK_PRIORITY.CONFIRM, () => {
+    setDeleteTargetList(null);
+  });
+  useBackHandler(Boolean(pendingBulkDeleteIds), BACK_PRIORITY.CONFIRM, () => {
+    setPendingBulkDeleteIds(null);
+  });
+
+  useBackHandler(Boolean(listModal), BACK_PRIORITY.MODAL, () => {
+    setListModal(null);
+  });
+  useBackHandler(Boolean(attachModalKind), BACK_PRIORITY.MODAL, () => {
+    setAttachModalKind(null);
+  });
+  useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
+    setQuickSwitcherOpen(false);
+  });
+  useBackHandler(targetListPickerOpen, BACK_PRIORITY.MODAL, () => {
+    setTargetListPickerOpen(false);
+  });
+
+  useBackHandler(mobileFilterOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileFilterOpen(false);
+  });
+
+  useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  });
+  useBackHandler(isWorkspaceTab, BACK_PRIORITY.SUBSCREEN, () => {
+    setIsWorkspaceTab(false);
+  });
+  useBackHandler(
+    Boolean(localState.activeTabKey),
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      setLocalState((prev) => ({ ...prev, activeTabKey: null }));
+    },
+  );
+  useBackHandler(
+    !localState.activeTabKey && canGoBack,
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      handleGoBack();
+    },
+  );
 
   const handlePinScopeTab = useCallback(
     (tabKey: string) => {

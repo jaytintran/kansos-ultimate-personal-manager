@@ -32,6 +32,7 @@ import {
   getTodayKey,
   toLocalDateKey,
 } from "../utils/date";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 
 type TimeFilter = "all" | "week" | "month" | "year";
 type SourceFilter = "all" | "lists" | "events" | "logs" | "focus";
@@ -113,6 +114,13 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
     string | null
   >(null);
   const infoPopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useBackHandler(infoOpen, BACK_PRIORITY.POPOVER, () => {
+    setInfoOpen(false);
+  });
+  useBackHandler(Boolean(selectedAchievementId), BACK_PRIORITY.SUBSCREEN, () => {
+    setSelectedAchievementId(null);
+  });
 
   useEffect(() => {
     try {

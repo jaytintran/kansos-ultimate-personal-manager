@@ -47,6 +47,7 @@ import {
   DOMAIN_JUMP_EVENT,
   type DomainJumpPayload,
 } from "../lib/crossViewBacklinks";
+import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { getTodayKey, stripHtmlToText } from "../utils/date";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 
@@ -130,6 +131,22 @@ export const ContactsView: React.FC = () => {
   const [newCircleName, setNewCircleName] = useState("");
   const [newCircleColor, setNewCircleColor] = useState(CIRCLE_SWATCHES[0]);
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
+
+  useBackHandler(mobileHeaderMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setMobileHeaderMenuOpen(false);
+  });
+  useBackHandler(importExportOpen, BACK_PRIORITY.MODAL, () => {
+    setImportExportOpen(false);
+  });
+  useBackHandler(circlesModalOpen, BACK_PRIORITY.MODAL, () => {
+    setCirclesModalOpen(false);
+  });
+  useBackHandler(mobileInspectorOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileInspectorOpen(false);
+  });
+  useBackHandler(mobileSidebarOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileSidebarOpen(false);
+  });
 
   useEffect(() => {
     try {
