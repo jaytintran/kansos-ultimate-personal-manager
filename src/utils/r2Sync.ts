@@ -60,6 +60,10 @@ import {
   type WorkspaceSectionsDataMap,
 } from "./gist";
 import { collectSyncedViewPreferences } from "./viewPreferences";
+import {
+  DEFAULT_RESUME_CAREER_BANK,
+  mergeResumeCareerBanks,
+} from "../lib/resumeUtils";
 
 const R2_HASH_CACHE_STORAGE_KEY = "kanso_r2_hash_cache_v1";
 const R2_BATCH_CONCURRENCY = 6;
@@ -2239,6 +2243,11 @@ export function mergeR2WorkspaceForPullThenPush(
       }
       return Array.from(statsMap.values());
     })(),
+    resumeBank: mergeResumeCareerBanks(
+      remote.resumeBank ?? DEFAULT_RESUME_CAREER_BANK,
+      localWorkspace.resumeBank ?? DEFAULT_RESUME_CAREER_BANK,
+    ),
+    resumes: mergeArrayByIdNewer(remote.resumes, localWorkspace.resumes),
   };
 
   return {

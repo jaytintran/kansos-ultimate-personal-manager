@@ -114,6 +114,7 @@ const viewImporters: Record<ViewId, () => Promise<unknown>> = {
   "ai-vault": () => import("./views/AiVaultView"),
   events: () => import("./views/EventsView"),
   lists: () => import("./views/ListsView"),
+  resume: () => import("./views/ResumeView"),
   contacts: () => import("./views/ContactsView"),
   finance: () => import("./views/FinanceView"),
   languages: () => import("./views/LanguagesView"),
@@ -194,6 +195,7 @@ const LIGHTWEIGHT_PREFETCH_VIEWS: ReadonlySet<ViewId> = new Set([
   "events",
   "lists",
   "notes",
+  "resume",
   "contacts",
   "achievements",
 ]);
@@ -206,6 +208,7 @@ const NotesView = createResilientLazyView("notes", () => import("./views/NotesVi
 const AiVaultView = createResilientLazyView("ai-vault", () => import("./views/AiVaultView"), (m) => m.AiVaultView);
 const EventsView = createResilientLazyView("events", () => import("./views/EventsView"), (m) => m.EventsView);
 const ListsView = createResilientLazyView("lists", () => import("./views/ListsView"), (m) => m.ListsView);
+const ResumeView = createResilientLazyView("resume", () => import("./views/ResumeView"), (m) => m.ResumeView);
 const ContactsView = createResilientLazyView("contacts", () => import("./views/ContactsView"), (m) => m.ContactsView);
 const FinanceView = createResilientLazyView("finance", () => import("./views/FinanceView"), (m) => m.FinanceView);
 const LanguagesView = createResilientLazyView("languages", () => import("./views/LanguagesView"), (m) => m.LanguagesView);
@@ -1153,8 +1156,10 @@ const KansoShell: React.FC = () => {
         habits: 0,
         achievements: 0,
         notes: 0,
+        "ai-vault": 0,
         events: 0,
         lists: 0,
+        resume: 0,
         library: 0,
         streamer: 0,
         audio: 0,
@@ -1238,6 +1243,9 @@ const KansoShell: React.FC = () => {
     const aiVaultCount = hidden.has("ai-vault")
       ? 0
       : (workspace.aiChats ?? []).length;
+    const resumeCount = hidden.has("resume")
+      ? 0
+      : (workspace.resumes ?? []).filter((r) => !r.archived).length;
 
     return {
       focus: activeFocus,
@@ -1248,6 +1256,7 @@ const KansoShell: React.FC = () => {
       "ai-vault": aiVaultCount,
       events: eventsCount,
       lists: listsCount,
+      resume: resumeCount,
       library: libraryCount,
       streamer: streamerCount,
       audio: audioCount,
@@ -1271,6 +1280,7 @@ const KansoShell: React.FC = () => {
     workspace.financeTransactions,
     workspace.languageItems,
     workspace.aiChats,
+    workspace.resumes,
     todayKey,
   ]);
 
@@ -1406,7 +1416,8 @@ const KansoShell: React.FC = () => {
     activeView === "events" ||
     activeView === "timeline" ||
     activeView === "achievements" ||
-    activeView === "contacts";
+    activeView === "contacts" ||
+    activeView === "resume";
 
   return (
     <EditorWikiLinkProvider value={editorWikiLinkValue}>
@@ -2658,6 +2669,7 @@ const KansoShell: React.FC = () => {
             {activeView === "contacts" && <ContactsView />}
             {activeView === "finance" && <FinanceView />}
             {activeView === "languages" && <LanguagesView />}
+            {activeView === "resume" && <ResumeView />}
           </Suspense>
         </ViewErrorBoundary>
         {hasVisitedLibrary && !navConfig.hiddenSet.has("library") && (
