@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from "react";
 import type { ResumeCareerBank, ResumeRecord } from "../../types/resume";
-import { resolveResumeData } from "../../lib/resumeUtils";
+import {
+  isTwoColumnResumeTemplate,
+  resolveResumeData,
+} from "../../lib/resumeUtils";
 
 interface ResumeCoverThumbnailProps {
   resume: ResumeRecord;
@@ -56,9 +59,16 @@ export const ResumeCoverThumbnail: React.FC<ResumeCoverThumbnailProps> =
         "";
 
       const isSm = size === "sm";
-      const isTwoCol = template === "compact-two-col";
+      const isTwoColLeft = template === "compact-two-col";
+      const isTwoColRight = template === "timeline-accent";
+      const isTwoCol = isTwoColumnResumeTemplate(template);
       const isModern = template === "modern-executive";
-      const isEditorial = template === "minimal-editorial";
+      const isEditorial =
+        template === "minimal-editorial" || template === "harvard-academic";
+      const isCentered =
+        template === "harvard-academic" ||
+        template === "jake-tech" ||
+        resume.style.headerAlign === "center";
 
       return (
         <div
@@ -73,7 +83,9 @@ export const ResumeCoverThumbnail: React.FC<ResumeCoverThumbnailProps> =
           {/* Modern Executive Top Accent Bar */}
           {isModern && (
             <div
-              className={isSm ? "h-1.5 w-full shrink-0" : "px-3 pt-2.5 pb-2 shrink-0"}
+              className={
+                isSm ? "h-1.5 w-full shrink-0" : "px-3 pt-2.5 pb-2 shrink-0"
+              }
               style={{ backgroundColor: accent }}
             >
               {!isSm && (
@@ -91,18 +103,18 @@ export const ResumeCoverThumbnail: React.FC<ResumeCoverThumbnailProps> =
             </div>
           )}
 
-          {/* Classic / Editorial / Two-Column Header */}
+          {/* Classic / Editorial / Harvard / Jake / Swiss / Two-Col Header */}
           {!isModern && (
             <div
               className={`${
                 isSm ? "px-1.5 pt-1.5 pb-1" : "px-3 pt-3 pb-1.5"
-              } shrink-0 ${
-                resume.style.headerAlign === "center" ? "text-center" : "text-left"
-              }`}
+              } shrink-0 ${isCentered ? "text-center" : "text-left"}`}
               style={{
                 borderBottom: isEditorial
                   ? "1px solid rgba(0,0,0,0.12)"
-                  : `1.5px solid ${accent}`,
+                  : template === "jake-tech"
+                    ? "1px solid #18181b"
+                    : `1.5px solid ${accent}`,
               }}
             >
               {isSm ? (
@@ -119,7 +131,12 @@ export const ResumeCoverThumbnail: React.FC<ResumeCoverThumbnailProps> =
                     className={`text-[10px] font-bold truncate ${
                       isEditorial ? "font-serif-editorial" : ""
                     }`}
-                    style={{ color: isEditorial ? "#18181b" : accent }}
+                    style={{
+                      color:
+                        isEditorial || template === "jake-tech"
+                          ? "#18181b"
+                          : accent,
+                    }}
                   >
                     {displayName}
                   </div>
@@ -136,25 +153,32 @@ export const ResumeCoverThumbnail: React.FC<ResumeCoverThumbnailProps> =
           {/* Miniature Document Body */}
           {isTwoCol ? (
             <div
-              className={`flex-1 grid grid-cols-[34%_1fr] gap-1.5 ${
+              className={`flex-1 grid gap-1.5 ${
                 isSm ? "p-1.5" : "p-2.5"
               } overflow-hidden`}
+              style={{
+                gridTemplateColumns: isTwoColRight
+                  ? "1fr 34%"
+                  : "34% 1fr",
+              }}
             >
-              <div
-                className="rounded-xs p-1 space-y-1.5"
-                style={{ backgroundColor: `${accent}10` }}
-              >
-                {Array.from({ length: isSm ? 2 : 3 }).map((_, idx) => (
-                  <div key={idx} className="space-y-0.5">
-                    <div
-                      className="h-[2px] w-4/5 rounded-full"
-                      style={{ backgroundColor: accent }}
-                    />
-                    <div className="h-[2px] w-full rounded-full bg-black/15" />
-                    <div className="h-[2px] w-2/3 rounded-full bg-black/15" />
-                  </div>
-                ))}
-              </div>
+              {isTwoColLeft && (
+                <div
+                  className="rounded-xs p-1 space-y-1.5"
+                  style={{ backgroundColor: `${accent}10` }}
+                >
+                  {Array.from({ length: isSm ? 2 : 3 }).map((_, idx) => (
+                    <div key={idx} className="space-y-0.5">
+                      <div
+                        className="h-[2px] w-4/5 rounded-full"
+                        style={{ backgroundColor: accent }}
+                      />
+                      <div className="h-[2px] w-full rounded-full bg-black/15" />
+                      <div className="h-[2px] w-2/3 rounded-full bg-black/15" />
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="space-y-1.5">
                 {visibleSections.slice(0, isSm ? 2 : 3).map((sec) => (
                   <div key={sec.section.id} className="space-y-0.5">
@@ -172,6 +196,23 @@ export const ResumeCoverThumbnail: React.FC<ResumeCoverThumbnailProps> =
                   </div>
                 ))}
               </div>
+              {isTwoColRight && (
+                <div
+                  className="rounded-xs p-1 space-y-1.5"
+                  style={{ backgroundColor: `${accent}10` }}
+                >
+                  {Array.from({ length: isSm ? 2 : 3 }).map((_, idx) => (
+                    <div key={idx} className="space-y-0.5">
+                      <div
+                        className="h-[2px] w-4/5 rounded-full"
+                        style={{ backgroundColor: accent }}
+                      />
+                      <div className="h-[2px] w-full rounded-full bg-black/15" />
+                      <div className="h-[2px] w-2/3 rounded-full bg-black/15" />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <div
@@ -196,7 +237,12 @@ export const ResumeCoverThumbnail: React.FC<ResumeCoverThumbnailProps> =
                             className={`text-[6.5px] font-bold uppercase tracking-wider truncate ${
                               isEditorial ? "font-serif-editorial" : ""
                             }`}
-                            style={{ color: accent }}
+                            style={{
+                              color:
+                                isEditorial || template === "jake-tech"
+                                  ? "#18181b"
+                                  : accent,
+                            }}
                           >
                             {sec.section.heading}
                           </span>

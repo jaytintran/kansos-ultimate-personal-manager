@@ -268,12 +268,14 @@ export const ResumeView: React.FC = () => {
           bank={bank}
           coversMap={coversMap}
           viewMode={prefs.viewMode}
-          groupBy={prefs.groupBy}
           onChangeViewMode={(viewMode) => persistPrefs({ ...prefs, viewMode })}
-          onChangeGroupBy={(groupBy) => persistPrefs({ ...prefs, groupBy })}
           onOpenResume={handleOpenResume}
           onCreateResume={() => setCreateOpen(true)}
           onDuplicateResume={handleDuplicateResume}
+          onChangeStatus={(resumeId, status) => {
+            updateResume(resumeId, { status });
+            pushToast(`Updated status to ${status}`, "neutral");
+          }}
           onToggleArchiveResume={(resumeId) => {
             const target = resumes.find((r) => r.id === resumeId);
             if (!target) return;
@@ -292,7 +294,6 @@ export const ResumeView: React.FC = () => {
             if (target) handlePrintResume(target);
           }}
           onOpenImport={() => setImportOpen(true)}
-          onToast={(msg, tone) => pushToast(msg, tone)}
         />
       )}
 
@@ -305,7 +306,9 @@ export const ResumeView: React.FC = () => {
             setActiveResumeId(resumeId);
             setScreen("studio");
           }}
+          onOpenImport={() => setImportOpen(true)}
           createTrigger={bankCreateTrigger}
+          onToast={(msg, tone) => pushToast(msg, tone)}
         />
       )}
 
@@ -313,7 +316,6 @@ export const ResumeView: React.FC = () => {
         <ResumeStudio
           resume={activeResume}
           bank={bank}
-          customCoverDataUrl={coversMap[activeResume.id]}
           onUpdateResume={(updater) => updateResume(activeResume.id, updater)}
           onUpdateBank={updateResumeBank}
           onBackToShelf={() => {
@@ -326,13 +328,6 @@ export const ResumeView: React.FC = () => {
           }}
           onPrintResume={handlePrintResume}
           onDuplicateResume={handleDuplicateResume}
-          onSaveCustomCover={async (dataUrl) => {
-            await resumeCoversDb.saveCover(activeResume.id, dataUrl);
-          }}
-          onDeleteCustomCover={async () => {
-            await resumeCoversDb.deleteCover(activeResume.id);
-            pushToast("Reverted shelf thumbnail to live mini-preview", "neutral");
-          }}
           onToast={(msg, tone) => pushToast(msg, tone)}
         />
       )}

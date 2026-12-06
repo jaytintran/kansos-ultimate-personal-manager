@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import type { ResumeCareerBank, ResumeRecord } from "../../types/resume";
 import {
+  isTwoColumnResumeTemplate,
   MM_TO_PX,
   PAPER_DIMENSIONS_PX,
   resolveResumeData,
@@ -67,8 +68,17 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
   );
 
   const showHeader = resolved.header && (resolved.headerSection?.visible ?? true);
-  const headerSelected =
-    interactive && selectedTarget?.kind === "header";
+  const headerSelected = interactive && selectedTarget?.kind === "header";
+
+  const tpl = style.templateId;
+  const isEditorial = tpl === "minimal-editorial";
+  const isModern = tpl === "modern-executive";
+  const isTwoColLeft = tpl === "compact-two-col";
+  const isTwoColRight = tpl === "timeline-accent";
+  const isTwoCol = isTwoColumnResumeTemplate(tpl);
+  const isHarvard = tpl === "harvard-academic";
+  const isJake = tpl === "jake-tech";
+  const isSwiss = tpl === "swiss-grid";
 
   const getInteractiveEntryProps = (sectionId: string, entryId: string) => {
     if (!interactive) return {};
@@ -79,122 +89,137 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
         e.stopPropagation();
         onSelectEntry?.(sectionId, entryId);
       },
-      title: "Click to edit this piece",
+      title: "Click to focus & edit in center editor",
       className: `cursor-pointer rounded-sm transition-shadow ${
         isSelected
-          ? "ring-2 ring-sky-500/70 ring-offset-2 ring-offset-white bg-sky-500/[0.04]"
+          ? "ring-2 ring-sky-500/75 ring-offset-2 ring-offset-white bg-sky-500/[0.05]"
           : "hover:ring-1 hover:ring-sky-500/45 hover:ring-offset-2 hover:ring-offset-white"
       }`,
     };
   };
 
-  const renderSectionBlock = (
+  const renderEntriesList = (
     sec: ResolvedResumeSection,
     variant: "main" | "side",
   ) => {
     const visEntries = sec.entries.filter((e) => e.entry.visible);
-    if (visEntries.length === 0) return null;
-
-    const isEditorial = style.templateId === "minimal-editorial";
-    const isModern = style.templateId === "modern-executive";
-
     return (
-      <section
-        key={sec.section.id}
-        style={{ marginBottom: `${style.sectionGapPx}px` }}
-        className="last:mb-0"
-      >
-        <div
-          className="flex items-center gap-2 mb-1.5"
-          style={{
-            borderBottom: isEditorial
-              ? "1px solid #d4d4d8"
-              : isModern
-                ? `1.5px solid ${accent}40`
-                : `1px solid ${accent}`,
-            paddingBottom: "2px",
-          }}
-        >
-          <h2
-            style={{
-              fontSize: `${baseFontPx * (variant === "side" ? 0.92 : 1.02)}px`,
-              fontWeight: 700,
-              letterSpacing: isEditorial ? "0.08em" : "0.06em",
-              textTransform: "uppercase",
-              color: isEditorial ? "#18181b" : accent,
-            }}
-          >
-            {sec.section.heading}
-          </h2>
-        </div>
+      <div className={isJake ? "space-y-1.5" : "space-y-2"}>
+        {visEntries.map((item) => {
+          const interactiveProps = getInteractiveEntryProps(
+            sec.section.id,
+            item.entry.id,
+          );
 
-        <div className="space-y-2">
-          {visEntries.map((item) => {
-            const interactiveProps = getInteractiveEntryProps(
-              sec.section.id,
-              item.entry.id,
+          if (sec.section.kind === "summary") {
+            return (
+              <p
+                key={item.entry.id}
+                {...interactiveProps}
+                style={{
+                  fontSize: `${baseFontPx}px`,
+                  lineHeight: style.lineHeight,
+                  color: "#27272a",
+                }}
+              >
+                {item.summary}
+              </p>
             );
+          }
 
-            if (sec.section.kind === "summary") {
-              return (
-                <p
-                  key={item.entry.id}
-                  {...interactiveProps}
-                  style={{
-                    fontSize: `${baseFontPx}px`,
-                    lineHeight: style.lineHeight,
-                    color: "#27272a",
-                  }}
-                >
-                  {item.summary}
-                </p>
-              );
-            }
-
-            if (sec.section.kind === "skills") {
-              return (
-                <div
-                  key={item.entry.id}
-                  {...interactiveProps}
-                  style={{ lineHeight: style.lineHeight }}
-                >
-                  {item.title && (
-                    <span
-                      style={{
-                        fontWeight: 700,
-                        fontSize: `${baseFontPx * 0.96}px`,
-                        color: "#18181b",
-                      }}
-                    >
-                      {item.title}
-                      {item.tags.length > 0 || item.summary ? ": " : ""}
-                    </span>
-                  )}
-                  <span
-                    style={{
-                      fontSize: `${baseFontPx * 0.94}px`,
-                      color: "#3f3f46",
-                    }}
-                  >
-                    {item.tags.length > 0
-                      ? item.tags.join(", ")
-                      : item.summary}
-                  </span>
-                </div>
-              );
-            }
-
-            const rightParts =
-              variant === "side"
-                ? [item.dateText].filter(Boolean)
-                : [item.location, item.dateText].filter(Boolean);
-
+          if (sec.section.kind === "skills") {
             return (
               <div
                 key={item.entry.id}
                 {...interactiveProps}
-                className={`break-inside-avoid ${interactiveProps.className ?? ""}`}
+                style={{ lineHeight: style.lineHeight }}
               >
+                {item.title && (
+                  <span
+                    style={{
+                      fontWeight: 700,
+                      fontSize: `${baseFontPx * 0.96}px`,
+                      color: "#18181b",
+                    }}
+                  >
+                    {item.title}
+                    {item.tags.length > 0 || item.summary ? ": " : ""}
+                  </span>
+                )}
+                <span
+                  style={{
+                    fontSize: `${baseFontPx * 0.94}px`,
+                    color: "#3f3f46",
+                  }}
+                >
+                  {item.tags.length > 0 ? item.tags.join(", ") : item.summary}
+                </span>
+              </div>
+            );
+          }
+
+          const rightParts =
+            variant === "side"
+              ? [item.dateText].filter(Boolean)
+              : isHarvard || isJake
+                ? [item.dateText, item.location].filter(Boolean)
+                : [item.location, item.dateText].filter(Boolean);
+
+          return (
+            <div
+              key={item.entry.id}
+              {...interactiveProps}
+              className={`break-inside-avoid ${interactiveProps.className ?? ""}`}
+            >
+              {isHarvard ? (
+                <>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span
+                      style={{
+                        fontWeight: 700,
+                        fontSize: `${baseFontPx * 1.02}px`,
+                        color: "#111827",
+                      }}
+                    >
+                      {item.subtitle || item.title}
+                    </span>
+                    {item.location && (
+                      <span
+                        style={{
+                          fontSize: `${baseFontPx * 0.92}px`,
+                          color: "#374151",
+                        }}
+                      >
+                        {item.location}
+                      </span>
+                    )}
+                  </div>
+                  {(item.subtitle ? item.title : "") || item.dateText ? (
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span
+                        style={{
+                          fontStyle: "italic",
+                          fontSize: `${baseFontPx * 0.97}px`,
+                          color: "#1f2937",
+                        }}
+                      >
+                        {item.subtitle ? item.title : ""}
+                      </span>
+                      {item.dateText && (
+                        <span
+                          className="shrink-0 font-mono-tabular"
+                          style={{
+                            fontSize: `${baseFontPx * 0.88}px`,
+                            color: "#4b5563",
+                          }}
+                        >
+                          {item.dateText}
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
+                </>
+              ) : (
                 <div className="flex items-baseline justify-between gap-3">
                   <div className="min-w-0">
                     <span
@@ -209,12 +234,13 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
                     {item.subtitle && variant !== "side" && (
                       <span
                         style={{
-                          fontWeight: 500,
+                          fontWeight: isJake ? 400 : 500,
+                          fontStyle: isJake ? "italic" : "normal",
                           fontSize: `${baseFontPx * 0.98}px`,
                           color: "#3f3f46",
                         }}
                       >
-                        {" — "}
+                        {isJake ? " | " : " — "}
                         {item.subtitle}
                       </span>
                     )}
@@ -231,54 +257,125 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
                     </span>
                   )}
                 </div>
+              )}
 
-                {item.subtitle && variant === "side" && (
-                  <div
-                    style={{
-                      fontSize: `${baseFontPx * 0.92}px`,
-                      color: "#52525b",
-                    }}
-                  >
-                    {item.subtitle}
-                  </div>
-                )}
+              {item.subtitle && variant === "side" && (
+                <div
+                  style={{
+                    fontSize: `${baseFontPx * 0.92}px`,
+                    color: "#52525b",
+                  }}
+                >
+                  {item.subtitle}
+                </div>
+              )}
 
-                {item.summary && (
-                  <p
-                    className="mt-0.5"
-                    style={{
-                      fontSize: `${baseFontPx * 0.96}px`,
-                      lineHeight: style.lineHeight,
-                      color: "#27272a",
-                    }}
-                  >
-                    {item.summary}
-                  </p>
-                )}
+              {item.summary && (
+                <p
+                  className="mt-0.5"
+                  style={{
+                    fontSize: `${baseFontPx * 0.96}px`,
+                    lineHeight: style.lineHeight,
+                    color: "#27272a",
+                  }}
+                >
+                  {item.summary}
+                </p>
+              )}
 
-                {item.visibleBullets.length > 0 && (
-                  <ul
-                    className="mt-1 pl-4 space-y-0.5 list-disc"
-                    style={{
-                      fontSize: `${baseFontPx * 0.96}px`,
-                      lineHeight: style.lineHeight,
-                      color: "#27272a",
-                    }}
-                  >
-                    {item.visibleBullets.map((b) => (
-                      <li key={b.id}>{b.text}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+              {item.visibleBullets.length > 0 && (
+                <ul
+                  className={`${isJake ? "mt-0.5" : "mt-1"} pl-4 space-y-0.5 list-disc`}
+                  style={{
+                    fontSize: `${baseFontPx * 0.95}px`,
+                    lineHeight: style.lineHeight,
+                    color: "#27272a",
+                  }}
+                >
+                  {item.visibleBullets.map((b) => (
+                    <li key={b.id}>{b.text}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderSectionBlock = (
+    sec: ResolvedResumeSection,
+    variant: "main" | "side",
+  ) => {
+    const visEntries = sec.entries.filter((e) => e.entry.visible);
+    if (visEntries.length === 0) return null;
+
+    if (isSwiss && variant === "main") {
+      return (
+        <section
+          key={sec.section.id}
+          style={{ marginBottom: `${style.sectionGapPx}px` }}
+          className="last:mb-0 grid grid-cols-[22%_1fr] gap-4 pt-2 border-t border-black/10 first:border-t-0 first:pt-0"
+        >
+          <div>
+            <h2
+              style={{
+                fontSize: `${baseFontPx * 0.88}px`,
+                fontWeight: 700,
+                letterSpacing: "0.06em",
+                textTransform: "uppercase",
+                color: accent,
+              }}
+            >
+              {sec.section.heading}
+            </h2>
+          </div>
+          <div>{renderEntriesList(sec, variant)}</div>
+        </section>
+      );
+    }
+
+    return (
+      <section
+        key={sec.section.id}
+        style={{ marginBottom: `${style.sectionGapPx}px` }}
+        className="last:mb-0"
+      >
+        <div
+          className="flex items-center gap-2 mb-1.5"
+          style={{
+            borderBottom:
+              isEditorial || isHarvard
+                ? "1px solid #d4d4d8"
+                : isJake
+                  ? "1px solid #18181b"
+                  : isModern
+                    ? `1.5px solid ${accent}40`
+                    : `1px solid ${accent}`,
+            paddingBottom: "2px",
+          }}
+        >
+          <h2
+            style={{
+              fontSize: `${baseFontPx * (variant === "side" ? 0.92 : 1.02)}px`,
+              fontWeight: 700,
+              letterSpacing: isEditorial || isHarvard ? "0.08em" : "0.06em",
+              textTransform: isHarvard ? "uppercase" : "uppercase",
+              color:
+                isEditorial || isHarvard || isJake ? "#18181b" : accent,
+            }}
+          >
+            {sec.section.heading}
+          </h2>
         </div>
+
+        {renderEntriesList(sec, variant)}
       </section>
     );
   };
 
-  const renderContactLine = (onDark = false) => {
+  const renderContactLine = (onDark = false, centeredOverride?: boolean) => {
     if (!resolved.header) return null;
     const h = resolved.header;
     const items = [
@@ -290,29 +387,25 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
     ].filter(Boolean);
 
     if (items.length === 0) return null;
+    const centered = centeredOverride ?? style.headerAlign === "center";
     return (
       <div
         className="flex flex-wrap gap-x-2.5 gap-y-0.5 mt-1"
         style={{
-          justifyContent:
-            style.headerAlign === "center" ? "center" : "flex-start",
+          justifyContent: centered ? "center" : "flex-start",
           fontSize: `${baseFontPx * 0.88}px`,
           color: onDark ? "rgba(255,255,255,0.9)" : "#52525b",
         }}
       >
         {items.map((txt, i) => (
           <React.Fragment key={`${txt}-${i}`}>
-            {i > 0 && <span aria-hidden="true">·</span>}
+            {i > 0 && <span aria-hidden="true">{isJake ? "|" : "·"}</span>}
             <span>{txt}</span>
           </React.Fragment>
         ))}
       </div>
     );
   };
-
-  const isEditorial = style.templateId === "minimal-editorial";
-  const isModern = style.templateId === "modern-executive";
-  const isTwoCol = style.templateId === "compact-two-col";
 
   const sideSections = isTwoCol
     ? visibleSections.filter(
@@ -332,6 +425,14 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
     ? visibleSections.filter((s) => !sideSections.includes(s))
     : visibleSections;
 
+  const effectiveHeaderCentered =
+    isHarvard || isJake || style.headerAlign === "center";
+
+  const resolvedFontFamily =
+    isEditorial || isHarvard
+      ? "'Source Serif 4', Georgia, serif"
+      : fontStack;
+
   return (
     <div
       ref={sheetRef}
@@ -339,9 +440,7 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
       style={{
         width: `${paper.width}px`,
         minHeight: `${paper.height}px`,
-        fontFamily: isEditorial
-          ? "'Source Serif 4', Georgia, serif"
-          : fontStack,
+        fontFamily: resolvedFontFamily,
         fontSize: `${baseFontPx}px`,
         lineHeight: style.lineHeight,
         boxSizing: "border-box",
@@ -422,7 +521,7 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
             : `${paddingPx}px`,
         }}
       >
-        {/* Classic ATS / Minimal Editorial / Two-Column Header */}
+        {/* Standard / Harvard / Jake / Swiss / Two-Col Header */}
         {showHeader && !isModern && resolved.header && (
           <header
             onClick={
@@ -444,21 +543,27 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
                 : undefined
             }
             style={{
-              textAlign: style.headerAlign === "center" ? "center" : "left",
-              paddingBottom: "10px",
+              textAlign: effectiveHeaderCentered ? "center" : "left",
+              paddingBottom: isJake ? "6px" : "10px",
               marginBottom: `${style.sectionGapPx}px`,
-              borderBottom: isEditorial
-                ? "1px solid #d4d4d8"
-                : `2px solid ${accent}`,
+              borderBottom:
+                isEditorial || isHarvard
+                  ? "1px solid #d4d4d8"
+                  : isJake
+                    ? "none"
+                    : isSwiss
+                      ? `2px solid ${accent}`
+                      : `2px solid ${accent}`,
             }}
           >
             <h1
               style={{
-                fontSize: `${baseFontPx * 2.05}px`,
-                fontWeight: isEditorial ? 600 : 700,
-                letterSpacing: "-0.02em",
+                fontSize: `${baseFontPx * (isJake ? 2.15 : 2.05)}px`,
+                fontWeight: isEditorial || isHarvard ? 600 : 700,
+                letterSpacing: isSwiss ? "-0.03em" : "-0.02em",
                 lineHeight: 1.15,
-                color: isEditorial ? "#18181b" : accent,
+                color:
+                  isEditorial || isHarvard || isJake ? "#18181b" : accent,
               }}
             >
               {resolved.header.fullName}
@@ -466,7 +571,7 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
             {resolved.header.headline && (
               <div
                 style={{
-                  fontSize: `${baseFontPx * 1.05}px`,
+                  fontSize: `${baseFontPx * 1.03}px`,
                   color: "#3f3f46",
                   marginTop: "2px",
                   fontWeight: 500,
@@ -475,11 +580,11 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
                 {resolved.header.headline}
               </div>
             )}
-            {renderContactLine(false)}
+            {renderContactLine(false, effectiveHeaderCentered)}
           </header>
         )}
 
-        {isTwoCol ? (
+        {isTwoColLeft ? (
           <div
             className="grid gap-6"
             style={{ gridTemplateColumns: "31% 1fr" }}
@@ -493,6 +598,21 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
             <main>
               {mainSections.map((sec) => renderSectionBlock(sec, "main"))}
             </main>
+          </div>
+        ) : isTwoColRight ? (
+          <div
+            className="grid gap-6"
+            style={{ gridTemplateColumns: "1fr 31%" }}
+          >
+            <main>
+              {mainSections.map((sec) => renderSectionBlock(sec, "main"))}
+            </main>
+            <aside
+              className="rounded-md p-3 self-start"
+              style={{ backgroundColor: `${accent}0d` }}
+            >
+              {sideSections.map((sec) => renderSectionBlock(sec, "side"))}
+            </aside>
           </div>
         ) : (
           <div>

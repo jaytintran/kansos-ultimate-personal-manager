@@ -91,7 +91,27 @@ export const RESUME_TEMPLATE_OPTIONS: Array<{
   {
     id: "compact-two-col",
     label: "Compact Two-Column",
-    tagline: "Skills-forward sidebar paired with main experience flow",
+    tagline: "Skills-forward left sidebar paired with main experience flow",
+  },
+  {
+    id: "harvard-academic",
+    label: "Harvard Classic",
+    tagline: "Centered serif header & timeless academic/finance rules",
+  },
+  {
+    id: "jake-tech",
+    label: "Jake's SWE",
+    tagline: "High-density LaTeX-style tech layout with crisp dividers",
+  },
+  {
+    id: "swiss-grid",
+    label: "Swiss Grid",
+    tagline: "Modernist left-rail section labels & clean right prose",
+  },
+  {
+    id: "timeline-accent",
+    label: "Executive Split",
+    tagline: "Main experience left column with right skills & credentials",
   },
 ];
 
@@ -818,7 +838,11 @@ export function normalizeResumeStyle(
       raw?.templateId === "classic-ats" ||
       raw?.templateId === "modern-executive" ||
       raw?.templateId === "minimal-editorial" ||
-      raw?.templateId === "compact-two-col"
+      raw?.templateId === "compact-two-col" ||
+      raw?.templateId === "harvard-academic" ||
+      raw?.templateId === "jake-tech" ||
+      raw?.templateId === "swiss-grid" ||
+      raw?.templateId === "timeline-accent"
         ? raw.templateId
         : DEFAULT_RESUME_STYLE.templateId,
     paperSize:
@@ -1515,3 +1539,33 @@ export function createSeedResumeData(todayKey: string): {
 
   return { resumeBank, resumes };
 }
+
+export function formatResumeCompactTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 14) return `${diffDay}d ago`;
+  try {
+    return new Date(ts).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    });
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+export function isTwoColumnResumeTemplate(
+  templateId: ResumeTemplateId,
+): boolean {
+  return (
+    templateId === "compact-two-col" || templateId === "timeline-accent"
+  );
+}
+

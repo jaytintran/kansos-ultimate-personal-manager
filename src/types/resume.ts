@@ -16,7 +16,11 @@ export type ResumeTemplateId =
   | "classic-ats"
   | "modern-executive"
   | "minimal-editorial"
-  | "compact-two-col";
+  | "compact-two-col"
+  | "harvard-academic"
+  | "jake-tech"
+  | "swiss-grid"
+  | "timeline-accent";
 
 export type ResumeStatus =
   | "drafting"
