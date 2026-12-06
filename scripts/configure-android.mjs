@@ -70,6 +70,21 @@ if (fs.existsSync(manifestPath)) {
     changed = true;
   }
 
+  // Ensure android:enableOnBackInvokedCallback="true" on <application> (required on API 33-36 so OnBackPressedDispatcher receives edge-swipe back)
+  if (/android:enableOnBackInvokedCallback="false"/.test(manifest)) {
+    manifest = manifest.replace(
+      /android:enableOnBackInvokedCallback="false"/g,
+      'android:enableOnBackInvokedCallback="true"'
+    );
+    changed = true;
+  } else if (!manifest.includes('android:enableOnBackInvokedCallback=')) {
+    manifest = manifest.replace(
+      '<application',
+      '<application\n        android:enableOnBackInvokedCallback="true"'
+    );
+    changed = true;
+  }
+
   // Ensure KansoMediaPlaybackService is registered inside <application>
   if (!manifest.includes('android:name=".KansoMediaPlaybackService"')) {
     const serviceTag =
@@ -101,9 +116,20 @@ if (fs.existsSync(manifestPath)) {
     changed = true;
   }
 
+  // Ensure MainActivity explicitly opts into OnBackInvokedCallback="true" as well
+  const activityMatch = manifest.match(/<activity[\s\S]*?android:name="\.MainActivity"[\s\S]*?>/);
+  if (activityMatch && !activityMatch[0].includes('android:enableOnBackInvokedCallback=')) {
+    const updatedTag = activityMatch[0].replace(
+      'android:name=".MainActivity"',
+      'android:name=".MainActivity"\n            android:enableOnBackInvokedCallback="true"'
+    );
+    manifest = manifest.replace(activityMatch[0], updatedTag);
+    changed = true;
+  }
+
   if (changed) {
     fs.writeFileSync(manifestPath, manifest, 'utf8');
-    console.log('[Kanso Android] Updated AndroidManifest.xml (permissions, mediaPlayback service & rotation configChanges).');
+    console.log('[Kanso Android] Updated AndroidManifest.xml (permissions, mediaPlayback service, predictive back & rotation configChanges).');
   } else {
     console.log('[Kanso Android] AndroidManifest.xml is already configured.');
   }
@@ -153,6 +179,7 @@ const kansoWebViewSource = `package com.kanso.workspace;
 
 import android.content.Context;
 import android.util.AttributeSet;
+import android.view.KeyEvent;
 import android.view.View;
 import com.getcapacitor.CapacitorWebView;
 
@@ -160,6 +187,14 @@ public class KansoWebView extends CapacitorWebView {
 
     public KansoWebView(Context context, AttributeSet attrs) {
         super(context, attrs);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            return false;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
@@ -1437,10 +1472,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Looper;
 import android.view.View;
 import android.view.Window;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -1454,6 +1491,13 @@ public class MainActivity extends BridgeActivity {
     public static final String CHROME_DARK_KEY = "chrome_is_dark";
     public static volatile boolean backgroundAudioActive = false;
     private boolean lastImeVisible = false;
+
+    private final OnBackPressedCallback kansoBackCallback = new OnBackPressedCallback(true) {
+        @Override
+        public void handleOnBackPressed() {
+            dispatchBackPressedToWebView();
+        }
+    };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -1488,6 +1532,27 @@ public class MainActivity extends BridgeActivity {
         }
 
         configureWebViewForMedia();
+
+        getOnBackPressedDispatcher().addCallback(this, kansoBackCallback);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        getOnBackPressedDispatcher().onBackPressed();
+    }
+
+    private void dispatchBackPressedToWebView() {
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            return;
+        }
+        final WebView webView = this.bridge.getWebView();
+        final String js = "(function(){window.dispatchEvent(new CustomEvent('kanso:android-back'));})();";
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            webView.evaluateJavascript(js, null);
+        } else {
+            webView.post(() -> webView.evaluateJavascript(js, null));
+        }
     }
 
     private void dispatchImeChangeToWebView(boolean open) {

@@ -26,6 +26,7 @@ import {
   RESUME_STATUS_OPTIONS,
   RESUME_TEMPLATE_OPTIONS,
 } from "../../lib/resumeUtils";
+import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import { ResumeCoverThumbnail } from "./ResumeCoverThumbnail";
 
 interface ResumesShelfProps {
@@ -69,6 +70,10 @@ export const ResumesShelf: React.FC<ResumesShelfProps> = ({
   const [statusFilter, setStatusFilter] = useState<ResumeStatus | "all">("all");
   const [showArchived, setShowArchived] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useBackHandler(Boolean(confirmDeleteId), BACK_PRIORITY.CONFIRM, () => {
+    setConfirmDeleteId(null);
+  });
 
   const templateLabelMap = useMemo(
     () =>

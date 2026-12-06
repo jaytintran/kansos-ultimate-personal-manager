@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Looper;
 import android.view.View;
 import android.view.Window;
 import android.webkit.WebSettings;
@@ -24,6 +25,13 @@ public class MainActivity extends BridgeActivity {
     public static final String CHROME_DARK_KEY = "chrome_is_dark";
     public static volatile boolean backgroundAudioActive = false;
     private boolean lastImeVisible = false;
+
+    private final OnBackPressedCallback kansoBackCallback = new OnBackPressedCallback(true) {
+        @Override
+        public void handleOnBackPressed() {
+            dispatchBackPressedToWebView();
+        }
+    };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -59,12 +67,13 @@ public class MainActivity extends BridgeActivity {
 
         configureWebViewForMedia();
 
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                dispatchBackPressedToWebView();
-            }
-        });
+        getOnBackPressedDispatcher().addCallback(this, kansoBackCallback);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        getOnBackPressedDispatcher().onBackPressed();
     }
 
     private void dispatchBackPressedToWebView() {
@@ -72,8 +81,12 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         final WebView webView = this.bridge.getWebView();
-        final String js = "window.dispatchEvent(new CustomEvent('kanso:android-back'));";
-        webView.post(() -> webView.evaluateJavascript(js, null));
+        final String js = "(function(){window.dispatchEvent(new CustomEvent('kanso:android-back'));})();";
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            webView.evaluateJavascript(js, null);
+        } else {
+            webView.post(() -> webView.evaluateJavascript(js, null));
+        }
     }
 
     private void dispatchImeChangeToWebView(boolean open) {

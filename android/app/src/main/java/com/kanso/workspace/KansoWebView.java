@@ -2,6 +2,7 @@ package com.kanso.workspace;
 
 import android.content.Context;
 import android.util.AttributeSet;
+import android.view.KeyEvent;
 import android.view.View;
 import com.getcapacitor.CapacitorWebView;
 
@@ -9,6 +10,14 @@ public class KansoWebView extends CapacitorWebView {
 
     public KansoWebView(Context context, AttributeSet attrs) {
         super(context, attrs);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            return false;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
