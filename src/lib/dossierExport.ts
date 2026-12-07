@@ -13,7 +13,11 @@ import type {
   ResumeSkillItem,
   ResumeSummaryItem,
 } from "../types/dossier";
-import { dossierUid, normalizeDossierBio } from "./dossierUtils";
+import {
+  dossierUid,
+  getOrderedVisibleSkillGroups,
+  normalizeDossierBio,
+} from "./dossierUtils";
 
 export function resumeToMarkdown(resume: DossierResume): string {
   const lines: string[] = [];
@@ -68,15 +72,10 @@ export function resumeToMarkdown(resume: DossierResume): string {
         lines.push("");
       }
     } else if (sec.kind === "skills") {
-      const grouped = new Map<string, string[]>();
-      for (const sk of visibleItems as ResumeSkillItem[]) {
-        const cat = sk.category || "Skills";
-        const arr = grouped.get(cat) ?? [];
-        arr.push(sk.name);
-        grouped.set(cat, arr);
-      }
-      for (const [cat, list] of grouped) {
-        lines.push(`- **${cat}**: ${list.join(", ")}`);
+      const groups = getOrderedVisibleSkillGroups(sec);
+      if (groups.length === 0) continue;
+      for (const [cat, list] of groups) {
+        lines.push(`- **${cat}**: ${list.map((s) => s.name).join(", ")}`);
       }
       lines.push("");
     } else if (sec.kind === "custom") {

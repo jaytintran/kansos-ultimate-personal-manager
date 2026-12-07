@@ -25,9 +25,19 @@ export type BioSlotTarget =
   | { kind: "header" }
   | { kind: ResumeSectionKind; bioCustomSectionId?: string };
 
+export interface BioSlotAnchorRect {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+}
+
 interface BioSlotPickerProps {
   open: boolean;
   target: BioSlotTarget | null;
+  anchorRect?: BioSlotAnchorRect | null;
   bio: DossierBio;
   alreadySlottedIds: Set<string>;
   onClose: () => void;
@@ -36,6 +46,7 @@ interface BioSlotPickerProps {
   onSlotTimeline?: (item: BioTimelineEntry) => void;
   onSlotProject?: (item: BioProjectItem) => void;
   onToggleSkill?: (token: BioSkillToken, group: BioSkillGroup) => void;
+  onSlotSkillGroup?: (group: BioSkillGroup) => void;
   onAddCustomSkill?: (name: string, category?: string) => void;
   onSlotCustom?: (
     sec: BioCustomSection,
@@ -46,6 +57,7 @@ interface BioSlotPickerProps {
 export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
   open,
   target,
+  anchorRect,
   bio,
   alreadySlottedIds,
   onClose,
@@ -54,6 +66,7 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
   onSlotTimeline,
   onSlotProject,
   onToggleSkill,
+  onSlotSkillGroup,
   onAddCustomSkill,
   onSlotCustom,
 }) => {
@@ -183,6 +196,17 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
     return bio.customSections;
   }, [bio.customSections, target]);
 
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setIsDesktop(window.innerWidth >= 768);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
   if (!open || !target) return null;
 
   const sectionLabel =
@@ -200,46 +224,91 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 ? "Skills"
                 : "Custom Bio Items";
 
+  const useDesktopPopover = isDesktop && Boolean(anchorRect);
+  let popoverStyle: React.CSSProperties | undefined;
+  if (useDesktopPopover && anchorRect && typeof window !== "undefined") {
+    const popWidth = Math.min(440, window.innerWidth - 24);
+    const popMaxHeight = Math.min(480, window.innerHeight - 32);
+    const left = Math.max(
+      12,
+      Math.min(anchorRect.right - popWidth, window.innerWidth - popWidth - 12),
+    );
+    const spaceBelow = window.innerHeight - anchorRect.bottom - 16;
+    const spaceAbove = anchorRect.top - 16;
+    const openAbove = spaceBelow < 280 && spaceAbove > spaceBelow;
+    popoverStyle = {
+      position: "fixed",
+      left: `${Math.round(left)}px`,
+      width: `${Math.round(popWidth)}px`,
+      maxHeight: `${Math.round(
+        openAbove ? Math.min(popMaxHeight, spaceAbove) : Math.min(popMaxHeight, Math.max(260, spaceBelow)),
+      )}px`,
+      ...(openAbove
+        ? { bottom: `${Math.round(window.innerHeight - anchorRect.top + 6)}px` }
+        : { top: `${Math.round(anchorRect.bottom + 6)}px` }),
+      backgroundColor: "var(--bg-elevated)",
+      borderColor: "var(--border-strong)",
+      color: "var(--text-primary)",
+      boxShadow: "var(--shadow-popover)",
+    };
+  }
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-4"
-      style={{ backgroundColor: "rgba(0, 0, 0, 0.35)" }}
+      className={
+        useDesktopPopover
+          ? "fixed inset-0 z-50"
+          : "fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-4"
+      }
+      style={{
+        backgroundColor: useDesktopPopover
+          ? "transparent"
+          : "rgba(0, 0, 0, 0.35)",
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
         ref={panelRef}
-        className="w-full md:max-w-[540px] h-[80vh] md:h-auto md:max-h-[78vh] rounded-t-2xl md:rounded-xl border flex flex-col overflow-hidden shadow-xl"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-subtle)",
-          color: "var(--text-primary)",
-        }}
+        className={
+          useDesktopPopover
+            ? "rounded-xl border flex flex-col overflow-hidden"
+            : "w-full md:max-w-[500px] h-[80vh] md:h-auto md:max-h-[78vh] rounded-t-2xl md:rounded-xl border flex flex-col overflow-hidden shadow-xl"
+        }
+        style={
+          useDesktopPopover
+            ? popoverStyle
+            : {
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-strong)",
+                color: "var(--text-primary)",
+              }
+        }
         role="dialog"
         aria-label={`Slot ${sectionLabel} from Bio`}
       >
         {/* Top Header */}
         <div
-          className="px-4 py-3 border-b flex items-center justify-between gap-3 shrink-0"
-          style={{ borderColor: "var(--border-subtle)" }}
+          className="px-3.5 py-2.5 border-b flex items-center justify-between gap-3 shrink-0"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-surface-subtle)",
+          }}
         >
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold truncate">
-              Slot from Bio — {sectionLabel}
+            <h3 className="text-xs font-semibold truncate">
+              Slot from Bio · {sectionLabel}
             </h3>
-            <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>
-              Click any item to add it into this resume section
-            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center hover:opacity-80 cursor-pointer"
+            className="h-7 w-7 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             aria-label="Close picker"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
@@ -574,50 +643,106 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 <EmptyPickerState label="No matching skills in Bio yet." />
               )}
 
-              {filteredSkillGroups.map((group) => (
-                <div key={group.id} className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
-                      {group.category}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        for (const tok of group.skills) {
-                          if (!alreadySlottedIds.has(tok.id)) {
-                            onToggleSkill?.(tok, group);
-                          }
-                        }
-                      }}
-                      className="text-[11px] font-medium hover:underline cursor-pointer"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      Select all in group
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {group.skills.map((tok) => {
-                      const active = alreadySlottedIds.has(tok.id);
-                      return (
-                        <button
-                          key={tok.id}
-                          type="button"
-                          onClick={() => onToggleSkill?.(tok, group)}
-                          className="min-h-[32px] px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                          style={{
-                            backgroundColor: active ? "var(--accent)" : "var(--bg-canvas)",
-                            borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-                            color: active ? "var(--accent-fg)" : "var(--text-primary)",
-                          }}
+              {filteredSkillGroups.map((group) => {
+                const slottedCount = group.skills.filter((tok) =>
+                  alreadySlottedIds.has(tok.id),
+                ).length;
+                const allSlotted =
+                  group.skills.length > 0 && slottedCount === group.skills.length;
+                return (
+                  <div
+                    key={group.id}
+                    className="rounded-lg border p-2.5 space-y-2"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="text-xs font-semibold truncate"
+                          style={{ color: "var(--text-primary)" }}
                         >
-                          {active && <Check className="w-3 h-3 shrink-0" />}
-                          <span>{tok.name}</span>
-                        </button>
-                      );
-                    })}
+                          {group.category}
+                        </span>
+                        <span
+                          className="text-[11px] tabular-nums shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {slottedCount}/{group.skills.length}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={allSlotted}
+                        onClick={() => {
+                          if (onSlotSkillGroup) {
+                            onSlotSkillGroup(group);
+                          } else {
+                            for (const tok of group.skills) {
+                              if (!alreadySlottedIds.has(tok.id)) {
+                                onToggleSkill?.(tok, group);
+                              }
+                            }
+                          }
+                        }}
+                        className="h-6 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-default whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+                        style={{
+                          backgroundColor: allSlotted
+                            ? "var(--bg-surface)"
+                            : "var(--accent-soft)",
+                          borderColor: allSlotted
+                            ? "var(--border-subtle)"
+                            : "var(--accent)",
+                          color: allSlotted
+                            ? "var(--text-muted)"
+                            : "var(--accent)",
+                        }}
+                      >
+                        {allSlotted ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            <span>Category Slotted</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="w-3 h-3" />
+                            <span>Slot Category</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {group.skills.map((tok) => {
+                        const active = alreadySlottedIds.has(tok.id);
+                        return (
+                          <button
+                            key={tok.id}
+                            type="button"
+                            onClick={() => onToggleSkill?.(tok, group)}
+                            className="min-h-[30px] px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent)"
+                                : "var(--bg-surface)",
+                              borderColor: active
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: active
+                                ? "var(--accent-fg)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            {active && <Check className="w-3 h-3 shrink-0" />}
+                            <span>{tok.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 

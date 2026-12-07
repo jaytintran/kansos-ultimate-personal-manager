@@ -52,6 +52,15 @@ import {
   triggerDownloadText,
 } from "../../lib/dossierExport";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
+import {
+  useDossierDnd,
+  type DossierDragItemMeta,
+  type DossierDropTarget,
+} from "./useDossierDnd";
+import {
+  DossierDragFloatingPill,
+  DossierInsertionLine,
+} from "./DossierUi";
 
 type BioSubTabId =
   | "headers"
@@ -76,14 +85,26 @@ interface BioViewProps {
   onToast: (text: string, tone?: "neutral" | "success" | "error") => void;
 }
 
+function reorderByTarget<T extends { id: string }>(
+  arr: T[],
+  draggedId: string,
+  targetId: string,
+  position: "before" | "after",
+): T[] {
+  const fromIdx = arr.findIndex((x) => x.id === draggedId);
+  const targetIdx = arr.findIndex((x) => x.id === targetId);
+  if (fromIdx < 0 || targetIdx < 0 || draggedId === targetId) return arr;
+  const next = [...arr];
+  const [picked] = next.splice(fromIdx, 1);
+  const adjustedTarget = next.findIndex((x) => x.id === targetId);
+  if (adjustedTarget < 0) return arr;
+  const insertIdx = position === "before" ? adjustedTarget : adjustedTarget + 1;
+  next.splice(insertIdx, 0, picked);
+  return next;
+}
+
 function moveArrayItem<T>(arr: T[], from: number, to: number): T[] {
-  if (
-    from < 0 ||
-    to < 0 ||
-    from >= arr.length ||
-    to >= arr.length ||
-    from === to
-  ) {
+  if (from < 0 || from >= arr.length || to < 0 || to >= arr.length || from === to) {
     return arr;
   }
   const next = [...arr];
@@ -296,12 +317,6 @@ export const BioView: React.FC<BioViewProps> = ({
   const [importText, setImportText] = useState("");
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
 
-  // Dragging item ID tracking per section
-  const [dragItem, setDragItem] = useState<{
-    section: string;
-    id: string;
-  } | null>(null);
-
   useBackHandler(ioModalOpen, BACK_PRIORITY.MODAL, () => setIoModalOpen(false));
 
   const q = searchQuery.trim().toLowerCase();
@@ -312,6 +327,122 @@ export const BioView: React.FC<BioViewProps> = ({
       : undefined;
     onCommit(nextBio, nextResumes);
   };
+
+  const handleDndCommit = (
+    dragItem: DossierDragItemMeta,
+    target: DossierDropTarget,
+  ) => {
+    if (
+      target.type === "container" &&
+      target.containerId.startsWith("track:")
+    ) {
+      const [, kind, trackId] = target.containerId.split(":");
+      if (
+        (kind === "experience" || kind === "education") &&
+        trackId &&
+        dragItem.kind === `timeline-${kind}`
+      ) {
+        const nextBio: DossierBio = {
+          ...bio,
+          timelineEntries: bio.timelineEntries.map((x) =>
+            x.id === dragItem.id
+              ? { ...x, trackId, updatedAt: new Date().toISOString() }
+              : x,
+          ),
+        };
+        updateBioAndPropagate(nextBio, dragItem.id);
+        onToast("Moved entry to track", "success");
+      }
+      return;
+    }
+
+    if (target.type !== "item") return;
+    if (dragItem.containerId === "headers" && target.containerId === "headers") {
+      updateBioAndPropagate({
+        ...bio,
+        headers: reorderByTarget(
+          bio.headers,
+          dragItem.id,
+          target.targetId,
+          target.position,
+        ),
+      });
+    } else if (
+      dragItem.containerId === "summaries" &&
+      target.containerId === "summaries"
+    ) {
+      updateBioAndPropagate({
+        ...bio,
+        summaries: reorderByTarget(
+          bio.summaries,
+          dragItem.id,
+          target.targetId,
+          target.position,
+        ),
+      });
+    } else if (
+      (dragItem.containerId === "timeline-experience" &&
+        target.containerId === "timeline-experience") ||
+      (dragItem.containerId === "timeline-education" &&
+        target.containerId === "timeline-education")
+    ) {
+      updateBioAndPropagate({
+        ...bio,
+        timelineEntries: reorderByTarget(
+          bio.timelineEntries,
+          dragItem.id,
+          target.targetId,
+          target.position,
+        ),
+      });
+    } else if (
+      dragItem.containerId === "projects" &&
+      target.containerId === "projects"
+    ) {
+      updateBioAndPropagate({
+        ...bio,
+        projects: reorderByTarget(
+          bio.projects,
+          dragItem.id,
+          target.targetId,
+          target.position,
+        ),
+      });
+    } else if (
+      dragItem.containerId === "skills" &&
+      target.containerId === "skills"
+    ) {
+      updateBioAndPropagate({
+        ...bio,
+        skillGroups: reorderByTarget(
+          bio.skillGroups,
+          dragItem.id,
+          target.targetId,
+          target.position,
+        ),
+      });
+    }
+  };
+
+  const dnd = useDossierDnd({
+    acceptDrop: (item, targetContainerId) => {
+      if (item.containerId === targetContainerId) return true;
+      if (
+        item.kind === "timeline-experience" &&
+        targetContainerId.startsWith("track:experience:")
+      ) {
+        return true;
+      }
+      if (
+        item.kind === "timeline-education" &&
+        targetContainerId.startsWith("track:education:")
+      ) {
+        return true;
+      }
+      return false;
+    },
+    onCommitDrop: handleDndCommit,
+  });
 
   // Filtered Views
   const visibleHeaders = useMemo(() => {
@@ -412,6 +543,41 @@ export const BioView: React.FC<BioViewProps> = ({
       );
     });
   }, [bio.skillGroups, pinnedOnly, q]);
+
+  useEffect(() => {
+    dnd.setContainerOrder(
+      "headers",
+      visibleHeaders.map((h) => h.id),
+    );
+    dnd.setContainerOrder(
+      "summaries",
+      visibleSummaries.map((s) => s.id),
+    );
+    dnd.setContainerOrder(
+      "timeline-experience",
+      visibleExperience.map((e) => e.id),
+    );
+    dnd.setContainerOrder(
+      "timeline-education",
+      visibleEducation.map((e) => e.id),
+    );
+    dnd.setContainerOrder(
+      "projects",
+      visibleProjects.map((p) => p.id),
+    );
+    dnd.setContainerOrder(
+      "skills",
+      visibleSkillGroups.map((g) => g.id),
+    );
+  }, [
+    dnd,
+    visibleHeaders,
+    visibleSummaries,
+    visibleExperience,
+    visibleEducation,
+    visibleProjects,
+    visibleSkillGroups,
+  ]);
 
   const visibleCustomSections = useMemo(() => {
     if (!q) return bio.customSections;
@@ -523,30 +689,38 @@ export const BioView: React.FC<BioViewProps> = ({
           >
             All
           </button>
-          {tracksForKind.map((tr) => (
-            <button
-              key={tr.id}
-              type="button"
-              onClick={() => setActiveTrackTab(tr.id)}
-              className="min-h-[34px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border inline-flex items-center gap-1.5"
-              style={{
-                backgroundColor:
-                  activeTrackTab === tr.id
+          {tracksForKind.map((tr) => {
+            const trackDropId = `track:${kind}:${tr.id}`;
+            const isTrackDropHot = dnd.isContainerDropActive(trackDropId);
+            return (
+              <button
+                key={tr.id}
+                ref={(el) => dnd.registerContainerRef(trackDropId, el)}
+                type="button"
+                onClick={() => setActiveTrackTab(tr.id)}
+                className="h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border inline-flex items-center gap-1.5 transition-colors"
+                style={{
+                  backgroundColor: isTrackDropHot
+                    ? "var(--accent-soft)"
+                    : activeTrackTab === tr.id
+                      ? "var(--accent)"
+                      : "var(--bg-surface)",
+                  borderColor: isTrackDropHot
                     ? "var(--accent)"
-                    : "var(--bg-surface)",
-                borderColor:
-                  activeTrackTab === tr.id
+                    : activeTrackTab === tr.id
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  color: isTrackDropHot
                     ? "var(--accent)"
-                    : "var(--border-subtle)",
-                color:
-                  activeTrackTab === tr.id
-                    ? "var(--accent-fg)"
-                    : "var(--text-secondary)",
-              }}
-            >
-              <span>{tr.label}</span>
-            </button>
-          ))}
+                    : activeTrackTab === tr.id
+                      ? "var(--accent-fg)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                <span>{tr.label}</span>
+              </button>
+            );
+          })}
           {isAddingThisTrack ? (
             <form
               onSubmit={(e) => {
@@ -747,62 +921,44 @@ export const BioView: React.FC<BioViewProps> = ({
               const moveRelativeToSibling = (delta: -1 | 1) => {
                 const sibling = entries[idx + delta];
                 if (!sibling) return;
-                const fromIdx = bio.timelineEntries.findIndex(
-                  (x) => x.id === entry.id,
-                );
-                const toIdx = bio.timelineEntries.findIndex(
-                  (x) => x.id === sibling.id,
-                );
-                if (fromIdx < 0 || toIdx < 0) return;
                 updateBioAndPropagate({
                   ...bio,
-                  timelineEntries: moveArrayItem(
+                  timelineEntries: reorderByTarget(
                     bio.timelineEntries,
-                    fromIdx,
-                    toIdx,
+                    entry.id,
+                    sibling.id,
+                    delta < 0 ? "before" : "after",
                   ),
                 });
               };
 
+              const dragMeta: DossierDragItemMeta = {
+                id: entry.id,
+                containerId: dragSectionKey,
+                kind: dragSectionKey,
+                label: entry.title || entry.organization || "Timeline entry",
+              };
+              const isDraggingThis = dnd.activeDrag?.item.id === entry.id;
+              const insertPos = dnd.getItemInsertionPosition(
+                dragSectionKey,
+                entry.id,
+              );
+
               return (
                 <div
                   key={entry.id}
-                  draggable={canReorderManually}
-                  onDragStart={() => {
-                    if (canReorderManually) {
-                      setDragItem({ section: dragSectionKey, id: entry.id });
-                    }
-                  }}
-                  onDragOver={(e) => {
-                    if (canReorderManually) e.preventDefault();
-                  }}
-                  onDrop={() => {
-                    if (!canReorderManually) return;
-                    if (!dragItem || dragItem.section !== dragSectionKey) return;
-                    const fromIdx = bio.timelineEntries.findIndex(
-                      (x) => x.id === dragItem.id,
-                    );
-                    const toIdx = bio.timelineEntries.findIndex(
-                      (x) => x.id === entry.id,
-                    );
-                    if (fromIdx >= 0 && toIdx >= 0) {
-                      updateBioAndPropagate({
-                        ...bio,
-                        timelineEntries: moveArrayItem(
-                          bio.timelineEntries,
-                          fromIdx,
-                          toIdx,
-                        ),
-                      });
-                    }
-                    setDragItem(null);
-                  }}
-                  className="relative p-3.5 rounded-xl border space-y-2.5"
+                  ref={(el) => dnd.registerItemRef(dragSectionKey, entry.id, el)}
+                  {...dnd.getCardTouchProps(dragMeta)}
+                  className="relative p-3.5 rounded-xl border space-y-2.5 transition-opacity"
                   style={{
                     backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
+                    borderColor: isDraggingThis
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    opacity: isDraggingThis ? 0.5 : 1,
                   }}
                 >
+                  <DossierInsertionLine position={insertPos} />
                   <span
                     className="absolute -left-[18px] top-5 w-2 h-2 rounded-full border"
                     style={{
@@ -814,14 +970,20 @@ export const BioView: React.FC<BioViewProps> = ({
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs">
-                      <GripVertical
-                        className={`w-3.5 h-3.5 shrink-0 ${
+                      <span
+                        {...dnd.getGripProps(dragMeta)}
+                        title={
                           canReorderManually
-                            ? "cursor-grab"
-                            : "opacity-35 cursor-default"
-                        }`}
-                        style={{ color: "var(--text-muted)" }}
-                      />
+                            ? "Drag to reorder or drop onto a timeline track"
+                            : "Drag onto a timeline track tab to move"
+                        }
+                        className="inline-flex items-center justify-center p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing"
+                      >
+                        <GripVertical
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                      </span>
                       <select
                         value={entry.kind}
                         onChange={(e) => {
@@ -1080,21 +1242,21 @@ export const BioView: React.FC<BioViewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Top Toolbar + Horizontal Strip of Pill-Buttons inside Bio Canvas */}
+      {/* Top Toolbar + Notes-Aligned Underline Category Tabs */}
       <div
-        className="shrink-0 border-b px-4 py-3 lg:px-8 space-y-3"
+        className="shrink-0 border-b px-4 sm:px-6 lg:px-8 pt-2.5"
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="max-w-4xl mx-auto space-y-3">
+        <div className="max-w-4xl mx-auto space-y-2">
           {/* Search + Starred Only + Import/Export */}
           <div className="flex flex-wrap items-center gap-2">
             <div
-              className="flex-1 min-w-[200px] flex items-center gap-2 px-3 py-1.5 rounded-lg border"
+              className="flex-1 min-w-[200px] h-8 flex items-center gap-2 px-2.5 rounded-lg border"
               style={{
-                backgroundColor: "var(--bg-canvas)",
+                backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
               }}
             >
@@ -1125,17 +1287,17 @@ export const BioView: React.FC<BioViewProps> = ({
             <button
               type="button"
               onClick={() => setPinnedOnly((v) => !v)}
-              className="min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
                 backgroundColor: pinnedOnly
-                  ? "var(--accent)"
-                  : "var(--bg-canvas)",
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
                 borderColor: pinnedOnly
                   ? "var(--accent)"
                   : "var(--border-subtle)",
                 color: pinnedOnly
-                  ? "var(--accent-fg)"
-                  : "var(--text-secondary)",
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
               }}
             >
               <Star
@@ -1147,11 +1309,11 @@ export const BioView: React.FC<BioViewProps> = ({
             <button
               type="button"
               onClick={() => setIoModalOpen(true)}
-              className="min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 hover:opacity-85"
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
-                backgroundColor: "var(--bg-canvas)",
+                backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
+                color: "var(--text-primary)",
               }}
             >
               <FileUp className="w-3.5 h-3.5" />
@@ -1159,9 +1321,9 @@ export const BioView: React.FC<BioViewProps> = ({
             </button>
           </div>
 
-          {/* Horizontal Strip of Pill-Buttons */}
+          {/* Horizontal Underline Tab Strip matching Notes Workspace */}
           <nav
-            className="flex items-center gap-2 overflow-x-auto pb-0.5"
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar -mb-px"
             aria-label="Bio categories"
           >
             {subTabs.map((tab) => {
@@ -1171,21 +1333,20 @@ export const BioView: React.FC<BioViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className="px-3.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  className="h-10 px-3 inline-flex items-center gap-1.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   style={{
-                    backgroundColor: active
-                      ? "var(--accent)"
-                      : "var(--bg-canvas)",
-                    borderColor: active
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: active ? "var(--accent-fg)" : "var(--text-secondary)",
+                    borderColor: active ? "var(--accent)" : "transparent",
+                    color: active
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
                   }}
                 >
                   <span>{tab.label}</span>
                   <span
                     className="tabular-nums text-[11px]"
-                    style={{ opacity: active ? 0.85 : 0.65 }}
+                    style={{
+                      color: active ? "var(--accent)" : "var(--text-muted)",
+                    }}
                   >
                     {tab.count}
                   </span>
@@ -1317,60 +1478,63 @@ export const BioView: React.FC<BioViewProps> = ({
                     const moveHeaderSibling = (delta: -1 | 1) => {
                       const sibling = visibleHeaders[idx + delta];
                       if (!sibling) return;
-                      const fromIdx = bio.headers.findIndex(
-                        (x) => x.id === hdr.id,
-                      );
-                      const toIdx = bio.headers.findIndex(
-                        (x) => x.id === sibling.id,
-                      );
                       updateBioAndPropagate({
                         ...bio,
-                        headers: moveArrayItem(bio.headers, fromIdx, toIdx),
+                        headers: reorderByTarget(
+                          bio.headers,
+                          hdr.id,
+                          sibling.id,
+                          delta < 0 ? "before" : "after",
+                        ),
                       });
                     };
+
+                    const hdrDragMeta: DossierDragItemMeta = {
+                      id: hdr.id,
+                      containerId: "headers",
+                      kind: "headers",
+                      label: hdr.label || hdr.fullName || "Header Profile",
+                    };
+                    const isDraggingHdr = dnd.activeDrag?.item.id === hdr.id;
+                    const hdrInsertPos = dnd.getItemInsertionPosition(
+                      "headers",
+                      hdr.id,
+                    );
 
                     return (
                       <div
                         key={hdr.id}
-                        draggable
-                        onDragStart={() =>
-                          setDragItem({ section: "headers", id: hdr.id })
-                        }
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => {
-                          if (!dragItem || dragItem.section !== "headers")
-                            return;
-                          const fromIdx = bio.headers.findIndex(
-                            (x) => x.id === dragItem.id,
-                          );
-                          const toIdx = bio.headers.findIndex(
-                            (x) => x.id === hdr.id,
-                          );
-                          updateBioAndPropagate({
-                            ...bio,
-                            headers: moveArrayItem(bio.headers, fromIdx, toIdx),
-                          });
-                          setDragItem(null);
-                        }}
-                        className="rounded-xl border overflow-hidden"
+                        ref={(el) => dnd.registerItemRef("headers", hdr.id, el)}
+                        {...dnd.getCardTouchProps(hdrDragMeta)}
+                        className="relative rounded-xl border overflow-hidden transition-opacity"
                         style={{
                           backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
+                          borderColor: isDraggingHdr
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          opacity: isDraggingHdr ? 0.5 : 1,
                         }}
                       >
+                        <DossierInsertionLine position={hdrInsertPos} />
                         {/* Card Top Strip: Profile Label & Actions */}
                         <div
                           className="px-4 py-2 border-b flex items-center justify-between gap-2"
                           style={{
-                            backgroundColor: "var(--bg-canvas)",
+                            backgroundColor: "var(--bg-surface-subtle)",
                             borderColor: "var(--border-subtle)",
                           }}
                         >
                           <div className="flex items-center gap-2 min-w-0 flex-1">
-                            <GripVertical
-                              className="w-3.5 h-3.5 shrink-0 cursor-grab"
-                              style={{ color: "var(--text-muted)" }}
-                            />
+                            <span
+                              {...dnd.getGripProps(hdrDragMeta)}
+                              title="Drag to reorder"
+                              className="inline-flex items-center justify-center p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing"
+                            >
+                              <GripVertical
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            </span>
                             <span
                               className="text-[11px] uppercase tracking-wider font-medium shrink-0"
                               style={{ color: "var(--text-muted)" }}
@@ -1781,64 +1945,63 @@ export const BioView: React.FC<BioViewProps> = ({
                     const moveSumSibling = (delta: -1 | 1) => {
                       const sibling = visibleSummaries[idx + delta];
                       if (!sibling) return;
-                      const fromIdx = bio.summaries.findIndex(
-                        (x) => x.id === sum.id,
-                      );
-                      const toIdx = bio.summaries.findIndex(
-                        (x) => x.id === sibling.id,
-                      );
                       updateBioAndPropagate({
                         ...bio,
-                        summaries: moveArrayItem(bio.summaries, fromIdx, toIdx),
+                        summaries: reorderByTarget(
+                          bio.summaries,
+                          sum.id,
+                          sibling.id,
+                          delta < 0 ? "before" : "after",
+                        ),
                       });
                     };
+
+                    const sumDragMeta: DossierDragItemMeta = {
+                      id: sum.id,
+                      containerId: "summaries",
+                      kind: "summaries",
+                      label: sum.titleTag || sum.targetRole || "Summary",
+                    };
+                    const isDraggingSum = dnd.activeDrag?.item.id === sum.id;
+                    const sumInsertPos = dnd.getItemInsertionPosition(
+                      "summaries",
+                      sum.id,
+                    );
 
                     return (
                       <article
                         key={sum.id}
-                        draggable
-                        onDragStart={() =>
-                          setDragItem({ section: "summaries", id: sum.id })
-                        }
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => {
-                          if (!dragItem || dragItem.section !== "summaries")
-                            return;
-                          const fromIdx = bio.summaries.findIndex(
-                            (x) => x.id === dragItem.id,
-                          );
-                          const toIdx = bio.summaries.findIndex(
-                            (x) => x.id === sum.id,
-                          );
-                          updateBioAndPropagate({
-                            ...bio,
-                            summaries: moveArrayItem(
-                              bio.summaries,
-                              fromIdx,
-                              toIdx,
-                            ),
-                          });
-                          setDragItem(null);
-                        }}
-                        className="rounded-xl border overflow-hidden transition-shadow hover:shadow-sm"
+                        ref={(el) => dnd.registerItemRef("summaries", sum.id, el)}
+                        {...dnd.getCardTouchProps(sumDragMeta)}
+                        className="relative rounded-xl border overflow-hidden transition-opacity"
                         style={{
                           backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
+                          borderColor: isDraggingSum
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          opacity: isDraggingSum ? 0.5 : 1,
                         }}
                       >
+                        <DossierInsertionLine position={sumInsertPos} />
                         {/* Editorial Header Bar */}
                         <div
                           className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
                           style={{
                             borderColor: "var(--border-subtle)",
-                            backgroundColor: "var(--bg-canvas)",
+                            backgroundColor: "var(--bg-surface-subtle)",
                           }}
                         >
                           <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                            <GripVertical
-                              className="w-3.5 h-3.5 shrink-0 cursor-grab"
-                              style={{ color: "var(--text-muted)" }}
-                            />
+                            <span
+                              {...dnd.getGripProps(sumDragMeta)}
+                              title="Drag to reorder"
+                              className="inline-flex items-center justify-center p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing"
+                            >
+                              <GripVertical
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            </span>
                             <input
                               type="text"
                               value={sum.titleTag}
@@ -2091,73 +2254,70 @@ export const BioView: React.FC<BioViewProps> = ({
                     const moveProjSibling = (delta: -1 | 1) => {
                       const sibling = visibleProjects[idx + delta];
                       if (!sibling) return;
-                      const fromIdx = bio.projects.findIndex(
-                        (x) => x.id === proj.id,
-                      );
-                      const toIdx = bio.projects.findIndex(
-                        (x) => x.id === sibling.id,
-                      );
                       updateBioAndPropagate({
                         ...bio,
-                        projects: moveArrayItem(bio.projects, fromIdx, toIdx),
+                        projects: reorderByTarget(
+                          bio.projects,
+                          proj.id,
+                          sibling.id,
+                          delta < 0 ? "before" : "after",
+                        ),
                       });
                     };
+
+                    const projDragMeta: DossierDragItemMeta = {
+                      id: proj.id,
+                      containerId: "projects",
+                      kind: "projects",
+                      label: proj.name || "Project",
+                    };
+                    const isDraggingProj = dnd.activeDrag?.item.id === proj.id;
+                    const projInsertPos = isManualSort
+                      ? dnd.getItemInsertionPosition("projects", proj.id)
+                      : null;
 
                     return (
                       <article
                         key={proj.id}
-                        draggable={isManualSort}
-                        onDragStart={() => {
-                          if (isManualSort) {
-                            setDragItem({ section: "projects", id: proj.id });
-                          }
-                        }}
-                        onDragOver={(e) => {
-                          if (isManualSort) e.preventDefault();
-                        }}
-                        onDrop={() => {
-                          if (!isManualSort) return;
-                          if (!dragItem || dragItem.section !== "projects")
-                            return;
-                          const fromIdx = bio.projects.findIndex(
-                            (x) => x.id === dragItem.id,
-                          );
-                          const toIdx = bio.projects.findIndex(
-                            (x) => x.id === proj.id,
-                          );
-                          updateBioAndPropagate({
-                            ...bio,
-                            projects: moveArrayItem(
-                              bio.projects,
-                              fromIdx,
-                              toIdx,
-                            ),
-                          });
-                          setDragItem(null);
-                        }}
-                        className="rounded-xl border overflow-hidden transition-shadow hover:shadow-sm"
+                        ref={(el) => dnd.registerItemRef("projects", proj.id, el)}
+                        {...(isManualSort ? dnd.getCardTouchProps(projDragMeta) : {})}
+                        className="relative rounded-xl border overflow-hidden transition-opacity"
                         style={{
                           backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
+                          borderColor: isDraggingProj
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          opacity: isDraggingProj ? 0.5 : 1,
                         }}
                       >
+                        <DossierInsertionLine position={projInsertPos} />
                         {/* Clean Header Band: Project Name · Role/Context · Timeframe + Actions */}
                         <div
                           className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
                           style={{
-                            backgroundColor: "var(--bg-canvas)",
+                            backgroundColor: "var(--bg-surface-subtle)",
                             borderColor: "var(--border-subtle)",
                           }}
                         >
                           <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[220px]">
-                            <GripVertical
-                              className={`w-3.5 h-3.5 shrink-0 ${
+                            <span
+                              {...(isManualSort ? dnd.getGripProps(projDragMeta) : {})}
+                              title={
                                 isManualSort
-                                  ? "cursor-grab"
+                                  ? "Drag to reorder"
+                                  : "Switch to Manual Order to drag"
+                              }
+                              className={`inline-flex items-center justify-center p-0.5 rounded ${
+                                isManualSort
+                                  ? "hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing"
                                   : "opacity-35 cursor-default"
                               }`}
-                              style={{ color: "var(--text-muted)" }}
-                            />
+                            >
+                              <GripVertical
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            </span>
                             <input
                               type="text"
                               value={proj.name}
@@ -2630,49 +2790,52 @@ export const BioView: React.FC<BioViewProps> = ({
                       setSkillInputs((p) => ({ ...p, [grp.id]: "" }));
                     };
 
+                    const skillDragMeta: DossierDragItemMeta = {
+                      id: grp.id,
+                      containerId: "skills",
+                      kind: "skills",
+                      label: grp.category || "Skill group",
+                    };
+                    const isDraggingSkill = dnd.activeDrag?.item.id === grp.id;
+                    const skillInsertPos = dnd.getItemInsertionPosition(
+                      "skills",
+                      grp.id,
+                    );
+
                     return (
                       <div
                         key={grp.id}
-                        draggable
-                        onDragStart={() =>
-                          setDragItem({ section: "skills", id: grp.id })
-                        }
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => {
-                          if (!dragItem || dragItem.section !== "skills")
-                            return;
-                          const fromIdx = bio.skillGroups.findIndex(
-                            (x) => x.id === dragItem.id,
-                          );
-                          const toIdx = bio.skillGroups.findIndex(
-                            (x) => x.id === grp.id,
-                          );
-                          updateBioAndPropagate({
-                            ...bio,
-                            skillGroups: moveArrayItem(
-                              bio.skillGroups,
-                              fromIdx,
-                              toIdx,
-                            ),
-                          });
-                          setDragItem(null);
-                        }}
-                        className="h-[280px] rounded-xl border flex flex-col overflow-hidden"
+                        ref={(el) => dnd.registerItemRef("skills", grp.id, el)}
+                        {...dnd.getCardTouchProps(skillDragMeta)}
+                        className="relative h-[280px] rounded-xl border flex flex-col overflow-hidden transition-opacity"
                         style={{
                           backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
+                          borderColor: isDraggingSkill
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          opacity: isDraggingSkill ? 0.5 : 1,
                         }}
                       >
+                        <DossierInsertionLine position={skillInsertPos} />
                         {/* Card Header */}
                         <div
                           className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0"
-                          style={{ borderColor: "var(--border-subtle)" }}
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: "var(--bg-surface-subtle)",
+                          }}
                         >
                           <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                            <GripVertical
-                              className="w-3.5 h-3.5 shrink-0 cursor-grab"
-                              style={{ color: "var(--text-muted)" }}
-                            />
+                            <span
+                              {...dnd.getGripProps(skillDragMeta)}
+                              title="Drag to reorder"
+                              className="inline-flex items-center justify-center p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing"
+                            >
+                              <GripVertical
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                            </span>
                             <input
                               type="text"
                               value={grp.category}
@@ -3215,6 +3378,7 @@ export const BioView: React.FC<BioViewProps> = ({
           </div>
         </div>
       )}
+      <DossierDragFloatingPill activeDrag={dnd.activeDrag} />
     </div>
   );
 };

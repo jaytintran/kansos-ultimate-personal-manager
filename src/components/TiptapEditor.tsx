@@ -109,8 +109,13 @@ import {
 import {
   KansoTable,
   KansoTableView,
+  OPEN_TABLE_ACTIONS_EVENT,
   autoFitTableColumns,
+  clearActiveTableCell,
+  duplicateActiveTableRow,
+  equalizeTableColumns,
   getActiveResizeColumnIndex,
+  sortTableByActiveColumn,
   type TableCellMode,
   type TableViewMode,
 } from './notes/KansoTableExtension';
@@ -1268,26 +1273,36 @@ function cleanPastedHtml(rawHtml: string): string {
 }
 
 function isTableHeaderRowActive(editor: Editor): boolean {
-  if (!editor.isActive('table')) return false;
-  const { $from } = editor.state.selection;
-  for (let d = $from.depth; d > 0; d--) {
-    const node = $from.node(d);
-    if (node.type.name === 'table') {
-      const firstRow = node.firstChild;
-      if (!firstRow || firstRow.childCount === 0) return false;
-      return firstRow.firstChild?.type.name === 'tableHeader';
+  if (!editor || editor.isDestroyed) return false;
+  try {
+    if (!editor.isActive('table')) return false;
+    const { $from } = editor.state.selection;
+    for (let d = $from.depth; d > 0; d--) {
+      const node = $from.node(d);
+      if (node.type.name === 'table') {
+        const firstRow = node.firstChild;
+        if (!firstRow || firstRow.childCount === 0) return false;
+        return firstRow.firstChild?.type.name === 'tableHeader';
+      }
     }
+    return false;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 function getActiveTableCellAlign(editor: Editor): TableCellAlign {
-  if (!editor.isActive('table')) return null;
-  const align =
-    (editor.getAttributes('tableHeader')?.align as TableCellAlign | undefined) ??
-    (editor.getAttributes('tableCell')?.align as TableCellAlign | undefined) ??
-    null;
-  return align === 'left' || align === 'center' || align === 'right' ? align : null;
+  if (!editor || editor.isDestroyed) return null;
+  try {
+    if (!editor.isActive('table')) return null;
+    const align =
+      (editor.getAttributes('tableHeader')?.align as TableCellAlign | undefined) ??
+      (editor.getAttributes('tableCell')?.align as TableCellAlign | undefined) ??
+      null;
+    return align === 'left' || align === 'center' || align === 'right' ? align : null;
+  } catch {
+    return null;
+  }
 }
 
 function applyTableColumnAlignment(
@@ -1428,6 +1443,11 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     description: string;
     insertPos?: number;
   }>({ open: false, url: '', title: '', description: '' });
+  const [tableMenu, setTableMenu] = useState<{
+    mode: 'context' | 'sheet';
+    left: number;
+    top: number;
+  } | null>(null);
   const [, forceRerender] = useState(0);
 
   const slashRangeRef = useRef<{ from: number; to: number } | null>(null);
@@ -1691,11 +1711,39 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       handleDOMEvents: {
         dblclick: (view, event) => {
           const ed = editorRef.current;
-          if (!ed || !ed.isEditable) return false;
+          if (!ed || ed.isDestroyed || !ed.isEditable) return false;
           const colIdx = getActiveResizeColumnIndex(view, event);
           if (colIdx === null) return false;
           event.preventDefault();
           return autoFitTableColumns(ed, colIdx);
+        },
+        contextmenu: (view, event) => {
+          const ed = editorRef.current;
+          if (!ed || ed.isDestroyed || !ed.isEditable) return false;
+          const targetEl = event.target as HTMLElement | null;
+          const cellEl = targetEl?.closest('td, th') as HTMLElement | null;
+          if (!cellEl || !view.dom.contains(cellEl)) return false;
+          event.preventDefault();
+          try {
+            const pos = view.posAtDOM(cellEl, 0);
+            if (pos >= 0 && pos <= view.state.doc.content.size) {
+              const selNode = view.domAtPos(view.state.selection.from).node;
+              if (!cellEl.contains(selNode)) {
+                ed.chain().focus().setTextSelection(pos).run();
+              }
+            }
+          } catch {
+            // Keep existing selection safely
+          }
+          setSelectionBar(null);
+          setSlashOpen(false);
+          setWikiOpen(false);
+          setTableMenu({
+            mode: 'context',
+            left: event.clientX,
+            top: event.clientY,
+          });
+          return true;
         },
       },
       handleClick: (view, pos, event) => {
@@ -2180,7 +2228,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     return () => window.removeEventListener('scroll', handleScroll, true);
   }, [selectionBar, slashOpen, linkPopover]);
 
-  // Listen for custom open-popover / open-modal triggers from TiptapThumbToolbar
+  // Listen for custom open-popover / open-modal / open-table-actions triggers
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     let attachedDom: HTMLElement | null = null;
@@ -2204,11 +2252,18 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         insertPos: editor.state.selection.from,
       });
     };
+    const onOpenTableActions = () => {
+      setSelectionBar(null);
+      setSlashOpen(false);
+      setWikiOpen(false);
+      setTableMenu({ mode: 'sheet', left: 0, top: 0 });
+    };
     const detach = () => {
       if (!attachedDom) return;
       attachedDom.removeEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
       attachedDom.removeEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
       attachedDom.removeEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
+      attachedDom.removeEventListener(OPEN_TABLE_ACTIONS_EVENT, onOpenTableActions);
       attachedDom = null;
     };
     const attach = () => {
@@ -2219,6 +2274,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       dom.addEventListener(OPEN_LINK_POPOVER_EVENT, onOpenLink);
       dom.addEventListener(OPEN_IMAGE_MODAL_EVENT, onOpenImage);
       dom.addEventListener(OPEN_BOOKMARK_MODAL_EVENT, onOpenBookmark);
+      dom.addEventListener(OPEN_TABLE_ACTIONS_EVENT, onOpenTableActions);
     };
     attach();
     editor.on('mount', attach);
@@ -2229,6 +2285,30 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       detach();
     };
   }, [editor]);
+
+  // Dismiss table context menu / bottom sheet on Escape or outside pointer
+  useEffect(() => {
+    if (!tableMenu) return;
+    const onMouseDown = (e: MouseEvent | TouchEvent) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('.kanso-table-menu-surface')) return;
+      setTableMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setTableMenu(null);
+      }
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('touchstart', onMouseDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('touchstart', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [tableMenu]);
 
   // Autofocus URL field when link edit popover opens; dismiss on outside click / Escape
   useEffect(() => {
@@ -2260,15 +2340,25 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   if (!editor) return null;
 
   const isCodeBlockActive = editor.isActive('codeBlock');
-  const isTableActive = editor.isActive('table');
-  const tableHasHeader = isTableActive ? isTableHeaderRowActive(editor) : false;
-  const activeCellAlign = isTableActive ? getActiveTableCellAlign(editor) : null;
-  const activeTableAttrs = isTableActive ? editor.getAttributes('table') : {};
-  const freezeFirstCol = Boolean(activeTableAttrs?.freezeFirstCol);
-  const tableCellMode: TableCellMode =
-    activeTableAttrs?.cellMode === 'truncate' ? 'truncate' : 'wrap';
-  const tableViewMode: TableViewMode =
-    activeTableAttrs?.viewMode === 'cards' ? 'cards' : 'table';
+  let isTableActive = false;
+  let tableHasHeader = false;
+  let activeCellAlign: TableCellAlign = null;
+  let freezeFirstCol = false;
+  let tableCellMode: TableCellMode = 'wrap';
+  let tableViewMode: TableViewMode = 'table';
+  try {
+    isTableActive = !editor.isDestroyed && editor.isActive('table');
+    if (isTableActive) {
+      tableHasHeader = isTableHeaderRowActive(editor);
+      activeCellAlign = getActiveTableCellAlign(editor);
+      const attrs = editor.getAttributes('table') || {};
+      freezeFirstCol = Boolean(attrs.freezeFirstCol);
+      tableCellMode = attrs.cellMode === 'truncate' ? 'truncate' : 'wrap';
+      tableViewMode = attrs.viewMode === 'cards' ? 'cards' : 'table';
+    }
+  } catch {
+    isTableActive = false;
+  }
   const currentCodeLang = (editor.getAttributes('codeBlock')?.language as string) || 'plaintext';
 
   const applySlashItem = (item: SlashItem) => {
@@ -2798,233 +2888,353 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     </div>
   );
 
-  const TableActionBtn: React.FC<{
-    active?: boolean;
+  const runTableAction = (fn: () => void) => {
+    try {
+      fn();
+    } catch {
+      // Prevent transient ProseMirror errors from blanking editor
+    } finally {
+      setTableMenu(null);
+    }
+  };
+
+  const MenuItemBtn: React.FC<{
+    onClick: () => void;
     disabled?: boolean;
     danger?: boolean;
-    onClick: () => void;
+    active?: boolean;
+    icon: React.ReactNode;
     label: string;
-    children: React.ReactNode;
-  }> = ({ active, disabled, danger, onClick, label, children }) => (
+    sheetMode?: boolean;
+  }> = ({ onClick, disabled, danger, active, icon, label, sheetMode }) => (
     <button
       type="button"
       disabled={disabled}
       onMouseDown={(e) => {
-        e.preventDefault();
-        onClick();
+        if (!sheetMode) {
+          e.preventDefault();
+          runTableAction(onClick);
+        }
       }}
-      title={label}
-      aria-label={label}
-      className="h-7 px-2 shrink-0 inline-flex items-center gap-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35"
+      onClick={() => {
+        if (sheetMode) runTableAction(onClick);
+      }}
+      className={`w-full flex items-center gap-2 rounded-lg text-xs font-medium text-left transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 cursor-pointer ${
+        sheetMode ? 'min-h-[44px] px-3' : 'h-8 px-2'
+      }`}
       style={{
         backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
         color: danger
           ? 'var(--danger)'
           : active
             ? 'var(--accent)'
-            : 'var(--text-secondary)',
+            : 'var(--text-primary)',
       }}
     >
-      {children}
+      <span className="shrink-0 opacity-85">{icon}</span>
+      <span className="truncate flex-1">{label}</span>
     </button>
   );
 
-  const tableControlsBar = isTableActive && (
-    <div
-      role="toolbar"
-      aria-label="Table controls"
-      className="sticky top-0 z-20 mb-3 flex items-center gap-0.5 overflow-x-auto no-scrollbar rounded-xl border px-1.5 py-1 backdrop-blur-md"
-      style={{
-        backgroundColor: 'color-mix(in srgb, var(--bg-surface) 92%, transparent)',
-        borderColor: 'var(--border-subtle)',
-      }}
-    >
-      <TableActionBtn
-        disabled={!editor.can().addRowBefore()}
-        onClick={() => editor.chain().focus().addRowBefore().run()}
-        label="Add row above"
-      >
-        <BetweenHorizontalStart className="w-3.5 h-3.5" />
-        <span>+Row ↑</span>
-      </TableActionBtn>
-      <TableActionBtn
-        disabled={!editor.can().addRowAfter()}
-        onClick={() => editor.chain().focus().addRowAfter().run()}
-        label="Add row below"
-      >
-        <BetweenHorizontalEnd className="w-3.5 h-3.5" />
-        <span>+Row ↓</span>
-      </TableActionBtn>
-      <TableActionBtn
-        disabled={!editor.can().deleteRow()}
-        onClick={() => editor.chain().focus().deleteRow().run()}
-        label="Delete row"
-      >
-        <span>−Row</span>
-      </TableActionBtn>
+  const renderTableMenuContent = (sheetMode: boolean) => {
+    const canAddRowBefore = (() => { try { return editor.can().addRowBefore(); } catch { return false; } })();
+    const canAddRowAfter = (() => { try { return editor.can().addRowAfter(); } catch { return false; } })();
+    const canDeleteRow = (() => { try { return editor.can().deleteRow(); } catch { return false; } })();
+    const canAddColBefore = (() => { try { return editor.can().addColumnBefore(); } catch { return false; } })();
+    const canAddColAfter = (() => { try { return editor.can().addColumnAfter(); } catch { return false; } })();
+    const canDeleteCol = (() => { try { return editor.can().deleteColumn(); } catch { return false; } })();
+    const canToggleHeader = (() => { try { return editor.can().toggleHeaderRow(); } catch { return false; } })();
+    const canDeleteTable = (() => { try { return editor.can().deleteTable(); } catch { return false; } })();
 
-      <span
-        className="mx-1 h-4 w-px shrink-0"
-        style={{ backgroundColor: 'var(--border-subtle)' }}
-        aria-hidden="true"
-      />
+    return (
+      <div className={sheetMode ? 'space-y-3' : 'space-y-1.5'}>
+        {/* Rows */}
+        <div>
+          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Rows
+          </div>
+          <div className={sheetMode ? 'grid grid-cols-2 gap-1.5 mt-1' : 'space-y-0.5'}>
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              disabled={!canAddRowBefore}
+              onClick={() => editor.chain().focus().addRowBefore().run()}
+              icon={<BetweenHorizontalStart className="w-3.5 h-3.5" />}
+              label="Insert row above"
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              disabled={!canAddRowAfter}
+              onClick={() => editor.chain().focus().addRowAfter().run()}
+              icon={<BetweenHorizontalEnd className="w-3.5 h-3.5" />}
+              label="Insert row below"
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              onClick={() => duplicateActiveTableRow(editor)}
+              icon={<Copy className="w-3.5 h-3.5" />}
+              label="Duplicate row"
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              danger
+              disabled={!canDeleteRow}
+              onClick={() => editor.chain().focus().deleteRow().run()}
+              icon={<Trash2 className="w-3.5 h-3.5" />}
+              label="Delete row"
+            />
+          </div>
+        </div>
 
-      <TableActionBtn
-        disabled={!editor.can().addColumnBefore()}
-        onClick={() => editor.chain().focus().addColumnBefore().run()}
-        label="Add column left"
-      >
-        <BetweenVerticalStart className="w-3.5 h-3.5" />
-        <span>+Col ←</span>
-      </TableActionBtn>
-      <TableActionBtn
-        disabled={!editor.can().addColumnAfter()}
-        onClick={() => editor.chain().focus().addColumnAfter().run()}
-        label="Add column right"
-      >
-        <BetweenVerticalEnd className="w-3.5 h-3.5" />
-        <span>+Col →</span>
-      </TableActionBtn>
-      <TableActionBtn
-        disabled={!editor.can().deleteColumn()}
-        onClick={() => editor.chain().focus().deleteColumn().run()}
-        label="Delete column"
-      >
-        <span>−Col</span>
-      </TableActionBtn>
+        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
-      <span
-        className="mx-1 h-4 w-px shrink-0"
-        style={{ backgroundColor: 'var(--border-subtle)' }}
-        aria-hidden="true"
-      />
+        {/* Columns */}
+        <div>
+          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Columns
+          </div>
+          <div className={sheetMode ? 'grid grid-cols-2 gap-1.5 mt-1' : 'space-y-0.5'}>
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              disabled={!canAddColBefore}
+              onClick={() => editor.chain().focus().addColumnBefore().run()}
+              icon={<BetweenVerticalStart className="w-3.5 h-3.5" />}
+              label="Insert col left"
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              disabled={!canAddColAfter}
+              onClick={() => editor.chain().focus().addColumnAfter().run()}
+              icon={<BetweenVerticalEnd className="w-3.5 h-3.5" />}
+              label="Insert col right"
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              danger
+              disabled={!canDeleteCol}
+              onClick={() => editor.chain().focus().deleteColumn().run()}
+              icon={<Trash2 className="w-3.5 h-3.5" />}
+              label="Delete column"
+            />
+          </div>
+        </div>
 
-      <TableActionBtn
-        active={tableHasHeader}
-        disabled={!editor.can().toggleHeaderRow()}
-        onClick={() => editor.chain().focus().toggleHeaderRow().run()}
-        label="Toggle header row"
-      >
-        <PanelTop className="w-3.5 h-3.5" />
-        <span>Header</span>
-      </TableActionBtn>
+        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
-      <span
-        className="mx-1 h-4 w-px shrink-0"
-        style={{ backgroundColor: 'var(--border-subtle)' }}
-        aria-hidden="true"
-      />
+        {/* Sort & Alignment */}
+        <div>
+          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Sort &amp; Align
+          </div>
+          <div className={sheetMode ? 'grid grid-cols-2 gap-1.5 mt-1' : 'space-y-0.5'}>
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              onClick={() => sortTableByActiveColumn(editor, 'asc')}
+              icon={<ArrowUp className="w-3.5 h-3.5" />}
+              label="Sort col A → Z"
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              onClick={() => sortTableByActiveColumn(editor, 'desc')}
+              icon={<ArrowDown className="w-3.5 h-3.5" />}
+              label="Sort col Z → A"
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-1 px-1 pt-1">
+            {(['left', 'center', 'right'] as const).map((al) => {
+              const isAct = activeCellAlign === al;
+              const Icon = al === 'left' ? AlignLeft : al === 'center' ? AlignCenter : AlignRight;
+              return (
+                <button
+                  key={al}
+                  type="button"
+                  onMouseDown={(e) => {
+                    if (!sheetMode) {
+                      e.preventDefault();
+                      runTableAction(() => applyTableColumnAlignment(editor, al));
+                    }
+                  }}
+                  onClick={() => {
+                    if (sheetMode) runTableAction(() => applyTableColumnAlignment(editor, al));
+                  }}
+                  className={`flex items-center justify-center gap-1 rounded-md border text-[11px] font-medium capitalize cursor-pointer transition-colors ${
+                    sheetMode ? 'min-h-[44px]' : 'h-7'
+                  }`}
+                  style={{
+                    backgroundColor: isAct ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    borderColor: isAct ? 'var(--accent)' : 'var(--border-subtle)',
+                    color: isAct ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{al}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-      <ToolbarBtn
-        size="sm"
-        active={activeCellAlign === 'left'}
-        onClick={() => applyTableColumnAlignment(editor, 'left')}
-        label="Align column left"
-      >
-        <AlignLeft className="w-3.5 h-3.5" />
-      </ToolbarBtn>
-      <ToolbarBtn
-        size="sm"
-        active={activeCellAlign === 'center'}
-        onClick={() => applyTableColumnAlignment(editor, 'center')}
-        label="Align column center"
-      >
-        <AlignCenter className="w-3.5 h-3.5" />
-      </ToolbarBtn>
-      <ToolbarBtn
-        size="sm"
-        active={activeCellAlign === 'right'}
-        onClick={() => applyTableColumnAlignment(editor, 'right')}
-        label="Align column right"
-      >
-        <AlignRight className="w-3.5 h-3.5" />
-      </ToolbarBtn>
+        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
-      <span
-        className="mx-1 h-4 w-px shrink-0"
-        style={{ backgroundColor: 'var(--border-subtle)' }}
-        aria-hidden="true"
-      />
+        {/* Resize & View Options */}
+        <div>
+          <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Layout &amp; Resize
+          </div>
+          <div className={sheetMode ? 'grid grid-cols-2 gap-1.5 mt-1' : 'space-y-0.5'}>
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              onClick={() => autoFitTableColumns(editor)}
+              icon={<ArrowLeftRight className="w-3.5 h-3.5" />}
+              label="Auto-fit content"
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              onClick={() => equalizeTableColumns(editor)}
+              icon={<Columns2 className="w-3.5 h-3.5" />}
+              label="Equalize columns"
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              active={tableHasHeader}
+              disabled={!canToggleHeader}
+              onClick={() => editor.chain().focus().toggleHeaderRow().run()}
+              icon={<PanelTop className="w-3.5 h-3.5" />}
+              label={tableHasHeader ? 'Header row: On' : 'Header row: Off'}
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              active={freezeFirstCol}
+              onClick={() =>
+                editor.chain().focus().updateAttributes('table', { freezeFirstCol: !freezeFirstCol }).run()
+              }
+              icon={<PanelLeft className="w-3.5 h-3.5" />}
+              label={freezeFirstCol ? 'Unfreeze 1st col' : 'Freeze 1st col'}
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              active={tableCellMode === 'truncate'}
+              onClick={() =>
+                editor
+                  .chain()
+                  .focus()
+                  .updateAttributes('table', {
+                    cellMode: tableCellMode === 'truncate' ? 'wrap' : 'truncate',
+                  })
+                  .run()
+              }
+              icon={<WrapText className="w-3.5 h-3.5" />}
+              label={tableCellMode === 'truncate' ? 'Wrap cell text' : 'Compact cells'}
+            />
+            <MenuItemBtn
+              sheetMode={sheetMode}
+              active={tableViewMode === 'cards'}
+              onClick={() =>
+                editor
+                  .chain()
+                  .focus()
+                  .updateAttributes('table', {
+                    viewMode: tableViewMode === 'cards' ? 'table' : 'cards',
+                  })
+                  .run()
+              }
+              icon={<LayoutGrid className="w-3.5 h-3.5" />}
+              label={tableViewMode === 'cards' ? 'Switch to Table' : 'Switch to Cards'}
+            />
+          </div>
+        </div>
 
-      <TableActionBtn
-        onClick={() => autoFitTableColumns(editor)}
-        label="Auto-fit all column widths (or double-click column border)"
-      >
-        <ArrowLeftRight className="w-3.5 h-3.5" />
-        <span>Auto-fit</span>
-      </TableActionBtn>
-      <TableActionBtn
-        active={freezeFirstCol}
-        onClick={() =>
-          editor
-            .chain()
-            .focus()
-            .updateAttributes('table', { freezeFirstCol: !freezeFirstCol })
-            .run()
-        }
-        label={freezeFirstCol ? 'Unfreeze first column' : 'Freeze first column'}
-      >
-        <PanelLeft className="w-3.5 h-3.5" />
-        <span>Freeze 1st</span>
-      </TableActionBtn>
-      <TableActionBtn
-        active={tableCellMode === 'truncate'}
-        onClick={() =>
-          editor
-            .chain()
-            .focus()
-            .updateAttributes('table', {
-              cellMode: tableCellMode === 'truncate' ? 'wrap' : 'truncate',
-            })
-            .run()
-        }
-        label={
-          tableCellMode === 'truncate'
-            ? 'Switch to wrapped multi-line cells'
-            : 'Switch to compact single-line cells'
-        }
-      >
-        <WrapText className="w-3.5 h-3.5" />
-        <span>{tableCellMode === 'truncate' ? 'Compact' : 'Wrap'}</span>
-      </TableActionBtn>
-      <TableActionBtn
-        active={tableViewMode === 'cards'}
-        onClick={() =>
-          editor
-            .chain()
-            .focus()
-            .updateAttributes('table', {
-              viewMode: tableViewMode === 'cards' ? 'table' : 'cards',
-            })
-            .run()
-        }
-        label={
-          tableViewMode === 'cards'
-            ? 'Switch back to table grid'
-            : 'View and edit rows as stacked cards'
-        }
-      >
-        <LayoutGrid className="w-3.5 h-3.5" />
-        <span>{tableViewMode === 'cards' ? 'Table' : 'Cards'}</span>
-      </TableActionBtn>
+        <div className="border-t" style={{ borderColor: 'var(--border-subtle)' }} />
 
-      <span
-        className="mx-1 h-4 w-px shrink-0"
-        style={{ backgroundColor: 'var(--border-subtle)' }}
-        aria-hidden="true"
-      />
+        <div className={sheetMode ? 'grid grid-cols-2 gap-1.5' : 'space-y-0.5'}>
+          <MenuItemBtn
+            sheetMode={sheetMode}
+            onClick={() => clearActiveTableCell(editor)}
+            icon={<X className="w-3.5 h-3.5" />}
+            label="Clear cell"
+          />
+          <MenuItemBtn
+            sheetMode={sheetMode}
+            danger
+            disabled={!canDeleteTable}
+            onClick={() => editor.chain().focus().deleteTable().run()}
+            icon={<Trash2 className="w-3.5 h-3.5" />}
+            label="Delete table"
+          />
+        </div>
+      </div>
+    );
+  };
 
-      <TableActionBtn
-        danger
-        disabled={!editor.can().deleteTable()}
-        onClick={() => editor.chain().focus().deleteTable().run()}
-        label="Delete table"
+  const tableMenuNode = tableMenu && isTableActive && (() => {
+    if (tableMenu.mode === 'sheet') {
+      return (
+        <div
+          className="fixed inset-0 z-[85] flex items-end justify-center"
+          style={{ backgroundColor: 'rgba(0, 0, 0, 0.38)' }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setTableMenu(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label="Table actions"
+            className="kanso-table-menu-surface w-full max-w-lg rounded-t-2xl border-t max-h-[82vh] flex flex-col overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-popover)',
+            }}
+          >
+            <div
+              className="px-4 py-3 border-b flex items-center justify-between shrink-0"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <Table2 className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+                <span>Table Actions</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTableMenu(null)}
+                className="h-9 w-9 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+                aria-label="Close table actions"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 pb-safe">
+              {renderTableMenuContent(true)}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const menuWidth = 244;
+    const estHeight = 460;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+    const clampedLeft = Math.max(12, Math.min(vw - menuWidth - 12, tableMenu.left));
+    const clampedTop = Math.max(12, Math.min(vh - Math.min(estHeight, vh - 24) - 12, tableMenu.top));
+
+    return (
+      <div
+        role="menu"
+        aria-label="Table context menu"
+        className="kanso-table-menu-surface fixed z-[85] w-[244px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border p-1.5"
+        style={{
+          left: `${Math.round(clampedLeft)}px`,
+          top: `${Math.round(clampedTop)}px`,
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-strong)',
+          boxShadow: 'var(--shadow-popover)',
+        }}
       >
-        <Trash2 className="w-3.5 h-3.5" />
-        <span>Delete</span>
-      </TableActionBtn>
-    </div>
-  );
+        {renderTableMenuContent(false)}
+      </div>
+    );
+  })();
 
   const floatingSelectionBar = selectionBar ? (
     <div
@@ -3430,8 +3640,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           </div>
         )}
 
-        {tableControlsBar}
-
         {/* Floating Selection Toolbar (appears above highlighted text on desktop & touch) */}
         {floatingSelectionBar}
 
@@ -3451,6 +3659,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         {slashMenu}
         {wikiMenu}
         {linkPopoverNode}
+        {tableMenuNode}
         {imageModal.open && (
           <div
             className="fixed inset-0 z-[80] flex items-center justify-center p-4"
@@ -3880,15 +4089,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         </div>
       </div>
 
-      {isTableActive && (
-        <div
-          className="px-2 pt-2"
-          style={{ backgroundColor: 'var(--bg-surface)' }}
-        >
-          {tableControlsBar}
-        </div>
-      )}
-
       <div
         className={`kanso-tiptap cursor-text ${compact ? 'px-3 py-2.5' : 'px-4 py-3'}`}
         style={{
@@ -3906,6 +4106,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       {slashMenu}
       {wikiMenu}
       {linkPopoverNode}
+      {tableMenuNode}
     </div>
   );
 };
@@ -4035,6 +4236,27 @@ export const TiptapThumbToolbar: React.FC<TiptapThumbToolbarProps> = ({
           >
             {activeBlock?.label || 'Block'}
           </span>
+          {editor.isActive('table') && (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                getMountedEditorDom(editor)?.dispatchEvent(
+                  new CustomEvent(OPEN_TABLE_ACTIONS_EVENT),
+                );
+              }}
+              className="h-9 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--accent)',
+                color: 'var(--accent)',
+              }}
+              title="Open table actions"
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              <span>Table</span>
+            </button>
+          )}
           <ThumbBtn
             disabled={!activeBlock || activeBlock.indexInParent <= 0}
             onAction={() => {

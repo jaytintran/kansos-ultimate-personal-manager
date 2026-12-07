@@ -12,6 +12,7 @@ import type {
   ResumeSummaryItem,
 } from "../../types/dossier";
 import {
+  getOrderedVisibleSkillGroups,
   getPaperDimensionsPx,
   isTwoColumnTemplate,
   RESUME_FONT_PAIRINGS,
@@ -862,23 +863,89 @@ function buildSectionItemNode(
   );
 }
 
+function getSeparatorStr(sep?: "comma" | "dot" | "pipe" | "slash"): string {
+  if (sep === "dot") return " · ";
+  if (sep === "pipe") return " | ";
+  if (sep === "slash") return " / ";
+  return ", ";
+}
+
+function renderProficiencyDots(
+  level: number | undefined,
+  accentColor: string,
+  mutedColor: string,
+): React.ReactNode {
+  const lv = Math.min(5, Math.max(1, level ?? 4));
+  return (
+    <span
+      className="inline-flex items-center gap-[2px] ml-1 align-middle"
+      aria-label={`Level ${lv} of 5`}
+    >
+      {[1, 2, 3, 4, 5].map((dot) => (
+        <span
+          key={dot}
+          style={{
+            width: "4px",
+            height: "4px",
+            borderRadius: "9999px",
+            backgroundColor: dot <= lv ? accentColor : hexToRgba(mutedColor, 0.25),
+            display: "inline-block",
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function getCategoryLabelStyle(
+  catStyle: "bold" | "uppercase" | "accent" | undefined,
+  ink: ReturnType<typeof getInkColors>,
+  accentColor: string,
+): React.CSSProperties {
+  if (catStyle === "uppercase") {
+    return {
+      fontSize: "0.78em",
+      fontWeight: 700,
+      textTransform: "uppercase",
+      letterSpacing: "0.06em",
+      color: ink.muted,
+    };
+  }
+  if (catStyle === "accent") {
+    return {
+      fontSize: "0.86em",
+      fontWeight: 700,
+      color: accentColor,
+    };
+  }
+  return {
+    fontSize: "0.88em",
+    fontWeight: 700,
+    color: ink.primary,
+  };
+}
+
 function buildSkillsContentNode(
   sec: ResumeSection,
-  skills: ResumeSkillItem[],
+  _skills: ResumeSkillItem[],
   display: ResumeDisplayConfig,
   ink: ReturnType<typeof getInkColors>,
   interactive: boolean,
   focusedItemId: string | null | undefined,
   onFocus?: (target: ResumeFocusTarget) => void,
 ): React.ReactNode {
-  const layout = display.skillsLayout ?? "comma";
-  const grouped = new Map<string, ResumeSkillItem[]>();
-  for (const sk of skills) {
-    const cat = (sk.category || "Skills").trim();
-    const list = grouped.get(cat) ?? [];
-    list.push(sk);
-    grouped.set(cat, list);
-  }
+  const cfg = sec.skillsConfig ?? {};
+  const layout = cfg.layout ?? display.skillsLayout ?? "comma";
+  const sepStr = getSeparatorStr(cfg.separator);
+  const groups = getOrderedVisibleSkillGroups(sec);
+  if (groups.length === 0) return null;
+
+  const showCategoryHeadings = cfg.showCategoryHeadings ?? groups.length > 1;
+  const showProficiency = cfg.showProficiency ?? false;
+  const cols = cfg.columns ?? 2;
+  const catStyle = cfg.categoryStyle ?? "bold";
+  const chipStyle = cfg.chipStyle ?? "subtle";
+  const catHeadingCss = getCategoryLabelStyle(catStyle, ink, display.accentColor);
 
   const skillClickProps = (sk: ResumeSkillItem) => ({
     onClick:
@@ -901,150 +968,7 @@ function buildSkillsContentNode(
     } as React.CSSProperties,
   });
 
-  if (layout === "chips") {
-    return (
-      <div
-        onClick={
-          interactive && onFocus
-            ? (e) => {
-                e.stopPropagation();
-                onFocus({ kind: "section", sectionId: sec.id });
-              }
-            : undefined
-        }
-        className={interactive ? "cursor-pointer space-y-1.5" : "space-y-1.5"}
-      >
-        {Array.from(grouped.entries()).map(([cat, list]) => (
-          <div key={cat} className="space-y-1">
-            {grouped.size > 1 && (
-              <div style={{ fontSize: "0.86em", fontWeight: 700, color: ink.primary }}>
-                {cat}
-              </div>
-            )}
-            <div className="flex flex-wrap gap-1">
-              {list.map((sk) => {
-                const cp = skillClickProps(sk);
-                return (
-                  <span
-                    key={sk.id}
-                    onClick={cp.onClick}
-                    style={{
-                      ...cp.style,
-                      fontSize: "0.86em",
-                      padding: "1.5px 6px",
-                      border: `1px solid ${ink.rule}`,
-                      backgroundColor: hexToRgba(display.accentColor, 0.05),
-                      color: ink.primary,
-                      borderRadius: "4px",
-                      display: "inline-block",
-                    }}
-                  >
-                    {sk.name}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (layout === "table") {
-    return (
-      <div
-        onClick={
-          interactive && onFocus
-            ? (e) => {
-                e.stopPropagation();
-                onFocus({ kind: "section", sectionId: sec.id });
-              }
-            : undefined
-        }
-        className={interactive ? "cursor-pointer space-y-1" : "space-y-1"}
-      >
-        {Array.from(grouped.entries()).map(([cat, list]) => (
-          <div
-            key={cat}
-            style={{
-              display: "grid",
-              gridTemplateColumns: grouped.size > 1 ? "118px minmax(0, 1fr)" : "minmax(0, 1fr)",
-              gap: "6px",
-              alignItems: "baseline",
-              color: ink.secondary,
-              lineHeight: display.lineHeight,
-            }}
-          >
-            {grouped.size > 1 && (
-              <strong style={{ color: ink.primary, fontSize: "0.92em" }}>{cat}</strong>
-            )}
-            <span>
-              {list.map((sk, idx) => {
-                const cp = skillClickProps(sk);
-                return (
-                  <React.Fragment key={sk.id}>
-                    {idx > 0 && " · "}
-                    <span onClick={cp.onClick} style={cp.style}>
-                      {sk.name}
-                    </span>
-                  </React.Fragment>
-                );
-              })}
-            </span>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (layout === "bars") {
-    return (
-      <div
-        onClick={
-          interactive && onFocus
-            ? (e) => {
-                e.stopPropagation();
-                onFocus({ kind: "section", sectionId: sec.id });
-              }
-            : undefined
-        }
-        className={interactive ? "cursor-pointer space-y-1.5" : "space-y-1.5"}
-      >
-        {Array.from(grouped.entries()).map(([cat, list]) => (
-          <div key={cat} className="space-y-1">
-            {grouped.size > 1 && (
-              <div style={{ fontSize: "0.86em", fontWeight: 700, color: ink.primary }}>
-                {cat}
-              </div>
-            )}
-            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-              {list.map((sk) => {
-                const cp = skillClickProps(sk);
-                return (
-                  <div
-                    key={sk.id}
-                    onClick={cp.onClick}
-                    style={{
-                      ...cp.style,
-                      fontSize: "0.88em",
-                      color: ink.primary,
-                      borderBottom: `2px solid ${hexToRgba(display.accentColor, 0.45)}`,
-                      paddingBottom: "1px",
-                    }}
-                  >
-                    {sk.name}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  // Default: inline comma list
-  return (
+  const renderSectionClick = (children: React.ReactNode, extraClass = "space-y-1.5") => (
     <div
       onClick={
         interactive && onFocus
@@ -1054,35 +978,245 @@ function buildSkillsContentNode(
             }
           : undefined
       }
-      className={interactive ? "cursor-pointer space-y-1" : "space-y-1"}
+      className={interactive ? `cursor-pointer ${extraClass}` : extraClass}
     >
-      {Array.from(grouped.entries()).map(([cat, list]) => (
+      {children}
+    </div>
+  );
+
+  if (layout === "chips") {
+    return renderSectionClick(
+      groups.map(([cat, list]) => (
+        <div key={cat} className="space-y-1">
+          {showCategoryHeadings && <div style={catHeadingCss}>{cat}</div>}
+          <div className="flex flex-wrap gap-1">
+            {list.map((sk) => {
+              const cp = skillClickProps(sk);
+              const chipColors: React.CSSProperties =
+                chipStyle === "solid"
+                  ? {
+                      border: `1px solid ${hexToRgba(display.accentColor, 0.35)}`,
+                      backgroundColor: hexToRgba(display.accentColor, 0.14),
+                      color: ink.primary,
+                    }
+                  : chipStyle === "outline"
+                    ? {
+                        border: `1px solid ${ink.rule}`,
+                        backgroundColor: "transparent",
+                        color: ink.primary,
+                      }
+                    : {
+                        border: `1px solid ${ink.rule}`,
+                        backgroundColor: hexToRgba(display.accentColor, 0.05),
+                        color: ink.primary,
+                      };
+              return (
+                <span
+                  key={sk.id}
+                  onClick={cp.onClick}
+                  style={{
+                    ...cp.style,
+                    ...chipColors,
+                    fontSize: "0.86em",
+                    padding: "1.5px 6px",
+                    borderRadius: "4px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "3px",
+                  }}
+                >
+                  <span>{sk.name}</span>
+                  {showProficiency &&
+                    renderProficiencyDots(sk.level, display.accentColor, ink.muted)}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )),
+    );
+  }
+
+  if (layout === "table") {
+    return renderSectionClick(
+      groups.map(([cat, list]) => (
         <div
           key={cat}
           style={{
+            display: "grid",
+            gridTemplateColumns: showCategoryHeadings
+              ? "118px minmax(0, 1fr)"
+              : "minmax(0, 1fr)",
+            gap: "6px",
+            alignItems: "baseline",
             color: ink.secondary,
             lineHeight: display.lineHeight,
           }}
         >
-          {grouped.size > 1 && (
-            <strong style={{ color: ink.primary }}>{cat}: </strong>
-          )}
+          {showCategoryHeadings && <strong style={catHeadingCss}>{cat}</strong>}
           <span>
             {list.map((sk, idx) => {
               const cp = skillClickProps(sk);
               return (
                 <React.Fragment key={sk.id}>
-                  {idx > 0 && ", "}
+                  {idx > 0 && sepStr}
                   <span onClick={cp.onClick} style={cp.style}>
                     {sk.name}
+                    {showProficiency &&
+                      renderProficiencyDots(sk.level, display.accentColor, ink.muted)}
                   </span>
                 </React.Fragment>
               );
             })}
           </span>
         </div>
-      ))}
-    </div>
+      )),
+      "space-y-1",
+    );
+  }
+
+  if (layout === "bars") {
+    return renderSectionClick(
+      groups.map(([cat, list]) => (
+        <div key={cat} className="space-y-1">
+          {showCategoryHeadings && <div style={catHeadingCss}>{cat}</div>}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+              columnGap: "12px",
+              rowGap: "5px",
+            }}
+          >
+            {list.map((sk) => {
+              const cp = skillClickProps(sk);
+              const pct = Math.min(100, Math.max(20, (sk.level ?? 4) * 20));
+              return (
+                <div
+                  key={sk.id}
+                  onClick={cp.onClick}
+                  style={{
+                    ...cp.style,
+                    fontSize: "0.88em",
+                    color: ink.primary,
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate">{sk.name}</span>
+                    {showProficiency && (
+                      <span
+                        style={{
+                          fontSize: "0.78em",
+                          color: ink.muted,
+                          fontVariantNumeric: "tabular-nums",
+                        }}
+                      >
+                        {sk.level ?? 4}/5
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    style={{
+                      height: "3px",
+                      width: "100%",
+                      borderRadius: "2px",
+                      backgroundColor: hexToRgba(ink.muted, 0.18),
+                      marginTop: "2px",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <div
+                      style={{
+                        height: "100%",
+                        width: showProficiency ? `${pct}%` : "100%",
+                        backgroundColor: hexToRgba(display.accentColor, 0.72),
+                        borderRadius: "2px",
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )),
+    );
+  }
+
+  if (layout === "grid") {
+    return renderSectionClick(
+      groups.map(([cat, list]) => (
+        <div key={cat} className="space-y-1">
+          {showCategoryHeadings && <div style={catHeadingCss}>{cat}</div>}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+              columnGap: "10px",
+              rowGap: "3px",
+              color: ink.secondary,
+              lineHeight: display.lineHeight,
+            }}
+          >
+            {list.map((sk) => {
+              const cp = skillClickProps(sk);
+              return (
+                <div
+                  key={sk.id}
+                  onClick={cp.onClick}
+                  style={{
+                    ...cp.style,
+                    fontSize: "0.9em",
+                    color: ink.primary,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "4px",
+                  }}
+                >
+                  <span className="truncate">• {sk.name}</span>
+                  {showProficiency &&
+                    renderProficiencyDots(sk.level, display.accentColor, ink.muted)}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )),
+    );
+  }
+
+  // Default: inline comma / separator list
+  return renderSectionClick(
+    groups.map(([cat, list]) => (
+      <div
+        key={cat}
+        style={{
+          color: ink.secondary,
+          lineHeight: display.lineHeight,
+        }}
+      >
+        {showCategoryHeadings && (
+          <strong style={{ ...catHeadingCss, marginRight: "4px" }}>{cat}:</strong>
+        )}
+        <span>
+          {list.map((sk, idx) => {
+            const cp = skillClickProps(sk);
+            return (
+              <React.Fragment key={sk.id}>
+                {idx > 0 && sepStr}
+                <span onClick={cp.onClick} style={cp.style}>
+                  {sk.name}
+                  {showProficiency &&
+                    renderProficiencyDots(sk.level, display.accentColor, ink.muted)}
+                </span>
+              </React.Fragment>
+            );
+          })}
+        </span>
+      </div>
+    )),
+    "space-y-1",
   );
 }
 
@@ -1204,6 +1338,7 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
       const targetArr = targetCol === "side" ? sBlocks : mBlocks;
 
       if (sec.kind === "skills") {
+        if (getOrderedVisibleSkillGroups(sec).length === 0) continue;
         const key = `sec_${sec.id}_skills`;
         const blk: MeasuredBlock = {
           key,

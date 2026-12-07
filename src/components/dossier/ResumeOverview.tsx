@@ -180,19 +180,19 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Toolbar */}
+      {/* Toolbar matching Notes & Lists compact bordered toolbar */}
       <div
-        className="px-4 lg:px-6 py-3 border-b flex flex-wrap items-center justify-between gap-2.5 shrink-0"
+        className="px-4 sm:px-6 lg:px-8 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
         style={{
           borderColor: "var(--border-subtle)",
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-canvas)",
         }}
       >
         {/* Search */}
         <div
-          className="flex-1 min-w-[200px] max-w-md flex items-center gap-2 px-3 py-1.5 rounded-lg border"
+          className="flex-1 min-w-[200px] max-w-md h-8 flex items-center gap-2 px-2.5 rounded-lg border"
           style={{
-            backgroundColor: "var(--bg-canvas)",
+            backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
           }}
         >
@@ -207,7 +207,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
         </div>
 
         {/* Right Controls */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {/* Filter & Sort Dropdown */}
           <div className="relative">
             <button
@@ -216,17 +216,20 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                 setFilterMenuOpen((v) => !v);
                 setDisplayMenuOpen(false);
               }}
-              className="min-h-[36px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               style={{
                 backgroundColor:
                   prefs.groupBy !== "none" || roleFilter !== "all" || tagFilter !== "all"
-                    ? "var(--bg-elevated)"
-                    : "var(--bg-canvas)",
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
                 borderColor:
                   prefs.groupBy !== "none" || roleFilter !== "all" || tagFilter !== "all"
                     ? "var(--accent)"
                     : "var(--border-subtle)",
-                color: "var(--text-primary)",
+                color:
+                  prefs.groupBy !== "none" || roleFilter !== "all" || tagFilter !== "all"
+                    ? "var(--accent)"
+                    : "var(--text-primary)",
               }}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -502,7 +505,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
           <button
             type="button"
             onClick={onCreateNew}
-            className="min-h-[36px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             style={{
               backgroundColor: "var(--accent)",
               color: "var(--accent-fg)",
@@ -563,9 +566,9 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                       <div
                         key={res.id}
                         onClick={() => setSelectedId(res.id)}
-                        className="rounded-xl border p-3.5 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        className="rounded-xl border px-3.5 py-3 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                         style={{
-                          backgroundColor: isSelected ? "var(--bg-elevated)" : "var(--bg-surface)",
+                          backgroundColor: isSelected ? "var(--bg-surface-subtle)" : "var(--bg-surface)",
                           borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
                         }}
                       >
@@ -607,7 +610,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                           </div>
                         </div>
 
-                        {/* Inline action buttons always visible */}
+                        {/* Inline compact bordered action buttons */}
                         <div
                           className="flex flex-wrap items-center gap-1.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
@@ -615,7 +618,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenResume(res.id)}
-                            className="min-h-[32px] px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                            className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                             style={{
                               backgroundColor: "var(--accent)",
                               color: "var(--accent-fg)",
@@ -628,7 +631,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                           <button
                             type="button"
                             onClick={() => onDuplicateResume(res.id)}
-                            className="min-h-[32px] px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+                            className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
                             style={{
                               backgroundColor: "var(--bg-canvas)",
                               borderColor: "var(--border-subtle)",
@@ -643,7 +646,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                           <button
                             type="button"
                             onClick={() => onExportPdf(res)}
-                            className="min-h-[32px] px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-85"
+                            className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap shrink-0"
                             style={{
                               backgroundColor: "var(--bg-canvas)",
                               borderColor: "var(--border-subtle)",
@@ -663,7 +666,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                                   onDeleteResume(res.id);
                                   setConfirmDeleteId(null);
                                 }}
-                                className="min-h-[32px] px-2 rounded-md text-xs font-semibold cursor-pointer"
+                                className="h-7 px-2 rounded-lg text-xs font-semibold cursor-pointer"
                                 style={{
                                   backgroundColor: "var(--danger)",
                                   color: "#ffffff",
@@ -674,7 +677,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="min-h-[32px] px-2 rounded-md border text-xs cursor-pointer"
+                                className="h-7 px-2 rounded-lg border text-xs cursor-pointer"
                                 style={{ borderColor: "var(--border-subtle)" }}
                               >
                                 Cancel
@@ -684,7 +687,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(res.id)}
-                              className="min-h-[32px] w-8 rounded-md border flex items-center justify-center cursor-pointer hover:opacity-85"
+                              className="h-7 w-7 rounded-lg border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
                               style={{
                                 backgroundColor: "var(--bg-canvas)",
                                 borderColor: "var(--border-subtle)",
@@ -774,7 +777,7 @@ export const ResumeOverview: React.FC<ResumeOverviewProps> = ({
                   return (
                     <div
                       key={res.id}
-                      className="group rounded-xl border overflow-hidden flex flex-col transition-shadow hover:shadow-md"
+                      className="group rounded-xl border overflow-hidden flex flex-col transition-colors hover:border-[var(--border-strong)]"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",

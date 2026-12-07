@@ -1592,3 +1592,157 @@ export function createSeedDossierData(todayIso?: string): {
     dossierResumes: [resume1],
   };
 }
+
+/**
+ * Groups visible ResumeSkillItem[] by category using skillsConfig.categoryOrder
+ * and excludes any categories in skillsConfig.hiddenCategories.
+ */
+export function getOrderedVisibleSkillGroups(
+  sec: ResumeSection,
+): Array<[string, ResumeSkillItem[]]> {
+  const cfg = sec.skillsConfig;
+  const hiddenSet = new Set(
+    (cfg?.hiddenCategories ?? []).map((c) => c.trim().toLowerCase()),
+  );
+  const grouped = new Map<string, ResumeSkillItem[]>();
+  for (const raw of sec.items) {
+    const sk = raw as ResumeSkillItem;
+    if (sk.hidden) continue;
+    const cat = (sk.category || "General").trim() || "General";
+    if (hiddenSet.has(cat.toLowerCase())) continue;
+    const list = grouped.get(cat) ?? [];
+    list.push(sk);
+    grouped.set(cat, list);
+  }
+
+  const order = cfg?.categoryOrder ?? [];
+  if (order.length === 0) {
+    return Array.from(grouped.entries());
+  }
+
+  const ordered: Array<[string, ResumeSkillItem[]]> = [];
+  const used = new Set<string>();
+  for (const name of order) {
+    const key = Array.from(grouped.keys()).find(
+      (k) => k.toLowerCase() === name.trim().toLowerCase(),
+    );
+    if (key && !used.has(key)) {
+      used.add(key);
+      ordered.push([key, grouped.get(key)!]);
+    }
+  }
+  for (const [k, list] of grouped.entries()) {
+    if (!used.has(k)) {
+      ordered.push([k, list]);
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Saves or syncs an entire resume skill category back into Bio skillGroups,
+ * creating the Bio group if missing, adding any unlinked skills, and linking them.
+ */
+export function syncSkillCategoryToBio(
+  bio: DossierBio,
+  resumes: DossierResume[],
+  resumeId: string,
+  sectionId: string,
+  categoryName: string,
+): { nextBio: DossierBio; nextResumes: DossierResume[]; createdGroup: boolean; addedCount: number } {
+  const now = new Date().toISOString();
+  const cleanCat = categoryName.trim() || "General";
+  const targetResume = resumes.find((r) => r.id === resumeId);
+  const targetSec = targetResume?.sections.find((s) => s.id === sectionId);
+  if (!targetSec) {
+    return { nextBio: bio, nextResumes: resumes, createdGroup: false, addedCount: 0 };
+  }
+
+  const catSkills = (targetSec.items as ResumeSkillItem[]).filter(
+    (sk) => ((sk.category || "General").trim() || "General").toLowerCase() === cleanCat.toLowerCase(),
+  );
+
+  // Match BioSkillGroup by bioGroupId first, then by category name
+  const linkedGroupId = catSkills.find((s) => s.bioGroupId)?.bioGroupId;
+  let bioGroup =
+    (linkedGroupId && bio.skillGroups.find((g) => g.id === linkedGroupId)) ||
+    bio.skillGroups.find(
+      (g) => g.category.trim().toLowerCase() === cleanCat.toLowerCase(),
+    );
+
+  const createdGroup = !bioGroup;
+  if (!bioGroup) {
+    bioGroup = {
+      id: dossierUid("skg"),
+      category: cleanCat,
+      skills: [],
+      updatedAt: now,
+    };
+  } else {
+    bioGroup = {
+      ...bioGroup,
+      category: cleanCat,
+      skills: [...bioGroup.skills],
+      updatedAt: now,
+    };
+  }
+
+  let addedCount = 0;
+  const itemLinkMap = new Map<string, { bioSourceId: string; bioGroupId: string }>();
+
+  for (const sk of catSkills) {
+    const existingById = sk.bioSourceId
+      ? bioGroup.skills.find((t) => t.id === sk.bioSourceId)
+      : undefined;
+    const existingByName = bioGroup.skills.find(
+      (t) => t.name.trim().toLowerCase() === sk.name.trim().toLowerCase(),
+    );
+
+    if (existingById) {
+      bioGroup.skills = bioGroup.skills.map((t) =>
+        t.id === existingById.id ? { ...t, name: sk.name } : t,
+      );
+      itemLinkMap.set(sk.id, { bioSourceId: existingById.id, bioGroupId: bioGroup.id });
+    } else if (existingByName) {
+      itemLinkMap.set(sk.id, { bioSourceId: existingByName.id, bioGroupId: bioGroup.id });
+    } else {
+      const tokId = dossierUid("sk");
+      bioGroup.skills.push({ id: tokId, name: sk.name });
+      addedCount += 1;
+      itemLinkMap.set(sk.id, { bioSourceId: tokId, bioGroupId: bioGroup.id });
+    }
+  }
+
+  const nextBio: DossierBio = {
+    ...bio,
+    skillGroups: createdGroup
+      ? [...bio.skillGroups, bioGroup]
+      : bio.skillGroups.map((g) => (g.id === bioGroup!.id ? bioGroup! : g)),
+  };
+
+  const nextResumes = resumes.map((r) => {
+    if (r.id !== resumeId) return r;
+    return {
+      ...r,
+      sections: r.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        return {
+          ...s,
+          items: s.items.map((raw) => {
+            const mapped = itemLinkMap.get(raw.id);
+            if (!mapped) return raw;
+            return {
+              ...raw,
+              bioSourceId: mapped.bioSourceId,
+              bioGroupId: mapped.bioGroupId,
+              linkWithBio: true,
+            } as ResumeSkillItem;
+          }),
+        };
+      }),
+      updatedAt: now,
+    };
+  });
+
+  return { nextBio, nextResumes, createdGroup, addedCount };
+}

@@ -1,11 +1,13 @@
 import { Editor, mergeAttributes } from "@tiptap/react";
 import { Fragment, Node as PMNode } from "@tiptap/pm/model";
+import { TextSelection } from "@tiptap/pm/state";
 import { Table, TableView, updateColumns } from "@tiptap/extension-table";
 import { selectedRect } from "@tiptap/pm/tables";
 import type { EditorView, ViewMutationRecord } from "@tiptap/pm/view";
 
 export type TableCellMode = "wrap" | "truncate";
 export type TableViewMode = "table" | "cards";
+export const OPEN_TABLE_ACTIONS_EVENT = "kanso:open-table-actions";
 
 const WIDE_TABLE_COL_THRESHOLD = 4;
 const BREAKOUT_TABLE_COL_THRESHOLD = 5;
@@ -170,6 +172,174 @@ export function autoFitTableColumns(
   return true;
 }
 
+export function equalizeTableColumns(editor: Editor): boolean {
+  if (!editor || editor.isDestroyed || !editor.isActive("table")) return false;
+  try {
+    const rect = selectedRect(editor.state);
+    const { map, table, tableStart } = rect;
+    const numCols = map.width;
+    const numRows = map.height;
+    if (numCols <= 0 || numRows <= 0) return false;
+
+    let containerWidth = 600;
+    try {
+      const domNode = editor.view.nodeDOM(tableStart - 1) as HTMLElement | null;
+      const wrap = domNode?.querySelector(".tableWrapper") as HTMLElement | null;
+      if (wrap && wrap.clientWidth > 120) {
+        containerWidth = wrap.clientWidth - 2;
+      }
+    } catch {
+      // Fallback to default width
+    }
+
+    const equalWidth = Math.max(
+      AUTOFIT_MIN_COL_WIDTH,
+      Math.floor(containerWidth / numCols),
+    );
+    const tr = editor.state.tr;
+    const seenOffsets = new Set<number>();
+
+    for (let row = 0; row < numRows; row += 1) {
+      for (let col = 0; col < numCols; col += 1) {
+        const cellOffset = map.map[row * numCols + col];
+        if (seenOffsets.has(cellOffset)) continue;
+        seenOffsets.add(cellOffset);
+        const cell = table.nodeAt(cellOffset);
+        if (!cell) continue;
+        const colspan = Number(cell.attrs?.colspan ?? 1) || 1;
+        const nextWidths = Array.from({ length: colspan }, () => equalWidth);
+        tr.setNodeMarkup(tableStart + cellOffset, undefined, {
+          ...cell.attrs,
+          colwidth: nextWidths,
+        });
+      }
+    }
+    if (!tr.docChanged) return false;
+    editor.view.dispatch(tr);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function duplicateActiveTableRow(editor: Editor): boolean {
+  if (!editor || editor.isDestroyed || !editor.isActive("table")) return false;
+  try {
+    const rect = selectedRect(editor.state);
+    const { table, tableStart, top } = rect;
+    if (top < 0 || top >= table.childCount) return false;
+    const sourceRow = table.child(top);
+    const schema = editor.state.schema;
+    const rowType = schema.nodes.tableRow;
+    const cellType = schema.nodes.tableCell;
+    if (!rowType || !cellType) return false;
+
+    const clonedCells: PMNode[] = [];
+    for (let c = 0; c < sourceRow.childCount; c += 1) {
+      const cell = sourceRow.child(c);
+      clonedCells.push(cellType.create(cell.attrs, cell.content));
+    }
+    const newRow = rowType.create(null, clonedCells);
+
+    let insertOffset = tableStart;
+    for (let r = 0; r <= top; r += 1) {
+      insertOffset += table.child(r).nodeSize;
+    }
+    const tr = editor.state.tr.insert(insertOffset, newRow);
+    editor.view.dispatch(tr);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearActiveTableCell(editor: Editor): boolean {
+  if (!editor || editor.isDestroyed || !editor.isActive("table")) return false;
+  try {
+    const { $from } = editor.state.selection;
+    for (let d = $from.depth; d > 0; d -= 1) {
+      const node = $from.node(d);
+      if (node.type.name === "tableCell" || node.type.name === "tableHeader") {
+        const cellPos = $from.before(d);
+        const paragraphType = editor.state.schema.nodes.paragraph;
+        if (!paragraphType) return false;
+        const tr = editor.state.tr.replaceWith(
+          cellPos + 1,
+          cellPos + node.nodeSize - 1,
+          paragraphType.create(),
+        );
+        tr.setSelection(TextSelection.near(tr.doc.resolve(cellPos + 2)));
+        editor.view.dispatch(tr);
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function sortTableByActiveColumn(
+  editor: Editor,
+  direction: "asc" | "desc",
+): boolean {
+  if (!editor || editor.isDestroyed || !editor.isActive("table")) return false;
+  try {
+    const rect = selectedRect(editor.state);
+    const { table, tableStart, left } = rect;
+    if (table.childCount < 2) return false;
+
+    const firstRow = table.child(0);
+    const hasHeader =
+      firstRow.childCount > 0 &&
+      firstRow.firstChild?.type.name === "tableHeader";
+    const startIdx = hasHeader ? 1 : 0;
+    if (table.childCount - startIdx < 2) return false;
+
+    const bodyRows: PMNode[] = [];
+    for (let r = startIdx; r < table.childCount; r += 1) {
+      const row = table.child(r);
+      for (let c = 0; c < row.childCount; c += 1) {
+        const cell = row.child(c);
+        if (
+          (Number(cell.attrs?.colspan ?? 1) || 1) > 1 ||
+          (Number(cell.attrs?.rowspan ?? 1) || 1) > 1
+        ) {
+          return false;
+        }
+      }
+      bodyRows.push(row);
+    }
+
+    const collator = new Intl.Collator(undefined, {
+      numeric: true,
+      sensitivity: "base",
+    });
+
+    const sorted = [...bodyRows].sort((a, b) => {
+      const aText =
+        left < a.childCount ? serializeCellParagraphText(a.child(left)).trim() : "";
+      const bText =
+        left < b.childCount ? serializeCellParagraphText(b.child(left)).trim() : "";
+      const cmp = collator.compare(aText, bText);
+      return direction === "asc" ? cmp : -cmp;
+    });
+
+    let bodyStartPos = tableStart;
+    if (hasHeader) bodyStartPos += firstRow.nodeSize;
+    const bodyEndPos = tableStart + table.nodeSize - 2;
+    const tr = editor.state.tr.replaceWith(
+      bodyStartPos,
+      bodyEndPos,
+      Fragment.fromArray(sorted),
+    );
+    editor.view.dispatch(tr);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getActiveResizeColumnIndex(
   view: EditorView,
   event: MouseEvent,
@@ -208,8 +378,12 @@ export class KansoTableView extends TableView {
   leftFade: HTMLDivElement;
   rightFade: HTMLDivElement;
   cardsContainer: HTMLDivElement;
+  addRowStrip: HTMLButtonElement;
+  addColStrip: HTMLButtonElement;
+  cellGripBtn: HTMLButtonElement;
   resizeObserver: ResizeObserver | null = null;
   private onScrollBound: () => void;
+  private onSelectionChangeBound: () => void;
   private scrollFadeRafId = 0;
 
   constructor(
@@ -240,14 +414,72 @@ export class KansoTableView extends TableView {
     this.rightFade.setAttribute("aria-hidden", "true");
     this.dom.appendChild(this.rightFade);
 
+    // Subtle hover edge + strips for quick adding rows and columns
+    this.addRowStrip = document.createElement("button");
+    this.addRowStrip.type = "button";
+    this.addRowStrip.className = "kanso-table-edge-add-row";
+    this.addRowStrip.title = "Add row";
+    this.addRowStrip.setAttribute("aria-label", "Add row");
+    this.addRowStrip.textContent = "+ Row";
+    this.addRowStrip.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.appendBodyRowFromCards();
+    });
+    this.dom.appendChild(this.addRowStrip);
+
+    this.addColStrip = document.createElement("button");
+    this.addColStrip.type = "button";
+    this.addColStrip.className = "kanso-table-edge-add-col";
+    this.addColStrip.title = "Add column";
+    this.addColStrip.setAttribute("aria-label", "Add column");
+    this.addColStrip.textContent = "+";
+    this.addColStrip.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.appendColumnAtEnd();
+    });
+    this.dom.appendChild(this.addColStrip);
+
+    // Subtle active-cell corner grip for touch/mobile table actions sheet
+    this.cellGripBtn = document.createElement("button");
+    this.cellGripBtn.type = "button";
+    this.cellGripBtn.className = "kanso-table-cell-grip";
+    this.cellGripBtn.title = "Table actions";
+    this.cellGripBtn.setAttribute("aria-label", "Open table actions");
+    this.cellGripBtn.innerHTML =
+      '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="4.5" cy="4.5" r="1.5"/><circle cx="11.5" cy="4.5" r="1.5"/><circle cx="4.5" cy="11.5" r="1.5"/><circle cx="11.5" cy="11.5" r="1.5"/></svg>';
+    this.cellGripBtn.style.display = "none";
+    this.cellGripBtn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.view?.dom.dispatchEvent(new CustomEvent(OPEN_TABLE_ACTIONS_EVENT));
+    });
+    this.cellGripBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    this.dom.appendChild(this.cellGripBtn);
+
     this.cardsContainer = document.createElement("div");
     this.cardsContainer.className = "kanso-table-cards";
     this.dom.appendChild(this.cardsContainer);
 
-    this.onScrollBound = () => this.syncScrollFades();
+    this.onScrollBound = () => {
+      this.syncScrollFades();
+      this.syncActiveCellGrip();
+    };
     this.scrollWrap.addEventListener("scroll", this.onScrollBound, {
       passive: true,
     });
+
+    this.onSelectionChangeBound = () => {
+      if (typeof window === "undefined") return;
+      window.requestAnimationFrame(() => this.syncActiveCellGrip());
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("selectionchange", this.onSelectionChangeBound);
+    }
 
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver(() => {
@@ -261,6 +493,7 @@ export class KansoTableView extends TableView {
         this.scrollFadeRafId = window.requestAnimationFrame(() => {
           this.scrollFadeRafId = 0;
           this.syncScrollFades();
+          this.syncActiveCellGrip();
         });
       });
       this.resizeObserver.observe(this.scrollWrap);
@@ -269,7 +502,10 @@ export class KansoTableView extends TableView {
 
     this.syncNodeState(node);
     if (typeof window !== "undefined") {
-      window.requestAnimationFrame(() => this.syncScrollFades());
+      window.requestAnimationFrame(() => {
+        this.syncScrollFades();
+        this.syncActiveCellGrip();
+      });
     }
   }
 
@@ -323,6 +559,105 @@ export class KansoTableView extends TableView {
     const insertPos = tablePos + tableNode.nodeSize - 1;
     const tr = this.view.state.tr.insert(insertPos, newRow);
     this.view.dispatch(tr);
+  }
+
+  private appendColumnAtEnd() {
+    if (!this.view || !this.view.editable) return;
+    const tablePos = this.getTableNodePos();
+    if (tablePos == null) return;
+    const tableNode = this.view.state.doc.nodeAt(tablePos);
+    if (!tableNode || tableNode.type.name !== "table") return;
+
+    const schema = this.view.state.schema;
+    const cellType = schema.nodes.tableCell;
+    const headerType = schema.nodes.tableHeader;
+    const paragraphType = schema.nodes.paragraph;
+    if (!cellType || !paragraphType) return;
+
+    const tr = this.view.state.tr;
+    const insertPositions: Array<{ pos: number; isHeader: boolean }> = [];
+    let rowPos = tablePos + 1;
+    for (let r = 0; r < tableNode.childCount; r += 1) {
+      const row = tableNode.child(r);
+      const isHeader =
+        r === 0 &&
+        row.childCount > 0 &&
+        row.firstChild?.type.name === "tableHeader";
+      insertPositions.push({ pos: rowPos + row.nodeSize - 1, isHeader });
+      rowPos += row.nodeSize;
+    }
+
+    for (let i = insertPositions.length - 1; i >= 0; i -= 1) {
+      const { pos, isHeader } = insertPositions[i];
+      const nodeType = isHeader && headerType ? headerType : cellType;
+      tr.insert(pos, nodeType.create(null, paragraphType.create()));
+    }
+    if (tr.docChanged) {
+      this.view.dispatch(tr);
+    }
+  }
+
+  private syncActiveCellGrip() {
+    if (!this.view || !this.view.editable) {
+      this.cellGripBtn.style.display = "none";
+      return;
+    }
+    if (this.dom.getAttribute("data-view-mode") === "cards") {
+      this.cellGripBtn.style.display = "none";
+      return;
+    }
+    try {
+      const { $from } = this.view.state.selection;
+      let cellPos: number | null = null;
+      let insideThisTable = false;
+      for (let d = $from.depth; d > 0; d -= 1) {
+        const node = $from.node(d);
+        if (
+          cellPos === null &&
+          (node.type.name === "tableCell" || node.type.name === "tableHeader")
+        ) {
+          cellPos = $from.before(d);
+        }
+        if (node.type.name === "table") {
+          const domTable = this.view.nodeDOM($from.before(d));
+          if (domTable === this.dom || this.dom.contains(domTable as Node)) {
+            insideThisTable = true;
+          }
+          break;
+        }
+      }
+      if (!insideThisTable || cellPos === null) {
+        this.cellGripBtn.style.display = "none";
+        return;
+      }
+      const cellEl = this.view.nodeDOM(cellPos) as HTMLElement | null;
+      if (!cellEl || !this.table.contains(cellEl)) {
+        this.cellGripBtn.style.display = "none";
+        return;
+      }
+      const shellRect = this.dom.getBoundingClientRect();
+      const wrapRect = this.scrollWrap.getBoundingClientRect();
+      const cellRect = cellEl.getBoundingClientRect();
+      if (
+        cellRect.right < wrapRect.left + 20 ||
+        cellRect.left > wrapRect.right - 12 ||
+        cellRect.bottom < wrapRect.top + 16 ||
+        cellRect.top > wrapRect.bottom - 8
+      ) {
+        this.cellGripBtn.style.display = "none";
+        return;
+      }
+      const left = Math.min(
+        wrapRect.right - shellRect.left - 24,
+        Math.max(4, cellRect.right - shellRect.left - 24),
+      );
+      const top = Math.max(4, cellRect.top - shellRect.top + 4);
+      this.cellGripBtn.style.display = "flex";
+      this.cellGripBtn.style.left = `${Math.round(left)}px`;
+      this.cellGripBtn.style.top = `${Math.round(top)}px`;
+    } catch {
+      this.cellGripBtn.style.display = "none";
+    }
   }
 
   private deleteBodyRowFromCards(rowIndex: number) {
@@ -588,6 +923,10 @@ export class KansoTableView extends TableView {
     const viewMode: TableViewMode =
       node.attrs?.viewMode === "cards" ? "cards" : "table";
     this.dom.setAttribute("data-view-mode", viewMode);
+    this.dom.setAttribute(
+      "data-editable",
+      this.view?.editable ? "true" : "false",
+    );
 
     if (viewMode === "cards") {
       this.renderRowCards(node);
@@ -601,19 +940,35 @@ export class KansoTableView extends TableView {
     updateColumns(node, this.colgroup, this.table, this.cellMinWidth);
     this.syncNodeState(node);
     if (typeof window !== "undefined") {
-      window.requestAnimationFrame(() => this.syncScrollFades());
+      window.requestAnimationFrame(() => {
+        this.syncScrollFades();
+        this.syncActiveCellGrip();
+      });
     }
     return true;
   }
 
   ignoreMutation(mutation: ViewMutationRecord): boolean {
     const target = mutation.target;
-    if (this.cardsContainer.contains(target)) return true;
+    if (
+      this.cardsContainer.contains(target) ||
+      this.addRowStrip.contains(target) ||
+      this.addColStrip.contains(target) ||
+      this.cellGripBtn.contains(target)
+    ) {
+      return true;
+    }
     return super.ignoreMutation(mutation);
   }
 
   destroy() {
     this.scrollWrap.removeEventListener("scroll", this.onScrollBound);
+    if (typeof document !== "undefined") {
+      document.removeEventListener(
+        "selectionchange",
+        this.onSelectionChangeBound,
+      );
+    }
     if (this.scrollFadeRafId && typeof window !== "undefined") {
       window.cancelAnimationFrame(this.scrollFadeRafId);
       this.scrollFadeRafId = 0;

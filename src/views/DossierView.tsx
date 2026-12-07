@@ -71,31 +71,37 @@ export const DossierView: React.FC = () => {
         color: "var(--text-primary)",
       }}
     >
-      {/* Top Dossier Header with (Bio | Resume) Switcher — hidden inside focused Cockpit */}
+      {/* Top Dossier Header with (Bio | Resume) Segmented Control — hidden inside focused Resume Editor */}
       {!(subView === "resume" && activeResume) && (
         <header
-          className="px-4 lg:px-6 py-3 border-b flex items-center justify-between gap-3 shrink-0"
+          className="px-4 sm:px-6 lg:px-8 h-13 border-b flex items-center justify-between gap-3 shrink-0"
           style={{
-            backgroundColor: "var(--bg-surface)",
+            backgroundColor: "var(--bg-canvas)",
             borderColor: "var(--border-subtle)",
           }}
         >
           <div className="flex items-center gap-3 min-w-0">
-            <div
-              className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-              style={{
-                backgroundColor: "var(--accent-soft)",
-                color: "var(--accent)",
-              }}
-            >
-              <Briefcase className="w-4 h-4" />
+            <div className="flex items-center gap-2 min-w-0">
+              <Briefcase
+                className="w-4 h-4 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <h1 className="font-display text-sm font-bold tracking-tight whitespace-nowrap">
+                Dossier
+              </h1>
             </div>
 
-            {/* (Bio | Resume) Title Switcher */}
+            <span
+              className="h-4 w-px shrink-0"
+              style={{ backgroundColor: "var(--border-subtle)" }}
+              aria-hidden="true"
+            />
+
+            {/* Segmented control matching Notes / Lists switchers */}
             <nav
-              className="inline-flex items-center rounded-lg border p-0.5"
+              className="inline-flex items-center p-0.5 rounded-lg border"
               style={{
-                backgroundColor: "var(--bg-canvas)",
+                backgroundColor: "var(--bg-surface-subtle)",
                 borderColor: "var(--border-subtle)",
               }}
               aria-label="Dossier sub-views"
@@ -106,31 +112,62 @@ export const DossierView: React.FC = () => {
                   setSubView("bio");
                   setActiveResumeId(null);
                 }}
-                className="min-h-[32px] px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 style={{
                   backgroundColor:
-                    subView === "bio" ? "var(--accent)" : "transparent",
+                    subView === "bio" ? "var(--bg-surface)" : "transparent",
                   color:
-                    subView === "bio" ? "var(--accent-fg)" : "var(--text-secondary)",
+                    subView === "bio"
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  boxShadow:
+                    subView === "bio"
+                      ? "0 1px 2px rgba(0, 0, 0, 0.06)"
+                      : "none",
                 }}
               >
-                <UserCheck className="w-3.5 h-3.5" />
+                <UserCheck
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{
+                    color:
+                      subView === "bio" ? "var(--accent)" : "var(--text-muted)",
+                  }}
+                />
                 <span>Bio</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSubView("resume")}
-                className="min-h-[32px] px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 style={{
                   backgroundColor:
-                    subView === "resume" ? "var(--accent)" : "transparent",
+                    subView === "resume" ? "var(--bg-surface)" : "transparent",
                   color:
-                    subView === "resume" ? "var(--accent-fg)" : "var(--text-secondary)",
+                    subView === "resume"
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  boxShadow:
+                    subView === "resume"
+                      ? "0 1px 2px rgba(0, 0, 0, 0.06)"
+                      : "none",
                 }}
               >
-                <FileText className="w-3.5 h-3.5" />
+                <FileText
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{
+                    color:
+                      subView === "resume"
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                  }}
+                />
                 <span>Resume</span>
-                <span className="tabular-nums opacity-75">({resumes.length})</span>
+                <span
+                  className="tabular-nums text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {resumes.length}
+                </span>
               </button>
             </nav>
           </div>

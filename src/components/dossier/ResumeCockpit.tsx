@@ -30,7 +30,7 @@ import {
   Link2,
   Mail,
   MapPin,
-  Maximize2,
+  Pencil,
   Phone,
   Plus,
   Printer,
@@ -38,7 +38,6 @@ import {
   Scissors,
   Sparkles,
   Trash2,
-  Unlink,
   User,
   Wrench,
   X,
@@ -84,11 +83,16 @@ import {
   slotSummaryFromBio,
   slotTimelineFromBio,
   syncResumeItemBackToBio,
+  syncSkillCategoryToBio,
   type TemplateMeta,
 } from "../../lib/dossierUtils";
 import { resumeToMarkdown, triggerDownloadText } from "../../lib/dossierExport";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
-import { BioSlotPicker, type BioSlotTarget } from "./BioSlotPicker";
+import {
+  BioSlotPicker,
+  type BioSlotAnchorRect,
+  type BioSlotTarget,
+} from "./BioSlotPicker";
 import {
   ResumePaperCanvas,
   type ResumeFocusTarget,
@@ -96,6 +100,18 @@ import {
 } from "./ResumePaperCanvas";
 import { ResumeTemplatesTab } from "./ResumeTemplatesTab";
 import { ResumeDisplayTab } from "./ResumeDisplayTab";
+import { ResumeSkillsEditor } from "./ResumeSkillsEditor";
+import {
+  useDossierDnd,
+  type DossierDragItemMeta,
+  type DossierDropTarget,
+} from "./useDossierDnd";
+import {
+  BioSyncStatusChip,
+  DossierDragFloatingPill,
+  DossierInsertionLine,
+  DossierToolbarBtn,
+} from "./DossierUi";
 
 type DesktopLeftTab = "details" | "display" | "templates" | "format" | "jobs";
 
@@ -195,62 +211,6 @@ const AutoResizeTextarea: React.FC<{
   );
 };
 
-/**
- * Clean icon-chip status for Linked / Local sync state, or Save to Bio for manual items.
- */
-const BioSyncStatusChip: React.FC<{
-  hasBioSource: boolean;
-  linked: boolean;
-  onToggleLink: () => void;
-  onSaveToBio: () => void;
-}> = ({ hasBioSource, linked, onToggleLink, onSaveToBio }) => {
-  if (hasBioSource) {
-    return (
-      <button
-        type="button"
-        onClick={onToggleLink}
-        className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-        style={{
-          backgroundColor: linked
-            ? "var(--accent-soft)"
-            : "var(--bg-surface)",
-          borderColor: linked ? "var(--accent)" : "var(--border-subtle)",
-          color: linked ? "var(--accent)" : "var(--text-muted)",
-        }}
-        title={
-          linked
-            ? "2-way sync with Bio is active — click to switch to Local only"
-            : "Local resume copy — click to enable 2-way Bio sync"
-        }
-      >
-        {linked ? (
-          <Link2 className="w-3 h-3 shrink-0" />
-        ) : (
-          <Unlink className="w-3 h-3 shrink-0" />
-        )}
-        <span>{linked ? "Linked" : "Local"}</span>
-      </button>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={onSaveToBio}
-      className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 hover:opacity-85"
-      style={{
-        backgroundColor: "var(--bg-surface)",
-        borderColor: "var(--border-subtle)",
-        color: "var(--text-secondary)",
-      }}
-      title="Save this manual entry into Bio View"
-    >
-      <Plus className="w-3 h-3 shrink-0" />
-      <span>Save to Bio</span>
-    </button>
-  );
-};
-
 export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   resume,
   bio,
@@ -266,15 +226,23 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   const [selectedDetailId, setSelectedDetailId] = useState<string>(
     () => resume.sections[0]?.id ?? "__header__",
   );
+  // One-at-a-time expanded entry accordion state
+  const [expandedItemId, setExpandedItemId] = useState<string | null>(
+    () => resume.sections[0]?.items[0]?.id ?? null,
+  );
   // Mobile tab can be "__header__", a section.id, or "templates" | "display" | "format" | "jobs"
   const [mobileTab, setMobileTab] = useState<string>("__header__");
-  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+  const [mobileViewMode, setMobileViewMode] = useState<"edit" | "preview">(
+    "edit",
+  );
 
   const [slotPickerTarget, setSlotPickerTarget] =
     useState<BioSlotTarget | null>(null);
   const [slotPickerSectionId, setSlotPickerSectionId] = useState<string | null>(
     null,
   );
+  const [slotPickerAnchorRect, setSlotPickerAnchorRect] =
+    useState<BioSlotAnchorRect | null>(null);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageCount, setPageCount] = useState(1);
@@ -286,22 +254,6 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
   const itemElementRefs = useRef<Record<string, HTMLElement | null>>({});
 
-  // Section rail drag-and-drop state
-  const [dragSectionId, setDragSectionId] = useState<string | null>(null);
-  const [dragOverSectionId, setDragOverSectionId] = useState<string | null>(
-    null,
-  );
-
-  // Per-item & bullet drag-and-drop states
-  const [dragEntry, setDragEntry] = useState<{
-    sectionId: string;
-    itemId: string;
-  } | null>(null);
-  const [dragBullet, setDragBullet] = useState<{
-    itemId: string;
-    bulletId: string;
-  } | null>(null);
-
   // Add custom section inline composer
   const [addingSectionOpen, setAddingSectionOpen] = useState(false);
   const [newSectionTitle, setNewSectionTitle] = useState("");
@@ -311,11 +263,6 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   // Auto-fit to 1 page progressive runner
   const [autoFitStep, setAutoFitStep] = useState<number | null>(null);
 
-  // Skills live Bio autocomplete state (per skills section)
-  const [skillInputBySec, setSkillInputBySec] = useState<
-    Record<string, string>
-  >({});
-
   // Jobs Hunt inline draft row
   const [jobDraft, setJobDraft] = useState<{
     title: string;
@@ -324,13 +271,38 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
     status: ResumeJobStatus;
   }>({ title: "", company: "", url: "", status: "Pending" });
 
-  useBackHandler(mobilePreviewOpen, BACK_PRIORITY.MODAL, () =>
-    setMobilePreviewOpen(false),
+  useBackHandler(mobileViewMode === "preview", BACK_PRIORITY.MODAL, () =>
+    setMobileViewMode("edit"),
   );
   useBackHandler(
-    !mobilePreviewOpen && slotPickerTarget === null,
+    mobileViewMode === "edit" && slotPickerTarget === null,
     BACK_PRIORITY.SUBSCREEN,
     onBack,
+  );
+
+  const openSlotPicker = useCallback(
+    (
+      target: BioSlotTarget,
+      sectionId: string | null,
+      triggerEl?: HTMLElement | null,
+    ) => {
+      if (triggerEl) {
+        const r = triggerEl.getBoundingClientRect();
+        setSlotPickerAnchorRect({
+          top: r.top,
+          bottom: r.bottom,
+          left: r.left,
+          right: r.right,
+          width: r.width,
+          height: r.height,
+        });
+      } else {
+        setSlotPickerAnchorRect(null);
+      }
+      setSlotPickerSectionId(sectionId);
+      setSlotPickerTarget(target);
+    },
+    [],
   );
 
   // Keep selectedDetailId valid if sections are deleted
@@ -412,6 +384,259 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
 
   const twoColumn = isTwoColumnTemplate(resume.display.templateId);
 
+  // Unified pointer/long-press DnD across sections (cross-column), entries, and bullets
+  const handleCommitDnd = useCallback(
+    (dragItem: DossierDragItemMeta, target: DossierDropTarget) => {
+      if (dragItem.kind === "section") {
+        onUpdateResume(resume.id, (prev) => {
+          const moving = prev.sections.find((s) => s.id === dragItem.id);
+          if (!moving) return prev;
+          const nextCol: "main" | "side" =
+            target.containerId === "sections:side"
+              ? "side"
+              : target.containerId === "sections:main"
+                ? "main"
+                : moving.column;
+          const updatedMoving: ResumeSection = { ...moving, column: nextCol };
+          const without = prev.sections.filter((s) => s.id !== dragItem.id);
+          if (target.type === "item") {
+            const targetIdx = without.findIndex(
+              (s) => s.id === target.targetId,
+            );
+            if (targetIdx !== -1) {
+              const insertAt =
+                target.position === "before" ? targetIdx : targetIdx + 1;
+              without.splice(insertAt, 0, updatedMoving);
+              return { ...prev, sections: without };
+            }
+          }
+          // Append at end of target column's sections (or end of list)
+          if (twoColumn) {
+            let lastColIdx = -1;
+            without.forEach((s, idx) => {
+              if (s.column === nextCol) lastColIdx = idx;
+            });
+            const insertAt =
+              lastColIdx === -1 ? without.length : lastColIdx + 1;
+            without.splice(insertAt, 0, updatedMoving);
+            return { ...prev, sections: without };
+          }
+          without.push(updatedMoving);
+          return { ...prev, sections: without };
+        });
+        return;
+      }
+
+      if (dragItem.kind === "entry" && dragItem.containerId.startsWith("entry:")) {
+        const sectionId = dragItem.containerId.slice("entry:".length);
+        onUpdateResume(resume.id, (prev) => ({
+          ...prev,
+          sections: prev.sections.map((sec) => {
+            if (sec.id !== sectionId) return sec;
+            const moving = sec.items.find((i) => i.id === dragItem.id);
+            if (!moving) return sec;
+            const without = sec.items.filter((i) => i.id !== dragItem.id);
+            if (target.type === "item") {
+              const tIdx = without.findIndex((i) => i.id === target.targetId);
+              if (tIdx !== -1) {
+                const insertAt = target.position === "before" ? tIdx : tIdx + 1;
+                without.splice(insertAt, 0, moving);
+                return { ...sec, items: without };
+              }
+            }
+            without.push(moving);
+            return { ...sec, items: without };
+          }),
+        }));
+        return;
+      }
+
+      if (
+        dragItem.kind === "bullet" &&
+        dragItem.containerId.startsWith("bullet:")
+      ) {
+        const itemId = dragItem.containerId.slice("bullet:".length);
+        onUpdateResume(resume.id, (prev) => ({
+          ...prev,
+          sections: prev.sections.map((sec) => ({
+            ...sec,
+            items: sec.items.map((it) => {
+              if (it.id !== itemId || !("bullets" in it) || !Array.isArray(it.bullets)) {
+                return it;
+              }
+              const bullets = it.bullets as ResumeBulletItem[];
+              const moving = bullets.find((b) => b.id === dragItem.id);
+              if (!moving) return it;
+              const without = bullets.filter((b) => b.id !== dragItem.id);
+              if (target.type === "item") {
+                const tIdx = without.findIndex((b) => b.id === target.targetId);
+                if (tIdx !== -1) {
+                  const insertAt =
+                    target.position === "before" ? tIdx : tIdx + 1;
+                  without.splice(insertAt, 0, moving);
+                  return { ...it, bullets: without };
+                }
+              }
+              without.push(moving);
+              return { ...it, bullets: without };
+            }),
+          })),
+        }));
+        return;
+      }
+
+      if (
+        dragItem.kind === "skillcat" &&
+        dragItem.containerId.startsWith("skillcat:")
+      ) {
+        const secId = dragItem.containerId.slice("skillcat:".length);
+        const draggedCat = decodeURIComponent(dragItem.id);
+        onUpdateResume(resume.id, (prev) => ({
+          ...prev,
+          sections: prev.sections.map((sec) => {
+            if (sec.id !== secId) return sec;
+            const currentOrder: string[] = [];
+            const seen = new Set<string>();
+            const pushCat = (raw: string) => {
+              const clean = raw.trim() || "General";
+              if (!seen.has(clean.toLowerCase())) {
+                seen.add(clean.toLowerCase());
+                currentOrder.push(clean);
+              }
+            };
+            for (const c of sec.skillsConfig?.categoryOrder ?? []) pushCat(c);
+            for (const it of sec.items as ResumeSkillItem[]) {
+              pushCat(it.category || "General");
+            }
+            const without = currentOrder.filter(
+              (c) => c.toLowerCase() !== draggedCat.toLowerCase(),
+            );
+            const movedName =
+              currentOrder.find(
+                (c) => c.toLowerCase() === draggedCat.toLowerCase(),
+              ) ?? draggedCat;
+            if (target.type === "item") {
+              const targetCat = decodeURIComponent(target.targetId);
+              const tIdx = without.findIndex(
+                (c) => c.toLowerCase() === targetCat.toLowerCase(),
+              );
+              if (tIdx !== -1) {
+                const insertAt = target.position === "before" ? tIdx : tIdx + 1;
+                without.splice(insertAt, 0, movedName);
+                return {
+                  ...sec,
+                  skillsConfig: {
+                    ...(sec.skillsConfig ?? {}),
+                    categoryOrder: without,
+                  },
+                };
+              }
+            }
+            without.push(movedName);
+            return {
+              ...sec,
+              skillsConfig: {
+                ...(sec.skillsConfig ?? {}),
+                categoryOrder: without,
+              },
+            };
+          }),
+        }));
+        return;
+      }
+
+      if (
+        dragItem.kind === "skill" &&
+        dragItem.containerId.startsWith("skill:")
+      ) {
+        const secId = dragItem.containerId.split(":")[1];
+        const prefix = `skill:${secId}:`;
+        if (!target.containerId.startsWith(prefix)) return;
+        const targetCat = decodeURIComponent(
+          target.containerId.slice(prefix.length),
+        );
+        onUpdateResume(resume.id, (prev) => ({
+          ...prev,
+          sections: prev.sections.map((sec) => {
+            if (sec.id !== secId) return sec;
+            const items = sec.items as ResumeSkillItem[];
+            const moving = items.find((i) => i.id === dragItem.id);
+            if (!moving) return sec;
+            const updatedMoving: ResumeSkillItem = {
+              ...moving,
+              category: targetCat,
+            };
+            const without = items.filter((i) => i.id !== dragItem.id);
+            if (target.type === "item") {
+              const tIdx = without.findIndex((i) => i.id === target.targetId);
+              if (tIdx !== -1) {
+                const insertAt = target.position === "before" ? tIdx : tIdx + 1;
+                without.splice(insertAt, 0, updatedMoving);
+                return { ...sec, items: without };
+              }
+            }
+            without.push(updatedMoving);
+            return { ...sec, items: without };
+          }),
+        }));
+      }
+    },
+    [onUpdateResume, resume.id, twoColumn],
+  );
+
+  const dnd = useDossierDnd({
+    acceptDrop: (dragItem, targetContainerId) => {
+      if (dragItem.kind === "section") {
+        return (
+          targetContainerId === "sections:main" ||
+          targetContainerId === "sections:side" ||
+          targetContainerId === "sections:all"
+        );
+      }
+      if (dragItem.kind === "skillcat") {
+        return targetContainerId === dragItem.containerId;
+      }
+      if (dragItem.kind === "skill") {
+        const secId = dragItem.containerId.split(":")[1];
+        return targetContainerId.startsWith(`skill:${secId}:`);
+      }
+      return dragItem.containerId === targetContainerId;
+    },
+    onCommitDrop: handleCommitDnd,
+  });
+
+  useEffect(() => {
+    if (twoColumn) {
+      dnd.setContainerOrder(
+        "sections:main",
+        resume.sections.filter((s) => s.column !== "side").map((s) => s.id),
+      );
+      dnd.setContainerOrder(
+        "sections:side",
+        resume.sections.filter((s) => s.column === "side").map((s) => s.id),
+      );
+    } else {
+      dnd.setContainerOrder(
+        "sections:all",
+        resume.sections.map((s) => s.id),
+      );
+    }
+    for (const sec of resume.sections) {
+      dnd.setContainerOrder(
+        `entry:${sec.id}`,
+        sec.items.map((i) => i.id),
+      );
+      for (const it of sec.items) {
+        if ("bullets" in it && Array.isArray(it.bullets)) {
+          dnd.setContainerOrder(
+            `bullet:${it.id}`,
+            (it.bullets as ResumeBulletItem[]).map((b) => b.id),
+          );
+        }
+      }
+    }
+  }, [dnd, resume.sections, twoColumn]);
+
   const patchDisplay = (patch: Partial<ResumeDisplayConfig>) => {
     onUpdateResume(resume.id, (prev) => ({
       ...prev,
@@ -446,6 +671,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   // Focus block from live paper click
   const handleFocusBlock = useCallback((target: ResumeFocusTarget) => {
     setDesktopTab("details");
+    setMobileViewMode("edit");
     if (target.kind === "header") {
       setSelectedDetailId("__header__");
       setMobileTab("__header__");
@@ -464,6 +690,9 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
     setMobileTab(target.sectionId);
     setFocusSectionId(target.sectionId);
     setFocusItemId(target.itemId ?? null);
+    if (target.itemId) {
+      setExpandedItemId(target.itemId);
+    }
     window.setTimeout(() => {
       const refKey = target.itemId || target.sectionId;
       itemElementRefs.current[refKey]?.scrollIntoView({
@@ -711,6 +940,27 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
     onToast("Saved to Bio View", "success");
   };
 
+  const handleSyncCategoryToBio = (sectionId: string, categoryName: string) => {
+    let summaryMsg = `Synced "${categoryName}" to Bio`;
+    onUpdateDossierState(({ bio: prevBio, resumes: prevResumes }) => {
+      const { nextBio, nextResumes, createdGroup, addedCount } =
+        syncSkillCategoryToBio(
+          prevBio,
+          prevResumes,
+          resume.id,
+          sectionId,
+          categoryName,
+        );
+      summaryMsg = createdGroup
+        ? `Saved "${categoryName}" category to Bio`
+        : addedCount > 0
+          ? `Synced "${categoryName}" (+${addedCount} skill${addedCount > 1 ? "s" : ""}) to Bio`
+          : `Linked "${categoryName}" with Bio`;
+      return { bio: nextBio, resumes: nextResumes };
+    });
+    onToast(summaryMsg, "success");
+  };
+
   const updateSection = (
     sectionId: string,
     updater: (prev: ResumeSection) => ResumeSection,
@@ -791,22 +1041,8 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
       ...s,
       items: [...s.items, created],
     }));
-  };
-
-  // Drag-and-drop section reordering in rail
-  const handleDropSectionInRail = (targetSectionId: string) => {
-    if (!dragSectionId || dragSectionId === targetSectionId) return;
-    onUpdateResume(resume.id, (prev) => {
-      const fromIdx = prev.sections.findIndex((s) => s.id === dragSectionId);
-      const toIdx = prev.sections.findIndex((s) => s.id === targetSectionId);
-      if (fromIdx === -1 || toIdx === -1) return prev;
-      return {
-        ...prev,
-        sections: moveArrayItem(prev.sections, fromIdx, toIdx),
-      };
-    });
-    setDragSectionId(null);
-    setDragOverSectionId(null);
+    setExpandedItemId(created.id);
+    setFocusItemId(created.id);
   };
 
   // BioSlotPicker already slotted IDs for the active target
@@ -907,11 +1143,10 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
           />
           <button
             type="button"
-            onClick={() => {
-              setSlotPickerSectionId(null);
-              setSlotPickerTarget({ kind: "header" });
-            }}
-            className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={(e) =>
+              openSlotPicker({ kind: "header" }, null, e.currentTarget)
+            }
+            className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             style={{
               backgroundColor: "var(--accent)",
               color: "var(--accent-fg)",
@@ -1140,126 +1375,142 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   );
 
   // ============================================================================
-  // Upgraded Reorderable Bullet List Editor
+  // Upgraded Reorderable Bullet List Editor (Grip + Long-press DnD + Arrows)
   // ============================================================================
   const renderEditableBullets = (
     itemId: string,
     bullets: ResumeBulletItem[],
     onUpdateBullets: (next: ResumeBulletItem[]) => void,
     placeholderPrefix = "Impact bullet",
-  ) => (
-    <div
-      className="space-y-1.5 pt-2 border-t"
-      style={{ borderColor: "var(--border-subtle)" }}
-    >
-      {bullets.map((b, bIdx) => (
-        <div
-          key={b.id}
-          draggable
-          onDragStart={() => setDragBullet({ itemId, bulletId: b.id })}
-          onDragOver={(e) => {
-            if (dragBullet?.itemId === itemId) e.preventDefault();
-          }}
-          onDrop={() => {
-            if (!dragBullet || dragBullet.itemId !== itemId) return;
-            const fromIdx = bullets.findIndex(
-              (x) => x.id === dragBullet.bulletId,
-            );
-            const toIdx = bullets.findIndex((x) => x.id === b.id);
-            onUpdateBullets(moveArrayItem(bullets, fromIdx, toIdx));
-            setDragBullet(null);
-          }}
-          className="group/bul flex items-start gap-1 rounded-md px-1 -mx-1 py-0.5 hover:bg-[var(--bg-canvas)] transition-colors"
-        >
-          <GripVertical
-            className="w-3 h-3 mt-1.5 shrink-0 cursor-grab opacity-40 group-hover/bul:opacity-90 transition-opacity"
-            style={{ color: "var(--text-muted)" }}
-          />
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateBullets(
-                bullets.map((bul) =>
-                  bul.id === b.id ? { ...bul, hidden: !bul.hidden } : bul,
-                ),
-              )
-            }
-            className="mt-1 p-0.5 rounded cursor-pointer shrink-0"
-            style={{ color: b.hidden ? "var(--danger)" : "var(--text-muted)" }}
-            title={b.hidden ? "Show bullet" : "Hide bullet"}
-          >
-            {b.hidden ? (
-              <EyeOff className="w-3 h-3" />
-            ) : (
-              <Eye className="w-3 h-3" />
-            )}
-          </button>
-
-          <AutoResizeTextarea
-            value={b.text}
-            onChange={(text) =>
-              onUpdateBullets(
-                bullets.map((bul) => (bul.id === b.id ? { ...bul, text } : bul)),
-              )
-            }
-            placeholder={`${placeholderPrefix} ${bIdx + 1}...`}
-            className="flex-1 text-xs leading-relaxed px-1.5 py-0.5 rounded focus:bg-[var(--bg-surface)]"
-            style={{ opacity: b.hidden ? 0.5 : 1 }}
-          />
-
-          <div className="flex items-center gap-0.5 mt-0.5 opacity-0 group-hover/bul:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
-            <button
-              type="button"
-              disabled={bIdx === 0}
-              onClick={() =>
-                onUpdateBullets(moveArrayItem(bullets, bIdx, bIdx - 1))
-              }
-              className="p-0.5 rounded disabled:opacity-25 cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-              title="Move bullet up"
-            >
-              <ChevronUp className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              disabled={bIdx === bullets.length - 1}
-              onClick={() =>
-                onUpdateBullets(moveArrayItem(bullets, bIdx, bIdx + 1))
-              }
-              className="p-0.5 rounded disabled:opacity-25 cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-              title="Move bullet down"
-            >
-              <ChevronDown className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateBullets(bullets.filter((bul) => bul.id !== b.id))
-              }
-              className="p-0.5 rounded cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-              aria-label="Remove bullet"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-      ))}
-
-      <button
-        type="button"
-        onClick={() =>
-          onUpdateBullets([...bullets, { id: dossierUid("rb"), text: "" }])
-        }
-        className="text-[11px] font-medium inline-flex items-center gap-1 hover:underline cursor-pointer pt-0.5"
-        style={{ color: "var(--accent)" }}
+  ) => {
+    const bulletContainerId = `bullet:${itemId}`;
+    return (
+      <div
+        ref={(el) => dnd.registerContainerRef(bulletContainerId, el)}
+        className="space-y-1.5 pt-2 border-t"
+        style={{ borderColor: "var(--border-subtle)" }}
       >
-        <Plus className="w-3 h-3" />
-        <span>Add bullet</span>
-      </button>
-    </div>
-  );
+        {bullets.map((b, bIdx) => {
+          const insertPos = dnd.getItemInsertionPosition(bulletContainerId, b.id);
+          const isDragging =
+            dnd.activeDrag?.item.kind === "bullet" &&
+            dnd.activeDrag.item.id === b.id;
+          const bulletMeta: DossierDragItemMeta = {
+            id: b.id,
+            containerId: bulletContainerId,
+            kind: "bullet",
+            label: b.text || `Bullet ${bIdx + 1}`,
+          };
+          return (
+            <div key={b.id} className="relative">
+              {insertPos === "before" && <DossierInsertionLine position="before" />}
+              <div
+                ref={(el) => dnd.registerItemRef(bulletContainerId, b.id, el)}
+                {...dnd.getCardTouchProps(bulletMeta)}
+                className="group/bul flex items-start gap-1 rounded-md px-1 -mx-1 py-0.5 hover:bg-[var(--bg-canvas)] transition-colors"
+                style={{ opacity: isDragging ? 0.45 : 1 }}
+              >
+                <span
+                  {...dnd.getGripProps(bulletMeta)}
+                  className="mt-1.5 shrink-0 cursor-grab opacity-45 group-hover/bul:opacity-90 transition-opacity touch-none"
+                  style={{ color: "var(--text-muted)" }}
+                  title="Drag bullet to reorder"
+                >
+                  <GripVertical className="w-3 h-3" />
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateBullets(
+                      bullets.map((bul) =>
+                        bul.id === b.id ? { ...bul, hidden: !bul.hidden } : bul,
+                      ),
+                    )
+                  }
+                  className="mt-1 p-0.5 rounded cursor-pointer shrink-0"
+                  style={{
+                    color: b.hidden ? "var(--danger)" : "var(--text-muted)",
+                  }}
+                  title={b.hidden ? "Show bullet" : "Hide bullet"}
+                >
+                  {b.hidden ? (
+                    <EyeOff className="w-3 h-3" />
+                  ) : (
+                    <Eye className="w-3 h-3" />
+                  )}
+                </button>
+
+                <AutoResizeTextarea
+                  value={b.text}
+                  onChange={(text) =>
+                    onUpdateBullets(
+                      bullets.map((bul) =>
+                        bul.id === b.id ? { ...bul, text } : bul,
+                      ),
+                    )
+                  }
+                  placeholder={`${placeholderPrefix} ${bIdx + 1}...`}
+                  className="flex-1 text-xs leading-relaxed px-1.5 py-0.5 rounded focus:bg-[var(--bg-surface)]"
+                  style={{ opacity: b.hidden ? 0.5 : 1 }}
+                />
+
+                <div className="flex items-center gap-0.5 mt-0.5 opacity-0 group-hover/bul:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+                  <button
+                    type="button"
+                    disabled={bIdx === 0}
+                    onClick={() =>
+                      onUpdateBullets(moveArrayItem(bullets, bIdx, bIdx - 1))
+                    }
+                    className="p-0.5 rounded disabled:opacity-25 cursor-pointer"
+                    style={{ color: "var(--text-muted)" }}
+                    title="Move bullet up"
+                  >
+                    <ChevronUp className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bIdx === bullets.length - 1}
+                    onClick={() =>
+                      onUpdateBullets(moveArrayItem(bullets, bIdx, bIdx + 1))
+                    }
+                    className="p-0.5 rounded disabled:opacity-25 cursor-pointer"
+                    style={{ color: "var(--text-muted)" }}
+                    title="Move bullet down"
+                  >
+                    <ChevronDown className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateBullets(bullets.filter((bul) => bul.id !== b.id))
+                    }
+                    className="p-0.5 rounded cursor-pointer"
+                    style={{ color: "var(--text-muted)" }}
+                    aria-label="Remove bullet"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+              {insertPos === "after" && <DossierInsertionLine position="after" />}
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() =>
+            onUpdateBullets([...bullets, { id: dossierUid("rb"), text: "" }])
+          }
+          className="text-[11px] font-medium inline-flex items-center gap-1 hover:underline cursor-pointer pt-0.5"
+          style={{ color: "var(--accent)" }}
+        >
+          <Plus className="w-3 h-3" />
+          <span>Add bullet</span>
+        </button>
+      </div>
+    );
+  };
 
   // ============================================================================
   // Borderless Auto-Sizing Entry Cards with Header Band (Bio View style)
@@ -1638,24 +1889,47 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   };
 
   // ============================================================================
-  // Render Focused Resume Section (Shared between Desktop Rail & Mobile Tab)
+  // Render Focused Resume Section (One-at-a-time Accordions + Unified DnD)
   // ============================================================================
   const renderFocusedSection = (sec: ResumeSection) => {
     const secIndex = resume.sections.findIndex((s) => s.id === sec.id);
+    const entryContainerId = `entry:${sec.id}`;
+    const activeExpandedId = sec.items.some((i) => i.id === expandedItemId)
+      ? expandedItemId
+      : (sec.items[0]?.id ?? null);
 
-    const headerSummaryTitle = (item: ResumeSectionItem): string => {
+    const headerSummaryMeta = (
+      item: ResumeSectionItem,
+    ): { title: string; subtitle: string } => {
       if (sec.kind === "summary") {
-        return (item as ResumeSummaryItem).titleTag || "Summary";
+        const s = item as ResumeSummaryItem;
+        return {
+          title: s.titleTag || "Summary",
+          subtitle: s.targetRole || "",
+        };
       }
       if (sec.kind === "experience" || sec.kind === "education") {
         const e = item as ResumeExperienceItem;
-        return e.title || e.organization || "Untitled Entry";
+        const dates = [e.startDate, e.current ? "Present" : e.endDate]
+          .filter(Boolean)
+          .join(" – ");
+        return {
+          title: e.title || e.organization || "Untitled Entry",
+          subtitle: [e.organization, dates].filter(Boolean).join(" · "),
+        };
       }
       if (sec.kind === "projects") {
-        return (item as ResumeProjectItem).name || "Untitled Project";
+        const p = item as ResumeProjectItem;
+        return {
+          title: p.name || "Untitled Project",
+          subtitle: [p.roleOrContext, p.timeframe].filter(Boolean).join(" · "),
+        };
       }
       const c = item as ResumeCustomItem;
-      return c.title || c.groupName || c.heading || c.label || "Custom Item";
+      return {
+        title: c.title || c.groupName || c.heading || c.label || "Custom Item",
+        subtitle: c.subtitle || c.dates || c.value || "",
+      };
     };
 
     return (
@@ -1663,11 +1937,11 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
         ref={(el) => {
           itemElementRefs.current[sec.id] = el;
         }}
-        className="space-y-4 pb-10"
+        className="space-y-3.5 pb-10"
       >
         {/* Top Section Action Header */}
         <div
-          className="pb-3 border-b flex flex-wrap items-center justify-between gap-2"
+          className="pb-2.5 border-b flex flex-wrap items-center justify-between gap-2"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1690,24 +1964,18 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
 
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             {twoColumn && (
-              <button
-                type="button"
+              <DossierToolbarBtn
+                size="sm"
                 onClick={() =>
                   updateSection(sec.id, (s) => ({
                     ...s,
                     column: s.column === "main" ? "side" : "main",
                   }))
                 }
-                className="h-7 px-2 rounded-lg border text-[11px] font-medium cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
                 title="Switch column (Main / Side)"
               >
                 {sec.column === "side" ? "Side Col" : "Main Col"}
-              </button>
+              </DossierToolbarBtn>
             )}
 
             <button
@@ -1715,7 +1983,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
               onClick={() =>
                 updateSection(sec.id, (s) => ({ ...s, hidden: !s.hidden }))
               }
-              className="h-7 w-7 rounded-lg border flex items-center justify-center cursor-pointer"
+              className="h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
@@ -1739,7 +2007,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                   sections: moveArrayItem(p.sections, secIndex, secIndex - 1),
                 }))
               }
-              className="h-7 w-7 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-35 hidden lg:flex"
+              className="h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer disabled:opacity-35 hidden lg:flex hover:bg-[var(--bg-surface-hover)]"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
@@ -1759,7 +2027,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                   sections: moveArrayItem(p.sections, secIndex, secIndex + 1),
                 }))
               }
-              className="h-7 w-7 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-35 hidden lg:flex"
+              className="h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer disabled:opacity-35 hidden lg:flex hover:bg-[var(--bg-surface-hover)]"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
@@ -1772,14 +2040,17 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                setSlotPickerSectionId(sec.id);
-                setSlotPickerTarget({
-                  kind: sec.kind,
-                  bioCustomSectionId: sec.bioCustomSectionId,
-                });
-              }}
-              className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={(e) =>
+                openSlotPicker(
+                  {
+                    kind: sec.kind,
+                    bioCustomSectionId: sec.bioCustomSectionId,
+                  },
+                  sec.id,
+                  e.currentTarget,
+                )
+              }
+              className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               style={{
                 backgroundColor: "var(--accent)",
                 color: "var(--accent-fg)",
@@ -1790,19 +2061,13 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             </button>
 
             {sec.kind !== "skills" && (
-              <button
-                type="button"
+              <DossierToolbarBtn
+                size="sm"
                 onClick={() => addManualItemToSection(sec)}
-                className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add</span>
-              </button>
+              </DossierToolbarBtn>
             )}
 
             {sec.kind === "custom" && (
@@ -1814,7 +2079,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                     sections: p.sections.filter((s) => s.id !== sec.id),
                   }))
                 }
-                className="h-7 w-7 rounded-lg border flex items-center justify-center cursor-pointer"
+                className="h-7 w-7 rounded-md border flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -1830,63 +2095,38 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
 
         {/* Section Body */}
         {sec.kind === "skills" ? (
-          <div
-            className="rounded-xl border p-3.5"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <SkillsSectionEditor
-              sec={sec}
-              skillInput={skillInputBySec[sec.id] ?? ""}
-              onSkillInputChange={(val) =>
-                setSkillInputBySec((p) => ({ ...p, [sec.id]: val }))
-              }
-              allBioSkills={allBioSkills}
-              onAddManualSkill={(name, category) => {
-                const newSk: ResumeSkillItem = {
-                  id: dossierUid("rit"),
-                  linkWithBio: false,
-                  name,
-                  category: category || "General",
-                };
-                updateSection(sec.id, (s) => ({
-                  ...s,
-                  items: [...s.items, newSk],
-                }));
-              }}
-              onSlotBioSkill={(tok, grp) => {
-                const exists = (sec.items as ResumeSkillItem[]).some(
-                  (it) => it.bioSourceId === tok.id,
-                );
-                if (exists) return;
-                updateSection(sec.id, (s) => ({
-                  ...s,
-                  items: [...s.items, slotSkillFromBio(tok, grp, false)],
-                }));
-              }}
-              onRemoveSkill={(itemId) =>
-                updateSection(sec.id, (s) => ({
-                  ...s,
-                  items: s.items.filter((i) => i.id !== itemId),
-                }))
-              }
-              onToggleHideSkill={(itemId) =>
-                updateSectionItem(sec.id, itemId, (it) => ({
-                  ...it,
-                  hidden: !it.hidden,
-                }))
-              }
-              onToggleLinkSkill={(item) => handleToggleItemLink(sec.id, item)}
-              onSaveSkillToBio={(item) => handleSaveItemToBio(sec, item)}
-            />
-          </div>
+          <ResumeSkillsEditor
+            sec={sec}
+            display={resume.display}
+            dnd={dnd}
+            allBioSkills={allBioSkills}
+            onUpdateSection={(updater) => updateSection(sec.id, updater)}
+            onUpdateSkillItem={(itemId, updater) =>
+              updateSectionItem(sec.id, itemId, (prev) =>
+                updater(prev as ResumeSkillItem),
+              )
+            }
+            onToggleLinkSkill={(item) => handleToggleItemLink(sec.id, item)}
+            onSaveSkillToBio={(item) => handleSaveItemToBio(sec, item)}
+            onSyncCategoryToBio={(catName) =>
+              handleSyncCategoryToBio(sec.id, catName)
+            }
+            onOpenSlotBio={(triggerEl) =>
+              openSlotPicker(
+                { kind: sec.kind, bioCustomSectionId: sec.bioCustomSectionId },
+                sec.id,
+                triggerEl,
+              )
+            }
+          />
         ) : (
-          <div className="space-y-3">
+          <div
+            ref={(el) => dnd.registerContainerRef(entryContainerId, el)}
+            className="space-y-2"
+          >
             {sec.items.length === 0 && (
               <div
-                className="py-8 px-4 text-center text-xs rounded-xl border border-dashed space-y-2"
+                className="py-8 px-4 text-center text-xs rounded-lg border border-dashed space-y-2"
                 style={{
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-muted)",
@@ -1896,14 +2136,17 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                 <div className="flex items-center justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSlotPickerSectionId(sec.id);
-                      setSlotPickerTarget({
-                        kind: sec.kind,
-                        bioCustomSectionId: sec.bioCustomSectionId,
-                      });
-                    }}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                    onClick={(e) =>
+                      openSlotPicker(
+                        {
+                          kind: sec.kind,
+                          bioCustomSectionId: sec.bioCustomSectionId,
+                        },
+                        sec.id,
+                        e.currentTarget,
+                      )
+                    }
+                    className="h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                     style={{
                       backgroundColor: "var(--accent)",
                       color: "var(--accent-fg)",
@@ -1912,202 +2155,254 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                     <Link2 className="w-3.5 h-3.5" />
                     <span>Slot from Bio</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => addManualItemToSection(sec)}
-                    className="px-3 py-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
+                  <DossierToolbarBtn onClick={() => addManualItemToSection(sec)}>
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Blank</span>
-                  </button>
+                  </DossierToolbarBtn>
                 </div>
               </div>
             )}
 
-            {sec.items.map((item, idx) => (
-              <article
-                key={item.id}
-                ref={(el) => {
-                  itemElementRefs.current[item.id] = el;
-                }}
-                draggable
-                onDragStart={() =>
-                  setDragEntry({ sectionId: sec.id, itemId: item.id })
-                }
-                onDragOver={(e) => {
-                  if (dragEntry?.sectionId === sec.id) e.preventDefault();
-                }}
-                onDrop={() => {
-                  if (!dragEntry || dragEntry.sectionId !== sec.id) return;
-                  const fromIdx = sec.items.findIndex(
-                    (i) => i.id === dragEntry.itemId,
-                  );
-                  const toIdx = sec.items.findIndex((i) => i.id === item.id);
-                  updateSection(sec.id, (s) => ({
-                    ...s,
-                    items: moveArrayItem(s.items, fromIdx, toIdx),
-                  }));
-                  setDragEntry(null);
-                }}
-                onDragEnd={() => setDragEntry(null)}
-                className="group rounded-xl border overflow-hidden transition-shadow hover:shadow-sm"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor:
-                    focusItemId === item.id
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  opacity: item.hidden ? 0.58 : 1,
-                }}
-              >
-                {/* Bio-Style Card Header Band */}
-                <div
-                  className="px-3.5 py-2 border-b flex flex-wrap items-center justify-between gap-2"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <GripVertical
-                      className="w-3.5 h-3.5 shrink-0 cursor-grab"
-                      style={{ color: "var(--text-muted)" }}
-                    />
-                    <span
-                      className="text-xs font-medium truncate"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      {headerSummaryTitle(item)}
-                    </span>
-                    <BioSyncStatusChip
-                      hasBioSource={Boolean(
-                        "bioSourceId" in item && item.bioSourceId,
-                      )}
-                      linked={Boolean(item.linkWithBio)}
-                      onToggleLink={() => handleToggleItemLink(sec.id, item)}
-                      onSaveToBio={() => handleSaveItemToBio(sec, item)}
-                    />
-                    {item.hidden && (
-                      <span
-                        className="text-[11px] font-medium shrink-0"
-                        style={{ color: "var(--danger)" }}
-                      >
-                        Hidden
-                      </span>
-                    )}
-                  </div>
+            {sec.items.map((item, idx) => {
+              const isExpanded = activeExpandedId === item.id;
+              const insertPos = dnd.getItemInsertionPosition(
+                entryContainerId,
+                item.id,
+              );
+              const isDragging =
+                dnd.activeDrag?.item.kind === "entry" &&
+                dnd.activeDrag.item.id === item.id;
+              const { title, subtitle } = headerSummaryMeta(item);
+              const entryMeta: DossierDragItemMeta = {
+                id: item.id,
+                containerId: entryContainerId,
+                kind: "entry",
+                label: title,
+              };
 
-                  {/* Hover Move Up/Down + Action Strip */}
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <div className="flex items-center gap-0.5 opacity-40 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() =>
-                          updateSection(sec.id, (s) => ({
-                            ...s,
-                            items: moveArrayItem(s.items, idx, idx - 1),
-                          }))
-                        }
-                        className="p-1 rounded disabled:opacity-25 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                        title="Move entry up"
+              return (
+                <div key={item.id} className="relative">
+                  {insertPos === "before" && <DossierInsertionLine position="before" />}
+                  <article
+                    ref={(el) => {
+                      itemElementRefs.current[item.id] = el;
+                      dnd.registerItemRef(entryContainerId, item.id, el);
+                    }}
+                    {...dnd.getCardTouchProps(entryMeta)}
+                    className="group rounded-lg border overflow-hidden transition-colors"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor:
+                        focusItemId === item.id || isExpanded
+                          ? "var(--border-strong)"
+                          : "var(--border-subtle)",
+                      opacity: isDragging ? 0.45 : item.hidden ? 0.58 : 1,
+                    }}
+                  >
+                    {/* Accordion Header Strip (click toggles expand) */}
+                    <div
+                      onClick={() => {
+                        setExpandedItemId((cur) =>
+                          cur === item.id ? null : item.id,
+                        );
+                        setFocusItemId(item.id);
+                      }}
+                      className="px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                      style={{
+                        backgroundColor: isExpanded
+                          ? "var(--bg-surface-subtle)"
+                          : "transparent",
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span
+                          {...dnd.getGripProps(entryMeta)}
+                          onClick={(e) => e.stopPropagation()}
+                          className="shrink-0 cursor-grab opacity-45 hover:opacity-100 touch-none"
+                          style={{ color: "var(--text-muted)" }}
+                          title="Drag entry to reorder"
+                        >
+                          <GripVertical className="w-3.5 h-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1 flex items-baseline gap-1.5">
+                          <span
+                            className="text-xs font-semibold truncate"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {title}
+                          </span>
+                          {subtitle && (
+                            <span
+                              className="text-[11px] truncate hidden sm:inline"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              · {subtitle}
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="shrink-0 flex items-center gap-1.5"
+                        >
+                          <BioSyncStatusChip
+                            hasBioSource={Boolean(
+                              "bioSourceId" in item && item.bioSourceId,
+                            )}
+                            linked={Boolean(item.linkWithBio)}
+                            onToggleLink={() =>
+                              handleToggleItemLink(sec.id, item)
+                            }
+                            onSaveToBio={() => handleSaveItemToBio(sec, item)}
+                          />
+                        </div>
+                        {item.hidden && (
+                          <span
+                            className="text-[11px] font-medium shrink-0"
+                            style={{ color: "var(--danger)" }}
+                          >
+                            Hidden
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Right Actions */}
+                      <div
+                        className="flex items-center gap-0.5 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === sec.items.length - 1}
-                        onClick={() =>
-                          updateSection(sec.id, (s) => ({
-                            ...s,
-                            items: moveArrayItem(s.items, idx, idx + 1),
-                          }))
-                        }
-                        className="p-1 rounded disabled:opacity-25 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                        title="Move entry down"
-                      >
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      </button>
+                        <div className="hidden sm:flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() =>
+                              updateSection(sec.id, (s) => ({
+                                ...s,
+                                items: moveArrayItem(s.items, idx, idx - 1),
+                              }))
+                            }
+                            className="p-1 rounded disabled:opacity-25 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{ color: "var(--text-muted)" }}
+                            title="Move entry up"
+                          >
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === sec.items.length - 1}
+                            onClick={() =>
+                              updateSection(sec.id, (s) => ({
+                                ...s,
+                                items: moveArrayItem(s.items, idx, idx + 1),
+                              }))
+                            }
+                            className="p-1 rounded disabled:opacity-25 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{ color: "var(--text-muted)" }}
+                            title="Move entry down"
+                          >
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {"pageBreakBefore" in item && isExpanded && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSectionItem(sec.id, item.id, (prev) => ({
+                                ...prev,
+                                pageBreakBefore: !(
+                                  "pageBreakBefore" in prev &&
+                                  prev.pageBreakBefore
+                                ),
+                              }))
+                            }
+                            className="p-1 rounded cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              color: item.pageBreakBefore
+                                ? "var(--accent)"
+                                : "var(--text-muted)",
+                            }}
+                            title="Force page break before this item"
+                          >
+                            <Scissors className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSectionItem(sec.id, item.id, (prev) => ({
+                              ...prev,
+                              hidden: !prev.hidden,
+                            }))
+                          }
+                          className="p-1 rounded cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                          style={{
+                            color: item.hidden
+                              ? "var(--danger)"
+                              : "var(--text-muted)",
+                          }}
+                          title={item.hidden ? "Show item" : "Hide item"}
+                        >
+                          {item.hidden ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSection(sec.id, (s) => ({
+                              ...s,
+                              items: s.items.filter((i) => i.id !== item.id),
+                            }))
+                          }
+                          className="p-1 rounded cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                          style={{ color: "var(--text-muted)" }}
+                          title="Remove from resume"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedItemId((cur) =>
+                              cur === item.id ? null : item.id,
+                            )
+                          }
+                          className="p-1 rounded cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                          style={{ color: "var(--text-muted)" }}
+                          aria-label={
+                            isExpanded ? "Collapse entry" : "Expand entry"
+                          }
+                        >
+                          {isExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
                     </div>
 
-                    {"pageBreakBefore" in item && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSectionItem(sec.id, item.id, (prev) => ({
-                            ...prev,
-                            pageBreakBefore: !(
-                              "pageBreakBefore" in prev && prev.pageBreakBefore
-                            ),
-                          }))
-                        }
-                        className="p-1 rounded cursor-pointer"
-                        style={{
-                          color: item.pageBreakBefore
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                        }}
-                        title="Force page break before this item"
+                    {/* Accordion Body */}
+                    {isExpanded && (
+                      <div
+                        className="px-3.5 py-3 border-t"
+                        style={{ borderColor: "var(--border-subtle)" }}
                       >
-                        <Scissors className="w-3.5 h-3.5" />
-                      </button>
+                        {renderEntryCardBody(sec.kind, item, (fn) =>
+                          updateSectionItem(sec.id, item.id, fn),
+                        )}
+                      </div>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateSectionItem(sec.id, item.id, (prev) => ({
-                          ...prev,
-                          hidden: !prev.hidden,
-                        }))
-                      }
-                      className="p-1 rounded cursor-pointer"
-                      style={{
-                        color: item.hidden
-                          ? "var(--danger)"
-                          : "var(--text-muted)",
-                      }}
-                      title={item.hidden ? "Show item" : "Hide item"}
-                    >
-                      {item.hidden ? (
-                        <EyeOff className="w-3.5 h-3.5" />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateSection(sec.id, (s) => ({
-                          ...s,
-                          items: s.items.filter((i) => i.id !== item.id),
-                        }))
-                      }
-                      className="p-1 rounded cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
-                      title="Remove from resume"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  </article>
+                  {insertPos === "after" && <DossierInsertionLine position="after" />}
                 </div>
-
-                {/* Borderless Auto-Sizing Body */}
-                <div className="px-4 py-3">
-                  {renderEntryCardBody(sec.kind, item, (fn) =>
-                    updateSectionItem(sec.id, item.id, fn),
-                  )}
-                </div>
-              </article>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -2115,24 +2410,49 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   };
 
   // ============================================================================
-  // Desktop Details Tab: Section Sidebar Rail + Focused Section Canvas
+  // Desktop Details Tab: Slim Section Rail (with cross-col DnD) + Focused Form
   // ============================================================================
   const renderDesktopDetailsTab = () => {
     const focusedSection = resume.sections.find(
       (s) => s.id === selectedDetailId,
     );
 
+    const sectionBuckets: Array<{
+      containerId: string;
+      label: string;
+      items: ResumeSection[];
+    }> = twoColumn
+      ? [
+          {
+            containerId: "sections:main",
+            label: "Main Column",
+            items: resume.sections.filter((s) => s.column !== "side"),
+          },
+          {
+            containerId: "sections:side",
+            label: "Sidebar Column",
+            items: resume.sections.filter((s) => s.column === "side"),
+          },
+        ]
+      : [
+          {
+            containerId: "sections:all",
+            label: "Sections",
+            items: resume.sections,
+          },
+        ];
+
     return (
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Narrow Section Rail */}
+        {/* Slim Section Rail */}
         <aside
-          className="w-[156px] xl:w-[168px] shrink-0 border-r flex flex-col min-h-0"
+          className="w-[164px] xl:w-[176px] shrink-0 border-r flex flex-col min-h-0"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
           }}
         >
-          <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
+          <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
             {/* Header & Contact */}
             <button
               type="button"
@@ -2140,7 +2460,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                 setSelectedDetailId("__header__");
                 setFocusSectionId("__header__");
               }}
-              className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors"
+              className="w-full px-2.5 py-1.5 rounded-md text-left text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors"
               style={{
                 backgroundColor:
                   selectedDetailId === "__header__"
@@ -2157,90 +2477,114 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             </button>
 
             <div
-              className="my-1.5 border-t"
+              className="border-t"
               style={{ borderColor: "var(--border-subtle)" }}
             />
 
-            <div
-              className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Sections
-            </div>
-
-            {resume.sections.map((sec) => {
-              const active = selectedDetailId === sec.id;
-              const Icon = getSectionIcon(sec.kind);
-              const isDropTarget =
-                dragOverSectionId === sec.id && dragSectionId !== sec.id;
-
+            {sectionBuckets.map((bucket) => {
+              const bucketDropActive =
+                dnd.activeDrag?.item.kind === "section" &&
+                dnd.isContainerDropActive(bucket.containerId);
               return (
-                <button
-                  key={sec.id}
-                  type="button"
-                  draggable
-                  onDragStart={(e) => {
-                    setDragSectionId(sec.id);
-                    e.dataTransfer.effectAllowed = "move";
-                  }}
-                  onDragOver={(e) => {
-                    if (!dragSectionId || dragSectionId === sec.id) return;
-                    e.preventDefault();
-                    setDragOverSectionId(sec.id);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverSectionId === sec.id)
-                      setDragOverSectionId(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    handleDropSectionInRail(sec.id);
-                  }}
-                  onDragEnd={() => {
-                    setDragSectionId(null);
-                    setDragOverSectionId(null);
-                  }}
-                  onClick={() => {
-                    setSelectedDetailId(sec.id);
-                    setFocusSectionId(sec.id);
-                    setFocusItemId(null);
-                  }}
-                  className="group/rail w-full px-2 py-2 rounded-lg text-left text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors border"
+                <div
+                  key={bucket.containerId}
+                  ref={(el) => dnd.registerContainerRef(bucket.containerId, el)}
+                  className="space-y-0.5 rounded-md p-0.5 transition-colors"
                   style={{
-                    backgroundColor: active
+                    backgroundColor: bucketDropActive
                       ? "var(--accent-soft)"
                       : "transparent",
-                    borderColor: isDropTarget
-                      ? "var(--accent)"
-                      : "transparent",
-                    color: active ? "var(--accent)" : "var(--text-secondary)",
-                    opacity: sec.hidden ? 0.55 : 1,
                   }}
                 >
-                  <GripVertical
-                    className="w-3 h-3 shrink-0 opacity-35 group-hover/rail:opacity-80 cursor-grab"
+                  <div
+                    className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider flex items-center justify-between"
                     style={{ color: "var(--text-muted)" }}
-                  />
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate flex-1">{sec.title}</span>
-                  {twoColumn && (
-                    <span
-                      className="text-[9px] uppercase px-1 rounded"
+                  >
+                    <span>{bucket.label}</span>
+                    {twoColumn && (
+                      <span className="tabular-nums">{bucket.items.length}</span>
+                    )}
+                  </div>
+
+                  {bucket.items.length === 0 && (
+                    <div
+                      className="px-2 py-2 text-[10px] rounded border border-dashed text-center"
                       style={{
-                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: bucketDropActive
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
                         color: "var(--text-muted)",
                       }}
                     >
-                      {sec.column === "side" ? "S" : "M"}
-                    </span>
+                      Drop section here
+                    </div>
                   )}
-                  <span
-                    className="text-[10px] tabular-nums shrink-0"
-                    style={{ opacity: 0.7 }}
-                  >
-                    {sec.items.length}
-                  </span>
-                </button>
+
+                  {bucket.items.map((sec) => {
+                    const active = selectedDetailId === sec.id;
+                    const Icon = getSectionIcon(sec.kind);
+                    const insertPos = dnd.getItemInsertionPosition(
+                      bucket.containerId,
+                      sec.id,
+                    );
+                    const isDragging =
+                      dnd.activeDrag?.item.kind === "section" &&
+                      dnd.activeDrag.item.id === sec.id;
+                    const secMeta: DossierDragItemMeta = {
+                      id: sec.id,
+                      containerId: bucket.containerId,
+                      kind: "section",
+                      label: sec.title,
+                    };
+
+                    return (
+                      <div key={sec.id} className="relative">
+                        {insertPos === "before" && <DossierInsertionLine position="before" />}
+                        <div
+                          ref={(el) =>
+                            dnd.registerItemRef(bucket.containerId, sec.id, el)
+                          }
+                          {...dnd.getCardTouchProps(secMeta)}
+                          onClick={() => {
+                            setSelectedDetailId(sec.id);
+                            setFocusSectionId(sec.id);
+                            setFocusItemId(null);
+                            setExpandedItemId(sec.items[0]?.id ?? null);
+                          }}
+                          className="group/rail w-full px-1.5 py-1.5 rounded-md text-left text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? "var(--accent-soft)"
+                              : "transparent",
+                            color: active
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                            opacity: isDragging ? 0.45 : sec.hidden ? 0.55 : 1,
+                          }}
+                        >
+                          <span
+                            {...dnd.getGripProps(secMeta)}
+                            onClick={(e) => e.stopPropagation()}
+                            className="shrink-0 opacity-35 group-hover/rail:opacity-90 cursor-grab touch-none"
+                            style={{ color: "var(--text-muted)" }}
+                            title="Drag section to reorder or move column"
+                          >
+                            <GripVertical className="w-3 h-3" />
+                          </span>
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate flex-1">{sec.title}</span>
+                          <span
+                            className="text-[10px] tabular-nums shrink-0"
+                            style={{ opacity: 0.7 }}
+                          >
+                            {sec.items.length}
+                          </span>
+                        </div>
+                        {insertPos === "after" && <DossierInsertionLine position="after" />}
+                      </div>
+                    );
+                  })}
+                </div>
               );
             })}
           </div>
@@ -2327,7 +2671,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
               <button
                 type="button"
                 onClick={() => setAddingSectionOpen(true)}
-                className="w-full py-1.5 px-2 rounded-lg border border-dashed text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer hover:opacity-85"
+                className="w-full py-1.5 px-2 rounded-md border border-dashed text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer hover:opacity-85"
                 style={{
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-secondary)",
@@ -2935,30 +3279,31 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Top Bar spanning across both panes */}
+      {/* Compact Notes-style Top Bar */}
       <header
-        className="px-3 lg:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5 shrink-0"
+        className="h-13 px-3 lg:px-5 border-b flex items-center justify-between gap-2.5 shrink-0"
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBack}
-            className="min-h-[34px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 hover:opacity-85"
+            className="h-8 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
             style={{
-              backgroundColor: "var(--bg-canvas)",
+              backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
               color: "var(--text-secondary)",
             }}
+            aria-label="Back to Resumes"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Resumes</span>
           </button>
 
-          <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-baseline gap-0.5 sm:gap-2">
+          <div className="min-w-0 flex-1 flex items-center gap-1.5">
             <input
               type="text"
               value={resume.title}
@@ -2966,8 +3311,14 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                 onUpdateResume(resume.id, { title: e.target.value })
               }
               placeholder="Resume Title"
-              className="bg-transparent text-sm font-semibold focus:outline-none truncate min-w-[120px]"
+              className="bg-transparent text-sm font-semibold focus:outline-none truncate min-w-[100px] max-w-[260px]"
             />
+            <span
+              className="hidden sm:inline text-xs shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            >
+              ·
+            </span>
             <input
               type="text"
               value={resume.targetRole}
@@ -2975,32 +3326,23 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                 onUpdateResume(resume.id, { targetRole: e.target.value })
               }
               placeholder="Target Role..."
-              className="bg-transparent text-xs focus:outline-none truncate min-w-[100px]"
+              className="hidden sm:block bg-transparent text-xs focus:outline-none truncate flex-1 min-w-[90px]"
               style={{ color: "var(--text-muted)" }}
             />
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onDuplicateResume(resume.id)}
-            className="min-h-[34px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:opacity-85"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
-          >
+        <div className="flex items-center gap-1.5 shrink-0">
+          <DossierToolbarBtn onClick={() => onDuplicateResume(resume.id)}>
             <Copy className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Duplicate</span>
-          </button>
+          </DossierToolbarBtn>
 
           <div className="relative">
             <button
               type="button"
               onClick={() => setExportMenuOpen((v) => !v)}
-              className="min-h-[34px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               style={{
                 backgroundColor: "var(--accent)",
                 color: "var(--accent-fg)",
@@ -3018,17 +3360,17 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                   onClick={() => setExportMenuOpen(false)}
                 />
                 <div
-                  className="absolute right-0 top-full mt-1.5 z-40 w-48 rounded-xl border p-1.5 shadow-xl space-y-0.5"
+                  className="absolute right-0 top-full mt-1.5 z-40 w-48 rounded-lg border p-1 shadow-xl space-y-0.5"
                   style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
                   }}
                 >
                   <button
                     type="button"
                     onClick={handlePrintPdf}
-                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs inline-flex items-center gap-2 hover:opacity-80 cursor-pointer"
-                    style={{ backgroundColor: "var(--bg-canvas)" }}
+                    className="w-full text-left px-2.5 py-2 rounded-md text-xs inline-flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>Print / Save as PDF</span>
@@ -3036,7 +3378,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                   <button
                     type="button"
                     onClick={handleCopyMarkdown}
-                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs inline-flex items-center gap-2 hover:opacity-80 cursor-pointer"
+                    className="w-full text-left px-2.5 py-2 rounded-md text-xs inline-flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>Copy Markdown</span>
@@ -3044,7 +3386,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                   <button
                     type="button"
                     onClick={handleDownloadMarkdown}
-                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs inline-flex items-center gap-2 hover:opacity-80 cursor-pointer"
+                    className="w-full text-left px-2.5 py-2 rounded-md text-xs inline-flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   >
                     <FileText className="w-3.5 h-3.5" />
                     <span>Download .md</span>
@@ -3066,11 +3408,11 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Top Horizontal Tab Strip: Details | Display | Templates | Format | Jobs Hunt */}
+          {/* Top Underline Tab Strip: Details | Display | Templates | Format | Jobs Hunt */}
           <div
-            className="px-4 pt-2 border-b flex items-center gap-1 overflow-x-auto shrink-0"
+            className="px-4 h-10 border-b flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0"
             style={{
-              backgroundColor: "var(--bg-surface)",
+              backgroundColor: "var(--bg-canvas)",
               borderColor: "var(--border-subtle)",
             }}
           >
@@ -3089,7 +3431,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                   key={tabId}
                   type="button"
                   onClick={() => setDesktopTab(tabId)}
-                  className="px-3 py-2 text-xs font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="h-full px-3 text-xs font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   style={{
                     borderColor: active ? "var(--accent)" : "transparent",
                     color: active ? "var(--text-primary)" : "var(--text-muted)",
@@ -3146,169 +3488,206 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
         </section>
       </div>
 
-      {/* Mobile 1-Pane Cockpit (< 1024px) */}
+      {/* Mobile 1-Pane Cockpit (< 1024px) with Sticky Bottom Edit | Preview Toggle */}
       <div className="flex lg:hidden flex-1 min-h-0 flex-col overflow-hidden relative">
-        {/* Horizontal scrollable strip: Header + Sections + Templates + Display + Format + Jobs Hunt */}
-        <div
-          className="px-3 py-2 border-b flex items-center gap-1.5 overflow-x-auto shrink-0"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setMobileTab("__header__")}
-            className="px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
-            style={{
-              backgroundColor:
-                mobileTab === "__header__"
-                  ? "var(--accent)"
-                  : "var(--bg-canvas)",
-              color:
-                mobileTab === "__header__"
-                  ? "var(--accent-fg)"
-                  : "var(--text-secondary)",
-            }}
-          >
-            Header
-          </button>
-
-          {resume.sections.map((sec) => (
-            <button
-              key={sec.id}
-              type="button"
-              onClick={() => setMobileTab(sec.id)}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
-              style={{
-                backgroundColor:
-                  mobileTab === sec.id ? "var(--accent)" : "var(--bg-canvas)",
-                color:
-                  mobileTab === sec.id
-                    ? "var(--accent-fg)"
-                    : "var(--text-secondary)",
-              }}
-            >
-              {sec.title}
-            </button>
-          ))}
-
-          {(
-            [
-              ["templates", "Templates"],
-              ["display", "Display"],
-              ["format", "Format"],
-              ["jobs", "Jobs Hunt"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setMobileTab(id)}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
-              style={{
-                backgroundColor:
-                  mobileTab === id ? "var(--accent)" : "var(--bg-canvas)",
-                color:
-                  mobileTab === id
-                    ? "var(--accent-fg)"
-                    : "var(--text-secondary)",
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* Mobile Tab Content */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 pb-24">
-          {mobileTab === "__header__" && renderFocusedHeaderEditor()}
-          {selectedMobileSection && renderFocusedSection(selectedMobileSection)}
-          {mobileTab === "templates" && (
-            <ResumeTemplatesTab
-              display={resume.display}
-              onSelectTemplate={handleSelectTemplateLayoutOnly}
-              onResetTemplateDefaults={handleResetTemplateDefaults}
-            />
-          )}
-          {mobileTab === "display" && (
-            <ResumeDisplayTab
-              display={resume.display}
-              onPatchDisplay={patchDisplay}
-            />
-          )}
-          {mobileTab === "format" && renderFormatTab()}
-          {mobileTab === "jobs" && renderJobsHuntTab()}
-        </div>
-
-        {/* Floating Preview Button */}
-        <button
-          type="button"
-          onClick={() => setMobilePreviewOpen(true)}
-          className="fixed bottom-20 right-4 z-30 min-h-[44px] px-4 rounded-full shadow-lg text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-          style={{
-            backgroundColor: "var(--accent)",
-            color: "var(--accent-fg)",
-          }}
-        >
-          <Maximize2 className="w-3.5 h-3.5" />
-          <span>Preview</span>
-        </button>
-
-        {/* Mobile Full-screen Preview Modal */}
-        {mobilePreviewOpen && (
-          <div
-            className="fixed inset-0 z-50 flex flex-col"
-            style={{ backgroundColor: "var(--bg-surface-subtle)" }}
-          >
+        {mobileViewMode === "edit" ? (
+          <>
+            {/* Horizontal scrollable underline strip: Header + Sections + Templates + Display + Format + Jobs */}
             <div
-              className="px-3 py-2.5 border-b flex items-center justify-between gap-2 shrink-0"
+              className="px-3 h-10 border-b flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0"
               style={{
-                backgroundColor: "var(--bg-surface)",
+                backgroundColor: "var(--bg-canvas)",
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <span className="text-xs font-semibold truncate">
-                {resume.title}
-              </span>
               <button
                 type="button"
-                onClick={() => setMobilePreviewOpen(false)}
-                className="min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                style={{ borderColor: "var(--border-subtle)" }}
+                onClick={() => setMobileTab("__header__")}
+                className="h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                style={{
+                  borderColor:
+                    mobileTab === "__header__" ? "var(--accent)" : "transparent",
+                  color:
+                    mobileTab === "__header__"
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                }}
               >
-                <X className="w-3.5 h-3.5" />
-                <span>Close</span>
+                Header
               </button>
+
+              {resume.sections.map((sec) => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => {
+                    setMobileTab(sec.id);
+                    setExpandedItemId(sec.items[0]?.id ?? null);
+                  }}
+                  className="h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  style={{
+                    borderColor:
+                      mobileTab === sec.id ? "var(--accent)" : "transparent",
+                    color:
+                      mobileTab === sec.id
+                        ? "var(--text-primary)"
+                        : "var(--text-muted)",
+                  }}
+                >
+                  {sec.title}
+                </button>
+              ))}
+
+              {(
+                [
+                  ["templates", "Templates"],
+                  ["display", "Display"],
+                  ["format", "Format"],
+                  ["jobs", "Jobs Hunt"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setMobileTab(id)}
+                  className="h-full px-2.5 text-xs font-medium border-b-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  style={{
+                    borderColor:
+                      mobileTab === id ? "var(--accent)" : "transparent",
+                    color:
+                      mobileTab === id
+                        ? "var(--text-primary)"
+                        : "var(--text-muted)",
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
+
+            {/* Mobile Editor Canvas */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 pb-6">
+              {mobileTab === "__header__" && renderFocusedHeaderEditor()}
+              {selectedMobileSection &&
+                renderFocusedSection(selectedMobileSection)}
+              {mobileTab === "templates" && (
+                <ResumeTemplatesTab
+                  display={resume.display}
+                  onSelectTemplate={handleSelectTemplateLayoutOnly}
+                  onResetTemplateDefaults={handleResetTemplateDefaults}
+                />
+              )}
+              {mobileTab === "display" && (
+                <ResumeDisplayTab
+                  display={resume.display}
+                  onPatchDisplay={patchDisplay}
+                />
+              )}
+              {mobileTab === "format" && renderFormatTab()}
+              {mobileTab === "jobs" && renderJobsHuntTab()}
+            </div>
+          </>
+        ) : (
+          <div
+            className="flex-1 min-h-0 flex flex-col overflow-hidden"
+            style={{ backgroundColor: "var(--bg-surface-subtle)" }}
+          >
             {renderPreviewToolbar()}
-            <div className="flex-1 min-h-0 overflow-auto p-4 flex justify-center items-start">
+            <div className="flex-1 min-h-0 overflow-auto p-3 flex justify-center items-start">
               <ResumePaperCanvas
                 resume={resume}
                 currentPage={currentPage}
                 zoomMode={zoomMode}
                 showGuides={showGuides}
                 interactive={true}
+                activeFocusSectionId={focusSectionId}
+                activeFocusItemId={focusItemId}
                 onPageCountChange={setPageCount}
-                onFocusBlock={(t) => {
-                  setMobilePreviewOpen(false);
-                  handleFocusBlock(t);
-                }}
+                onFocusBlock={handleFocusBlock}
               />
             </div>
           </div>
         )}
+
+        {/* Sticky Bottom Edit | Preview Toggle Bar */}
+        <div
+          className="shrink-0 border-t px-3 py-2 flex items-center justify-between gap-2 pb-safe"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div
+            className="inline-flex rounded-md border p-0.5"
+            style={{
+              backgroundColor: "var(--bg-canvas)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileViewMode("edit")}
+              className="min-h-[38px] px-3.5 rounded text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              style={{
+                backgroundColor:
+                  mobileViewMode === "edit"
+                    ? "var(--bg-surface)"
+                    : "transparent",
+                color:
+                  mobileViewMode === "edit"
+                    ? "var(--text-primary)"
+                    : "var(--text-muted)",
+              }}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileViewMode("preview")}
+              className="min-h-[38px] px-3.5 rounded text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              style={{
+                backgroundColor:
+                  mobileViewMode === "preview"
+                    ? "var(--bg-surface)"
+                    : "transparent",
+                color:
+                  mobileViewMode === "preview"
+                    ? "var(--text-primary)"
+                    : "var(--text-muted)",
+              }}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Preview</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handlePrintPdf}
+            className="min-h-[38px] px-3.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Export PDF</span>
+          </button>
+        </div>
       </div>
 
-      {/* Spacious Popover (Desktop) / 80vh Bottom Sheet (Mobile) Bio Slot Picker */}
+      {/* Anchored Searchable Popover (Desktop) / Bottom Sheet (Mobile) Bio Slot Picker */}
       <BioSlotPicker
         open={slotPickerTarget !== null}
         target={slotPickerTarget}
+        anchorRect={slotPickerAnchorRect}
         bio={bio}
         alreadySlottedIds={pickerSlottedIds}
         onClose={() => {
           setSlotPickerTarget(null);
           setSlotPickerSectionId(null);
+          setSlotPickerAnchorRect(null);
         }}
         onSelectHeader={(hdr: BioHeaderProfile) => {
           updateHeaderData(() => slotHeaderFromBio(hdr, false));
@@ -3316,24 +3695,30 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
         }}
         onSlotSummary={(sum: BioSummaryItem) => {
           if (!slotPickerSectionId) return;
+          const slotted = slotSummaryFromBio(sum, false);
           updateSection(slotPickerSectionId, (s) => ({
             ...s,
-            items: [...s.items, slotSummaryFromBio(sum, false)],
+            items: [...s.items, slotted],
           }));
+          setExpandedItemId(slotted.id);
         }}
         onSlotTimeline={(tl: BioTimelineEntry) => {
           if (!slotPickerSectionId) return;
+          const slotted = slotTimelineFromBio(tl, false);
           updateSection(slotPickerSectionId, (s) => ({
             ...s,
-            items: [...s.items, slotTimelineFromBio(tl, false)],
+            items: [...s.items, slotted],
           }));
+          setExpandedItemId(slotted.id);
         }}
         onSlotProject={(proj: BioProjectItem) => {
           if (!slotPickerSectionId) return;
+          const slotted = slotProjectFromBio(proj, false);
           updateSection(slotPickerSectionId, (s) => ({
             ...s,
-            items: [...s.items, slotProjectFromBio(proj, false)],
+            items: [...s.items, slotted],
           }));
+          setExpandedItemId(slotted.id);
         }}
         onToggleSkill={(tok: BioSkillToken, grp: BioSkillGroup) => {
           if (!slotPickerSectionId) return;
@@ -3347,11 +3732,55 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                 items: s.items.filter((it) => it.id !== existing.id),
               };
             }
+            const prevOrder = s.skillsConfig?.categoryOrder ?? [];
+            const nextOrder = prevOrder.some(
+              (c) => c.toLowerCase() === grp.category.toLowerCase(),
+            )
+              ? prevOrder
+              : [...prevOrder, grp.category];
+            const slotted = slotSkillFromBio(tok, grp, false);
+            slotted.level = 4;
             return {
               ...s,
-              items: [...s.items, slotSkillFromBio(tok, grp, false)],
+              skillsConfig: {
+                ...(s.skillsConfig ?? {}),
+                categoryOrder: nextOrder,
+              },
+              items: [...s.items, slotted],
             };
           });
+        }}
+        onSlotSkillGroup={(grp: BioSkillGroup) => {
+          if (!slotPickerSectionId) return;
+          updateSection(slotPickerSectionId, (s) => {
+            const existingBioIds = new Set(
+              (s.items as ResumeSkillItem[])
+                .map((it) => it.bioSourceId)
+                .filter(Boolean),
+            );
+            const toAdd = grp.skills
+              .filter((tok) => !existingBioIds.has(tok.id))
+              .map((tok) => {
+                const slotted = slotSkillFromBio(tok, grp, false);
+                slotted.level = 4;
+                return slotted;
+              });
+            const prevOrder = s.skillsConfig?.categoryOrder ?? [];
+            const nextOrder = prevOrder.some(
+              (c) => c.toLowerCase() === grp.category.toLowerCase(),
+            )
+              ? prevOrder
+              : [...prevOrder, grp.category];
+            return {
+              ...s,
+              skillsConfig: {
+                ...(s.skillsConfig ?? {}),
+                categoryOrder: nextOrder,
+              },
+              items: [...s.items, ...toAdd],
+            };
+          });
+          onToast(`Slotted "${grp.category}" skills`, "success");
         }}
         onAddCustomSkill={(name, category) => {
           if (!slotPickerSectionId) return;
@@ -3373,221 +3802,16 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
           item: Parameters<typeof slotCustomEntryFromBio>[1],
         ) => {
           if (!slotPickerSectionId) return;
+          const slotted = slotCustomEntryFromBio(cSec, item, false);
           updateSection(slotPickerSectionId, (s) => ({
             ...s,
-            items: [...s.items, slotCustomEntryFromBio(cSec, item, false)],
+            items: [...s.items, slotted],
           }));
+          setExpandedItemId(slotted.id);
         }}
       />
-    </div>
-  );
-};
 
-// Skills chip editor with live Bio autocomplete suggestions
-const SkillsSectionEditor: React.FC<{
-  sec: ResumeSection;
-  skillInput: string;
-  onSkillInputChange: (val: string) => void;
-  allBioSkills: { token: BioSkillToken; group: BioSkillGroup }[];
-  onAddManualSkill: (name: string, category?: string) => void;
-  onSlotBioSkill: (token: BioSkillToken, group: BioSkillGroup) => void;
-  onRemoveSkill: (itemId: string) => void;
-  onToggleHideSkill: (itemId: string) => void;
-  onToggleLinkSkill: (item: ResumeSkillItem) => void;
-  onSaveSkillToBio: (item: ResumeSkillItem) => void;
-}> = ({
-  sec,
-  skillInput,
-  onSkillInputChange,
-  allBioSkills,
-  onAddManualSkill,
-  onSlotBioSkill,
-  onRemoveSkill,
-  onToggleHideSkill,
-  onToggleLinkSkill,
-  onSaveSkillToBio,
-}) => {
-  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
-  const skills = sec.items as ResumeSkillItem[];
-  const existingBioIds = useMemo(
-    () => new Set(skills.map((s) => s.bioSourceId).filter(Boolean)),
-    [skills],
-  );
-
-  const suggestions = useMemo(() => {
-    const q = skillInput.trim().toLowerCase();
-    if (!q) return [];
-    return allBioSkills
-      .filter(
-        ({ token }) =>
-          !existingBioIds.has(token.id) && token.name.toLowerCase().includes(q),
-      )
-      .slice(0, 6);
-  }, [skillInput, allBioSkills, existingBioIds]);
-
-  const selectedSkill = skills.find((s) => s.id === selectedSkillId) ?? null;
-
-  return (
-    <div className="space-y-2.5">
-      {/* Live Bio autocomplete input */}
-      <div className="relative">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const trimmed = skillInput.trim();
-            if (!trimmed) return;
-            const exactBio = suggestions.find(
-              ({ token }) => token.name.toLowerCase() === trimmed.toLowerCase(),
-            );
-            if (exactBio) {
-              onSlotBioSkill(exactBio.token, exactBio.group);
-            } else {
-              onAddManualSkill(trimmed, "General");
-            }
-            onSkillInputChange("");
-          }}
-          className="flex items-center gap-1.5"
-        >
-          <input
-            type="text"
-            value={skillInput}
-            onChange={(e) => onSkillInputChange(e.target.value)}
-            placeholder="Type skill (live Bio suggestions) & press Enter..."
-            className="flex-1 px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--border-subtle)",
-            }}
-          />
-          <button
-            type="submit"
-            className="h-7 px-2.5 rounded-lg text-xs font-medium cursor-pointer"
-            style={{
-              backgroundColor: "var(--accent)",
-              color: "var(--accent-fg)",
-            }}
-          >
-            Add
-          </button>
-        </form>
-
-        {suggestions.length > 0 && (
-          <div
-            className="absolute left-0 right-0 top-full mt-1 z-20 rounded-lg border p-1 shadow-lg space-y-0.5"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <div
-              className="px-2 py-0.5 text-[10px] font-semibold"
-              style={{ color: "var(--text-muted)" }}
-            >
-              From Bio
-            </div>
-            {suggestions.map(({ token, group }) => (
-              <button
-                key={token.id}
-                type="button"
-                onClick={() => {
-                  onSlotBioSkill(token, group);
-                  onSkillInputChange("");
-                }}
-                className="w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between hover:opacity-85 cursor-pointer"
-                style={{ backgroundColor: "var(--bg-canvas)" }}
-              >
-                <span className="font-medium">{token.name}</span>
-                <span
-                  className="text-[11px]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {group.category}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Chips */}
-      {skills.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {skills.map((sk) => {
-            const active = selectedSkillId === sk.id;
-            return (
-              <div
-                key={sk.id}
-                className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-md border text-xs transition-colors"
-                style={{
-                  backgroundColor: active
-                    ? "var(--bg-elevated)"
-                    : "var(--bg-canvas)",
-                  borderColor: active
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  opacity: sk.hidden ? 0.45 : 1,
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSelectedSkillId((cur) => (cur === sk.id ? null : sk.id))
-                  }
-                  className="cursor-pointer font-medium"
-                >
-                  {sk.name}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleHideSkill(sk.id)}
-                  className="p-0.5 cursor-pointer"
-                  style={{
-                    color: sk.hidden ? "var(--danger)" : "var(--text-muted)",
-                  }}
-                  title={sk.hidden ? "Show skill" : "Hide skill"}
-                >
-                  {sk.hidden ? (
-                    <EyeOff className="w-3 h-3" />
-                  ) : (
-                    <Eye className="w-3 h-3" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onRemoveSkill(sk.id)}
-                  className="p-0.5 cursor-pointer"
-                  style={{ color: "var(--text-muted)" }}
-                  aria-label={`Remove ${sk.name}`}
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Selected skill sync action bar */}
-      {selectedSkill && (
-        <div
-          className="px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 text-xs"
-          style={{
-            backgroundColor: "var(--bg-canvas)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          <span className="truncate">
-            <strong>{selectedSkill.name}</strong>
-            {selectedSkill.category ? ` · ${selectedSkill.category}` : ""}
-          </span>
-          <BioSyncStatusChip
-            hasBioSource={Boolean(selectedSkill.bioSourceId)}
-            linked={Boolean(selectedSkill.linkWithBio)}
-            onToggleLink={() => onToggleLinkSkill(selectedSkill)}
-            onSaveToBio={() => onSaveSkillToBio(selectedSkill)}
-          />
-        </div>
-      )}
+      <DossierDragFloatingPill activeDrag={dnd.activeDrag} />
     </div>
   );
 };

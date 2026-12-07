@@ -333,12 +333,13 @@ export const ResumeDisplayTab: React.FC<ResumeDisplayTabProps> = ({
         <OptionSegmented
           label="Skills Display Style"
           value={display.skillsLayout ?? "comma"}
-          columns={4}
+          columns={5}
           options={[
             { id: "comma", label: "Comma" },
             { id: "chips", label: "Chips" },
-            { id: "table", label: "Grid Table" },
-            { id: "bars", label: "Accent Bars" },
+            { id: "table", label: "Table" },
+            { id: "bars", label: "Bars" },
+            { id: "grid", label: "Grid" },
           ]}
           onChange={(val) =>
             onPatchDisplay({ skillsLayout: val as ResumeSkillsLayout })

@@ -206,6 +206,7 @@ export interface ResumeSkillItem {
   linkWithBio: boolean;
   name: string;
   category?: string;
+  level?: 1 | 2 | 3 | 4 | 5;
   hidden?: boolean;
 }
 
@@ -250,6 +251,7 @@ export interface ResumeSection {
   pageBreakBefore?: boolean;
   bioCustomSectionId?: string;
   customStructure?: BioCustomStructure;
+  skillsConfig?: ResumeSkillsSectionConfig;
   items: ResumeSectionItem[];
 }
 
@@ -305,7 +307,22 @@ export type ResumeSectionRuleStyle =
   | "double"
   | "dashed"
   | "none";
-export type ResumeSkillsLayout = "comma" | "chips" | "table" | "bars";
+export type ResumeSkillsLayout = "comma" | "chips" | "table" | "bars" | "grid";
+export type ResumeSkillSeparator = "comma" | "dot" | "pipe" | "slash";
+export type ResumeSkillCategoryStyle = "bold" | "uppercase" | "accent";
+export type ResumeSkillChipStyle = "subtle" | "outline" | "solid";
+
+export interface ResumeSkillsSectionConfig {
+  layout?: ResumeSkillsLayout;
+  separator?: ResumeSkillSeparator;
+  showCategoryHeadings?: boolean;
+  showProficiency?: boolean;
+  columns?: 2 | 3;
+  categoryStyle?: ResumeSkillCategoryStyle;
+  chipStyle?: ResumeSkillChipStyle;
+  categoryOrder?: string[];
+  hiddenCategories?: string[];
+}
 export type ResumeBulletStyle = "disc" | "square" | "dash" | "chevron" | "none";
 export type ResumeDateAlignment = "right" | "stacked";
 export type ResumeHeaderContactLayout =

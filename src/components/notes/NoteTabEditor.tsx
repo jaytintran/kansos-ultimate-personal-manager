@@ -84,6 +84,7 @@ import {
   type ReaderDisplayPrefs,
 } from "../../utils/readerDisplayPrefs";
 import {
+  ListsPropertyPicker,
   NotebookPropertyPicker,
   ParentPagePropertyPicker,
 } from "./NoteLocationPickers";
@@ -2329,38 +2330,19 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                   <PropertyRow
                     icon={<Link2 className="w-3.5 h-3.5" />}
                     label="Lists"
-                    alignTop
                   >
-                    <div className="flex flex-wrap items-center gap-1 -mx-1 px-1 py-0.5">
-                      {activeLists.map((l) => {
-                        const linked = listIds.includes(l.id);
-                        return (
-                          <button
-                            key={l.id}
-                            type="button"
-                            onClick={() =>
-                              setListIds((prev) =>
-                                linked
-                                  ? prev.filter((id) => id !== l.id)
-                                  : [...prev, l.id],
-                              )
-                            }
-                            className="px-2 py-0.5 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                            style={{
-                              backgroundColor: linked
-                                ? "var(--accent-soft)"
-                                : "transparent",
-                              color: linked
-                                ? "var(--accent)"
-                                : "var(--text-muted)",
-                            }}
-                          >
-                            <span>{l.title}</span>
-                            {linked && <Check className="w-3 h-3" />}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <ListsPropertyPicker
+                      lists={activeLists}
+                      selectedListIds={listIds}
+                      onToggleList={(targetId) =>
+                        setListIds((prev) =>
+                          prev.includes(targetId)
+                            ? prev.filter((id) => id !== targetId)
+                            : [...prev, targetId],
+                        )
+                      }
+                      onClearAll={() => setListIds([])}
+                    />
                   </PropertyRow>
                 )}
 
