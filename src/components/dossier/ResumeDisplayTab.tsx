@@ -85,33 +85,68 @@ export const ResumeDisplayTab: React.FC<ResumeDisplayTabProps> = ({
         }}
       >
         <div className="text-xs font-semibold">Typography</div>
-        <label className="block space-y-1">
-          <span
-            className="text-[11px]"
-            style={{ color: "var(--text-muted)" }}
-          >
-            Font Pairing
-          </span>
-          <select
-            value={display.fontPairing}
-            onChange={(e) =>
-              onPatchDisplay({
-                fontPairing: e.target.value as ResumeDisplayConfig["fontPairing"],
-              })
-            }
-            className="w-full px-2.5 py-1.5 rounded-lg border text-xs"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            {RESUME_FONT_PAIRINGS.map((fp) => (
-              <option key={fp.id} value={fp.id}>
-                {fp.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="space-y-1.5">
+          <label className="block space-y-1">
+            <span
+              className="text-[11px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Font Pairing
+            </span>
+            <select
+              value={display.fontPairing}
+              onChange={(e) =>
+                onPatchDisplay({
+                  fontPairing: e.target.value as ResumeDisplayConfig["fontPairing"],
+                })
+              }
+              className="w-full px-2.5 py-1.5 rounded-lg border text-xs"
+              style={{
+                backgroundColor: "var(--bg-canvas)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              {RESUME_FONT_PAIRINGS.map((fp) => (
+                <option key={fp.id} value={fp.id}>
+                  {fp.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(() => {
+            const activeFont =
+              RESUME_FONT_PAIRINGS.find((fp) => fp.id === display.fontPairing) ??
+              RESUME_FONT_PAIRINGS[0];
+            return (
+              <div
+                className="px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-[11px]"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <span
+                  className="font-semibold truncate"
+                  style={{
+                    fontFamily: activeFont.headingFont,
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  Hồ sơ Năng lực
+                </span>
+                <span
+                  className="truncate"
+                  style={{
+                    fontFamily: activeFont.bodyFont,
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  Tiếng Việt · Aa Bb Cc 123
+                </span>
+              </div>
+            );
+          })()}
+        </div>
 
         <div className="grid grid-cols-2 gap-3">
           <label className="space-y-1">

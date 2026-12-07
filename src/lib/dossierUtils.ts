@@ -568,6 +568,18 @@ export const RESUME_FONT_PAIRINGS: ResumeFontPairingMeta[] = [
     bodyFont: "'Nunito Sans', sans-serif",
   },
   {
+    id: "be-vietnam-pro",
+    label: "Be Vietnam Pro (Vietnamese Sans)",
+    headingFont: "'Be Vietnam Pro', 'Inter', sans-serif",
+    bodyFont: "'Be Vietnam Pro', 'Inter', sans-serif",
+  },
+  {
+    id: "noto-serif-sans",
+    label: "Noto Serif + Noto Sans (Vietnamese)",
+    headingFont: "'Noto Serif', Georgia, serif",
+    bodyFont: "'Noto Sans', 'Inter', sans-serif",
+  },
+  {
     id: "classic-times",
     label: "Classic Serif (Georgia / Times)",
     headingFont: "Georgia, 'Times New Roman', serif",

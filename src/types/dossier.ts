@@ -247,6 +247,7 @@ export interface ResumeSection {
   id: string;
   kind: ResumeSectionKind;
   title: string;
+  icon?: string;
   column: "main" | "side";
   hidden: boolean;
   pageBreakBefore?: boolean;
@@ -292,6 +293,8 @@ export type ResumeFontPairingId =
   | "lora-public"
   | "newsreader-manrope"
   | "literata-nunito"
+  | "be-vietnam-pro"
+  | "noto-serif-sans"
   | "classic-times"
   | "latex-serif";
 
