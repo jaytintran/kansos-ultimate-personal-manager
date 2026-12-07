@@ -241,11 +241,12 @@ function buildSectionHeadingNode(
       }
       className={
         interactive
-          ? "cursor-pointer rounded-sm transition-colors hover:bg-black/[0.03]"
+          ? "cursor-pointer transition-colors hover:bg-black/[0.03]"
           : undefined
       }
       style={{
         borderBottom: isPill ? "none" : borderBottom,
+        borderRadius: 0,
         paddingBottom: ruleStyle !== "none" && !isPill ? "3px" : "1px",
         marginBottom: "5px",
       }}
@@ -404,7 +405,7 @@ function buildHeaderNode(
       }
       className={
         interactive
-          ? "cursor-pointer rounded transition-colors hover:bg-black/[0.025]"
+          ? "cursor-pointer transition-colors hover:bg-black/[0.025]"
           : undefined
       }
       style={{
@@ -419,7 +420,7 @@ function buildHeaderNode(
             : "none",
         outline: isActive ? `2px solid ${display.accentColor}` : "none",
         outlineOffset: "2px",
-        borderRadius: isBanner ? "4px" : undefined,
+        borderRadius: isBanner ? "4px" : "0px",
       }}
     >
       {align === "split" ? (
@@ -642,7 +643,7 @@ function buildSectionItemNode(
           }
         : undefined,
     className: interactive
-      ? "cursor-pointer rounded-sm transition-colors hover:bg-black/[0.03]"
+      ? `cursor-pointer ${isTimelineRail ? "" : "rounded-sm "}transition-colors hover:bg-black/[0.03]`
       : undefined,
     style: {
       outline: isFocused ? `1.5px solid ${display.accentColor}` : "none",
@@ -650,6 +651,7 @@ function buildSectionItemNode(
       ...(isTimelineRail && sec.kind !== "summary"
         ? {
             borderLeft: `1.5px solid ${hexToRgba(display.accentColor, 0.3)}`,
+            borderRadius: 0,
             paddingLeft: "11px",
             marginLeft: "4px",
             position: "relative" as const,
