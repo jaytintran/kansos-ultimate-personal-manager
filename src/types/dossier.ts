@@ -1,0 +1,344 @@
+export type DossierSubView = "bio" | "resume";
+
+export type BioCustomStructure = "entries" | "tags" | "prose" | "kv";
+
+export interface BioLink {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface BioBullet {
+  id: string;
+  text: string;
+}
+
+export interface BioHeaderProfile {
+  id: string;
+  label: string;
+  fullName: string;
+  headline: string;
+  email: string;
+  phone: string;
+  location: string;
+  website: string;
+  links: BioLink[];
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioSummaryItem {
+  id: string;
+  titleTag: string;
+  targetRole: string;
+  text: string;
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioTimelineTrack {
+  id: string;
+  label: string;
+}
+
+export type BioTimelineEntryKind = "experience" | "education";
+
+export interface BioTimelineEntry {
+  id: string;
+  kind: BioTimelineEntryKind;
+  trackId: string;
+  title: string; // Role title or Degree
+  organization: string; // Company or Institution
+  location: string;
+  startDate: string; // YYYY-MM or YYYY or free text
+  endDate: string; // YYYY-MM or "Present"
+  current?: boolean;
+  summary?: string;
+  bullets: BioBullet[];
+  tags: string[];
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioProjectItem {
+  id: string;
+  name: string;
+  roleOrContext: string;
+  timeframe: string;
+  summary: string;
+  links: BioLink[];
+  techStack: string[];
+  bullets: BioBullet[];
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioSkillToken {
+  id: string;
+  name: string;
+}
+
+export interface BioSkillGroup {
+  id: string;
+  category: string;
+  skills: BioSkillToken[];
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioCustomEntryItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  dates: string;
+  bullets: BioBullet[];
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioCustomTagItem {
+  id: string;
+  groupName: string;
+  items: { id: string; name: string }[];
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioCustomProseItem {
+  id: string;
+  heading: string;
+  body: string;
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioCustomKvItem {
+  id: string;
+  label: string;
+  value: string;
+  detail?: string;
+  pinned?: boolean;
+  updatedAt: string;
+}
+
+export interface BioCustomSection {
+  id: string;
+  title: string;
+  structure: BioCustomStructure;
+  entries: BioCustomEntryItem[];
+  tags: BioCustomTagItem[];
+  prose: BioCustomProseItem[];
+  kv: BioCustomKvItem[];
+  updatedAt: string;
+}
+
+export interface DossierBio {
+  headers: BioHeaderProfile[];
+  summaries: BioSummaryItem[];
+  timelineTracks: BioTimelineTrack[];
+  timelineEntries: BioTimelineEntry[];
+  projects: BioProjectItem[];
+  skillGroups: BioSkillGroup[];
+  customSections: BioCustomSection[];
+}
+
+export type ResumeSectionKind =
+  | "summary"
+  | "experience"
+  | "education"
+  | "projects"
+  | "skills"
+  | "custom";
+
+export interface ResumeBulletItem {
+  id: string;
+  text: string;
+  hidden?: boolean;
+}
+
+export interface ResumeSummaryItem {
+  id: string;
+  bioSourceId?: string;
+  linkWithBio: boolean;
+  titleTag: string;
+  targetRole: string;
+  text: string;
+  hidden?: boolean;
+  pageBreakBefore?: boolean;
+}
+
+export interface ResumeExperienceItem {
+  id: string;
+  bioSourceId?: string;
+  linkWithBio: boolean;
+  title: string;
+  organization: string;
+  location: string;
+  startDate: string;
+  endDate: string;
+  current?: boolean;
+  summary?: string;
+  bullets: ResumeBulletItem[];
+  hidden?: boolean;
+  pageBreakBefore?: boolean;
+}
+
+export interface ResumeProjectItem {
+  id: string;
+  bioSourceId?: string;
+  linkWithBio: boolean;
+  name: string;
+  roleOrContext: string;
+  timeframe: string;
+  summary: string;
+  links: BioLink[];
+  techStack: string[];
+  bullets: ResumeBulletItem[];
+  hidden?: boolean;
+  pageBreakBefore?: boolean;
+}
+
+export interface ResumeSkillItem {
+  id: string;
+  bioSourceId?: string; // BioSkillToken.id
+  bioGroupId?: string;
+  linkWithBio: boolean;
+  name: string;
+  category?: string;
+  hidden?: boolean;
+}
+
+export interface ResumeCustomItem {
+  id: string;
+  bioSourceId?: string;
+  bioCustomSectionId?: string;
+  linkWithBio: boolean;
+  structure: BioCustomStructure;
+  // entries
+  title?: string;
+  subtitle?: string;
+  dates?: string;
+  bullets?: ResumeBulletItem[];
+  // tags
+  groupName?: string;
+  tagNames?: string[];
+  // prose
+  heading?: string;
+  body?: string;
+  // kv
+  label?: string;
+  value?: string;
+  detail?: string;
+  hidden?: boolean;
+  pageBreakBefore?: boolean;
+}
+
+export type ResumeSectionItem =
+  | ResumeSummaryItem
+  | ResumeExperienceItem
+  | ResumeProjectItem
+  | ResumeSkillItem
+  | ResumeCustomItem;
+
+export interface ResumeSection {
+  id: string;
+  kind: ResumeSectionKind;
+  title: string;
+  column: "main" | "side";
+  hidden: boolean;
+  pageBreakBefore?: boolean;
+  bioCustomSectionId?: string;
+  customStructure?: BioCustomStructure;
+  items: ResumeSectionItem[];
+}
+
+export interface ResumeHeaderData {
+  bioHeaderId?: string;
+  linkWithBio: boolean;
+  fullName: string;
+  headline: string;
+  email: string;
+  phone: string;
+  location: string;
+  website: string;
+  links: BioLink[];
+}
+
+export type ResumeTemplateId =
+  | "classic-serif"
+  | "modern-sans"
+  | "minimalist"
+  | "executive"
+  | "jakes-tech"
+  | "harvard-academic"
+  | "deedy-two-col"
+  | "swiss-grid";
+
+export type ResumeFontPairingId =
+  | "source-serif-dm"
+  | "jakarta-dm"
+  | "plex-sans-mono"
+  | "lora-public"
+  | "newsreader-manrope"
+  | "literata-nunito"
+  | "classic-times"
+  | "latex-serif";
+
+export type ResumeInkTone = "pure-black" | "charcoal" | "slate";
+export type ResumeHeaderAlign = "left" | "center" | "split";
+export type ResumeHeaderStyle = "classic" | "banner" | "ruled" | "compact";
+
+export interface ResumeDisplayConfig {
+  templateId: ResumeTemplateId;
+  fontPairing: ResumeFontPairingId;
+  baseFontSizePt: number;
+  accentColor: string;
+  inkTone: ResumeInkTone;
+  headerAlign: ResumeHeaderAlign;
+  headerStyle: ResumeHeaderStyle;
+  sectionSpacingPx: number;
+  itemSpacingPx: number;
+  lineHeight: number;
+}
+
+export type ResumePaperSize = "letter" | "a4";
+export type ResumeMarginPreset = "narrow" | "standard" | "spacious" | "custom";
+
+export interface ResumeFormatConfig {
+  paperSize: ResumePaperSize;
+  marginPreset: ResumeMarginPreset;
+  marginTopMm: number;
+  marginRightMm: number;
+  marginBottomMm: number;
+  marginLeftMm: number;
+}
+
+export type ResumeJobStatus = "Pending" | "Applied" | "Accepted";
+
+export interface ResumeJobApplication {
+  id: string;
+  title: string;
+  company: string;
+  createdAt: string;
+  url: string;
+  status: ResumeJobStatus;
+}
+
+export interface DossierResume {
+  id: string;
+  title: string;
+  targetRole: string;
+  tags: string[];
+  header: ResumeHeaderData;
+  sections: ResumeSection[];
+  display: ResumeDisplayConfig;
+  format: ResumeFormatConfig;
+  jobs: ResumeJobApplication[];
+  createdAt: string;
+  updatedAt: string;
+  lastExportedAt?: string;
+}
+
+export type DossierOverviewMode = "rows" | "grid";
+export type DossierOverviewGroupBy = "none" | "role" | "tag";
+export type DossierOverviewSortBy = "updated-desc" | "updated-asc" | "title";

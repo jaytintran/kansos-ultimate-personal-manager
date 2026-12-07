@@ -147,6 +147,7 @@ const STARTUP_VIEW_OPTIONS: { id: ViewId; label: string }[] = [
   { id: "ai-vault", label: "AI Vault" },
   { id: "events", label: "Events" },
   { id: "lists", label: "Lists" },
+  { id: "dossier", label: "Dossier" },
   { id: "library", label: "Library" },
   { id: "streamer", label: "Streamer" },
   { id: "audio", label: "Audio" },
@@ -210,6 +211,7 @@ const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
   kanso_contacts_prefs_v1: "Contacts View Preferences",
   kanso_finance_prefs_v1: "Finance View Preferences",
   kanso_languages_prefs_v1: "Languages View Preferences",
+  kanso_dossier_prefs_v1: "Dossier View Preferences",
   kanso_desktop_sidebar_collapsed_v1: "Desktop Sidebar Rail State",
   kanso_show_mobile_header_v1: "Mobile Top Header Visibility",
   kanso_timeline_local_prefs_v1: "Timeline Display & Habit Mode (Local)",
@@ -616,6 +618,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         financeBytes: 0,
         languagesCount: 0,
         languagesBytes: 0,
+        dossierCount: 0,
+        dossierBytes: 0,
       };
     }
 
@@ -703,6 +707,15 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         measureJsonBytes(workspace.languageDecks) +
         measureJsonBytes(workspace.languageItems) +
         measureJsonBytes(workspace.languageDailyStats),
+      dossierCount:
+        (workspace.dossierResumes?.length ?? 0) +
+        (workspace.dossierBio?.headers?.length ?? 0) +
+        (workspace.dossierBio?.summaries?.length ?? 0) +
+        (workspace.dossierBio?.timelineEntries?.length ?? 0) +
+        (workspace.dossierBio?.projects?.length ?? 0),
+      dossierBytes:
+        measureJsonBytes(workspace.dossierResumes) +
+        measureJsonBytes(workspace.dossierBio),
     };
   }, [isStorageTabActive, workspace]);
 
@@ -5479,6 +5492,24 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     languageItems: [],
                     languageDailyStats: [],
                     languageActiveId: null,
+                  }),
+                );
+              }}
+              onPurgeDossier={() => {
+                purgeWorkspaceSection(
+                  "Cleared Dossier Bio & Resumes",
+                  (prev) => ({
+                    ...prev,
+                    dossierResumes: [],
+                    dossierBio: {
+                      headers: [],
+                      summaries: [],
+                      timelineTracks: prev.dossierBio?.timelineTracks ?? [],
+                      timelineEntries: [],
+                      projects: [],
+                      skillGroups: [],
+                      customSections: [],
+                    },
                   }),
                 );
               }}

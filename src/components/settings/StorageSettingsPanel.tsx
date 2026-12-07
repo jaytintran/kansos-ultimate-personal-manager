@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
+  Briefcase,
   Check,
   ChevronDown,
   ChevronRight,
@@ -64,6 +65,8 @@ export interface StorageDomainMetrics {
   financeBytes: number;
   languagesCount: number;
   languagesBytes: number;
+  dossierCount: number;
+  dossierBytes: number;
 }
 
 export interface StorageModuleAction {
@@ -136,6 +139,7 @@ export interface StorageSettingsPanelProps {
   onPurgeContacts: () => void;
   onPurgeFinance: () => void;
   onPurgeLanguages: () => void;
+  onPurgeDossier: () => void;
 }
 
 type StorageSubTab = "overview" | "modules" | "media";
@@ -195,6 +199,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
   onPurgeContacts,
   onPurgeFinance,
   onPurgeLanguages,
+  onPurgeDossier,
 }) => {
   const [subTab, setSubTab] = useState<StorageSubTab>("overview");
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -494,6 +499,24 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
               ]
             : [],
       },
+      {
+        id: "dossier",
+        label: "Dossier (Bio & Resumes)",
+        summary: `${workspace.dossierResumes?.length ?? 0} resumes · ${(workspace.dossierBio?.timelineEntries?.length ?? 0) + (workspace.dossierBio?.projects?.length ?? 0)} bio entries`,
+        bytes: domainMetrics.dossierBytes,
+        count: domainMetrics.dossierCount,
+        icon: Briefcase,
+        actions:
+          domainMetrics.dossierCount > 0
+            ? [
+                {
+                  key: "purge-dossier",
+                  label: "Clear",
+                  onConfirm: onPurgeDossier,
+                },
+              ]
+            : [],
+      },
     ];
   }, [
     domainMetrics,
@@ -510,6 +533,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
     onPurgeFinance,
     onPurgeContacts,
     onPurgeLanguages,
+    onPurgeDossier,
   ]);
 
   const totalModuleBytes = useMemo(

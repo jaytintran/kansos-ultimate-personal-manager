@@ -32,6 +32,7 @@ import {
   StreamerState,
 } from '../types';
 import { addDaysToKey, buildDateAtTime, getTodayKey, pad2, parseLocalDateKey } from '../utils/date';
+import { createSeedDossierData, DEFAULT_DOSSIER_BIO } from '../lib/dossierUtils';
 
 export const DEFAULT_AUDIO_STATE: AudioStudioState = {
   activeSlots: [],
@@ -156,6 +157,8 @@ export function createEmptyWorkspace(): KansoWorkspace {
     languageItems: [],
     languageDailyStats: [],
     languageActiveId: null,
+    dossierBio: { ...DEFAULT_DOSSIER_BIO },
+    dossierResumes: [],
     settings: {
       theme: 'paper',
       colorMode: 'light',
@@ -1391,6 +1394,7 @@ export function createSeedWorkspace(): KansoWorkspace {
     audioState: { ...DEFAULT_AUDIO_STATE },
     ...buildSeedContactsAndFinance(today, yesterday, tomorrow),
     ...buildSeedLanguages(today, yesterday),
+    ...createSeedDossierData(today),
     settings: {
       theme: 'paper',
       colorMode: 'light',

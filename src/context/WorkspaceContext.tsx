@@ -69,6 +69,8 @@ import {
   NoteStatus,
   R2WorkspaceManifest,
   R2WorkspaceSyncConfig,
+  DossierBio,
+  DossierResume,
   ScratchpadCard,
   StackSlot,
   StreamChannelMeta,
@@ -133,6 +135,16 @@ import {
   wouldCreateLibraryFolderCycle,
 } from "../lib/formatters";
 import { applySm2Review, createInitialSrsState } from "../lib/languageUtils";
+import {
+  cloneDossierSafe,
+  createEmptyResumeSections,
+  DEFAULT_DOSSIER_BIO,
+  DEFAULT_RESUME_DISPLAY,
+  DEFAULT_RESUME_FORMAT,
+  dossierUid,
+  normalizeDossierBio,
+  normalizeDossierResume,
+} from "../lib/dossierUtils";
 import { applyWorkspaceFonts, normalizeFontSettings } from "../lib/fonts";
 import { normalizeLibraryWorkspaceData } from "../lib/migrateLibrary";
 import {
@@ -235,6 +247,7 @@ const VIEW_PREFERENCE_STORAGE_KEYS = [
   "kanso_contacts_prefs_v1",
   "kanso_finance_prefs_v1",
   "kanso_languages_prefs_v1",
+  "kanso_dossier_prefs_v1",
 ] as const;
 
 const DEFAULT_GIST_CONFIG: GistSyncConfig = {
@@ -422,6 +435,8 @@ function hasSyncableWorkspaceChanged(
     prev.languageItems !== next.languageItems ||
     prev.languageDailyStats !== next.languageDailyStats ||
     prev.languageActiveId !== next.languageActiveId ||
+    prev.dossierBio !== next.dossierBio ||
+    prev.dossierResumes !== next.dossierResumes ||
     prev.libraryFolderOrder !== next.libraryFolderOrder ||
     prev.libraryCategoryOrder !== next.libraryCategoryOrder ||
     prev.libraryTagOrder !== next.libraryTagOrder ||
@@ -1029,6 +1044,9 @@ function normalizeParsedWorkspace(
     Array.isArray(parsed.financeTransactions) ||
     Array.isArray(parsed.financeSubscriptions);
   const hasLanguagesField = Array.isArray(parsed.languages);
+  const hasDossierField =
+    Array.isArray(parsed.dossierResumes) ||
+    Boolean(parsed.dossierBio && typeof parsed.dossierBio === "object");
   const parsedFolderOrder = sanitizeLibraryFolderOrderMap(
     parsed.libraryFolderOrder,
   );
@@ -1194,6 +1212,14 @@ function normalizeParsedWorkspace(
         : hasLanguagesField
           ? (parsed.languages![0]?.id ?? null)
           : (seed.languageActiveId ?? seed.languages?.[0]?.id ?? null),
+    dossierBio: hasDossierField
+      ? normalizeDossierBio(parsed.dossierBio)
+      : normalizeDossierBio(seed.dossierBio ?? DEFAULT_DOSSIER_BIO),
+    dossierResumes: hasDossierField
+      ? (Array.isArray(parsed.dossierResumes) ? parsed.dossierResumes : []).map(
+          normalizeDossierResume,
+        )
+      : (seed.dossierResumes ?? []).map(normalizeDossierResume),
     settings: {
       ...empty.settings,
       ...parsed.settings,
@@ -1956,6 +1982,27 @@ interface WorkspaceContextValue {
   quickPushGist: () => Promise<boolean>;
   quickPullGist: () => Promise<boolean>;
   rebuildAndCompactGistShards: () => Promise<boolean>;
+
+  // Dossier (Bio & Resume) actions
+  updateDossierBio: (updater: (prev: DossierBio) => DossierBio) => void;
+  updateDossierState: (
+    updater: (prev: { bio: DossierBio; resumes: DossierResume[] }) => {
+      bio?: DossierBio;
+      resumes?: DossierResume[];
+    },
+  ) => void;
+  addDossierResume: (
+    draft?: Partial<Omit<DossierResume, "id" | "createdAt" | "updatedAt">>,
+  ) => DossierResume;
+  updateDossierResume: (
+    id: string,
+    patchOrUpdater:
+      | Partial<DossierResume>
+      | ((prev: DossierResume) => DossierResume),
+  ) => void;
+  duplicateDossierResume: (id: string, newTitle?: string) => DossierResume | null;
+  deleteDossierResume: (id: string) => void;
+
   updateSettings: (patch: Partial<WorkspaceSettings>) => void;
   updateGistConfig: (patch: Partial<GistSyncConfig>) => void;
   replaceWorkspace: (
@@ -10121,6 +10168,139 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  // Dossier (Bio & Resume) actions
+  const updateDossierBio = useCallback(
+    (updater: (prev: DossierBio) => DossierBio) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierBio: normalizeDossierBio(
+          updater(prev.dossierBio ?? DEFAULT_DOSSIER_BIO),
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const updateDossierState = useCallback(
+    (
+      updater: (prev: { bio: DossierBio; resumes: DossierResume[] }) => {
+        bio?: DossierBio;
+        resumes?: DossierResume[];
+      },
+    ) => {
+      mutateWorkspace((prev) => {
+        const currentBio = prev.dossierBio ?? DEFAULT_DOSSIER_BIO;
+        const currentResumes = prev.dossierResumes ?? [];
+        const res = updater({ bio: currentBio, resumes: currentResumes });
+        return {
+          ...prev,
+          ...(res.bio ? { dossierBio: normalizeDossierBio(res.bio) } : {}),
+          ...(res.resumes
+            ? { dossierResumes: res.resumes.map(normalizeDossierResume) }
+            : {}),
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const addDossierResume = useCallback(
+    (
+      draft?: Partial<Omit<DossierResume, "id" | "createdAt" | "updatedAt">>,
+    ): DossierResume => {
+      const now = new Date().toISOString();
+      const record: DossierResume = normalizeDossierResume({
+        id: dossierUid("res"),
+        title: draft?.title?.trim() || "Untitled Resume",
+        targetRole: draft?.targetRole?.trim() || "",
+        tags: draft?.tags ?? [],
+        header: draft?.header ?? {
+          linkWithBio: false,
+          fullName: "",
+          headline: "",
+          email: "",
+          phone: "",
+          location: "",
+          website: "",
+          links: [],
+        },
+        sections: draft?.sections ?? createEmptyResumeSections(),
+        display: draft?.display
+          ? { ...DEFAULT_RESUME_DISPLAY, ...draft.display }
+          : { ...DEFAULT_RESUME_DISPLAY },
+        format: draft?.format
+          ? { ...DEFAULT_RESUME_FORMAT, ...draft.format }
+          : { ...DEFAULT_RESUME_FORMAT },
+        jobs: draft?.jobs ?? [],
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierResumes: [record, ...(prev.dossierResumes ?? [])],
+      }));
+      return record;
+    },
+    [mutateWorkspace],
+  );
+
+  const updateDossierResume = useCallback(
+    (
+      id: string,
+      patchOrUpdater:
+        | Partial<DossierResume>
+        | ((prev: DossierResume) => DossierResume),
+    ) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierResumes: (prev.dossierResumes ?? []).map((r) => {
+          if (r.id !== id) return r;
+          const next =
+            typeof patchOrUpdater === "function"
+              ? patchOrUpdater(r)
+              : { ...r, ...patchOrUpdater };
+          return { ...next, id: r.id, updatedAt: now };
+        }),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const duplicateDossierResume = useCallback(
+    (id: string, newTitle?: string): DossierResume | null => {
+      const source = (workspace.dossierResumes ?? []).find((r) => r.id === id);
+      if (!source) return null;
+      const now = new Date().toISOString();
+      const clone: DossierResume = normalizeDossierResume({
+        ...cloneDossierSafe(source),
+        id: dossierUid("res"),
+        title: newTitle?.trim() || `${source.title} (Copy)`,
+        jobs: [],
+        createdAt: now,
+        updatedAt: now,
+        lastExportedAt: undefined,
+      });
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierResumes: [clone, ...(prev.dossierResumes ?? [])],
+      }));
+      return clone;
+    },
+    [mutateWorkspace, workspace.dossierResumes],
+  );
+
+  const deleteDossierResume = useCallback(
+    (id: string) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierResumes: (prev.dossierResumes ?? []).filter((r) => r.id !== id),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
   // Settings & Workspace lifecycle
   const updateSettings = useCallback(
     (patch: Partial<WorkspaceSettings>) => {
@@ -10557,6 +10737,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               : (Array.isArray(cleanNext.languages)
                   ? cleanNext.languages[0]?.id ?? null
                   : null),
+          dossierBio: cleanNext.dossierBio
+            ? normalizeDossierBio(cleanNext.dossierBio)
+            : normalizeDossierBio(DEFAULT_DOSSIER_BIO),
+          dossierResumes: Array.isArray(cleanNext.dossierResumes)
+            ? cleanNext.dossierResumes.map(normalizeDossierResume)
+            : [],
           settings: {
             ...empty.settings,
             ...(cleanNext.settings || {}),
@@ -11625,6 +11811,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       quickPushGist,
       quickPullGist,
       rebuildAndCompactGistShards,
+      updateDossierBio,
+      updateDossierState,
+      addDossierResume,
+      updateDossierResume,
+      duplicateDossierResume,
+      deleteDossierResume,
       updateSettings,
       updateGistConfig,
       replaceWorkspace,
@@ -11837,6 +12029,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       quickPushGist,
       quickPullGist,
       rebuildAndCompactGistShards,
+      updateDossierBio,
+      updateDossierState,
+      addDossierResume,
+      updateDossierResume,
+      duplicateDossierResume,
+      deleteDossierResume,
       updateSettings,
       updateGistConfig,
       replaceWorkspace,

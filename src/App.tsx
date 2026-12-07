@@ -114,6 +114,7 @@ const viewImporters: Record<ViewId, () => Promise<unknown>> = {
   "ai-vault": () => import("./views/AiVaultView"),
   events: () => import("./views/EventsView"),
   lists: () => import("./views/ListsView"),
+  dossier: () => import("./views/DossierView"),
   contacts: () => import("./views/ContactsView"),
   finance: () => import("./views/FinanceView"),
   languages: () => import("./views/LanguagesView"),
@@ -194,6 +195,7 @@ const LIGHTWEIGHT_PREFETCH_VIEWS: ReadonlySet<ViewId> = new Set([
   "events",
   "lists",
   "notes",
+  "dossier",
   "contacts",
   "achievements",
 ]);
@@ -206,6 +208,7 @@ const NotesView = createResilientLazyView("notes", () => import("./views/NotesVi
 const AiVaultView = createResilientLazyView("ai-vault", () => import("./views/AiVaultView"), (m) => m.AiVaultView);
 const EventsView = createResilientLazyView("events", () => import("./views/EventsView"), (m) => m.EventsView);
 const ListsView = createResilientLazyView("lists", () => import("./views/ListsView"), (m) => m.ListsView);
+const DossierView = createResilientLazyView("dossier", () => import("./views/DossierView"), (m) => m.DossierView);
 const ContactsView = createResilientLazyView("contacts", () => import("./views/ContactsView"), (m) => m.ContactsView);
 const FinanceView = createResilientLazyView("finance", () => import("./views/FinanceView"), (m) => m.FinanceView);
 const LanguagesView = createResilientLazyView("languages", () => import("./views/LanguagesView"), (m) => m.LanguagesView);
@@ -1156,6 +1159,7 @@ const KansoShell: React.FC = () => {
         "ai-vault": 0,
         events: 0,
         lists: 0,
+        dossier: 0,
         library: 0,
         streamer: 0,
         audio: 0,
@@ -1239,6 +1243,9 @@ const KansoShell: React.FC = () => {
     const aiVaultCount = hidden.has("ai-vault")
       ? 0
       : (workspace.aiChats ?? []).length;
+    const dossierCount = hidden.has("dossier")
+      ? 0
+      : (workspace.dossierResumes ?? []).length;
 
     return {
       focus: activeFocus,
@@ -1249,6 +1256,7 @@ const KansoShell: React.FC = () => {
       "ai-vault": aiVaultCount,
       events: eventsCount,
       lists: listsCount,
+      dossier: dossierCount,
       library: libraryCount,
       streamer: streamerCount,
       audio: audioCount,
@@ -1263,6 +1271,7 @@ const KansoShell: React.FC = () => {
     workspace.habits,
     workspace.lists,
     workspace.listItems,
+    workspace.dossierResumes,
     workspace.books.length,
     workspace.streamPresets,
     workspace.streamerState.activeTabKey,
@@ -1407,6 +1416,7 @@ const KansoShell: React.FC = () => {
     activeView === "events" ||
     activeView === "timeline" ||
     activeView === "achievements" ||
+    activeView === "dossier" ||
     activeView === "contacts";
 
   return (
@@ -2656,6 +2666,7 @@ const KansoShell: React.FC = () => {
                 openTabHandlerRef={listsOpenTabHandlerRef}
               />
             )}
+            {activeView === "dossier" && <DossierView />}
             {activeView === "contacts" && <ContactsView />}
             {activeView === "finance" && <FinanceView />}
             {activeView === "languages" && <LanguagesView />}

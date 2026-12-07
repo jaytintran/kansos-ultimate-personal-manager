@@ -60,6 +60,7 @@ import {
   type WorkspaceSectionsDataMap,
 } from "./gist";
 import { collectSyncedViewPreferences } from "./viewPreferences";
+import { DEFAULT_DOSSIER_BIO, normalizeDossierBio } from "../lib/dossierUtils";
 
 const R2_HASH_CACHE_STORAGE_KEY = "kanso_r2_hash_cache_v1";
 const R2_BATCH_CONCURRENCY = 6;
@@ -2239,6 +2240,10 @@ export function mergeR2WorkspaceForPullThenPush(
       }
       return Array.from(statsMap.values());
     })(),
+    dossierBio: normalizeDossierBio(
+      remote.dossierBio ?? localWorkspace.dossierBio ?? DEFAULT_DOSSIER_BIO,
+    ),
+    dossierResumes: mergeArrayByIdNewer(remote.dossierResumes, localWorkspace.dossierResumes),
   };
 
   return {

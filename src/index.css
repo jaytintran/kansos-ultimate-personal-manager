@@ -2403,3 +2403,51 @@ html.kanso-android-backgrounded *::after {
   animation-play-state: paused !important;
   transition-duration: 0s !important;
 }
+
+/* ==========================================================================
+   Dossier Resume Isolated Print / PDF Export Styles
+   ========================================================================== */
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    min-height: auto !important;
+  }
+
+  body.kanso-printing-dossier > *:not(.kanso-dossier-print-root) {
+    display: none !important;
+  }
+
+  .kanso-dossier-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .kanso-dossier-print-sheet {
+    box-shadow: none !important;
+    margin: 0 auto !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .kanso-dossier-print-sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .kanso-print-hide {
+    display: none !important;
+  }
+}

@@ -12,7 +12,8 @@ export type ViewId =
   | "audio"
   | "contacts"
   | "finance"
-  | "languages";
+  | "languages"
+  | "dossier";
 
 export type ThemeId = "paper" | "neon" | "cyberpunk" | "nordic" | "emerald";
 export type ColorMode = "light" | "dark";
@@ -618,7 +619,8 @@ export type GistWorkspaceSectionKey =
   | "aiMeta"
   | "contacts"
   | "finance"
-  | "languages";
+  | "languages"
+  | "dossier";
 
 export interface GistSectionManifestEntry {
   filename: string;
@@ -811,6 +813,51 @@ import type {
   AiVaultJumpRequest,
 } from "./types/aiVault";
 
+import type {
+  BioCustomEntryItem,
+  BioCustomKvItem,
+  BioCustomProseItem,
+  BioCustomSection,
+  BioCustomStructure,
+  BioCustomTagItem,
+  BioHeaderProfile,
+  BioLink,
+  BioProjectItem,
+  BioSkillGroup,
+  BioSkillToken,
+  BioSummaryItem,
+  BioTimelineEntry,
+  BioTimelineEntryKind,
+  BioTimelineTrack,
+  DossierBio,
+  DossierOverviewGroupBy,
+  DossierOverviewMode,
+  DossierOverviewSortBy,
+  DossierResume,
+  DossierSubView,
+  ResumeBulletItem,
+  ResumeCustomItem,
+  ResumeDisplayConfig,
+  ResumeExperienceItem,
+  ResumeFontPairingId,
+  ResumeFormatConfig,
+  ResumeHeaderAlign,
+  ResumeHeaderData,
+  ResumeHeaderStyle,
+  ResumeInkTone,
+  ResumeJobApplication,
+  ResumeJobStatus,
+  ResumeMarginPreset,
+  ResumePaperSize,
+  ResumeProjectItem,
+  ResumeSection,
+  ResumeSectionItem,
+  ResumeSectionKind,
+  ResumeSkillItem,
+  ResumeSummaryItem,
+  ResumeTemplateId,
+} from "./types/dossier";
+
 export type {
   AiChatBodyRecord,
   AiChatFolder,
@@ -854,6 +901,48 @@ export type {
   LanguageRegister,
   LanguageSrsRating,
   LanguageSrsState,
+  BioCustomEntryItem,
+  BioCustomKvItem,
+  BioCustomProseItem,
+  BioCustomSection,
+  BioCustomStructure,
+  BioCustomTagItem,
+  BioHeaderProfile,
+  BioLink,
+  BioProjectItem,
+  BioSkillGroup,
+  BioSkillToken,
+  BioSummaryItem,
+  BioTimelineEntry,
+  BioTimelineEntryKind,
+  BioTimelineTrack,
+  DossierBio,
+  DossierOverviewGroupBy,
+  DossierOverviewMode,
+  DossierOverviewSortBy,
+  DossierResume,
+  DossierSubView,
+  ResumeBulletItem,
+  ResumeCustomItem,
+  ResumeDisplayConfig,
+  ResumeExperienceItem,
+  ResumeFontPairingId,
+  ResumeFormatConfig,
+  ResumeHeaderAlign,
+  ResumeHeaderData,
+  ResumeHeaderStyle,
+  ResumeInkTone,
+  ResumeJobApplication,
+  ResumeJobStatus,
+  ResumeMarginPreset,
+  ResumePaperSize,
+  ResumeProjectItem,
+  ResumeSection,
+  ResumeSectionItem,
+  ResumeSectionKind,
+  ResumeSkillItem,
+  ResumeSummaryItem,
+  ResumeTemplateId,
 };
 
 export interface LibraryFolderOrderEntry {
@@ -908,6 +997,8 @@ export interface KansoWorkspace {
   languageItems?: LanguageItem[];
   languageDailyStats?: LanguageDailyStat[];
   languageActiveId?: string | null;
+  dossierBio?: DossierBio;
+  dossierResumes?: DossierResume[];
   settings: WorkspaceSettings;
   viewPreferences?: Record<string, string>;
 }
