@@ -273,7 +273,12 @@ export type ResumeTemplateId =
   | "jakes-tech"
   | "harvard-academic"
   | "deedy-two-col"
-  | "swiss-grid";
+  | "swiss-grid"
+  | "canva-executive-banner"
+  | "canva-editorial"
+  | "canva-monogram-split"
+  | "canva-tech-ats"
+  | "canva-timeline-rail";
 
 export type ResumeFontPairingId =
   | "source-serif-dm"
@@ -288,6 +293,26 @@ export type ResumeFontPairingId =
 export type ResumeInkTone = "pure-black" | "charcoal" | "slate";
 export type ResumeHeaderAlign = "left" | "center" | "split";
 export type ResumeHeaderStyle = "classic" | "banner" | "ruled" | "compact";
+export type ResumeSectionHeadingStyle =
+  | "underline"
+  | "left-bar"
+  | "pill"
+  | "minimal"
+  | "none";
+export type ResumeSectionRuleStyle =
+  | "solid"
+  | "thin"
+  | "double"
+  | "dashed"
+  | "none";
+export type ResumeSkillsLayout = "comma" | "chips" | "table" | "bars";
+export type ResumeBulletStyle = "disc" | "square" | "dash" | "chevron" | "none";
+export type ResumeDateAlignment = "right" | "stacked";
+export type ResumeHeaderContactLayout =
+  | "separator-dots"
+  | "inline-icons"
+  | "stacked-grid";
+export type ResumeSidebarTint = "none" | "subtle" | "accent";
 
 export interface ResumeDisplayConfig {
   templateId: ResumeTemplateId;
@@ -300,6 +325,15 @@ export interface ResumeDisplayConfig {
   sectionSpacingPx: number;
   itemSpacingPx: number;
   lineHeight: number;
+  sectionHeadingStyle?: ResumeSectionHeadingStyle;
+  sectionRuleStyle?: ResumeSectionRuleStyle;
+  sectionHeadingCaps?: "uppercase" | "titlecase";
+  skillsLayout?: ResumeSkillsLayout;
+  bulletStyle?: ResumeBulletStyle;
+  dateAlignment?: ResumeDateAlignment;
+  headerContactLayout?: ResumeHeaderContactLayout;
+  sidebarWidthPct?: number;
+  sidebarTint?: ResumeSidebarTint;
 }
 
 export type ResumePaperSize = "letter" | "a4";

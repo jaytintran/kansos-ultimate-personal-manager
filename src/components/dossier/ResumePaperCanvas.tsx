@@ -126,6 +126,77 @@ function paginateBlocks(
   return pages;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const cleaned = hex.replace("#", "").trim();
+  if (cleaned.length === 3) {
+    const r = parseInt(cleaned[0] + cleaned[0], 16);
+    const g = parseInt(cleaned[1] + cleaned[1], 16);
+    const b = parseInt(cleaned[2] + cleaned[2], 16);
+    if (!Number.isNaN(r)) return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  if (cleaned.length === 6) {
+    const r = parseInt(cleaned.slice(0, 2), 16);
+    const g = parseInt(cleaned.slice(2, 4), 16);
+    const b = parseInt(cleaned.slice(4, 6), 16);
+    if (!Number.isNaN(r)) return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return `rgba(30, 58, 138, ${alpha})`;
+}
+
+function getInitials(name: string): string {
+  const parts = (name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "YN";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function renderContactMiniSvg(kind: "mail" | "phone" | "pin" | "link", color: string) {
+  const common = {
+    width: 10,
+    height: 10,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: color,
+    strokeWidth: 2.2,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    style: { flexShrink: 0, display: "inline-block" },
+  };
+  if (kind === "mail") {
+    return (
+      <svg {...common}>
+        <rect width="20" height="16" x="2" y="4" rx="2" />
+        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+      </svg>
+    );
+  }
+  if (kind === "phone") {
+    return (
+      <svg {...common}>
+        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.81.37 1.6.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c1.21.33 2 .58 2.81.7A2 2 0 0 1 22 16.92z" />
+      </svg>
+    );
+  }
+  if (kind === "pin") {
+    return (
+      <svg {...common}>
+        <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+        <circle cx="12" cy="10" r="3" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+      <path d="M2 12h20" />
+    </svg>
+  );
+}
+
 function buildSectionHeadingNode(
   sec: ResumeSection,
   display: ResumeDisplayConfig,
@@ -135,13 +206,28 @@ function buildSectionHeadingNode(
   onFocus?: (target: ResumeFocusTarget) => void,
 ): React.ReactNode {
   const tpl = display.templateId;
-  const isClassicRule =
-    tpl === "classic-serif" ||
-    tpl === "jakes-tech" ||
-    tpl === "harvard-academic" ||
-    tpl === "modern-sans" ||
-    tpl === "executive";
-  const isAccentBar = tpl === "deedy-two-col" || tpl === "swiss-grid";
+  const headingStyle = display.sectionHeadingStyle ?? "underline";
+  const ruleStyle = display.sectionRuleStyle ?? "solid";
+  const caps = display.sectionHeadingCaps ?? "uppercase";
+
+  const borderBottom =
+    ruleStyle === "none"
+      ? "none"
+      : ruleStyle === "thin"
+        ? `1px solid ${ink.rule}`
+        : ruleStyle === "double"
+          ? `3px double ${display.accentColor}`
+          : ruleStyle === "dashed"
+            ? `1px dashed ${ink.muted}`
+            : `${tpl === "executive" || tpl === "canva-executive-banner" ? "1.5px" : "1px"} solid ${
+                tpl === "jakes-tech" || tpl === "harvard-academic"
+                  ? ink.primary
+                  : display.accentColor
+              }`;
+
+  const isPill = headingStyle === "pill";
+  const isLeftBar = headingStyle === "left-bar";
+  const isMinimal = headingStyle === "minimal";
 
   return (
     <div
@@ -153,48 +239,45 @@ function buildSectionHeadingNode(
             }
           : undefined
       }
-      className={interactive ? "cursor-pointer rounded-sm transition-colors hover:bg-black/[0.03]" : undefined}
+      className={
+        interactive
+          ? "cursor-pointer rounded-sm transition-colors hover:bg-black/[0.03]"
+          : undefined
+      }
       style={{
-        fontFamily: headingFont,
-        fontSize:
-          tpl === "jakes-tech" || tpl === "harvard-academic"
-            ? "1.05em"
-            : tpl === "minimalist"
-              ? "0.86em"
-              : "0.98em",
-        fontWeight: tpl === "minimalist" ? 600 : 700,
-        letterSpacing:
-          tpl === "minimalist" || tpl === "swiss-grid" || tpl === "deedy-two-col"
-            ? "0.08em"
-            : tpl === "jakes-tech"
-              ? "0.04em"
-              : "0.02em",
-        textTransform:
-          tpl === "harvard-academic" || tpl === "classic-serif"
-            ? "uppercase"
-            : tpl === "minimalist" || tpl === "swiss-grid" || tpl === "deedy-two-col" || tpl === "jakes-tech"
-              ? "uppercase"
-              : "none",
-        color:
-          tpl === "minimalist"
+        borderBottom: isPill ? "none" : borderBottom,
+        paddingBottom: ruleStyle !== "none" && !isPill ? "3px" : "1px",
+        marginBottom: "5px",
+      }}
+    >
+      <span
+        style={{
+          fontFamily: headingFont,
+          fontSize: isMinimal
+            ? "0.86em"
+            : tpl === "jakes-tech" || tpl === "harvard-academic"
+              ? "1.04em"
+              : "0.96em",
+          fontWeight: isMinimal ? 600 : 700,
+          letterSpacing: isMinimal ? "0.1em" : isPill ? "0.05em" : "0.03em",
+          textTransform: caps === "uppercase" ? "uppercase" : "none",
+          color: isMinimal
             ? ink.muted
             : tpl === "jakes-tech" || tpl === "harvard-academic"
               ? ink.primary
               : display.accentColor,
-        borderBottom: isClassicRule
-          ? `${tpl === "executive" ? "1.5px" : "1px"} solid ${
-              tpl === "jakes-tech" || tpl === "harvard-academic"
-                ? ink.primary
-                : display.accentColor
-            }`
-          : isAccentBar
-            ? `1px solid ${ink.rule}`
-            : "none",
-        paddingBottom: isClassicRule || isAccentBar ? "3px" : "1px",
-        marginBottom: "4px",
-      }}
-    >
-      {sec.title}
+          borderLeft: isLeftBar ? `3px solid ${display.accentColor}` : undefined,
+          paddingLeft: isLeftBar ? "7px" : isPill ? "8px" : undefined,
+          paddingRight: isPill ? "8px" : undefined,
+          paddingTop: isPill ? "1.5px" : undefined,
+          paddingBottom: isPill ? "1.5px" : undefined,
+          backgroundColor: isPill ? hexToRgba(display.accentColor, 0.1) : undefined,
+          borderRadius: isPill ? "4px" : undefined,
+          display: "inline-block",
+        }}
+      >
+        {sec.title}
+      </span>
     </div>
   );
 }
@@ -210,17 +293,25 @@ function buildHeaderNode(
 ): React.ReactNode {
   const align = display.headerAlign;
   const styleVariant = display.headerStyle;
-  const contactParts: { text: string; url?: string }[] = [];
+  const contactLayout = display.headerContactLayout ?? "separator-dots";
+  const isMonogram = display.templateId === "canva-monogram-split";
 
-  if (header.email) contactParts.push({ text: header.email });
-  if (header.phone) contactParts.push({ text: header.phone });
-  if (header.location) contactParts.push({ text: header.location });
-  if (header.website) contactParts.push({ text: header.website });
+  const contactParts: {
+    text: string;
+    url?: string;
+    icon: "mail" | "phone" | "pin" | "link";
+  }[] = [];
+
+  if (header.email) contactParts.push({ text: header.email, icon: "mail" });
+  if (header.phone) contactParts.push({ text: header.phone, icon: "phone" });
+  if (header.location) contactParts.push({ text: header.location, icon: "pin" });
+  if (header.website) contactParts.push({ text: header.website, icon: "link" });
   for (const link of header.links ?? []) {
     if (link.label || link.url) {
       contactParts.push({
         text: link.label || link.url,
         url: link.url,
+        icon: "link",
       });
     }
   }
@@ -228,6 +319,78 @@ function buildHeaderNode(
   const isBanner = styleVariant === "banner";
   const isRuled = styleVariant === "ruled";
   const isCompact = styleVariant === "compact";
+  const contactTextColor = isBanner ? "rgba(255,255,255,0.9)" : ink.secondary;
+  const iconColor = isBanner ? "rgba(255,255,255,0.85)" : display.accentColor;
+
+  const renderContacts = (justify: "flex-start" | "center" | "flex-end") => {
+    if (contactParts.length === 0) return null;
+    if (contactLayout === "stacked-grid") {
+      return (
+        <div
+          style={{
+            fontSize: "0.84em",
+            marginTop: "5px",
+            color: contactTextColor,
+            display: "grid",
+            gridTemplateColumns: "repeat(2, minmax(0, auto))",
+            gap: "2px 14px",
+            justifyContent: justify,
+          }}
+        >
+          {contactParts.map((part, idx) => (
+            <span key={idx} className="inline-flex items-center gap-1.5">
+              {renderContactMiniSvg(part.icon, iconColor)}
+              <span>{part.text}</span>
+            </span>
+          ))}
+        </div>
+      );
+    }
+
+    if (contactLayout === "inline-icons") {
+      return (
+        <div
+          style={{
+            fontSize: "0.85em",
+            marginTop: "5px",
+            color: contactTextColor,
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: justify,
+            gap: "4px 12px",
+          }}
+        >
+          {contactParts.map((part, idx) => (
+            <span key={idx} className="inline-flex items-center gap-1">
+              {renderContactMiniSvg(part.icon, iconColor)}
+              <span>{part.text}</span>
+            </span>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        style={{
+          fontSize: "0.86em",
+          marginTop: "4px",
+          color: contactTextColor,
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: justify,
+          gap: "4px 10px",
+        }}
+      >
+        {contactParts.map((part, idx) => (
+          <span key={idx}>
+            {idx > 0 && <span style={{ marginRight: "10px", opacity: 0.45 }}>•</span>}
+            {part.text}
+          </span>
+        ))}
+      </div>
+    );
+  };
 
   return (
     <header
@@ -239,9 +402,13 @@ function buildHeaderNode(
             }
           : undefined
       }
-      className={interactive ? "cursor-pointer rounded transition-colors hover:bg-black/[0.025]" : undefined}
+      className={
+        interactive
+          ? "cursor-pointer rounded transition-colors hover:bg-black/[0.025]"
+          : undefined
+      }
       style={{
-        padding: isBanner ? "12px 14px" : isCompact ? "0 0 6px 0" : "0 0 10px 0",
+        padding: isBanner ? "14px 16px" : isCompact ? "0 0 6px 0" : "0 0 10px 0",
         marginBottom: isCompact ? "6px" : "10px",
         backgroundColor: isBanner ? display.accentColor : "transparent",
         color: isBanner ? "#ffffff" : ink.primary,
@@ -257,7 +424,103 @@ function buildHeaderNode(
     >
       {align === "split" ? (
         <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
+            {isMonogram && (
+              <div
+                style={{
+                  width: "38px",
+                  height: "38px",
+                  borderRadius: "8px",
+                  backgroundColor: isBanner
+                    ? "rgba(255,255,255,0.18)"
+                    : display.accentColor,
+                  color: "#ffffff",
+                  fontFamily: headingFont,
+                  fontWeight: 700,
+                  fontSize: "1.1em",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                {getInitials(header.fullName)}
+              </div>
+            )}
+            <div className="min-w-0">
+              <h1
+                style={{
+                  fontFamily: headingFont,
+                  fontSize: isCompact ? "1.65em" : "2.05em",
+                  fontWeight: 700,
+                  lineHeight: 1.12,
+                  letterSpacing: "-0.015em",
+                  color: isBanner ? "#ffffff" : ink.primary,
+                }}
+              >
+                {header.fullName || "Your Name"}
+              </h1>
+              {header.headline && (
+                <div
+                  style={{
+                    fontSize: "1.02em",
+                    fontWeight: 500,
+                    marginTop: "2px",
+                    color: isBanner ? "rgba(255,255,255,0.88)" : display.accentColor,
+                  }}
+                >
+                  {header.headline}
+                </div>
+              )}
+            </div>
+          </div>
+          {contactParts.length > 0 && (
+            <div
+              className="text-right shrink-0"
+              style={{
+                fontSize: "0.84em",
+                lineHeight: 1.42,
+                color: contactTextColor,
+              }}
+            >
+              {contactParts.map((part, idx) => (
+                <div key={idx} className="flex items-center justify-end gap-1.5">
+                  <span>{part.text}</span>
+                  {contactLayout !== "separator-dots" &&
+                    renderContactMiniSvg(part.icon, iconColor)}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div
+          className={isMonogram && align !== "center" ? "flex items-center gap-3.5" : undefined}
+          style={{ textAlign: align === "center" ? "center" : "left" }}
+        >
+          {isMonogram && align !== "center" && (
+            <div
+              style={{
+                width: "40px",
+                height: "40px",
+                borderRadius: "8px",
+                backgroundColor: isBanner
+                  ? "rgba(255,255,255,0.18)"
+                  : display.accentColor,
+                color: "#ffffff",
+                fontFamily: headingFont,
+                fontWeight: 700,
+                fontSize: "1.15em",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              {getInitials(header.fullName)}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
             <h1
               style={{
                 fontFamily: headingFont,
@@ -282,73 +545,76 @@ function buildHeaderNode(
                 {header.headline}
               </div>
             )}
+            {renderContacts(align === "center" ? "center" : "flex-start")}
           </div>
-          {contactParts.length > 0 && (
-            <div
-              className="text-right shrink-0"
-              style={{
-                fontSize: "0.86em",
-                lineHeight: 1.4,
-                color: isBanner ? "rgba(255,255,255,0.9)" : ink.secondary,
-              }}
-            >
-              {contactParts.map((part, idx) => (
-                <div key={idx}>{part.text}</div>
-              ))}
-            </div>
-          )}
-        </div>
-      ) : (
-        <div style={{ textAlign: align === "center" ? "center" : "left" }}>
-          <h1
-            style={{
-              fontFamily: headingFont,
-              fontSize: isCompact ? "1.65em" : "2.05em",
-              fontWeight: 700,
-              lineHeight: 1.12,
-              letterSpacing: "-0.015em",
-              color: isBanner ? "#ffffff" : ink.primary,
-            }}
-          >
-            {header.fullName || "Your Name"}
-          </h1>
-          {header.headline && (
-            <div
-              style={{
-                fontSize: "1.02em",
-                fontWeight: 500,
-                marginTop: "2px",
-                color: isBanner ? "rgba(255,255,255,0.88)" : display.accentColor,
-              }}
-            >
-              {header.headline}
-            </div>
-          )}
-          {contactParts.length > 0 && (
-            <div
-              style={{
-                fontSize: "0.86em",
-                marginTop: "4px",
-                color: isBanner ? "rgba(255,255,255,0.9)" : ink.secondary,
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: align === "center" ? "center" : "flex-start",
-                gap: "4px 10px",
-              }}
-            >
-              {contactParts.map((part, idx) => (
-                <span key={idx}>
-                  {idx > 0 && (
-                    <span style={{ marginRight: "10px", opacity: 0.5 }}>|</span>
-                  )}
-                  {part.text}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
       )}
     </header>
+  );
+}
+
+function renderBulletList(
+  visibleBullets: { id: string; text: string }[],
+  display: ResumeDisplayConfig,
+  ink: ReturnType<typeof getInkColors>,
+) {
+  if (visibleBullets.length === 0) return null;
+  const bulletStyle = display.bulletStyle ?? "disc";
+
+  if (bulletStyle === "dash" || bulletStyle === "chevron" || bulletStyle === "none") {
+    const marker = bulletStyle === "dash" ? "–" : bulletStyle === "chevron" ? "▸" : "";
+    return (
+      <ul
+        style={{
+          margin: "3px 0 0 0",
+          paddingLeft: bulletStyle === "none" ? "0" : "2px",
+          listStyleType: "none",
+          color: ink.secondary,
+        }}
+      >
+        {visibleBullets.map((b) => (
+          <li
+            key={b.id}
+            style={{
+              marginBottom: "1.5px",
+              display: "flex",
+              alignItems: "baseline",
+              gap: marker ? "6px" : "0",
+            }}
+          >
+            {marker && (
+              <span
+                style={{
+                  color: bulletStyle === "chevron" ? display.accentColor : ink.muted,
+                  fontWeight: 700,
+                  flexShrink: 0,
+                }}
+              >
+                {marker}
+              </span>
+            )}
+            <span>{b.text}</span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  return (
+    <ul
+      style={{
+        margin: "3px 0 0 0",
+        paddingLeft: "15px",
+        listStyleType: bulletStyle === "square" ? "square" : "disc",
+        color: ink.secondary,
+      }}
+    >
+      {visibleBullets.map((b) => (
+        <li key={b.id} style={{ marginBottom: "1.5px" }}>
+          {b.text}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -363,6 +629,8 @@ function buildSectionItemNode(
   onFocus?: (target: ResumeFocusTarget) => void,
 ): React.ReactNode {
   const tpl = display.templateId;
+  const dateAlign = display.dateAlignment ?? "right";
+  const isTimelineRail = tpl === "canva-timeline-rail";
   const itemObj = item as { id?: string };
 
   const wrapperProps = {
@@ -379,8 +647,33 @@ function buildSectionItemNode(
     style: {
       outline: isFocused ? `1.5px solid ${display.accentColor}` : "none",
       outlineOffset: "2px",
+      ...(isTimelineRail && sec.kind !== "summary"
+        ? {
+            borderLeft: `1.5px solid ${hexToRgba(display.accentColor, 0.3)}`,
+            paddingLeft: "11px",
+            marginLeft: "4px",
+            position: "relative" as const,
+          }
+        : {}),
     } as React.CSSProperties,
   };
+
+  const timelineDot =
+    isTimelineRail && sec.kind !== "summary" ? (
+      <span
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          left: "-4.25px",
+          top: "5px",
+          width: "7px",
+          height: "7px",
+          borderRadius: "9999px",
+          backgroundColor: "#ffffff",
+          border: `1.75px solid ${display.accentColor}`,
+        }}
+      />
+    ) : null;
 
   if (sec.kind === "summary") {
     const s = item as ResumeSummaryItem;
@@ -400,49 +693,59 @@ function buildSectionItemNode(
 
     return (
       <div {...wrapperProps}>
-        <div className="flex items-baseline justify-between gap-2">
-          <div style={{ fontWeight: 700, color: ink.primary, fontFamily: headingFont }}>
-            {e.title || "Untitled Role"}
-            {e.organization && (
-              <span style={{ fontWeight: 500, color: ink.secondary }}>
-                {tpl === "jakes-tech" ? " — " : ", "}
-                {e.organization}
-              </span>
+        {timelineDot}
+        {dateAlign === "stacked" ? (
+          <div>
+            <div style={{ fontWeight: 700, color: ink.primary, fontFamily: headingFont }}>
+              {e.title || "Untitled Role"}
+              {e.organization && (
+                <span style={{ fontWeight: 500, color: ink.secondary }}>
+                  {tpl === "jakes-tech" ? " — " : ", "}
+                  {e.organization}
+                </span>
+              )}
+            </div>
+            {(dates || e.location) && (
+              <div
+                className="tabular-nums"
+                style={{ fontSize: "0.86em", color: ink.muted, marginTop: "1px" }}
+              >
+                {[dates, e.location].filter(Boolean).join(" · ")}
+              </div>
             )}
           </div>
-          {dates && (
-            <div
-              className="shrink-0 tabular-nums"
-              style={{ fontSize: "0.88em", color: ink.muted, fontWeight: 500 }}
-            >
-              {dates}
+        ) : (
+          <>
+            <div className="flex items-baseline justify-between gap-2">
+              <div style={{ fontWeight: 700, color: ink.primary, fontFamily: headingFont }}>
+                {e.title || "Untitled Role"}
+                {e.organization && (
+                  <span style={{ fontWeight: 500, color: ink.secondary }}>
+                    {tpl === "jakes-tech" ? " — " : ", "}
+                    {e.organization}
+                  </span>
+                )}
+              </div>
+              {dates && (
+                <div
+                  className="shrink-0 tabular-nums"
+                  style={{ fontSize: "0.88em", color: ink.muted, fontWeight: 500 }}
+                >
+                  {dates}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-        {e.location && (
-          <div style={{ fontSize: "0.88em", color: ink.muted, fontStyle: "italic" }}>
-            {e.location}
-          </div>
+            {e.location && (
+              <div style={{ fontSize: "0.88em", color: ink.muted, fontStyle: "italic" }}>
+                {e.location}
+              </div>
+            )}
+          </>
         )}
         {e.summary && (
           <p style={{ margin: "2px 0 0 0", color: ink.secondary }}>{e.summary}</p>
         )}
-        {visibleBullets.length > 0 && (
-          <ul
-            style={{
-              margin: "3px 0 0 0",
-              paddingLeft: "15px",
-              listStyleType: "disc",
-              color: ink.secondary,
-            }}
-          >
-            {visibleBullets.map((b) => (
-              <li key={b.id} style={{ marginBottom: "1.5px" }}>
-                {b.text}
-              </li>
-            ))}
-          </ul>
-        )}
+        {renderBulletList(visibleBullets, display, ink)}
       </div>
     );
   }
@@ -452,22 +755,42 @@ function buildSectionItemNode(
     const visibleBullets = (p.bullets ?? []).filter((b) => !b.hidden && b.text.trim());
     return (
       <div {...wrapperProps}>
-        <div className="flex items-baseline justify-between gap-2">
-          <div style={{ fontWeight: 700, color: ink.primary, fontFamily: headingFont }}>
-            {p.name || "Untitled Project"}
-            {p.roleOrContext && (
-              <span style={{ fontWeight: 400, color: ink.muted }}>
-                {" "}
-                · {p.roleOrContext}
-              </span>
+        {timelineDot}
+        {dateAlign === "stacked" ? (
+          <div>
+            <div style={{ fontWeight: 700, color: ink.primary, fontFamily: headingFont }}>
+              {p.name || "Untitled Project"}
+              {p.roleOrContext && (
+                <span style={{ fontWeight: 400, color: ink.muted }}>
+                  {" "}
+                  · {p.roleOrContext}
+                </span>
+              )}
+            </div>
+            {p.timeframe && (
+              <div className="tabular-nums" style={{ fontSize: "0.86em", color: ink.muted }}>
+                {p.timeframe}
+              </div>
             )}
           </div>
-          {p.timeframe && (
-            <div className="shrink-0 tabular-nums" style={{ fontSize: "0.88em", color: ink.muted }}>
-              {p.timeframe}
+        ) : (
+          <div className="flex items-baseline justify-between gap-2">
+            <div style={{ fontWeight: 700, color: ink.primary, fontFamily: headingFont }}>
+              {p.name || "Untitled Project"}
+              {p.roleOrContext && (
+                <span style={{ fontWeight: 400, color: ink.muted }}>
+                  {" "}
+                  · {p.roleOrContext}
+                </span>
+              )}
             </div>
-          )}
-        </div>
+            {p.timeframe && (
+              <div className="shrink-0 tabular-nums" style={{ fontSize: "0.88em", color: ink.muted }}>
+                {p.timeframe}
+              </div>
+            )}
+          </div>
+        )}
         {p.techStack.length > 0 && (
           <div style={{ fontSize: "0.86em", color: display.accentColor, fontWeight: 500 }}>
             {p.techStack.join(" · ")}
@@ -476,22 +799,7 @@ function buildSectionItemNode(
         {p.summary && (
           <p style={{ margin: "2px 0 0 0", color: ink.secondary }}>{p.summary}</p>
         )}
-        {visibleBullets.length > 0 && (
-          <ul
-            style={{
-              margin: "3px 0 0 0",
-              paddingLeft: "15px",
-              listStyleType: "disc",
-              color: ink.secondary,
-            }}
-          >
-            {visibleBullets.map((b) => (
-              <li key={b.id} style={{ marginBottom: "1.5px" }}>
-                {b.text}
-              </li>
-            ))}
-          </ul>
-        )}
+        {renderBulletList(visibleBullets, display, ink)}
       </div>
     );
   }
@@ -502,6 +810,7 @@ function buildSectionItemNode(
     const visibleBullets = (c.bullets ?? []).filter((b) => !b.hidden && b.text.trim());
     return (
       <div {...wrapperProps}>
+        {timelineDot}
         <div className="flex items-baseline justify-between gap-2">
           <div style={{ fontWeight: 700, color: ink.primary }}>
             {c.title}
@@ -518,20 +827,7 @@ function buildSectionItemNode(
             </div>
           )}
         </div>
-        {visibleBullets.length > 0 && (
-          <ul
-            style={{
-              margin: "2px 0 0 0",
-              paddingLeft: "15px",
-              listStyleType: "disc",
-              color: ink.secondary,
-            }}
-          >
-            {visibleBullets.map((b) => (
-              <li key={b.id}>{b.text}</li>
-            ))}
-          </ul>
-        )}
+        {renderBulletList(visibleBullets, display, ink)}
       </div>
     );
   }
@@ -573,7 +869,7 @@ function buildSkillsContentNode(
   focusedItemId: string | null | undefined,
   onFocus?: (target: ResumeFocusTarget) => void,
 ): React.ReactNode {
-  const twoCol = isTwoColumnTemplate(display.templateId);
+  const layout = display.skillsLayout ?? "comma";
   const grouped = new Map<string, ResumeSkillItem[]>();
   for (const sk of skills) {
     const cat = (sk.category || "Skills").trim();
@@ -582,6 +878,170 @@ function buildSkillsContentNode(
     grouped.set(cat, list);
   }
 
+  const skillClickProps = (sk: ResumeSkillItem) => ({
+    onClick:
+      interactive && onFocus
+        ? (e: React.MouseEvent) => {
+            e.stopPropagation();
+            onFocus({
+              kind: "section",
+              sectionId: sec.id,
+              itemId: sk.id,
+            });
+          }
+        : undefined,
+    style: {
+      outline:
+        focusedItemId === sk.id
+          ? `1.5px solid ${display.accentColor}`
+          : "none",
+      borderRadius: "3px",
+    } as React.CSSProperties,
+  });
+
+  if (layout === "chips") {
+    return (
+      <div
+        onClick={
+          interactive && onFocus
+            ? (e) => {
+                e.stopPropagation();
+                onFocus({ kind: "section", sectionId: sec.id });
+              }
+            : undefined
+        }
+        className={interactive ? "cursor-pointer space-y-1.5" : "space-y-1.5"}
+      >
+        {Array.from(grouped.entries()).map(([cat, list]) => (
+          <div key={cat} className="space-y-1">
+            {grouped.size > 1 && (
+              <div style={{ fontSize: "0.86em", fontWeight: 700, color: ink.primary }}>
+                {cat}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1">
+              {list.map((sk) => {
+                const cp = skillClickProps(sk);
+                return (
+                  <span
+                    key={sk.id}
+                    onClick={cp.onClick}
+                    style={{
+                      ...cp.style,
+                      fontSize: "0.86em",
+                      padding: "1.5px 6px",
+                      border: `1px solid ${ink.rule}`,
+                      backgroundColor: hexToRgba(display.accentColor, 0.05),
+                      color: ink.primary,
+                      borderRadius: "4px",
+                      display: "inline-block",
+                    }}
+                  >
+                    {sk.name}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (layout === "table") {
+    return (
+      <div
+        onClick={
+          interactive && onFocus
+            ? (e) => {
+                e.stopPropagation();
+                onFocus({ kind: "section", sectionId: sec.id });
+              }
+            : undefined
+        }
+        className={interactive ? "cursor-pointer space-y-1" : "space-y-1"}
+      >
+        {Array.from(grouped.entries()).map(([cat, list]) => (
+          <div
+            key={cat}
+            style={{
+              display: "grid",
+              gridTemplateColumns: grouped.size > 1 ? "118px minmax(0, 1fr)" : "minmax(0, 1fr)",
+              gap: "6px",
+              alignItems: "baseline",
+              color: ink.secondary,
+              lineHeight: display.lineHeight,
+            }}
+          >
+            {grouped.size > 1 && (
+              <strong style={{ color: ink.primary, fontSize: "0.92em" }}>{cat}</strong>
+            )}
+            <span>
+              {list.map((sk, idx) => {
+                const cp = skillClickProps(sk);
+                return (
+                  <React.Fragment key={sk.id}>
+                    {idx > 0 && " · "}
+                    <span onClick={cp.onClick} style={cp.style}>
+                      {sk.name}
+                    </span>
+                  </React.Fragment>
+                );
+              })}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (layout === "bars") {
+    return (
+      <div
+        onClick={
+          interactive && onFocus
+            ? (e) => {
+                e.stopPropagation();
+                onFocus({ kind: "section", sectionId: sec.id });
+              }
+            : undefined
+        }
+        className={interactive ? "cursor-pointer space-y-1.5" : "space-y-1.5"}
+      >
+        {Array.from(grouped.entries()).map(([cat, list]) => (
+          <div key={cat} className="space-y-1">
+            {grouped.size > 1 && (
+              <div style={{ fontSize: "0.86em", fontWeight: 700, color: ink.primary }}>
+                {cat}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+              {list.map((sk) => {
+                const cp = skillClickProps(sk);
+                return (
+                  <div
+                    key={sk.id}
+                    onClick={cp.onClick}
+                    style={{
+                      ...cp.style,
+                      fontSize: "0.88em",
+                      color: ink.primary,
+                      borderBottom: `2px solid ${hexToRgba(display.accentColor, 0.45)}`,
+                      paddingBottom: "1px",
+                    }}
+                  >
+                    {sk.name}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // Default: inline comma list
   return (
     <div
       onClick={
@@ -603,40 +1063,20 @@ function buildSkillsContentNode(
           }}
         >
           {grouped.size > 1 && (
-            <strong style={{ color: ink.primary }}>
-              {cat}
-              {twoCol ? ": " : ": "}
-            </strong>
+            <strong style={{ color: ink.primary }}>{cat}: </strong>
           )}
           <span>
-            {list.map((sk, idx) => (
-              <React.Fragment key={sk.id}>
-                {idx > 0 && ", "}
-                <span
-                  onClick={
-                    interactive && onFocus
-                      ? (e) => {
-                          e.stopPropagation();
-                          onFocus({
-                            kind: "section",
-                            sectionId: sec.id,
-                            itemId: sk.id,
-                          });
-                        }
-                      : undefined
-                  }
-                  style={{
-                    outline:
-                      focusedItemId === sk.id
-                        ? `1.5px solid ${display.accentColor}`
-                        : "none",
-                    borderRadius: "2px",
-                  }}
-                >
-                  {sk.name}
-                </span>
-              </React.Fragment>
-            ))}
+            {list.map((sk, idx) => {
+              const cp = skillClickProps(sk);
+              return (
+                <React.Fragment key={sk.id}>
+                  {idx > 0 && ", "}
+                  <span onClick={cp.onClick} style={cp.style}>
+                    {sk.name}
+                  </span>
+                </React.Fragment>
+              );
+            })}
           </span>
         </div>
       ))}
@@ -698,7 +1138,11 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
     paper.width - marginPx.left - marginPx.right,
   );
   const colGapPx = 18;
-  const sideWidthPx = twoColumn ? Math.round((contentWidthPx - colGapPx) * 0.33) : 0;
+  const sidebarRatio =
+    Math.min(44, Math.max(24, display.sidebarWidthPct ?? 33)) / 100;
+  const sideWidthPx = twoColumn
+    ? Math.round((contentWidthPx - colGapPx) * sidebarRatio)
+    : 0;
   const mainWidthPx = twoColumn
     ? contentWidthPx - colGapPx - sideWidthPx
     : contentWidthPx;
@@ -965,13 +1409,15 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
     WebkitFontSmoothing: "antialiased",
   };
 
-  const tplName = TEMPLATE_META_MAP[display.templateId]?.id;
+  const sidebarTint = display.sidebarTint ?? "subtle";
   const sideAccentBg =
-    tplName === "deedy-two-col"
-      ? "rgba(15, 118, 110, 0.035)"
-      : tplName === "swiss-grid"
-        ? "rgba(0, 0, 0, 0.025)"
-        : "transparent";
+    sidebarTint === "none"
+      ? "transparent"
+      : sidebarTint === "accent"
+        ? hexToRgba(display.accentColor, 0.065)
+        : display.templateId === "deedy-two-col"
+          ? "rgba(15, 118, 110, 0.035)"
+          : "rgba(0, 0, 0, 0.025)";
 
   const renderSheet = (targetPageIdx: number) => {
     const mKeys = layoutPlan.mainPages[targetPageIdx] ?? [];
