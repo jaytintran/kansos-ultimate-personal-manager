@@ -536,9 +536,19 @@ const KansoShell: React.FC = () => {
 
     let usingNativeIme = false;
     let focusTimer: number | null = null;
+    let scrollFixTimer: number | null = null;
     const baseline = {
       width: window.visualViewport?.width ?? window.innerWidth,
       height: window.visualViewport?.height ?? window.innerHeight,
+    };
+
+    const applyKeyboardDocumentState = (open: boolean, offsetPx = 0) => {
+      document.documentElement.classList.toggle("kanso-keyboard-open", open);
+      document.documentElement.style.setProperty(
+        "--kanso-kb-offset",
+        open && offsetPx > 0 ? `${Math.round(offsetPx)}px` : "0px",
+      );
+      setIsMobileKeyboardOpen(open);
     };
 
     const clearFocusTimer = () => {
@@ -548,10 +558,60 @@ const KansoShell: React.FC = () => {
       }
     };
 
+    const clearScrollFixTimer = () => {
+      if (scrollFixTimer !== null) {
+        window.clearTimeout(scrollFixTimer);
+        scrollFixTimer = null;
+      }
+    };
+
+    const scrollFocusedFieldIntoView = (target: Element | null) => {
+      if (window.innerWidth >= 1024 || !(target instanceof HTMLElement)) return;
+      if (!isTextEditableElement(target)) return;
+
+      const editableRoot = target.isContentEditable
+        ? (target.closest('[contenteditable="true"]') as HTMLElement | null) || target
+        : target;
+
+      if (editableRoot.isContentEditable) {
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return;
+        const safeBottom = window.innerHeight - 76;
+        const safeTop = 52;
+        let delta = 0;
+        if (rect.bottom > safeBottom) {
+          delta = rect.bottom - safeBottom;
+        } else if (rect.top < safeTop) {
+          delta = rect.top - safeTop;
+        }
+        if (delta === 0) return;
+        let scroller: HTMLElement | null = editableRoot.parentElement;
+        while (scroller && scroller !== document.body) {
+          const style = window.getComputedStyle(scroller);
+          if (
+            (style.overflowY === "auto" || style.overflowY === "scroll") &&
+            scroller.scrollHeight > scroller.clientHeight + 4
+          ) {
+            scroller.scrollBy({ top: delta, behavior: "smooth" });
+            return;
+          }
+          scroller = scroller.parentElement;
+        }
+        return;
+      }
+
+      const rect = editableRoot.getBoundingClientRect();
+      if (rect.bottom > window.innerHeight - 24 || rect.top < 48) {
+        editableRoot.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    };
+
     const updateFallbackKeyboardState = () => {
       if (usingNativeIme) return;
       if (window.innerWidth >= 1024) {
-        setIsMobileKeyboardOpen(false);
+        applyKeyboardDocumentState(false, 0);
         return;
       }
 
@@ -563,7 +623,7 @@ const KansoShell: React.FC = () => {
       if (Math.abs(currentWidth - baseline.width) > 40) {
         baseline.width = currentWidth;
         baseline.height = currentHeight;
-        setIsMobileKeyboardOpen(false);
+        applyKeyboardDocumentState(false, 0);
         return;
       }
       if (currentHeight > baseline.height) {
@@ -574,21 +634,34 @@ const KansoShell: React.FC = () => {
       const editableFocused = isTextEditableElement(document.activeElement);
 
       if (heightDrop > 130 && editableFocused) {
-        setIsMobileKeyboardOpen(true);
+        applyKeyboardDocumentState(true, heightDrop);
       } else if (heightDrop <= 100) {
-        setIsMobileKeyboardOpen(false);
+        applyKeyboardDocumentState(false, 0);
       }
     };
 
     const handleNativeImeChange = (event: Event) => {
       usingNativeIme = true;
       clearFocusTimer();
-      const detail = (event as CustomEvent<{ open?: boolean }>).detail;
+      const detail = (event as CustomEvent<{ open?: boolean; heightDp?: number }>).detail;
       const open = Boolean(detail?.open) && window.innerWidth < 1024;
-      setIsMobileKeyboardOpen(open);
+      applyKeyboardDocumentState(open, detail?.heightDp ?? 0);
+      if (open) {
+        clearScrollFixTimer();
+        scrollFixTimer = window.setTimeout(() => {
+          scrollFocusedFieldIntoView(document.activeElement);
+        }, 200);
+      }
     };
 
-    const handleFocusIn = () => {
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target instanceof Element ? event.target : document.activeElement;
+      if (window.innerWidth < 1024 && isTextEditableElement(target)) {
+        clearScrollFixTimer();
+        scrollFixTimer = window.setTimeout(() => {
+          scrollFocusedFieldIntoView(target);
+        }, 220);
+      }
       if (usingNativeIme) return;
       clearFocusTimer();
       focusTimer = window.setTimeout(updateFallbackKeyboardState, 100);
@@ -599,7 +672,7 @@ const KansoShell: React.FC = () => {
       clearFocusTimer();
       focusTimer = window.setTimeout(() => {
         if (!isTextEditableElement(document.activeElement)) {
-          setIsMobileKeyboardOpen(false);
+          applyKeyboardDocumentState(false, 0);
         } else {
           updateFallbackKeyboardState();
         }
@@ -608,7 +681,7 @@ const KansoShell: React.FC = () => {
 
     const handleWindowResize = () => {
       if (window.innerWidth >= 1024) {
-        setIsMobileKeyboardOpen(false);
+        applyKeyboardDocumentState(false, 0);
         return;
       }
       if (!usingNativeIme) {
@@ -624,6 +697,9 @@ const KansoShell: React.FC = () => {
 
     return () => {
       clearFocusTimer();
+      clearScrollFixTimer();
+      document.documentElement.classList.remove("kanso-keyboard-open");
+      document.documentElement.style.removeProperty("--kanso-kb-offset");
       window.removeEventListener("kanso:ime-change", handleNativeImeChange);
       window.removeEventListener("resize", handleWindowResize);
       window.visualViewport?.removeEventListener(
@@ -635,7 +711,7 @@ const KansoShell: React.FC = () => {
     };
   }, []);
 
-  // Ensure Android soft keyboards default to sentence-case capitalization on text fields
+  // Ensure Android soft keyboards enable sentence capitalization, native suggestions, and autocorrect on prose fields
   useEffect(() => {
     const NON_PROSE_INPUT_MODES = new Set([
       "email",
@@ -646,48 +722,74 @@ const KansoShell: React.FC = () => {
       "none",
     ]);
 
-    const applySentenceAutoCap = (node: Element | null) => {
+    const applyProseKeyboardAttrs = (node: Element | null) => {
       if (!node || !(node instanceof HTMLElement)) return;
       if (node instanceof HTMLInputElement) {
-        if (node.readOnly || node.disabled || node.hasAttribute("autocapitalize")) {
-          return;
-        }
+        if (node.readOnly || node.disabled) return;
         const inputType = (node.type || "text").toLowerCase();
         if (inputType !== "text" && inputType !== "search") return;
         const mode = (node.inputMode || "").toLowerCase();
         if (mode && NON_PROSE_INPUT_MODES.has(mode)) return;
-        node.setAttribute("autocapitalize", "sentences");
+        const explicitCap = (node.getAttribute("autocapitalize") || "").toLowerCase();
+        if (explicitCap === "off" || explicitCap === "none") return;
+        if (!node.hasAttribute("autocapitalize")) {
+          node.setAttribute("autocapitalize", "sentences");
+        }
+        if (!node.hasAttribute("autocorrect")) {
+          node.setAttribute("autocorrect", "on");
+        }
+        if (!node.hasAttribute("spellcheck")) {
+          node.setAttribute("spellcheck", "true");
+        }
         return;
       }
       if (node instanceof HTMLTextAreaElement) {
-        if (node.readOnly || node.disabled || node.hasAttribute("autocapitalize")) {
-          return;
+        if (node.readOnly || node.disabled) return;
+        const explicitCap = (node.getAttribute("autocapitalize") || "").toLowerCase();
+        if (explicitCap === "off" || explicitCap === "none") return;
+        if (!node.hasAttribute("autocapitalize")) {
+          node.setAttribute("autocapitalize", "sentences");
         }
-        node.setAttribute("autocapitalize", "sentences");
+        if (!node.hasAttribute("autocorrect")) {
+          node.setAttribute("autocorrect", "on");
+        }
+        if (!node.hasAttribute("spellcheck")) {
+          node.setAttribute("spellcheck", "true");
+        }
         return;
       }
       const editableRoot = node.isContentEditable
         ? (node.closest('[contenteditable="true"]') as HTMLElement | null) || node
         : null;
-      if (editableRoot && !editableRoot.hasAttribute("autocapitalize")) {
-        editableRoot.setAttribute("autocapitalize", "sentences");
+      if (editableRoot) {
+        const explicitCap = (editableRoot.getAttribute("autocapitalize") || "").toLowerCase();
+        if (explicitCap === "off" || explicitCap === "none") return;
+        if (!editableRoot.hasAttribute("autocapitalize")) {
+          editableRoot.setAttribute("autocapitalize", "sentences");
+        }
+        if (!editableRoot.hasAttribute("autocorrect")) {
+          editableRoot.setAttribute("autocorrect", "on");
+        }
+        if (!editableRoot.hasAttribute("spellcheck")) {
+          editableRoot.setAttribute("spellcheck", "true");
+        }
       }
     };
 
     const scanSubtree = (root: ParentNode) => {
       if (root instanceof Element) {
-        applySentenceAutoCap(root);
+        applyProseKeyboardAttrs(root);
       }
       const nodes = root.querySelectorAll(
-        'input:not([autocapitalize]), textarea:not([autocapitalize]), [contenteditable="true"]:not([autocapitalize])',
+        'input, textarea, [contenteditable="true"]',
       );
-      nodes.forEach((el) => applySentenceAutoCap(el));
+      nodes.forEach((el) => applyProseKeyboardAttrs(el));
     };
 
     const handlePreFocus = (event: Event) => {
       const target = event.target;
       if (target instanceof Element) {
-        applySentenceAutoCap(target);
+        applyProseKeyboardAttrs(target);
       }
     };
 
@@ -696,7 +798,7 @@ const KansoShell: React.FC = () => {
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         if (mutation.type === "attributes" && mutation.target instanceof Element) {
-          applySentenceAutoCap(mutation.target);
+          applyProseKeyboardAttrs(mutation.target);
         } else if (mutation.type === "childList") {
           mutation.addedNodes.forEach((added) => {
             if (added instanceof Element) {

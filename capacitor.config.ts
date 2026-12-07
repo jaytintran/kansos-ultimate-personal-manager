@@ -20,7 +20,9 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: true,
-    captureInput: true,
+    // Keep captureInput disabled so Android WebView uses Chromium's native InputConnection,
+    // preserving auto-capitalization, sentence caps after '.', IME suggestions, and emoji input.
+    captureInput: false,
     backgroundColor: '#faf8f5',
   },
   plugins: {

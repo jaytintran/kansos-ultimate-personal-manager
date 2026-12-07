@@ -3924,7 +3924,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
 
         {/* Sticky Bottom Edit | Preview Toggle Bar */}
         <div
-          className="shrink-0 border-t px-3 py-2 flex items-center justify-between gap-2 pb-safe"
+          className="kanso-hide-on-keyboard shrink-0 border-t px-3 py-2 flex items-center justify-between gap-2 pb-safe"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",

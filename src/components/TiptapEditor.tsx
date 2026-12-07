@@ -1708,6 +1708,11 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     ],
     content: content || '',
     editorProps: {
+      attributes: {
+        autocapitalize: 'sentences',
+        autocorrect: 'on',
+        spellcheck: 'true',
+      },
       handleDOMEvents: {
         dblclick: (view, event) => {
           const ed = editorRef.current;

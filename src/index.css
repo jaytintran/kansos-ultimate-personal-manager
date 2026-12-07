@@ -1398,6 +1398,20 @@ div[data-type="column"]:focus-within,
   padding-right: env(safe-area-inset-right, 0px);
 }
 
+:root {
+  --kanso-kb-offset: 0px;
+}
+
+@media (max-width: 1023px) {
+  html.kanso-keyboard-open .pb-safe {
+    padding-bottom: 0px !important;
+  }
+
+  html.kanso-keyboard-open .kanso-hide-on-keyboard {
+    display: none !important;
+  }
+}
+
 /* Archival Virtual Page Card & Two-Page Codex Gutter */
 .folio-reading-desk {
   background-color: color-mix(in srgb, var(--bg-canvas) 93%, var(--border-subtle) 7%);

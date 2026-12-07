@@ -116,15 +116,31 @@ if (fs.existsSync(manifestPath)) {
     changed = true;
   }
 
-  // Ensure MainActivity explicitly opts into OnBackInvokedCallback="true" as well
+  // Ensure MainActivity explicitly opts into OnBackInvokedCallback="true" and adjustResize soft input mode
   const activityMatch = manifest.match(/<activity[\s\S]*?android:name="\.MainActivity"[\s\S]*?>/);
-  if (activityMatch && !activityMatch[0].includes('android:enableOnBackInvokedCallback=')) {
-    const updatedTag = activityMatch[0].replace(
-      'android:name=".MainActivity"',
-      'android:name=".MainActivity"\n            android:enableOnBackInvokedCallback="true"'
-    );
-    manifest = manifest.replace(activityMatch[0], updatedTag);
-    changed = true;
+  if (activityMatch) {
+    let updatedTag = activityMatch[0];
+    if (!updatedTag.includes('android:enableOnBackInvokedCallback=')) {
+      updatedTag = updatedTag.replace(
+        'android:name=".MainActivity"',
+        'android:name=".MainActivity"\n            android:enableOnBackInvokedCallback="true"'
+      );
+    }
+    if (/android:windowSoftInputMode="[^"]*"/.test(updatedTag)) {
+      updatedTag = updatedTag.replace(
+        /android:windowSoftInputMode="[^"]*"/,
+        'android:windowSoftInputMode="adjustResize"'
+      );
+    } else {
+      updatedTag = updatedTag.replace(
+        'android:name=".MainActivity"',
+        'android:name=".MainActivity"\n            android:windowSoftInputMode="adjustResize"'
+      );
+    }
+    if (updatedTag !== activityMatch[0]) {
+      manifest = manifest.replace(activityMatch[0], updatedTag);
+      changed = true;
+    }
   }
 
   if (changed) {
@@ -1491,6 +1507,7 @@ public class MainActivity extends BridgeActivity {
     public static final String CHROME_DARK_KEY = "chrome_is_dark";
     public static volatile boolean backgroundAudioActive = false;
     private boolean lastImeVisible = false;
+    private int lastImeHeightDp = 0;
 
     private final OnBackPressedCallback kansoBackCallback = new OnBackPressedCallback(true) {
         @Override
@@ -1517,11 +1534,16 @@ public class MainActivity extends BridgeActivity {
                 );
                 Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
                 boolean imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime()) && ime.bottom > 0;
-                if (imeVisible != lastImeVisible) {
+                int imeOverlapPx = imeVisible ? Math.max(0, ime.bottom - bars.bottom) : 0;
+                float density = v.getResources().getDisplayMetrics().density;
+                int imeHeightDp = density > 0f ? Math.round(imeOverlapPx / density) : 0;
+                if (imeVisible != lastImeVisible || imeHeightDp != lastImeHeightDp) {
                     lastImeVisible = imeVisible;
-                    dispatchImeChangeToWebView(imeVisible);
+                    lastImeHeightDp = imeHeightDp;
+                    dispatchImeChangeToWebView(imeVisible, imeHeightDp);
                 }
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                int bottomPadding = Math.max(bars.bottom, ime.bottom);
+                v.setPadding(bars.left, bars.top, bars.right, bottomPadding);
                 return new WindowInsetsCompat.Builder(windowInsets)
                     .setInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout(), Insets.NONE)
                     .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
@@ -1555,12 +1577,12 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void dispatchImeChangeToWebView(boolean open) {
+    private void dispatchImeChangeToWebView(boolean open, int heightDp) {
         if (this.bridge == null || this.bridge.getWebView() == null) {
             return;
         }
         final WebView webView = this.bridge.getWebView();
-        final String js = "window.dispatchEvent(new CustomEvent('kanso:ime-change', { detail: { open: " + open + " } }));";
+        final String js = "window.dispatchEvent(new CustomEvent('kanso:ime-change', { detail: { open: " + open + ", heightDp: " + heightDp + " } }));";
         webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
