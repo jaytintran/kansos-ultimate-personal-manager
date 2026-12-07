@@ -147,7 +147,6 @@ const STARTUP_VIEW_OPTIONS: { id: ViewId; label: string }[] = [
   { id: "ai-vault", label: "AI Vault" },
   { id: "events", label: "Events" },
   { id: "lists", label: "Lists" },
-  { id: "resume", label: "Resume" },
   { id: "library", label: "Library" },
   { id: "streamer", label: "Streamer" },
   { id: "audio", label: "Audio" },
@@ -211,7 +210,6 @@ const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
   kanso_contacts_prefs_v1: "Contacts View Preferences",
   kanso_finance_prefs_v1: "Finance View Preferences",
   kanso_languages_prefs_v1: "Languages View Preferences",
-  kanso_resume_prefs_v1: "Resume View Preferences",
   kanso_desktop_sidebar_collapsed_v1: "Desktop Sidebar Rail State",
   kanso_show_mobile_header_v1: "Mobile Top Header Visibility",
   kanso_timeline_local_prefs_v1: "Timeline Display & Habit Mode (Local)",
@@ -618,8 +616,6 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         financeBytes: 0,
         languagesCount: 0,
         languagesBytes: 0,
-        resumeCount: 0,
-        resumeBytes: 0,
       };
     }
 
@@ -707,12 +703,6 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         measureJsonBytes(workspace.languageDecks) +
         measureJsonBytes(workspace.languageItems) +
         measureJsonBytes(workspace.languageDailyStats),
-      resumeCount:
-        (workspace.resumes?.length ?? 0) +
-        (workspace.resumeBank?.items?.length ?? 0),
-      resumeBytes:
-        measureJsonBytes(workspace.resumes) +
-        measureJsonBytes(workspace.resumeBank),
     };
   }, [isStorageTabActive, workspace]);
 
@@ -5489,22 +5479,6 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     languageItems: [],
                     languageDailyStats: [],
                     languageActiveId: null,
-                  }),
-                );
-              }}
-              onPurgeResume={() => {
-                purgeWorkspaceSection(
-                  "Cleared Resumes & Resume Bank pieces",
-                  (prev) => ({
-                    ...prev,
-                    resumes: [],
-                    resumeBank: {
-                      headers: [],
-                      defaultHeaderId: "",
-                      customSections: [],
-                      folders: [],
-                      items: [],
-                    },
                   }),
                 );
               }}

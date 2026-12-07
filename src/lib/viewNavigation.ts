@@ -2,7 +2,6 @@ import React from "react";
 import {
   BookOpen,
   Brain,
-  Briefcase,
   Calendar,
   FileText,
   GitCommitVertical,
@@ -78,12 +77,6 @@ export const KANSO_VIEW_REGISTRY: ViewRegistryItem[] = [
     icon: ListTodo,
   },
   {
-    id: "resume",
-    label: "Resume",
-    description: "Resumes & career pieces",
-    icon: Briefcase,
-  },
-  {
     id: "library",
     label: "Library",
     description: "Offline PDF & EPUB reader",
@@ -131,7 +124,7 @@ const VALID_VIEW_ID_SET = new Set<string>(ALL_VIEW_IDS);
 
 export const DEFAULT_DESKTOP_VIEW_GROUPS: ViewId[][] = [
   ["focus", "timeline", "habits", "achievements"],
-  ["notes", "ai-vault", "events", "lists", "resume"],
+  ["notes", "ai-vault", "events", "lists"],
   ["library", "streamer", "audio"],
   ["contacts", "finance", "languages"],
 ];
@@ -147,7 +140,6 @@ export const DEFAULT_MOBILE_PRIMARY_VIEWS: ViewId[] = [
 export const DEFAULT_MOBILE_MORE_VIEWS: ViewId[] = [
   "ai-vault",
   "events",
-  "resume",
   "contacts",
   "finance",
   "languages",

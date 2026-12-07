@@ -2,7 +2,6 @@ import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
-  Briefcase,
   Check,
   ChevronDown,
   ChevronRight,
@@ -65,8 +64,6 @@ export interface StorageDomainMetrics {
   financeBytes: number;
   languagesCount: number;
   languagesBytes: number;
-  resumeCount: number;
-  resumeBytes: number;
 }
 
 export interface StorageModuleAction {
@@ -139,7 +136,6 @@ export interface StorageSettingsPanelProps {
   onPurgeContacts: () => void;
   onPurgeFinance: () => void;
   onPurgeLanguages: () => void;
-  onPurgeResume: () => void;
 }
 
 type StorageSubTab = "overview" | "modules" | "media";
@@ -199,7 +195,6 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
   onPurgeContacts,
   onPurgeFinance,
   onPurgeLanguages,
-  onPurgeResume,
 }) => {
   const [subTab, setSubTab] = useState<StorageSubTab>("overview");
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -499,24 +494,6 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
               ]
             : [],
       },
-      {
-        id: "resume",
-        label: "Resumes & Resume Bank",
-        summary: `${workspace.resumes?.length ?? 0} resumes · ${workspace.resumeBank?.items?.length ?? 0} bank pieces`,
-        bytes: domainMetrics.resumeBytes,
-        count: domainMetrics.resumeCount,
-        icon: Briefcase,
-        actions:
-          domainMetrics.resumeCount > 0
-            ? [
-                {
-                  key: "purge-resume",
-                  label: "Clear",
-                  onConfirm: onPurgeResume,
-                },
-              ]
-            : [],
-      },
     ];
   }, [
     domainMetrics,
@@ -533,7 +510,6 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
     onPurgeFinance,
     onPurgeContacts,
     onPurgeLanguages,
-    onPurgeResume,
   ]);
 
   const totalModuleBytes = useMemo(

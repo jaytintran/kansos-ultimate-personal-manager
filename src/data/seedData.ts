@@ -32,10 +32,6 @@ import {
   StreamerState,
 } from '../types';
 import { addDaysToKey, buildDateAtTime, getTodayKey, pad2, parseLocalDateKey } from '../utils/date';
-import {
-  createSeedResumeData,
-  DEFAULT_RESUME_CAREER_BANK,
-} from '../lib/resumeUtils';
 
 export const DEFAULT_AUDIO_STATE: AudioStudioState = {
   activeSlots: [],
@@ -160,8 +156,6 @@ export function createEmptyWorkspace(): KansoWorkspace {
     languageItems: [],
     languageDailyStats: [],
     languageActiveId: null,
-    resumeBank: { ...DEFAULT_RESUME_CAREER_BANK },
-    resumes: [],
     settings: {
       theme: 'paper',
       colorMode: 'light',
@@ -1397,7 +1391,6 @@ export function createSeedWorkspace(): KansoWorkspace {
     audioState: { ...DEFAULT_AUDIO_STATE },
     ...buildSeedContactsAndFinance(today, yesterday, tomorrow),
     ...buildSeedLanguages(today, yesterday),
-    ...createSeedResumeData(today),
     settings: {
       theme: 'paper',
       colorMode: 'light',

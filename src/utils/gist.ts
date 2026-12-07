@@ -60,7 +60,6 @@ export const WORKSPACE_SECTION_KEYS: GistWorkspaceSectionKey[] = [
   "contacts",
   "finance",
   "languages",
-  "resume",
 ];
 
 export function isBookLinkedNote(entry: Entry): boolean {
@@ -581,10 +580,6 @@ export interface WorkspaceSectionsDataMap {
     languageDailyStats: NonNullable<KansoWorkspace["languageDailyStats"]>;
     languageActiveId: string | null;
   };
-  resume?: {
-    resumeBank?: KansoWorkspace["resumeBank"];
-    resumes?: NonNullable<KansoWorkspace["resumes"]>;
-  };
 }
 
 export function buildWorkspaceSectionsData(params: {
@@ -714,10 +709,6 @@ export function buildWorkspaceSectionsData(params: {
       languageDailyStats: workspace.languageDailyStats ?? [],
       languageActiveId: workspace.languageActiveId ?? null,
     },
-    resume: {
-      resumeBank: workspace.resumeBank,
-      resumes: workspace.resumes ?? [],
-    },
   };
 }
 
@@ -824,8 +815,6 @@ export function assembleWorkspaceFromSections(
     languageItems: sections.languages?.languageItems ?? [],
     languageDailyStats: sections.languages?.languageDailyStats ?? [],
     languageActiveId: sections.languages?.languageActiveId ?? null,
-    resumeBank: sections.resume?.resumeBank,
-    resumes: sections.resume?.resumes ?? [],
     books: [],
     libraryFolders: [],
     libraryCategories: [],

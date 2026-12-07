@@ -22,7 +22,6 @@ const AI_VAULT_STORE = "ai_vault_conversations";
 const NOTE_BODIES_STORE = "note_bodies";
 const LIST_ITEM_BODIES_STORE = "list_item_bodies";
 const CONTACT_BODIES_STORE = "contact_bodies";
-const RESUME_COVERS_STORE = "resume_covers";
 
 export const NOTE_IMAGE_URI_PREFIX = "kanso-idb-image://";
 
@@ -186,9 +185,6 @@ function getDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(CONTACT_BODIES_STORE)) {
         db.createObjectStore(CONTACT_BODIES_STORE, { keyPath: "contactId" });
-      }
-      if (!db.objectStoreNames.contains(RESUME_COVERS_STORE)) {
-        db.createObjectStore(RESUME_COVERS_STORE, { keyPath: "resumeId" });
       }
     };
     req.onsuccess = () => {
@@ -2108,123 +2104,6 @@ export const contactBodiesDb = {
         tx.onerror = () => resolve();
       });
       notifyContactBodyChanged();
-    } catch {
-      // Ignore
-    }
-  },
-};
-
-export interface StoredResumeCover {
-  resumeId: string;
-  dataUrl: string;
-  updatedAt: number;
-}
-
-export const RESUME_COVER_CHANGE_EVENT = "kanso:resume-cover-changed";
-
-function notifyResumeCoverChanged(resumeId?: string): void {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(
-      new CustomEvent(RESUME_COVER_CHANGE_EVENT, { detail: { resumeId } }),
-    );
-  }
-}
-
-export const resumeCoversDb = {
-  async getCover(resumeId: string): Promise<string | null> {
-    if (typeof indexedDB === "undefined" || !resumeId) return null;
-    try {
-      const db = await getDb();
-      return await new Promise((resolve) => {
-        try {
-          const tx = db.transaction(RESUME_COVERS_STORE, "readonly");
-          const req = tx.objectStore(RESUME_COVERS_STORE).get(resumeId);
-          req.onsuccess = () => {
-            const rec = req.result as StoredResumeCover | undefined;
-            resolve(rec?.dataUrl ?? null);
-          };
-          req.onerror = () => resolve(null);
-        } catch {
-          resolve(null);
-        }
-      });
-    } catch {
-      return null;
-    }
-  },
-
-  async getAllCovers(): Promise<Record<string, string>> {
-    if (typeof indexedDB === "undefined") return {};
-    try {
-      const db = await getDb();
-      return await new Promise((resolve) => {
-        try {
-          const tx = db.transaction(RESUME_COVERS_STORE, "readonly");
-          const req = tx.objectStore(RESUME_COVERS_STORE).getAll();
-          req.onsuccess = () => {
-            const rows = (req.result as StoredResumeCover[] | undefined) ?? [];
-            const out: Record<string, string> = {};
-            for (const row of rows) {
-              if (row?.resumeId && row?.dataUrl) {
-                out[row.resumeId] = row.dataUrl;
-              }
-            }
-            resolve(out);
-          };
-          req.onerror = () => resolve({});
-        } catch {
-          resolve({});
-        }
-      });
-    } catch {
-      return {};
-    }
-  },
-
-  async saveCover(resumeId: string, dataUrl: string): Promise<void> {
-    if (typeof indexedDB === "undefined" || !resumeId || !dataUrl) return;
-    const db = await getDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(RESUME_COVERS_STORE, "readwrite");
-      tx.objectStore(RESUME_COVERS_STORE).put({
-        resumeId,
-        dataUrl,
-        updatedAt: Date.now(),
-      } satisfies StoredResumeCover);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () =>
-        reject(tx.error || new Error("Failed to save resume cover"));
-    });
-    notifyResumeCoverChanged(resumeId);
-  },
-
-  async deleteCover(resumeId: string): Promise<void> {
-    if (typeof indexedDB === "undefined" || !resumeId) return;
-    try {
-      const db = await getDb();
-      await new Promise<void>((resolve) => {
-        const tx = db.transaction(RESUME_COVERS_STORE, "readwrite");
-        tx.objectStore(RESUME_COVERS_STORE).delete(resumeId);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      });
-      notifyResumeCoverChanged(resumeId);
-    } catch {
-      // Ignore
-    }
-  },
-
-  async clearAllCovers(): Promise<void> {
-    if (typeof indexedDB === "undefined") return;
-    try {
-      const db = await getDb();
-      await new Promise<void>((resolve) => {
-        const tx = db.transaction(RESUME_COVERS_STORE, "readwrite");
-        tx.objectStore(RESUME_COVERS_STORE).clear();
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      });
-      notifyResumeCoverChanged();
     } catch {
       // Ignore
     }

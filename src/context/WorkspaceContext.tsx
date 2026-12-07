@@ -69,8 +69,6 @@ import {
   NoteStatus,
   R2WorkspaceManifest,
   R2WorkspaceSyncConfig,
-  ResumeCareerBank,
-  ResumeRecord,
   ScratchpadCard,
   StackSlot,
   StreamChannelMeta,
@@ -96,7 +94,6 @@ import {
   listItemBodiesDb,
   noteBodiesDb,
   noteImageDb,
-  resumeCoversDb,
   type StoredNoteImage,
 } from "../lib/db";
 import {
@@ -136,15 +133,6 @@ import {
   wouldCreateLibraryFolderCycle,
 } from "../lib/formatters";
 import { applySm2Review, createInitialSrsState } from "../lib/languageUtils";
-import {
-  createDefaultResumeSectionsFromBank,
-  DEFAULT_RESUME_CAREER_BANK,
-  DEFAULT_RESUME_STYLE,
-  mergeResumeCareerBanks,
-  normalizeResumeCareerBank,
-  normalizeResumeRecord,
-  structuredCloneSafe,
-} from "../lib/resumeUtils";
 import { applyWorkspaceFonts, normalizeFontSettings } from "../lib/fonts";
 import { normalizeLibraryWorkspaceData } from "../lib/migrateLibrary";
 import {
@@ -247,7 +235,6 @@ const VIEW_PREFERENCE_STORAGE_KEYS = [
   "kanso_contacts_prefs_v1",
   "kanso_finance_prefs_v1",
   "kanso_languages_prefs_v1",
-  "kanso_resume_prefs_v1",
 ] as const;
 
 const DEFAULT_GIST_CONFIG: GistSyncConfig = {
@@ -435,8 +422,6 @@ function hasSyncableWorkspaceChanged(
     prev.languageItems !== next.languageItems ||
     prev.languageDailyStats !== next.languageDailyStats ||
     prev.languageActiveId !== next.languageActiveId ||
-    prev.resumeBank !== next.resumeBank ||
-    prev.resumes !== next.resumes ||
     prev.libraryFolderOrder !== next.libraryFolderOrder ||
     prev.libraryCategoryOrder !== next.libraryCategoryOrder ||
     prev.libraryTagOrder !== next.libraryTagOrder ||
@@ -1044,9 +1029,6 @@ function normalizeParsedWorkspace(
     Array.isArray(parsed.financeTransactions) ||
     Array.isArray(parsed.financeSubscriptions);
   const hasLanguagesField = Array.isArray(parsed.languages);
-  const hasResumeField =
-    Array.isArray(parsed.resumes) ||
-    Boolean(parsed.resumeBank && typeof parsed.resumeBank === "object");
   const parsedFolderOrder = sanitizeLibraryFolderOrderMap(
     parsed.libraryFolderOrder,
   );
@@ -1212,14 +1194,6 @@ function normalizeParsedWorkspace(
         : hasLanguagesField
           ? (parsed.languages![0]?.id ?? null)
           : (seed.languageActiveId ?? seed.languages?.[0]?.id ?? null),
-    resumeBank: hasResumeField
-      ? normalizeResumeCareerBank(parsed.resumeBank)
-      : normalizeResumeCareerBank(seed.resumeBank ?? DEFAULT_RESUME_CAREER_BANK),
-    resumes: hasResumeField
-      ? (Array.isArray(parsed.resumes) ? parsed.resumes : []).map(
-          normalizeResumeRecord,
-        )
-      : (seed.resumes ?? []).map(normalizeResumeRecord),
     settings: {
       ...empty.settings,
       ...parsed.settings,
@@ -1969,29 +1943,6 @@ interface WorkspaceContextValue {
       Omit<LanguageItem, "id" | "languageId" | "srs" | "createdAt" | "updatedAt">
     >,
   ) => number;
-
-  // Resume & Master Career Bank actions
-  updateResumeBank: (
-    updater: (prev: ResumeCareerBank) => ResumeCareerBank,
-  ) => void;
-  addResume: (
-    draft?: Partial<Omit<ResumeRecord, "id" | "createdAt" | "updatedAt">> & {
-      populateFromBank?: boolean;
-    },
-  ) => ResumeRecord;
-  updateResume: (
-    id: string,
-    patchOrUpdater:
-      | Partial<ResumeRecord>
-      | ((prev: ResumeRecord) => ResumeRecord),
-  ) => void;
-  duplicateResume: (id: string, newTitle?: string) => ResumeRecord | null;
-  deleteResume: (id: string) => void;
-  importResumeData: (payload: {
-    bank: ResumeCareerBank;
-    resumes: ResumeRecord[];
-    mode: "merge" | "replace";
-  }) => number;
 
   // Settings, Sync & Reset
   quickPushWorkspace: () => Promise<boolean>;
@@ -10170,165 +10121,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
-  // Resume & Master Career Bank actions
-  const updateResumeBank = useCallback(
-    (updater: (prev: ResumeCareerBank) => ResumeCareerBank) => {
-      mutateWorkspace((prev) => ({
-        ...prev,
-        resumeBank: normalizeResumeCareerBank(
-          updater(prev.resumeBank ?? DEFAULT_RESUME_CAREER_BANK),
-        ),
-      }));
-    },
-    [mutateWorkspace],
-  );
-
-  const addResume = useCallback(
-    (
-      draft?: Partial<Omit<ResumeRecord, "id" | "createdAt" | "updatedAt">> & {
-        populateFromBank?: boolean;
-      },
-    ): ResumeRecord => {
-      const now = new Date().toISOString();
-      const bank = workspace.resumeBank ?? DEFAULT_RESUME_CAREER_BANK;
-      const shouldPopulate = draft?.populateFromBank !== false;
-      const record: ResumeRecord = normalizeResumeRecord({
-        id: uid("res"),
-        title: draft?.title?.trim() || "Untitled Resume",
-        targetRole: draft?.targetRole?.trim() || "",
-        companyName: draft?.companyName?.trim() || "",
-        jobUrl: draft?.jobUrl,
-        coverNote: draft?.coverNote,
-        tags: draft?.tags ?? [],
-        status: draft?.status ?? "drafting",
-        archived: Boolean(draft?.archived),
-        paletteIndex: draft?.paletteIndex,
-        style: draft?.style
-          ? { ...DEFAULT_RESUME_STYLE, ...draft.style }
-          : { ...DEFAULT_RESUME_STYLE },
-        sections:
-          draft?.sections ??
-          (shouldPopulate
-            ? createDefaultResumeSectionsFromBank(bank)
-            : createDefaultResumeSectionsFromBank({
-                ...bank,
-                items: [],
-              })),
-        snapshots: draft?.snapshots ?? [],
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      mutateWorkspace((prev) => ({
-        ...prev,
-        resumes: [record, ...(prev.resumes ?? [])],
-      }));
-      return record;
-    },
-    [mutateWorkspace, workspace.resumeBank],
-  );
-
-  const updateResume = useCallback(
-    (
-      id: string,
-      patchOrUpdater:
-        | Partial<ResumeRecord>
-        | ((prev: ResumeRecord) => ResumeRecord),
-    ) => {
-      const now = new Date().toISOString();
-      mutateWorkspace((prev) => ({
-        ...prev,
-        resumes: (prev.resumes ?? []).map((r) => {
-          if (r.id !== id) return r;
-          const next =
-            typeof patchOrUpdater === "function"
-              ? patchOrUpdater(r)
-              : { ...r, ...patchOrUpdater };
-          return { ...next, id: r.id, updatedAt: now };
-        }),
-      }));
-    },
-    [mutateWorkspace],
-  );
-
-  const duplicateResume = useCallback(
-    (id: string, newTitle?: string): ResumeRecord | null => {
-      const source = (workspace.resumes ?? []).find((r) => r.id === id);
-      if (!source) return null;
-      const now = new Date().toISOString();
-      const clone: ResumeRecord = normalizeResumeRecord({
-        ...structuredCloneSafe(source),
-        id: uid("res"),
-        title: newTitle?.trim() || `${source.title} (Copy)`,
-        archived: false,
-        snapshots: [],
-        createdAt: now,
-        updatedAt: now,
-      });
-      mutateWorkspace((prev) => ({
-        ...prev,
-        resumes: [clone, ...(prev.resumes ?? [])],
-      }));
-      return clone;
-    },
-    [mutateWorkspace, workspace.resumes],
-  );
-
-  const deleteResume = useCallback(
-    (id: string) => {
-      void resumeCoversDb.deleteCover(id);
-      mutateWorkspace((prev) => ({
-        ...prev,
-        resumes: (prev.resumes ?? []).filter((r) => r.id !== id),
-      }));
-    },
-    [mutateWorkspace],
-  );
-
-  const importResumeData = useCallback(
-    (payload: {
-      bank: ResumeCareerBank;
-      resumes: ResumeRecord[];
-      mode: "merge" | "replace";
-    }): number => {
-      const incomingResumes = payload.resumes.map(normalizeResumeRecord);
-      mutateWorkspace((prev) => {
-        if (payload.mode === "replace") {
-          return {
-            ...prev,
-            resumeBank: normalizeResumeCareerBank(payload.bank),
-            resumes: incomingResumes,
-          };
-        }
-        const existingResumes = prev.resumes ?? [];
-        const existingMap = new Map(existingResumes.map((r) => [r.id, r]));
-        const mergedResumes = [...existingResumes];
-        for (const inc of incomingResumes) {
-          if (existingMap.has(inc.id)) {
-            const copy = normalizeResumeRecord({
-              ...inc,
-              id: uid("res"),
-              title: `${inc.title} (Imported)`,
-            });
-            mergedResumes.unshift(copy);
-          } else {
-            mergedResumes.unshift(inc);
-          }
-        }
-        return {
-          ...prev,
-          resumeBank: mergeResumeCareerBanks(
-            prev.resumeBank ?? DEFAULT_RESUME_CAREER_BANK,
-            payload.bank,
-          ),
-          resumes: mergedResumes,
-        };
-      });
-      return incomingResumes.length;
-    },
-    [mutateWorkspace],
-  );
-
   // Settings & Workspace lifecycle
   const updateSettings = useCallback(
     (patch: Partial<WorkspaceSettings>) => {
@@ -10765,12 +10557,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               : (Array.isArray(cleanNext.languages)
                   ? cleanNext.languages[0]?.id ?? null
                   : null),
-          resumeBank: cleanNext.resumeBank
-            ? normalizeResumeCareerBank(cleanNext.resumeBank)
-            : normalizeResumeCareerBank(DEFAULT_RESUME_CAREER_BANK),
-          resumes: Array.isArray(cleanNext.resumes)
-            ? cleanNext.resumes.map(normalizeResumeRecord)
-            : [],
           settings: {
             ...empty.settings,
             ...(cleanNext.settings || {}),
@@ -11530,7 +11316,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     hasUserMutatedRef.current = true;
     clearAllBodyCaches();
     void libraryDb.clearAllData();
-    void resumeCoversDb.clearAllCovers();
     if (typeof localStorage !== "undefined") {
       for (const key of VIEW_PREFERENCE_STORAGE_KEYS) {
         try {
@@ -11580,7 +11365,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             seeded.bookHighlights ?? [],
           ),
           libraryDb.pruneBookFiles(validBookIds),
-          resumeCoversDb.clearAllCovers(),
           noteBodiesDb.clearAllBodies(),
           listItemBodiesDb.clearAllBodies(),
           contactBodiesDb.clearAllBodies(),
@@ -11833,12 +11617,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteLanguageItem,
       reviewLanguageItem,
       importLanguageItems,
-      updateResumeBank,
-      addResume,
-      updateResume,
-      duplicateResume,
-      deleteResume,
-      importResumeData,
       quickPushWorkspace,
       quickPullWorkspace,
       quickPushR2,
@@ -12051,12 +11829,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteLanguageItem,
       reviewLanguageItem,
       importLanguageItems,
-      updateResumeBank,
-      addResume,
-      updateResume,
-      duplicateResume,
-      deleteResume,
-      importResumeData,
       quickPushWorkspace,
       quickPullWorkspace,
       quickPushR2,

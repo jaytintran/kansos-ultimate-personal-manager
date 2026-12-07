@@ -12,8 +12,7 @@ export type ViewId =
   | "audio"
   | "contacts"
   | "finance"
-  | "languages"
-  | "resume";
+  | "languages";
 
 export type ThemeId = "paper" | "neon" | "cyberpunk" | "nordic" | "emerald";
 export type ColorMode = "light" | "dark";
@@ -619,8 +618,7 @@ export type GistWorkspaceSectionKey =
   | "aiMeta"
   | "contacts"
   | "finance"
-  | "languages"
-  | "resume";
+  | "languages";
 
 export interface GistSectionManifestEntry {
   filename: string;
@@ -813,32 +811,6 @@ import type {
   AiVaultJumpRequest,
 } from "./types/aiVault";
 
-import type {
-  ResumeBankItem,
-  ResumeBankItemKind,
-  ResumeBankItemVariant,
-  ResumeBulletItem,
-  ResumeCareerBank,
-  ResumeCustomSectionDef,
-  ResumeEntryOverride,
-  ResumeFontId,
-  ResumeHeaderLink,
-  ResumeHeaderOverride,
-  ResumeHeaderVariant,
-  ResumePaperSize,
-  ResumePortableBundle,
-  ResumeRecord,
-  ResumeSectionEntry,
-  ResumeSectionInstance,
-  ResumeSectionKind,
-  ResumeShelfGroupBy,
-  ResumeShelfViewMode,
-  ResumeSnapshot,
-  ResumeStatus,
-  ResumeStyleConfig,
-  ResumeTemplateId,
-} from "./types/resume";
-
 export type {
   AiChatBodyRecord,
   AiChatFolder,
@@ -882,29 +854,6 @@ export type {
   LanguageRegister,
   LanguageSrsRating,
   LanguageSrsState,
-  ResumeBankItem,
-  ResumeBankItemKind,
-  ResumeBankItemVariant,
-  ResumeBulletItem,
-  ResumeCareerBank,
-  ResumeCustomSectionDef,
-  ResumeEntryOverride,
-  ResumeFontId,
-  ResumeHeaderLink,
-  ResumeHeaderOverride,
-  ResumeHeaderVariant,
-  ResumePaperSize,
-  ResumePortableBundle,
-  ResumeRecord,
-  ResumeSectionEntry,
-  ResumeSectionInstance,
-  ResumeSectionKind,
-  ResumeShelfGroupBy,
-  ResumeShelfViewMode,
-  ResumeSnapshot,
-  ResumeStatus,
-  ResumeStyleConfig,
-  ResumeTemplateId,
 };
 
 export interface LibraryFolderOrderEntry {
@@ -959,8 +908,6 @@ export interface KansoWorkspace {
   languageItems?: LanguageItem[];
   languageDailyStats?: LanguageDailyStat[];
   languageActiveId?: string | null;
-  resumeBank?: ResumeCareerBank;
-  resumes?: ResumeRecord[];
   settings: WorkspaceSettings;
   viewPreferences?: Record<string, string>;
 }
