@@ -15,7 +15,10 @@ import type {
   DossierBio,
   ResumeSectionKind,
 } from "../../types/dossier";
-import { sortTimelineEntriesChronologically } from "../../lib/dossierUtils";
+import {
+  getTracksForTimelineKind,
+  sortTimelineEntriesChronologically,
+} from "../../lib/dossierUtils";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 
 export type BioSlotTarget =
@@ -165,6 +168,13 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
       .filter((g) => g.skills.length > 0);
   }, [bio.skillGroups, pinnedOnly, q]);
 
+  const relevantTimelineTracks = useMemo(() => {
+    if (!target || (target.kind !== "experience" && target.kind !== "education")) {
+      return [];
+    }
+    return getTracksForTimelineKind(bio.timelineTracks, target.kind);
+  }, [bio.timelineTracks, target]);
+
   const matchingCustomSections = useMemo(() => {
     if (!target || target.kind !== "custom") return [];
     if (target.bioCustomSectionId) {
@@ -272,7 +282,7 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
           </button>
 
           {(target.kind === "experience" || target.kind === "education") &&
-            bio.timelineTracks.length > 1 && (
+            relevantTimelineTracks.length > 1 && (
               <div className="w-full flex items-center gap-1 overflow-x-auto pt-1">
                 <button
                   type="button"
@@ -287,7 +297,7 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 >
                   All Timelines
                 </button>
-                {bio.timelineTracks.map((tr) => (
+                {relevantTimelineTracks.map((tr) => (
                   <button
                     key={tr.id}
                     type="button"

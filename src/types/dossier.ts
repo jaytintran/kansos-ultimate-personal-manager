@@ -36,12 +36,13 @@ export interface BioSummaryItem {
   updatedAt: string;
 }
 
+export type BioTimelineEntryKind = "experience" | "education";
+
 export interface BioTimelineTrack {
   id: string;
   label: string;
+  kind?: BioTimelineEntryKind;
 }
-
-export type BioTimelineEntryKind = "experience" | "education";
 
 export interface BioTimelineEntry {
   id: string;

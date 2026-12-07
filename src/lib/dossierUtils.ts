@@ -10,6 +10,8 @@ import type {
   BioSkillToken,
   BioSummaryItem,
   BioTimelineEntry,
+  BioTimelineEntryKind,
+  BioTimelineTrack,
   DossierBio,
   DossierResume,
   ResumeBulletItem,
@@ -43,11 +45,20 @@ export function cloneDossierSafe<T>(val: T): T {
   return JSON.parse(JSON.stringify(val)) as T;
 }
 
-export const DEFAULT_TIMELINE_TRACKS = [
-  { id: "track-tech", label: "Tech Career" },
-  { id: "track-other", label: "Other Experience" },
-  { id: "track-education", label: "Education" },
+export const DEFAULT_TIMELINE_TRACKS: BioTimelineTrack[] = [
+  { id: "track-tech", label: "Tech Career", kind: "experience" },
+  { id: "track-other", label: "Other Experience", kind: "experience" },
+  { id: "track-education", label: "Education", kind: "education" },
 ];
+
+export function getTracksForTimelineKind(
+  tracks: BioTimelineTrack[],
+  kind: BioTimelineEntryKind,
+): BioTimelineTrack[] {
+  return tracks.filter((tr) =>
+    tr.kind ? tr.kind === kind : kind === "education" ? tr.id === "track-education" : tr.id !== "track-education",
+  );
+}
 
 export const DEFAULT_DOSSIER_BIO: DossierBio = {
   headers: [],
@@ -306,7 +317,7 @@ export function normalizeDossierBio(raw: unknown): DossierBio {
   const tracks =
     Array.isArray(input.timelineTracks) && input.timelineTracks.length > 0
       ? input.timelineTracks.filter(
-          (t): t is { id: string; label: string } =>
+          (t): t is BioTimelineTrack =>
             Boolean(t && typeof t.id === "string" && typeof t.label === "string"),
         )
       : [...DEFAULT_TIMELINE_TRACKS];

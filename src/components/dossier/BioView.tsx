@@ -1,12 +1,19 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUpDown,
   ChevronDown,
   ChevronUp,
+  Code2,
   Copy,
   Download,
   ExternalLink,
   FileUp,
+  Globe,
   GripVertical,
+  Link2,
+  Mail,
+  MapPin,
+  Phone,
   Plus,
   Search,
   Star,
@@ -33,12 +40,33 @@ import {
   cloneDossierSafe,
   dossierUid,
   getBioItemResumeUsage,
+  getTracksForTimelineKind,
+  parseTimelineDateScore,
   propagateBioHeaderToResumes,
   propagateBioItemToResumes,
   sortTimelineEntriesChronologically,
 } from "../../lib/dossierUtils";
-import { bioToMarkdown, parseBioImportPayload, triggerDownloadText } from "../../lib/dossierExport";
+import {
+  bioToMarkdown,
+  parseBioImportPayload,
+  triggerDownloadText,
+} from "../../lib/dossierExport";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
+
+type BioSubTabId =
+  | "headers"
+  | "summaries"
+  | "experience"
+  | "projects"
+  | "education"
+  | "skills"
+  | "custom";
+
+type ProjectSortMode =
+  | "manual"
+  | "timeframe-desc"
+  | "name-asc"
+  | "updated-desc";
 
 interface BioViewProps {
   bio: DossierBio;
@@ -49,7 +77,13 @@ interface BioViewProps {
 }
 
 function moveArrayItem<T>(arr: T[], from: number, to: number): T[] {
-  if (from < 0 || to < 0 || from >= arr.length || to >= arr.length || from === to) {
+  if (
+    from < 0 ||
+    to < 0 ||
+    from >= arr.length ||
+    to >= arr.length ||
+    from === to
+  ) {
     return arr;
   }
   const next = [...arr];
@@ -58,13 +92,79 @@ function moveArrayItem<T>(arr: T[], from: number, to: number): T[] {
   return next;
 }
 
+function getProjectTimeframeScore(timeframe: string): number {
+  const raw = (timeframe || "").trim();
+  if (!raw) return 0;
+  const fullScore = parseTimelineDateScore(raw);
+  const parts = raw
+    .split(/[-–—,/]|(?:\bto\b)/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  let best = fullScore;
+  for (const part of parts) {
+    const score = parseTimelineDateScore(part);
+    if (score > best) best = score;
+  }
+  return best;
+}
+
+/**
+ * Seamlessly auto-sizes height to its exact text content with zero jump on focus/click.
+ */
+const AutoResizeTextarea: React.FC<{
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  className?: string;
+  style?: React.CSSProperties;
+  ariaLabel?: string;
+}> = ({ value, onChange, placeholder, className = "", style, ariaLabel }) => {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  const syncHeight = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  };
+
+  useLayoutEffect(() => {
+    syncHeight();
+  }, [value]);
+
+  useEffect(() => {
+    const handleResize = () => syncHeight();
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      className={`w-full overflow-hidden resize-none bg-transparent focus:outline-none ${className}`}
+      style={style}
+    />
+  );
+};
+
+/**
+ * Compact Link icon + resume usage count badge with jump popover.
+ */
 const UsageBadgePopover: React.FC<{
   bioId: string;
   resumes: DossierResume[];
   onOpenResume: (id: string) => void;
 }> = ({ bioId, resumes, onOpenResume }) => {
   const [open, setOpen] = useState(false);
-  const usage = useMemo(() => getBioItemResumeUsage(bioId, resumes), [bioId, resumes]);
+  const usage = useMemo(
+    () => getBioItemResumeUsage(bioId, resumes),
+    [bioId, resumes],
+  );
   if (usage.length === 0) return null;
 
   return (
@@ -72,10 +172,16 @@ const UsageBadgePopover: React.FC<{
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="text-xs font-medium hover:underline cursor-pointer tabular-nums whitespace-nowrap"
-        style={{ color: "var(--accent)" }}
+        className="h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-xs font-medium hover:opacity-80 cursor-pointer tabular-nums whitespace-nowrap"
+        style={{
+          color: "var(--accent)",
+          backgroundColor: "var(--accent-soft)",
+        }}
+        title={`Used in ${usage.length} ${usage.length === 1 ? "resume" : "resumes"}`}
+        aria-label={`Used in ${usage.length} ${usage.length === 1 ? "resume" : "resumes"}`}
       >
-        Used in {usage.length} {usage.length === 1 ? "resume" : "resumes"}
+        <Link2 className="w-3 h-3 shrink-0" />
+        <span>{usage.length}</span>
       </button>
       {open && (
         <>
@@ -87,8 +193,11 @@ const UsageBadgePopover: React.FC<{
               borderColor: "var(--border-subtle)",
             }}
           >
-            <div className="px-2 py-1 text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
-              Resumes using this item
+            <div
+              className="px-2 py-1 text-[11px] font-semibold"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Used in:
             </div>
             {usage.map((u) => (
               <button
@@ -104,12 +213,20 @@ const UsageBadgePopover: React.FC<{
                 <div className="min-w-0">
                   <div className="text-xs font-medium truncate">{u.title}</div>
                   {u.targetRole && (
-                    <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                    <div
+                      className="text-[11px] truncate"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       {u.targetRole}
                     </div>
                   )}
                 </div>
-                <span className="text-[11px] shrink-0" style={{ color: u.linked ? "var(--accent)" : "var(--text-muted)" }}>
+                <span
+                  className="text-[11px] shrink-0"
+                  style={{
+                    color: u.linked ? "var(--accent)" : "var(--text-muted)",
+                  }}
+                >
                   {u.linked ? "Linked" : "Local"}
                 </span>
               </button>
@@ -128,11 +245,22 @@ export const BioView: React.FC<BioViewProps> = ({
   onOpenResume,
   onToast,
 }) => {
+  const [activeTab, setActiveTab] = useState<BioSubTabId>("headers");
   const [searchQuery, setSearchQuery] = useState("");
   const [pinnedOnly, setPinnedOnly] = useState(false);
-  const [activeTimelineTab, setActiveTimelineTab] = useState<string>("all");
+
+  // Split Experience & Education track filter states
+  const [activeExpTrackTab, setActiveExpTrackTab] = useState<string>("all");
+  const [activeEduTrackTab, setActiveEduTrackTab] = useState<string>("all");
+  const [addingTrackFor, setAddingTrackFor] =
+    useState<BioTimelineEntryKind | null>(null);
   const [newTrackTitle, setNewTrackTitle] = useState("");
-  const [addingTrack, setAddingTrack] = useState(false);
+
+  // Projects sort dropdown state
+  const [projectSort, setProjectSort] = useState<ProjectSortMode>("manual");
+
+  // Inline click-to-edit state for Skill chips
+  const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
 
   // Quick-add states
   const [qaHeaderLabel, setQaHeaderLabel] = useState("");
@@ -143,10 +271,13 @@ export const BioView: React.FC<BioViewProps> = ({
   const [qaSumRole, setQaSumRole] = useState("");
   const [qaSumText, setQaSumText] = useState("");
 
-  const [qaTlKind, setQaTlKind] = useState<BioTimelineEntryKind>("experience");
-  const [qaTlTitle, setQaTlTitle] = useState("");
-  const [qaTlOrg, setQaTlOrg] = useState("");
-  const [qaTlDates, setQaTlDates] = useState("");
+  const [qaExpTitle, setQaExpTitle] = useState("");
+  const [qaExpOrg, setQaExpOrg] = useState("");
+  const [qaExpDates, setQaExpDates] = useState("");
+
+  const [qaEduTitle, setQaEduTitle] = useState("");
+  const [qaEduOrg, setQaEduOrg] = useState("");
+  const [qaEduDates, setQaEduDates] = useState("");
 
   const [qaProjName, setQaProjName] = useState("");
   const [qaProjTime, setQaProjTime] = useState("");
@@ -157,24 +288,21 @@ export const BioView: React.FC<BioViewProps> = ({
   const [skillInputs, setSkillInputs] = useState<Record<string, string>>({});
 
   const [qaCustomTitle, setQaCustomTitle] = useState("");
-  const [qaCustomStructure, setQaCustomStructure] = useState<BioCustomStructure>("entries");
+  const [qaCustomStructure, setQaCustomStructure] =
+    useState<BioCustomStructure>("entries");
 
   // Import/Export modal
   const [ioModalOpen, setIoModalOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
 
-  // Dragging index tracking per section
-  const [dragItem, setDragItem] = useState<{ section: string; index: number } | null>(null);
-
-  const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+  // Dragging item ID tracking per section
+  const [dragItem, setDragItem] = useState<{
+    section: string;
+    id: string;
+  } | null>(null);
 
   useBackHandler(ioModalOpen, BACK_PRIORITY.MODAL, () => setIoModalOpen(false));
-
-  const scrollToSection = (id: string) => {
-    const el = sectionRefs.current[id];
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
 
   const q = searchQuery.trim().toLowerCase();
 
@@ -194,7 +322,8 @@ export const BioView: React.FC<BioViewProps> = ({
         h.label.toLowerCase().includes(q) ||
         h.fullName.toLowerCase().includes(q) ||
         h.headline.toLowerCase().includes(q) ||
-        h.email.toLowerCase().includes(q)
+        h.email.toLowerCase().includes(q) ||
+        h.location.toLowerCase().includes(q)
       );
     });
   }, [bio.headers, pinnedOnly, q]);
@@ -211,34 +340,67 @@ export const BioView: React.FC<BioViewProps> = ({
     });
   }, [bio.summaries, pinnedOnly, q]);
 
-  const visibleTimeline = useMemo(() => {
+  const filterTimelineByKind = (
+    kind: BioTimelineEntryKind,
+    trackTab: string,
+  ) => {
     const filtered = bio.timelineEntries.filter((e) => {
-      if (activeTimelineTab !== "all" && e.trackId !== activeTimelineTab) return false;
+      if (e.kind !== kind) return false;
+      if (trackTab !== "all" && e.trackId !== trackTab) return false;
       if (pinnedOnly && !e.pinned) return false;
       if (!q) return true;
       return (
         e.title.toLowerCase().includes(q) ||
         e.organization.toLowerCase().includes(q) ||
+        (e.summary ?? "").toLowerCase().includes(q) ||
         e.bullets.some((b) => b.text.toLowerCase().includes(q))
       );
     });
-    return activeTimelineTab === "all"
+    return trackTab === "all"
       ? sortTimelineEntriesChronologically(filtered)
       : filtered;
-  }, [bio.timelineEntries, activeTimelineTab, pinnedOnly, q]);
+  };
+
+  const visibleExperience = useMemo(
+    () => filterTimelineByKind("experience", activeExpTrackTab),
+    [bio.timelineEntries, activeExpTrackTab, pinnedOnly, q],
+  );
+
+  const visibleEducation = useMemo(
+    () => filterTimelineByKind("education", activeEduTrackTab),
+    [bio.timelineEntries, activeEduTrackTab, pinnedOnly, q],
+  );
 
   const visibleProjects = useMemo(() => {
-    return bio.projects.filter((p) => {
+    const filtered = bio.projects.filter((p) => {
       if (pinnedOnly && !p.pinned) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
+        p.roleOrContext.toLowerCase().includes(q) ||
         p.summary.toLowerCase().includes(q) ||
         p.techStack.some((t) => t.toLowerCase().includes(q)) ||
         p.bullets.some((b) => b.text.toLowerCase().includes(q))
       );
     });
-  }, [bio.projects, pinnedOnly, q]);
+
+    if (projectSort === "manual") return filtered;
+
+    return [...filtered].sort((a, b) => {
+      if (projectSort === "name-asc") {
+        return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+      }
+      if (projectSort === "updated-desc") {
+        return (b.updatedAt || "").localeCompare(a.updatedAt || "");
+      }
+      // timeframe-desc
+      const scoreDiff =
+        getProjectTimeframeScore(b.timeframe) -
+        getProjectTimeframeScore(a.timeframe);
+      if (scoreDiff !== 0) return scoreDiff;
+      return (b.updatedAt || "").localeCompare(a.updatedAt || "");
+    });
+  }, [bio.projects, pinnedOnly, q, projectSort]);
 
   const visibleSkillGroups = useMemo(() => {
     return bio.skillGroups.filter((g) => {
@@ -251,91 +413,700 @@ export const BioView: React.FC<BioViewProps> = ({
     });
   }, [bio.skillGroups, pinnedOnly, q]);
 
-  const jumpLinks = [
-    { id: "headers", label: "Headers", count: bio.headers.length },
-    { id: "summaries", label: "Summaries", count: bio.summaries.length },
-    { id: "timeline", label: "Timeline", count: bio.timelineEntries.length },
-    { id: "projects", label: "Projects", count: bio.projects.length },
-    { id: "skills", label: "Skills", count: bio.skillGroups.length },
-    ...bio.customSections.map((cs) => ({
-      id: `custom-${cs.id}`,
-      label: cs.title,
-      count:
-        cs.structure === "entries"
-          ? cs.entries.length
-          : cs.structure === "tags"
-            ? cs.tags.length
-            : cs.structure === "prose"
-              ? cs.prose.length
-              : cs.kv.length,
-    })),
+  const visibleCustomSections = useMemo(() => {
+    if (!q) return bio.customSections;
+    return bio.customSections.filter(
+      (cs) =>
+        cs.title.toLowerCase().includes(q) ||
+        cs.entries.some(
+          (e) =>
+            e.title.toLowerCase().includes(q) ||
+            e.subtitle.toLowerCase().includes(q),
+        ) ||
+        cs.tags.some(
+          (t) =>
+            t.groupName.toLowerCase().includes(q) ||
+            t.items.some((i) => i.name.toLowerCase().includes(q)),
+        ) ||
+        cs.prose.some(
+          (p) =>
+            p.heading.toLowerCase().includes(q) ||
+            p.body.toLowerCase().includes(q),
+        ) ||
+        cs.kv.some(
+          (k) =>
+            k.label.toLowerCase().includes(q) ||
+            k.value.toLowerCase().includes(q),
+        ),
+    );
+  }, [bio.customSections, q]);
+
+  // Pill-button strip in exact requested order:
+  // Headers, Summaries, Experience, Projects, Education, Skills, Custom
+  const subTabs: { id: BioSubTabId; label: string; count: number }[] = [
+    { id: "headers", label: "Personal Headers", count: visibleHeaders.length },
+    { id: "summaries", label: "Summaries", count: visibleSummaries.length },
+    { id: "experience", label: "Experience", count: visibleExperience.length },
+    { id: "projects", label: "Projects", count: visibleProjects.length },
+    { id: "education", label: "Education", count: visibleEducation.length },
+    {
+      id: "skills",
+      label: "Skills",
+      count: visibleSkillGroups.reduce((acc, g) => acc + g.skills.length, 0),
+    },
+    { id: "custom", label: "Custom", count: visibleCustomSections.length },
   ];
 
+  /**
+   * Shared renderer for the split Experience & Education sub-tabs,
+   * retaining identical card structure, fields, labels, track tabs, and chronological spine.
+   */
+  const renderTimelineSection = (kind: BioTimelineEntryKind) => {
+    const isEducation = kind === "education";
+    const entries = isEducation ? visibleEducation : visibleExperience;
+    const activeTrackTab = isEducation ? activeEduTrackTab : activeExpTrackTab;
+    const setActiveTrackTab = isEducation
+      ? setActiveEduTrackTab
+      : setActiveExpTrackTab;
+    const tracksForKind = getTracksForTimelineKind(bio.timelineTracks, kind);
+    const isAddingThisTrack = addingTrackFor === kind;
+    const qaTitle = isEducation ? qaEduTitle : qaExpTitle;
+    const setQaTitle = isEducation ? setQaEduTitle : setQaExpTitle;
+    const qaOrg = isEducation ? qaEduOrg : qaExpOrg;
+    const setQaOrg = isEducation ? setQaEduOrg : setQaExpOrg;
+    const qaDates = isEducation ? qaEduDates : qaExpDates;
+    const setQaDates = isEducation ? setQaEduDates : setQaExpDates;
+    const dragSectionKey = `timeline-${kind}`;
+    const canReorderManually = activeTrackTab !== "all";
+
+    return (
+      <section className="space-y-4">
+        <div className="flex items-baseline justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold tracking-tight">
+              {isEducation ? "Education" : "Experience"}
+            </h2>
+            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+              {isEducation
+                ? "Organize academic tracks or view all education chronologically"
+                : "Organize separate career tracks or view all experience chronologically"}
+            </p>
+          </div>
+          <span
+            className="text-xs tabular-nums"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {entries.length}
+          </span>
+        </div>
+
+        {/* Independent Track Filter Tabs for this kind */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setActiveTrackTab("all")}
+            className="min-h-[34px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border"
+            style={{
+              backgroundColor:
+                activeTrackTab === "all"
+                  ? "var(--accent)"
+                  : "var(--bg-surface)",
+              borderColor:
+                activeTrackTab === "all"
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+              color:
+                activeTrackTab === "all"
+                  ? "var(--accent-fg)"
+                  : "var(--text-secondary)",
+            }}
+          >
+            All
+          </button>
+          {tracksForKind.map((tr) => (
+            <button
+              key={tr.id}
+              type="button"
+              onClick={() => setActiveTrackTab(tr.id)}
+              className="min-h-[34px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border inline-flex items-center gap-1.5"
+              style={{
+                backgroundColor:
+                  activeTrackTab === tr.id
+                    ? "var(--accent)"
+                    : "var(--bg-surface)",
+                borderColor:
+                  activeTrackTab === tr.id
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                color:
+                  activeTrackTab === tr.id
+                    ? "var(--accent-fg)"
+                    : "var(--text-secondary)",
+              }}
+            >
+              <span>{tr.label}</span>
+            </button>
+          ))}
+          {isAddingThisTrack ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newTrackTitle.trim()) {
+                  setAddingTrackFor(null);
+                  return;
+                }
+                const newTrack = {
+                  id: dossierUid("trk"),
+                  label: newTrackTitle.trim(),
+                  kind,
+                };
+                updateBioAndPropagate({
+                  ...bio,
+                  timelineTracks: [...bio.timelineTracks, newTrack],
+                });
+                setActiveTrackTab(newTrack.id);
+                setNewTrackTitle("");
+                setAddingTrackFor(null);
+              }}
+              className="inline-flex items-center gap-1 shrink-0"
+            >
+              <input
+                type="text"
+                value={newTrackTitle}
+                onChange={(e) => setNewTrackTitle(e.target.value)}
+                placeholder="Timeline name..."
+                autoFocus
+                className="w-32 px-2 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                style={{ borderColor: "var(--border-subtle)" }}
+              />
+              <button
+                type="submit"
+                className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingTrackFor(null);
+                  setNewTrackTitle("");
+                }}
+                className="p-1 cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setNewTrackTitle("");
+                setAddingTrackFor(kind);
+              }}
+              className="min-h-[34px] px-2.5 rounded-lg border border-dashed text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 cursor-pointer"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Timeline</span>
+            </button>
+          )}
+        </div>
+
+        {/* Quick Add Bar */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!qaTitle.trim() && !qaOrg.trim()) return;
+            const [start = "", end = ""] = qaDates
+              .split(/[-–]/)
+              .map((s) => s.trim());
+            const defaultTrackId =
+              activeTrackTab !== "all"
+                ? activeTrackTab
+                : tracksForKind[0]?.id ??
+                  (isEducation ? "track-education" : "track-tech");
+            const created: BioTimelineEntry = {
+              id: dossierUid("tl"),
+              kind,
+              trackId: defaultTrackId,
+              title: qaTitle.trim() || (isEducation ? "Degree" : "Role Title"),
+              organization: qaOrg.trim(),
+              location: "",
+              startDate: start,
+              endDate: end,
+              current: end.toLowerCase() === "present",
+              summary: "",
+              bullets: [],
+              tags: [],
+              updatedAt: new Date().toISOString(),
+            };
+            updateBioAndPropagate({
+              ...bio,
+              timelineEntries: [created, ...bio.timelineEntries],
+            });
+            setQaTitle("");
+            setQaOrg("");
+            setQaDates("");
+            onToast(
+              `Added ${isEducation ? "education" : "experience"} entry to Bio`,
+              "success",
+            );
+          }}
+          className="p-2.5 rounded-xl border flex flex-wrap items-center gap-2"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <input
+            type="text"
+            value={qaTitle}
+            onChange={(e) => setQaTitle(e.target.value)}
+            placeholder="Title / Degree"
+            className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+          <input
+            type="text"
+            value={qaOrg}
+            onChange={(e) => setQaOrg(e.target.value)}
+            placeholder="Company / School"
+            className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+          <input
+            type="text"
+            value={qaDates}
+            onChange={(e) => setQaDates(e.target.value)}
+            placeholder="2022-04 - Present"
+            className="w-36 px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+            style={{ borderColor: "var(--border-subtle)" }}
+          />
+          <button
+            type="submit"
+            className="min-h-[34px] px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add</span>
+          </button>
+        </form>
+
+        {entries.length === 0 ? (
+          <EmptyTabState
+            label={`No ${isEducation ? "education" : "experience"} entries in this track yet.`}
+          />
+        ) : (
+          <div className="relative pl-5 space-y-3">
+            <div
+              className="absolute left-1.5 top-2 bottom-2 w-px"
+              style={{ backgroundColor: "var(--border-subtle)" }}
+              aria-hidden="true"
+            />
+            {entries.map((entry, idx) => {
+              const patchEntry = (patch: Partial<BioTimelineEntry>) => {
+                const nextBio: DossierBio = {
+                  ...bio,
+                  timelineEntries: bio.timelineEntries.map((x) =>
+                    x.id === entry.id
+                      ? {
+                          ...x,
+                          ...patch,
+                          updatedAt: new Date().toISOString(),
+                        }
+                      : x,
+                  ),
+                };
+                updateBioAndPropagate(nextBio, entry.id);
+              };
+
+              const selectableTracks = bio.timelineTracks.some(
+                (t) => t.id === entry.trackId,
+              )
+                ? tracksForKind.some((t) => t.id === entry.trackId)
+                  ? tracksForKind
+                  : [
+                      ...tracksForKind,
+                      ...bio.timelineTracks.filter(
+                        (t) => t.id === entry.trackId,
+                      ),
+                    ]
+                : tracksForKind;
+
+              const moveRelativeToSibling = (delta: -1 | 1) => {
+                const sibling = entries[idx + delta];
+                if (!sibling) return;
+                const fromIdx = bio.timelineEntries.findIndex(
+                  (x) => x.id === entry.id,
+                );
+                const toIdx = bio.timelineEntries.findIndex(
+                  (x) => x.id === sibling.id,
+                );
+                if (fromIdx < 0 || toIdx < 0) return;
+                updateBioAndPropagate({
+                  ...bio,
+                  timelineEntries: moveArrayItem(
+                    bio.timelineEntries,
+                    fromIdx,
+                    toIdx,
+                  ),
+                });
+              };
+
+              return (
+                <div
+                  key={entry.id}
+                  draggable={canReorderManually}
+                  onDragStart={() => {
+                    if (canReorderManually) {
+                      setDragItem({ section: dragSectionKey, id: entry.id });
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    if (canReorderManually) e.preventDefault();
+                  }}
+                  onDrop={() => {
+                    if (!canReorderManually) return;
+                    if (!dragItem || dragItem.section !== dragSectionKey) return;
+                    const fromIdx = bio.timelineEntries.findIndex(
+                      (x) => x.id === dragItem.id,
+                    );
+                    const toIdx = bio.timelineEntries.findIndex(
+                      (x) => x.id === entry.id,
+                    );
+                    if (fromIdx >= 0 && toIdx >= 0) {
+                      updateBioAndPropagate({
+                        ...bio,
+                        timelineEntries: moveArrayItem(
+                          bio.timelineEntries,
+                          fromIdx,
+                          toIdx,
+                        ),
+                      });
+                    }
+                    setDragItem(null);
+                  }}
+                  className="relative p-3.5 rounded-xl border space-y-2.5"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <span
+                    className="absolute -left-[18px] top-5 w-2 h-2 rounded-full border"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--text-secondary)",
+                    }}
+                    aria-hidden="true"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <GripVertical
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          canReorderManually
+                            ? "cursor-grab"
+                            : "opacity-35 cursor-default"
+                        }`}
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <select
+                        value={entry.kind}
+                        onChange={(e) => {
+                          const nextKind = e.target
+                            .value as BioTimelineEntryKind;
+                          const nextKindTracks = getTracksForTimelineKind(
+                            bio.timelineTracks,
+                            nextKind,
+                          );
+                          patchEntry({
+                            kind: nextKind,
+                            trackId: nextKindTracks[0]?.id ?? entry.trackId,
+                          });
+                        }}
+                        className="text-xs font-medium bg-transparent focus:outline-none cursor-pointer"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        <option value="experience">Experience</option>
+                        <option value="education">Education</option>
+                      </select>
+                      <span style={{ color: "var(--text-muted)" }}>·</span>
+                      <select
+                        value={entry.trackId}
+                        onChange={(e) => patchEntry({ trackId: e.target.value })}
+                        className="text-xs bg-transparent focus:outline-none cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {selectableTracks.map((tr) => (
+                          <option key={tr.id} value={tr.id}>
+                            {tr.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <UsageBadgePopover
+                        bioId={entry.id}
+                        resumes={resumes}
+                        onOpenResume={onOpenResume}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => patchEntry({ pinned: !entry.pinned })}
+                        className="p-1.5 rounded cursor-pointer"
+                        style={{
+                          color: entry.pinned
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
+                        title={entry.pinned ? "Unstar" : "Star for quick slotting"}
+                      >
+                        <Star
+                          className={`w-3.5 h-3.5 ${entry.pinned ? "fill-current" : ""}`}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveRelativeToSibling(-1)}
+                        disabled={!canReorderManually || idx === 0}
+                        className="p-1 rounded disabled:opacity-30 cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                        title={
+                          canReorderManually
+                            ? "Move up"
+                            : "Select a timeline track to reorder manually"
+                        }
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveRelativeToSibling(1)}
+                        disabled={
+                          !canReorderManually || idx === entries.length - 1
+                        }
+                        className="p-1 rounded disabled:opacity-30 cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                        title={
+                          canReorderManually
+                            ? "Move down"
+                            : "Select a timeline track to reorder manually"
+                        }
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateBioAndPropagate({
+                            ...bio,
+                            timelineEntries: bio.timelineEntries.filter(
+                              (x) => x.id !== entry.id,
+                            ),
+                          })
+                        }
+                        className="p-1.5 rounded cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                        title="Delete entry"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Identical card fields and labels for both Experience & Education */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+                    <input
+                      type="text"
+                      value={entry.title}
+                      onChange={(e) => patchEntry({ title: e.target.value })}
+                      placeholder="Title / Degree"
+                      className="px-2.5 py-1.5 rounded border font-medium bg-transparent focus:outline-none"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    />
+                    <input
+                      type="text"
+                      value={entry.organization}
+                      onChange={(e) =>
+                        patchEntry({ organization: e.target.value })
+                      }
+                      placeholder="Company / School"
+                      className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    />
+                    <input
+                      type="text"
+                      value={entry.location}
+                      onChange={(e) => patchEntry({ location: e.target.value })}
+                      placeholder="Location"
+                      className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    />
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={entry.startDate}
+                        onChange={(e) =>
+                          patchEntry({ startDate: e.target.value })
+                        }
+                        placeholder="Start"
+                        className="w-1/2 px-2 py-1.5 rounded border bg-transparent focus:outline-none tabular-nums"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      />
+                      <input
+                        type="text"
+                        value={entry.current ? "Present" : entry.endDate}
+                        onChange={(e) =>
+                          patchEntry({
+                            endDate: e.target.value,
+                            current: e.target.value.toLowerCase() === "present",
+                          })
+                        }
+                        placeholder="End"
+                        className="w-1/2 px-2 py-1.5 rounded border bg-transparent focus:outline-none tabular-nums"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      />
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={entry.summary ?? ""}
+                    onChange={(e) => patchEntry({ summary: e.target.value })}
+                    placeholder="Optional 1-line summary or coursework..."
+                    className="w-full px-2.5 py-1 rounded border text-xs bg-transparent focus:outline-none"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  />
+
+                  <div className="space-y-1.5 pt-1">
+                    {entry.bullets.map((bul, bIdx) => (
+                      <div key={bul.id} className="flex items-start gap-1.5">
+                        <span
+                          className="mt-1.5 text-xs"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          •
+                        </span>
+                        <input
+                          type="text"
+                          value={bul.text}
+                          onChange={(e) =>
+                            patchEntry({
+                              bullets: entry.bullets.map((b) =>
+                                b.id === bul.id
+                                  ? { ...b, text: e.target.value }
+                                  : b,
+                              ),
+                            })
+                          }
+                          placeholder="Achievement or responsibility bullet..."
+                          className="flex-1 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchEntry({
+                              bullets: moveArrayItem(
+                                entry.bullets,
+                                bIdx,
+                                bIdx - 1,
+                              ),
+                            })
+                          }
+                          disabled={bIdx === 0}
+                          className="p-1 disabled:opacity-30 cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <ChevronUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchEntry({
+                              bullets: entry.bullets.filter(
+                                (b) => b.id !== bul.id,
+                              ),
+                            })
+                          }
+                          className="p-1 cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchEntry({
+                          bullets: [
+                            ...entry.bullets,
+                            { id: dossierUid("bb"), text: "" },
+                          ],
+                        })
+                      }
+                      className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add bullet</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    );
+  };
+
   return (
-    <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-      {/* Sticky Jump Rail (Left Sidebar on Desktop, Horizontal Strip on Mobile) */}
-      <aside
-        className="shrink-0 lg:w-56 border-b lg:border-b-0 lg:border-r flex lg:flex-col overflow-x-auto lg:overflow-y-auto"
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {/* Top Toolbar + Horizontal Strip of Pill-Buttons inside Bio Canvas */}
+      <div
+        className="shrink-0 border-b px-4 py-3 lg:px-8 space-y-3"
         style={{
           backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="p-2 lg:p-3 flex lg:flex-col gap-1 lg:gap-0.5 min-w-max lg:min-w-0">
-          {jumpLinks.map((lnk) => (
-            <button
-              key={lnk.id}
-              type="button"
-              onClick={() => scrollToSection(lnk.id)}
-              className="px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 hover:opacity-80"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <span className="truncate">{lnk.label}</span>
-              <span className="tabular-nums text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {lnk.count}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        <div
-          className="hidden lg:flex flex-col gap-2 p-3 mt-auto border-t"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <button
-            type="button"
-            onClick={() => setIoModalOpen(true)}
-            className="min-h-[36px] px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-85"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
-          >
-            <FileUp className="w-3.5 h-3.5" />
-            <span>Import / Export Bio</span>
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Scrollable Dossier Canvas */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 lg:px-8 lg:py-6">
-        <div className="max-w-4xl mx-auto space-y-10 pb-16">
-          {/* Search & Quick Filter Bar */}
-          <div className="flex flex-wrap items-center gap-2.5">
+        <div className="max-w-4xl mx-auto space-y-3">
+          {/* Search + Starred Only + Import/Export */}
+          <div className="flex flex-wrap items-center gap-2">
             <div
-              className="flex-1 min-w-[200px] flex items-center gap-2 px-3 py-2 rounded-lg border"
+              className="flex-1 min-w-[200px] flex items-center gap-2 px-3 py-1.5 rounded-lg border"
               style={{
-                backgroundColor: "var(--bg-surface)",
+                backgroundColor: "var(--bg-canvas)",
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <Search className="w-4 h-4 shrink-0" style={{ color: "var(--text-muted)" }} />
+              <Search
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter across all bio headers, roles, projects, and skills..."
+                placeholder="Search across headers, pitches, roles, projects, and skills..."
                 className="w-full bg-transparent text-xs focus:outline-none"
               />
               {searchQuery && (
@@ -354,23 +1125,31 @@ export const BioView: React.FC<BioViewProps> = ({
             <button
               type="button"
               onClick={() => setPinnedOnly((v) => !v)}
-              className="min-h-[38px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               style={{
-                backgroundColor: pinnedOnly ? "var(--accent)" : "var(--bg-surface)",
-                borderColor: pinnedOnly ? "var(--accent)" : "var(--border-subtle)",
-                color: pinnedOnly ? "var(--accent-fg)" : "var(--text-secondary)",
+                backgroundColor: pinnedOnly
+                  ? "var(--accent)"
+                  : "var(--bg-canvas)",
+                borderColor: pinnedOnly
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: pinnedOnly
+                  ? "var(--accent-fg)"
+                  : "var(--text-secondary)",
               }}
             >
-              <Star className={`w-3.5 h-3.5 ${pinnedOnly ? "fill-current" : ""}`} />
+              <Star
+                className={`w-3.5 h-3.5 ${pinnedOnly ? "fill-current" : ""}`}
+              />
               <span>Starred Only</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIoModalOpen(true)}
-              className="lg:hidden min-h-[38px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[34px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 hover:opacity-85"
               style={{
-                backgroundColor: "var(--bg-surface)",
+                backgroundColor: "var(--bg-canvas)",
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-secondary)",
               }}
@@ -380,1677 +1159,1855 @@ export const BioView: React.FC<BioViewProps> = ({
             </button>
           </div>
 
-          {/* ================================================================
-              1. PERSONAL HEADERS
-              ================================================================ */}
-          <section
-            ref={(el) => {
-              sectionRefs.current["headers"] = el;
-            }}
-            className="space-y-4"
+          {/* Horizontal Strip of Pill-Buttons */}
+          <nav
+            className="flex items-center gap-2 overflow-x-auto pb-0.5"
+            aria-label="Bio categories"
           >
-            <div className="flex items-baseline justify-between gap-2 border-b pb-2" style={{ borderColor: "var(--border-subtle)" }}>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Personal Headers</h2>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Multiple contact header profiles ready to slot into any resume
-                </p>
-              </div>
-              <span className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                {visibleHeaders.length}
-              </span>
-            </div>
-
-            {/* Inline Quick-Add Bar */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!qaHeaderName.trim() && !qaHeaderLabel.trim()) return;
-                const now = new Date().toISOString();
-                const created: BioHeaderProfile = {
-                  id: dossierUid("hdr"),
-                  label: qaHeaderLabel.trim() || "New Header",
-                  fullName: qaHeaderName.trim() || "Full Name",
-                  headline: qaHeaderHeadline.trim(),
-                  email: "",
-                  phone: "",
-                  location: "",
-                  website: "",
-                  links: [],
-                  updatedAt: now,
-                };
-                updateBioAndPropagate({ ...bio, headers: [created, ...bio.headers] });
-                setQaHeaderLabel("");
-                setQaHeaderName("");
-                setQaHeaderHeadline("");
-                onToast("Added personal header to Bio", "success");
-              }}
-              className="p-2.5 rounded-lg border flex flex-wrap items-center gap-2"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <input
-                type="text"
-                value={qaHeaderLabel}
-                onChange={(e) => setQaHeaderLabel(e.target.value)}
-                placeholder="Profile label (e.g. Tech Lead)"
-                className="w-40 px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <input
-                type="text"
-                value={qaHeaderName}
-                onChange={(e) => setQaHeaderName(e.target.value)}
-                placeholder="Full name"
-                className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <input
-                type="text"
-                value={qaHeaderHeadline}
-                onChange={(e) => setQaHeaderHeadline(e.target.value)}
-                placeholder="Headline (optional)"
-                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <button
-                type="submit"
-                className="min-h-[34px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
-                style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add</span>
-              </button>
-            </form>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {visibleHeaders.map((hdr, idx) => {
-                const patchHeader = (patch: Partial<BioHeaderProfile>) => {
-                  const updated: BioHeaderProfile = {
-                    ...hdr,
-                    ...patch,
-                    updatedAt: new Date().toISOString(),
-                  };
-                  const nextBio: DossierBio = {
-                    ...bio,
-                    headers: bio.headers.map((x) => (x.id === hdr.id ? updated : x)),
-                  };
-                  onCommit(nextBio, propagateBioHeaderToResumes(updated, resumes));
-                };
-
-                return (
-                  <div
-                    key={hdr.id}
-                    draggable
-                    onDragStart={() => setDragItem({ section: "headers", index: idx })}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
-                      if (!dragItem || dragItem.section !== "headers") return;
-                      updateBioAndPropagate({
-                        ...bio,
-                        headers: moveArrayItem(bio.headers, dragItem.index, idx),
-                      });
-                      setDragItem(null);
-                    }}
-                    className="p-3.5 rounded-xl border space-y-2.5"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
+            {subTabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className="px-3.5 py-1.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--accent)"
+                      : "var(--bg-canvas)",
+                    borderColor: active
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: active ? "var(--accent-fg)" : "var(--text-secondary)",
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className="tabular-nums text-[11px]"
+                    style={{ opacity: active ? 0.85 : 0.65 }}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                        <GripVertical className="w-3.5 h-3.5 shrink-0 cursor-grab" style={{ color: "var(--text-muted)" }} />
-                        <input
-                          type="text"
-                          value={hdr.label}
-                          onChange={(e) => patchHeader({ label: e.target.value })}
-                          placeholder="Profile label"
-                          className="text-xs font-semibold bg-transparent focus:outline-none min-w-0 flex-1"
-                        />
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <UsageBadgePopover bioId={hdr.id} resumes={resumes} onOpenResume={onOpenResume} />
-                        <button
-                          type="button"
-                          onClick={() => patchHeader({ pinned: !hdr.pinned })}
-                          className="p-1.5 rounded hover:opacity-80 cursor-pointer"
-                          style={{ color: hdr.pinned ? "var(--accent)" : "var(--text-muted)" }}
-                          title={hdr.pinned ? "Unstar" : "Star for quick slotting"}
-                        >
-                          <Star className={`w-3.5 h-3.5 ${hdr.pinned ? "fill-current" : ""}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              headers: moveArrayItem(bio.headers, idx, idx - 1),
-                            })
-                          }
-                          disabled={idx === 0}
-                          className="p-1 rounded disabled:opacity-30 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                          title="Move up"
-                        >
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              headers: moveArrayItem(bio.headers, idx, idx + 1),
-                            })
-                          }
-                          disabled={idx === visibleHeaders.length - 1}
-                          className="p-1 rounded disabled:opacity-30 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                          title="Move down"
-                        >
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              headers: bio.headers.filter((x) => x.id !== hdr.id),
-                            })
-                          }
-                          className="p-1.5 rounded hover:opacity-80 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                          title="Delete header"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      <input
-                        type="text"
-                        value={hdr.fullName}
-                        onChange={(e) => patchHeader({ fullName: e.target.value })}
-                        placeholder="Full name"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={hdr.headline}
-                        onChange={(e) => patchHeader({ headline: e.target.value })}
-                        placeholder="Headline"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="email"
-                        value={hdr.email}
-                        onChange={(e) => patchHeader({ email: e.target.value })}
-                        placeholder="Email"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={hdr.phone}
-                        onChange={(e) => patchHeader({ phone: e.target.value })}
-                        placeholder="Phone"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={hdr.location}
-                        onChange={(e) => patchHeader({ location: e.target.value })}
-                        placeholder="Location"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={hdr.website}
-                        onChange={(e) => patchHeader({ website: e.target.value })}
-                        placeholder="Website"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                    </div>
-
-                    {/* Links */}
-                    <div className="space-y-1.5 pt-1">
-                      {hdr.links.map((lnk) => (
-                        <div key={lnk.id} className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={lnk.label}
-                            onChange={(e) =>
-                              patchHeader({
-                                links: hdr.links.map((x) =>
-                                  x.id === lnk.id ? { ...x, label: e.target.value } : x,
-                                ),
-                              })
-                            }
-                            placeholder="Label"
-                            className="w-24 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          />
-                          <input
-                            type="text"
-                            value={lnk.url}
-                            onChange={(e) =>
-                              patchHeader({
-                                links: hdr.links.map((x) =>
-                                  x.id === lnk.id ? { ...x, url: e.target.value } : x,
-                                ),
-                              })
-                            }
-                            placeholder="https://..."
-                            className="flex-1 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              patchHeader({
-                                links: hdr.links.filter((x) => x.id !== lnk.id),
-                              })
-                            }
-                            className="p-1 cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchHeader({
-                            links: [...hdr.links, { id: dossierUid("lnk"), label: "", url: "" }],
-                          })
-                        }
-                        className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Add link</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
+      {/* Main Single-Tab Canvas */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-5 lg:px-8 lg:py-6">
+        <div className="max-w-4xl mx-auto pb-16">
           {/* ================================================================
-              2. SUMMARIES
+              1. PERSONAL HEADERS (1-column clean card-like rows)
               ================================================================ */}
-          <section
-            ref={(el) => {
-              sectionRefs.current["summaries"] = el;
-            }}
-            className="space-y-4"
-          >
-            <div className="flex items-baseline justify-between gap-2 border-b pb-2" style={{ borderColor: "var(--border-subtle)" }}>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Summaries</h2>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Role-tailored pitches with title tags and target roles
-                </p>
+          {activeTab === "headers" && (
+            <section className="space-y-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    Personal Headers
+                  </h2>
+                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    Contact identity profiles ready to slot into any resume
+                  </p>
+                </div>
+                <span
+                  className="text-xs tabular-nums"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {visibleHeaders.length}
+                </span>
               </div>
-              <span className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                {visibleSummaries.length}
-              </span>
-            </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!qaSumText.trim() && !qaSumTag.trim()) return;
-                const created: BioSummaryItem = {
-                  id: dossierUid("sum"),
-                  titleTag: qaSumTag.trim() || "Summary",
-                  targetRole: qaSumRole.trim(),
-                  text: qaSumText.trim(),
-                  updatedAt: new Date().toISOString(),
-                };
-                updateBioAndPropagate({ ...bio, summaries: [created, ...bio.summaries] });
-                setQaSumTag("");
-                setQaSumRole("");
-                setQaSumText("");
-                onToast("Added summary to Bio", "success");
-              }}
-              className="p-3 rounded-lg border space-y-2"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <div className="flex flex-wrap gap-2">
+              {/* Inline Quick-Add Bar */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!qaHeaderName.trim() && !qaHeaderLabel.trim()) return;
+                  const now = new Date().toISOString();
+                  const created: BioHeaderProfile = {
+                    id: dossierUid("hdr"),
+                    label: qaHeaderLabel.trim() || "New Header",
+                    fullName: qaHeaderName.trim() || "Full Name",
+                    headline: qaHeaderHeadline.trim(),
+                    email: "",
+                    phone: "",
+                    location: "",
+                    website: "",
+                    links: [],
+                    updatedAt: now,
+                  };
+                  updateBioAndPropagate({
+                    ...bio,
+                    headers: [created, ...bio.headers],
+                  });
+                  setQaHeaderLabel("");
+                  setQaHeaderName("");
+                  setQaHeaderHeadline("");
+                  onToast("Added personal header to Bio", "success");
+                }}
+                className="p-2.5 rounded-xl border flex flex-wrap items-center gap-2"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
                 <input
                   type="text"
-                  value={qaSumTag}
-                  onChange={(e) => setQaSumTag(e.target.value)}
-                  placeholder="Title tag (e.g. Systems Focus)"
-                  className="flex-1 min-w-[150px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
+                  value={qaHeaderLabel}
+                  onChange={(e) => setQaHeaderLabel(e.target.value)}
+                  placeholder="Profile label (e.g. Tech Lead)"
+                  className="w-40 px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
                   style={{ borderColor: "var(--border-subtle)" }}
                 />
                 <input
                   type="text"
-                  value={qaSumRole}
-                  onChange={(e) => setQaSumRole(e.target.value)}
-                  placeholder="Target role (e.g. Staff Frontend)"
-                  className="flex-1 min-w-[150px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
+                  value={qaHeaderName}
+                  onChange={(e) => setQaHeaderName(e.target.value)}
+                  placeholder="Full name"
+                  className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
                   style={{ borderColor: "var(--border-subtle)" }}
                 />
-              </div>
-              <div className="flex gap-2 items-end">
-                <textarea
-                  rows={2}
-                  value={qaSumText}
-                  onChange={(e) => setQaSumText(e.target.value)}
-                  placeholder="Write a concise career summary..."
-                  className="flex-1 px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none resize-y"
+                <input
+                  type="text"
+                  value={qaHeaderHeadline}
+                  onChange={(e) => setQaHeaderHeadline(e.target.value)}
+                  placeholder="Headline (optional)"
+                  className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
                   style={{ borderColor: "var(--border-subtle)" }}
                 />
                 <button
                   type="submit"
-                  className="min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
-                  style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+                  className="min-h-[34px] px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add</span>
+                  <span>Add Header</span>
                 </button>
-              </div>
-            </form>
+              </form>
 
-            <div className="space-y-3">
-              {visibleSummaries.map((sum, idx) => {
-                const patchSum = (patch: Partial<BioSummaryItem>) => {
-                  const nextBio: DossierBio = {
-                    ...bio,
-                    summaries: bio.summaries.map((x) =>
-                      x.id === sum.id ? { ...x, ...patch, updatedAt: new Date().toISOString() } : x,
-                    ),
-                  };
-                  updateBioAndPropagate(nextBio, sum.id);
-                };
-                return (
-                  <div
-                    key={sum.id}
-                    draggable
-                    onDragStart={() => setDragItem({ section: "summaries", index: idx })}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
-                      if (!dragItem || dragItem.section !== "summaries") return;
+              {visibleHeaders.length === 0 ? (
+                <EmptyTabState label="No personal headers match your filters yet." />
+              ) : (
+                <div className="space-y-3.5">
+                  {visibleHeaders.map((hdr, idx) => {
+                    const patchHeader = (patch: Partial<BioHeaderProfile>) => {
+                      const updated: BioHeaderProfile = {
+                        ...hdr,
+                        ...patch,
+                        updatedAt: new Date().toISOString(),
+                      };
+                      const nextBio: DossierBio = {
+                        ...bio,
+                        headers: bio.headers.map((x) =>
+                          x.id === hdr.id ? updated : x,
+                        ),
+                      };
+                      onCommit(
+                        nextBio,
+                        propagateBioHeaderToResumes(updated, resumes),
+                      );
+                    };
+
+                    const moveHeaderSibling = (delta: -1 | 1) => {
+                      const sibling = visibleHeaders[idx + delta];
+                      if (!sibling) return;
+                      const fromIdx = bio.headers.findIndex(
+                        (x) => x.id === hdr.id,
+                      );
+                      const toIdx = bio.headers.findIndex(
+                        (x) => x.id === sibling.id,
+                      );
                       updateBioAndPropagate({
                         ...bio,
-                        summaries: moveArrayItem(bio.summaries, dragItem.index, idx),
+                        headers: moveArrayItem(bio.headers, fromIdx, toIdx),
                       });
-                      setDragItem(null);
-                    }}
-                    className="p-3.5 rounded-xl border space-y-2"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                        <GripVertical className="w-3.5 h-3.5 shrink-0 cursor-grab" style={{ color: "var(--text-muted)" }} />
-                        <input
-                          type="text"
-                          value={sum.titleTag}
-                          onChange={(e) => patchSum({ titleTag: e.target.value })}
-                          placeholder="Title tag"
-                          className="text-xs font-semibold bg-transparent focus:outline-none w-36"
-                        />
-                        <span style={{ color: "var(--text-muted)" }}>·</span>
-                        <input
-                          type="text"
-                          value={sum.targetRole}
-                          onChange={(e) => patchSum({ targetRole: e.target.value })}
-                          placeholder="Target role"
-                          className="text-xs bg-transparent focus:outline-none flex-1 min-w-[120px]"
-                          style={{ color: "var(--text-secondary)" }}
-                        />
+                    };
+
+                    return (
+                      <div
+                        key={hdr.id}
+                        draggable
+                        onDragStart={() =>
+                          setDragItem({ section: "headers", id: hdr.id })
+                        }
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={() => {
+                          if (!dragItem || dragItem.section !== "headers")
+                            return;
+                          const fromIdx = bio.headers.findIndex(
+                            (x) => x.id === dragItem.id,
+                          );
+                          const toIdx = bio.headers.findIndex(
+                            (x) => x.id === hdr.id,
+                          );
+                          updateBioAndPropagate({
+                            ...bio,
+                            headers: moveArrayItem(bio.headers, fromIdx, toIdx),
+                          });
+                          setDragItem(null);
+                        }}
+                        className="rounded-xl border overflow-hidden"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {/* Card Top Strip: Profile Label & Actions */}
+                        <div
+                          className="px-4 py-2 border-b flex items-center justify-between gap-2"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <GripVertical
+                              className="w-3.5 h-3.5 shrink-0 cursor-grab"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                            <span
+                              className="text-[11px] uppercase tracking-wider font-medium shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Profile
+                            </span>
+                            <input
+                              type="text"
+                              value={hdr.label}
+                              onChange={(e) =>
+                                patchHeader({ label: e.target.value })
+                              }
+                              placeholder="Profile label"
+                              className="text-xs font-semibold bg-transparent focus:outline-none min-w-0 flex-1 rounded px-1.5 py-0.5 focus:bg-[var(--bg-surface)]"
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <UsageBadgePopover
+                              bioId={hdr.id}
+                              resumes={resumes}
+                              onOpenResume={onOpenResume}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchHeader({ pinned: !hdr.pinned })
+                              }
+                              className="p-1.5 rounded hover:opacity-80 cursor-pointer"
+                              style={{
+                                color: hdr.pinned
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                              title={
+                                hdr.pinned
+                                  ? "Unstar"
+                                  : "Star for quick slotting"
+                              }
+                            >
+                              <Star
+                                className={`w-3.5 h-3.5 ${hdr.pinned ? "fill-current" : ""}`}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveHeaderSibling(-1)}
+                              disabled={idx === 0}
+                              className="p-1 rounded disabled:opacity-30 cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                              title="Move up"
+                            >
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveHeaderSibling(1)}
+                              disabled={idx === visibleHeaders.length - 1}
+                              className="p-1 rounded disabled:opacity-30 cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                              title="Move down"
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBioAndPropagate({
+                                  ...bio,
+                                  headers: bio.headers.filter(
+                                    (x) => x.id !== hdr.id,
+                                  ),
+                                })
+                              }
+                              className="p-1.5 rounded hover:opacity-80 cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                              title="Delete header"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Clean Identity Preview + Seamless Inline Editing */}
+                        <div className="px-4 pt-3.5 pb-3 space-y-3">
+                          <div className="space-y-0.5">
+                            <input
+                              type="text"
+                              value={hdr.fullName}
+                              onChange={(e) =>
+                                patchHeader({ fullName: e.target.value })
+                              }
+                              placeholder="Full Name"
+                              className="w-full text-base font-semibold tracking-tight bg-transparent focus:outline-none rounded-md px-2 -mx-2 py-0.5 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)] transition-colors"
+                            />
+                            <input
+                              type="text"
+                              value={hdr.headline}
+                              onChange={(e) =>
+                                patchHeader({ headline: e.target.value })
+                              }
+                              placeholder="Role headline or tagline..."
+                              className="w-full text-xs font-medium bg-transparent focus:outline-none rounded-md px-2 -mx-2 py-0.5 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)] transition-colors"
+                              style={{ color: "var(--text-secondary)" }}
+                            />
+                          </div>
+
+                          {/* Organized 4-field Icon Contact Bar */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                            <label
+                              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs"
+                              style={{
+                                backgroundColor: "var(--bg-canvas)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              <Mail
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                              <input
+                                type="email"
+                                value={hdr.email}
+                                onChange={(e) =>
+                                  patchHeader({ email: e.target.value })
+                                }
+                                placeholder="Email"
+                                className="w-full bg-transparent focus:outline-none min-w-0"
+                              />
+                            </label>
+
+                            <label
+                              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs"
+                              style={{
+                                backgroundColor: "var(--bg-canvas)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              <Phone
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                              <input
+                                type="text"
+                                value={hdr.phone}
+                                onChange={(e) =>
+                                  patchHeader({ phone: e.target.value })
+                                }
+                                placeholder="Phone"
+                                className="w-full bg-transparent focus:outline-none min-w-0 tabular-nums"
+                              />
+                            </label>
+
+                            <label
+                              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs"
+                              style={{
+                                backgroundColor: "var(--bg-canvas)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              <MapPin
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                              <input
+                                type="text"
+                                value={hdr.location}
+                                onChange={(e) =>
+                                  patchHeader({ location: e.target.value })
+                                }
+                                placeholder="Location"
+                                className="w-full bg-transparent focus:outline-none min-w-0"
+                              />
+                            </label>
+
+                            <label
+                              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs"
+                              style={{
+                                backgroundColor: "var(--bg-canvas)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              <Globe
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              />
+                              <input
+                                type="text"
+                                value={hdr.website}
+                                onChange={(e) =>
+                                  patchHeader({ website: e.target.value })
+                                }
+                                placeholder="Website"
+                                className="w-full bg-transparent focus:outline-none min-w-0"
+                              />
+                            </label>
+                          </div>
+                        </div>
+
+                        {/* Links Footer Strip */}
+                        <div
+                          className="px-4 py-2 border-t flex flex-wrap items-center gap-2"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <span
+                            className="text-[11px] font-medium shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Links
+                          </span>
+                          {hdr.links.map((lnk) => (
+                            <div
+                              key={lnk.id}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              <input
+                                type="text"
+                                value={lnk.label}
+                                onChange={(e) =>
+                                  patchHeader({
+                                    links: hdr.links.map((x) =>
+                                      x.id === lnk.id
+                                        ? { ...x, label: e.target.value }
+                                        : x,
+                                    ),
+                                  })
+                                }
+                                placeholder="Label"
+                                className="w-20 font-medium bg-transparent focus:outline-none"
+                              />
+                              <span style={{ color: "var(--border-subtle)" }}>
+                                /
+                              </span>
+                              <input
+                                type="text"
+                                value={lnk.url}
+                                onChange={(e) =>
+                                  patchHeader({
+                                    links: hdr.links.map((x) =>
+                                      x.id === lnk.id
+                                        ? { ...x, url: e.target.value }
+                                        : x,
+                                    ),
+                                  })
+                                }
+                                placeholder="https://..."
+                                className="w-36 sm:w-44 bg-transparent focus:outline-none"
+                                style={{ color: "var(--text-secondary)" }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  patchHeader({
+                                    links: hdr.links.filter(
+                                      (x) => x.id !== lnk.id,
+                                    ),
+                                  })
+                                }
+                                className="p-0.5 cursor-pointer opacity-70 hover:opacity-100"
+                                style={{ color: "var(--text-muted)" }}
+                                aria-label="Remove link"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              patchHeader({
+                                links: [
+                                  ...hdr.links,
+                                  { id: dossierUid("lnk"), label: "", url: "" },
+                                ],
+                              })
+                            }
+                            className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add link</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <UsageBadgePopover bioId={sum.id} resumes={resumes} onOpenResume={onOpenResume} />
-                        <button
-                          type="button"
-                          onClick={() => patchSum({ pinned: !sum.pinned })}
-                          className="p-1.5 rounded cursor-pointer"
-                          style={{ color: sum.pinned ? "var(--accent)" : "var(--text-muted)" }}
-                          title="Star"
-                        >
-                          <Star className={`w-3.5 h-3.5 ${sum.pinned ? "fill-current" : ""}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              summaries: moveArrayItem(bio.summaries, idx, idx - 1),
-                            })
-                          }
-                          disabled={idx === 0}
-                          className="p-1 rounded disabled:opacity-30 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              summaries: moveArrayItem(bio.summaries, idx, idx + 1),
-                            })
-                          }
-                          disabled={idx === visibleSummaries.length - 1}
-                          className="p-1 rounded disabled:opacity-30 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              summaries: bio.summaries.filter((x) => x.id !== sum.id),
-                            })
-                          }
-                          className="p-1.5 rounded cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                    <textarea
-                      rows={3}
-                      value={sum.text}
-                      onChange={(e) => patchSum({ text: e.target.value })}
-                      className="w-full px-2.5 py-2 rounded border text-xs bg-transparent focus:outline-none leading-relaxed resize-y"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* ================================================================
-              3. CHRONOLOGICAL TIMELINE (EXPERIENCE & EDUCATION)
+              2. SUMMARIES (Auto-sizing inline editor, zero jump, no word count)
               ================================================================ */}
-          <section
-            ref={(el) => {
-              sectionRefs.current["timeline"] = el;
-            }}
-            className="space-y-4"
-          >
-            <div className="flex items-baseline justify-between gap-2 border-b pb-2" style={{ borderColor: "var(--border-subtle)" }}>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Experience & Education Timeline</h2>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Organize separate career or study tracks and view them combined chronologically
-                </p>
+          {activeTab === "summaries" && (
+            <section className="space-y-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    Summaries
+                  </h2>
+                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    Role-tailored career pitches — cards size smoothly to your text
+                  </p>
+                </div>
+                <span
+                  className="text-xs tabular-nums"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {visibleSummaries.length}
+                </span>
               </div>
-              <span className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                {visibleTimeline.length}
-              </span>
-            </div>
 
-            {/* Horizontal Tabs Strip for Multi Separate Timelines */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              <button
-                type="button"
-                onClick={() => setActiveTimelineTab("all")}
-                className="min-h-[34px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border"
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!qaSumText.trim() && !qaSumTag.trim()) return;
+                  const created: BioSummaryItem = {
+                    id: dossierUid("sum"),
+                    titleTag: qaSumTag.trim() || "Summary",
+                    targetRole: qaSumRole.trim(),
+                    text: qaSumText.trim(),
+                    updatedAt: new Date().toISOString(),
+                  };
+                  updateBioAndPropagate({
+                    ...bio,
+                    summaries: [created, ...bio.summaries],
+                  });
+                  setQaSumTag("");
+                  setQaSumRole("");
+                  setQaSumText("");
+                  onToast("Added summary to Bio", "success");
+                }}
+                className="p-3 rounded-xl border space-y-2"
                 style={{
-                  backgroundColor: activeTimelineTab === "all" ? "var(--accent)" : "var(--bg-surface)",
-                  borderColor: activeTimelineTab === "all" ? "var(--accent)" : "var(--border-subtle)",
-                  color: activeTimelineTab === "all" ? "var(--accent-fg)" : "var(--text-secondary)",
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
                 }}
               >
-                All
-              </button>
-              {bio.timelineTracks.map((tr) => (
-                <div key={tr.id} className="inline-flex items-center shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTimelineTab(tr.id)}
-                    className="min-h-[34px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border inline-flex items-center gap-1.5"
-                    style={{
-                      backgroundColor: activeTimelineTab === tr.id ? "var(--accent)" : "var(--bg-surface)",
-                      borderColor: activeTimelineTab === tr.id ? "var(--accent)" : "var(--border-subtle)",
-                      color: activeTimelineTab === tr.id ? "var(--accent-fg)" : "var(--text-secondary)",
-                    }}
-                  >
-                    <span>{tr.label}</span>
-                  </button>
-                </div>
-              ))}
-              {addingTrack ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!newTrackTitle.trim()) {
-                      setAddingTrack(false);
-                      return;
-                    }
-                    const newTrack = { id: dossierUid("trk"), label: newTrackTitle.trim() };
-                    updateBioAndPropagate({
-                      ...bio,
-                      timelineTracks: [...bio.timelineTracks, newTrack],
-                    });
-                    setActiveTimelineTab(newTrack.id);
-                    setNewTrackTitle("");
-                    setAddingTrack(false);
-                  }}
-                  className="inline-flex items-center gap-1 shrink-0"
-                >
+                <div className="flex flex-wrap gap-2">
                   <input
                     type="text"
-                    value={newTrackTitle}
-                    onChange={(e) => setNewTrackTitle(e.target.value)}
-                    placeholder="Timeline name..."
-                    autoFocus
-                    className="w-32 px-2 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                    value={qaSumTag}
+                    onChange={(e) => setQaSumTag(e.target.value)}
+                    placeholder="Title tag (e.g. Systems Focus)"
+                    className="flex-1 min-w-[150px] px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  />
+                  <input
+                    type="text"
+                    value={qaSumRole}
+                    onChange={(e) => setQaSumRole(e.target.value)}
+                    placeholder="Target role (e.g. Staff Frontend)"
+                    className="flex-1 min-w-[150px] px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  />
+                </div>
+                <div className="flex gap-2 items-end">
+                  <AutoResizeTextarea
+                    value={qaSumText}
+                    onChange={setQaSumText}
+                    placeholder="Write a concise career summary pitch..."
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border text-xs"
                     style={{ borderColor: "var(--border-subtle)" }}
                   />
                   <button
                     type="submit"
-                    className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium cursor-pointer"
-                    style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+                    className="min-h-[34px] px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
                   >
-                    Add
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Pitch</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setAddingTrack(false)}
-                    className="p-1 cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </form>
+                </div>
+              </form>
+
+              {visibleSummaries.length === 0 ? (
+                <EmptyTabState label="No summaries match your filters yet." />
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingTrack(true)}
-                  className="min-h-[34px] px-2.5 rounded-lg border border-dashed text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 cursor-pointer"
-                  style={{ borderColor: "var(--border-subtle)", color: "var(--text-muted)" }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New Timeline</span>
-                </button>
-              )}
-            </div>
+                <div className="space-y-3">
+                  {visibleSummaries.map((sum, idx) => {
+                    const patchSum = (patch: Partial<BioSummaryItem>) => {
+                      const nextBio: DossierBio = {
+                        ...bio,
+                        summaries: bio.summaries.map((x) =>
+                          x.id === sum.id
+                            ? {
+                                ...x,
+                                ...patch,
+                                updatedAt: new Date().toISOString(),
+                              }
+                            : x,
+                        ),
+                      };
+                      updateBioAndPropagate(nextBio, sum.id);
+                    };
 
-            {/* Quick Add Bar for Timeline Entry */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!qaTlTitle.trim() && !qaTlOrg.trim()) return;
-                const [start = "", end = ""] = qaTlDates.split(/[-–]/).map((s) => s.trim());
-                const trackId =
-                  activeTimelineTab !== "all"
-                    ? activeTimelineTab
-                    : qaTlKind === "education"
-                      ? bio.timelineTracks.find((t) => t.id === "track-education")?.id ??
-                        bio.timelineTracks[0]?.id ??
-                        "track-education"
-                      : bio.timelineTracks[0]?.id ?? "track-tech";
-                const created: BioTimelineEntry = {
-                  id: dossierUid("tl"),
-                  kind: qaTlKind,
-                  trackId,
-                  title: qaTlTitle.trim() || (qaTlKind === "education" ? "Degree" : "Role Title"),
-                  organization: qaTlOrg.trim(),
-                  location: "",
-                  startDate: start,
-                  endDate: end,
-                  current: end.toLowerCase() === "present",
-                  summary: "",
-                  bullets: [],
-                  tags: [],
-                  updatedAt: new Date().toISOString(),
-                };
-                updateBioAndPropagate({
-                  ...bio,
-                  timelineEntries: [created, ...bio.timelineEntries],
-                });
-                setQaTlTitle("");
-                setQaTlOrg("");
-                setQaTlDates("");
-                onToast("Added timeline entry to Bio", "success");
-              }}
-              className="p-2.5 rounded-lg border flex flex-wrap items-center gap-2"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <select
-                value={qaTlKind}
-                onChange={(e) => setQaTlKind(e.target.value as BioTimelineEntryKind)}
-                className="px-2 py-1.5 rounded border text-xs bg-transparent focus:outline-none cursor-pointer"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <option value="experience">Experience</option>
-                <option value="education">Education</option>
-              </select>
-              <input
-                type="text"
-                value={qaTlTitle}
-                onChange={(e) => setQaTlTitle(e.target.value)}
-                placeholder={qaTlKind === "education" ? "Degree / Program" : "Role / Title"}
-                className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <input
-                type="text"
-                value={qaTlOrg}
-                onChange={(e) => setQaTlOrg(e.target.value)}
-                placeholder={qaTlKind === "education" ? "Institution" : "Company / Org"}
-                className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <input
-                type="text"
-                value={qaTlDates}
-                onChange={(e) => setQaTlDates(e.target.value)}
-                placeholder="2022-04 - Present"
-                className="w-36 px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <button
-                type="submit"
-                className="min-h-[34px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
-                style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add</span>
-              </button>
-            </form>
-
-            {/* Timeline Cards Spine */}
-            <div className="relative pl-5 space-y-3">
-              <div
-                className="absolute left-1.5 top-2 bottom-2 w-px"
-                style={{ backgroundColor: "var(--border-subtle)" }}
-                aria-hidden="true"
-              />
-              {visibleTimeline.map((entry, idx) => {
-                const patchEntry = (patch: Partial<BioTimelineEntry>) => {
-                  const nextBio: DossierBio = {
-                    ...bio,
-                    timelineEntries: bio.timelineEntries.map((x) =>
-                      x.id === entry.id
-                        ? { ...x, ...patch, updatedAt: new Date().toISOString() }
-                        : x,
-                    ),
-                  };
-                  updateBioAndPropagate(nextBio, entry.id);
-                };
-                return (
-                  <div
-                    key={entry.id}
-                    draggable
-                    onDragStart={() => setDragItem({ section: "timeline", index: idx })}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
-                      if (!dragItem || dragItem.section !== "timeline") return;
+                    const moveSumSibling = (delta: -1 | 1) => {
+                      const sibling = visibleSummaries[idx + delta];
+                      if (!sibling) return;
+                      const fromIdx = bio.summaries.findIndex(
+                        (x) => x.id === sum.id,
+                      );
+                      const toIdx = bio.summaries.findIndex(
+                        (x) => x.id === sibling.id,
+                      );
                       updateBioAndPropagate({
                         ...bio,
-                        timelineEntries: moveArrayItem(bio.timelineEntries, dragItem.index, idx),
+                        summaries: moveArrayItem(bio.summaries, fromIdx, toIdx),
                       });
-                      setDragItem(null);
-                    }}
-                    className="relative p-3.5 rounded-xl border space-y-2.5"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    {/* Spine marker */}
-                    <span
-                      className="absolute -left-[18px] top-5 w-2 h-2 rounded-full border"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--text-secondary)",
-                      }}
-                      aria-hidden="true"
-                    />
+                    };
 
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs">
-                        <GripVertical className="w-3.5 h-3.5 shrink-0 cursor-grab" style={{ color: "var(--text-muted)" }} />
-                        <select
-                          value={entry.kind}
-                          onChange={(e) => patchEntry({ kind: e.target.value as BioTimelineEntryKind })}
-                          className="text-xs font-medium bg-transparent focus:outline-none cursor-pointer"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          <option value="experience">Experience</option>
-                          <option value="education">Education</option>
-                        </select>
-                        <span style={{ color: "var(--text-muted)" }}>·</span>
-                        <select
-                          value={entry.trackId}
-                          onChange={(e) => patchEntry({ trackId: e.target.value })}
-                          className="text-xs bg-transparent focus:outline-none cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {bio.timelineTracks.map((tr) => (
-                            <option key={tr.id} value={tr.id}>
-                              {tr.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <UsageBadgePopover bioId={entry.id} resumes={resumes} onOpenResume={onOpenResume} />
-                        <button
-                          type="button"
-                          onClick={() => patchEntry({ pinned: !entry.pinned })}
-                          className="p-1.5 rounded cursor-pointer"
-                          style={{ color: entry.pinned ? "var(--accent)" : "var(--text-muted)" }}
-                        >
-                          <Star className={`w-3.5 h-3.5 ${entry.pinned ? "fill-current" : ""}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              timelineEntries: moveArrayItem(bio.timelineEntries, idx, idx - 1),
-                            })
-                          }
-                          disabled={idx === 0}
-                          className="p-1 rounded disabled:opacity-30 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              timelineEntries: moveArrayItem(bio.timelineEntries, idx, idx + 1),
-                            })
-                          }
-                          disabled={idx === visibleTimeline.length - 1}
-                          className="p-1 rounded disabled:opacity-30 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              timelineEntries: bio.timelineEntries.filter((x) => x.id !== entry.id),
-                            })
-                          }
-                          className="p-1.5 rounded cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
-                      <input
-                        type="text"
-                        value={entry.title}
-                        onChange={(e) => patchEntry({ title: e.target.value })}
-                        placeholder="Title / Degree"
-                        className="px-2.5 py-1.5 rounded border font-medium bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={entry.organization}
-                        onChange={(e) => patchEntry({ organization: e.target.value })}
-                        placeholder="Company / School"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={entry.location}
-                        onChange={(e) => patchEntry({ location: e.target.value })}
-                        placeholder="Location"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={entry.startDate}
-                          onChange={(e) => patchEntry({ startDate: e.target.value })}
-                          placeholder="Start"
-                          className="w-1/2 px-2 py-1.5 rounded border bg-transparent focus:outline-none tabular-nums"
-                          style={{ borderColor: "var(--border-subtle)" }}
-                        />
-                        <input
-                          type="text"
-                          value={entry.current ? "Present" : entry.endDate}
-                          onChange={(e) =>
-                            patchEntry({
-                              endDate: e.target.value,
-                              current: e.target.value.toLowerCase() === "present",
-                            })
-                          }
-                          placeholder="End"
-                          className="w-1/2 px-2 py-1.5 rounded border bg-transparent focus:outline-none tabular-nums"
-                          style={{ borderColor: "var(--border-subtle)" }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Optional Summary & Bullets */}
-                    <input
-                      type="text"
-                      value={entry.summary ?? ""}
-                      onChange={(e) => patchEntry({ summary: e.target.value })}
-                      placeholder="Optional 1-line summary or coursework..."
-                      className="w-full px-2.5 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                      style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
-                    />
-
-                    <div className="space-y-1.5 pt-1">
-                      {entry.bullets.map((bul, bIdx) => (
-                        <div key={bul.id} className="flex items-start gap-1.5">
-                          <span className="mt-1.5 text-xs" style={{ color: "var(--text-muted)" }}>
-                            •
-                          </span>
-                          <input
-                            type="text"
-                            value={bul.text}
-                            onChange={(e) =>
-                              patchEntry({
-                                bullets: entry.bullets.map((b) =>
-                                  b.id === bul.id ? { ...b, text: e.target.value } : b,
-                                ),
-                              })
-                            }
-                            placeholder="Achievement or responsibility bullet..."
-                            className="flex-1 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              patchEntry({
-                                bullets: moveArrayItem(entry.bullets, bIdx, bIdx - 1),
-                              })
-                            }
-                            disabled={bIdx === 0}
-                            className="p-1 disabled:opacity-30 cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <ChevronUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              patchEntry({
-                                bullets: entry.bullets.filter((b) => b.id !== bul.id),
-                              })
-                            }
-                            className="p-1 cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchEntry({
-                            bullets: [...entry.bullets, { id: dossierUid("bb"), text: "" }],
-                          })
+                    return (
+                      <article
+                        key={sum.id}
+                        draggable
+                        onDragStart={() =>
+                          setDragItem({ section: "summaries", id: sum.id })
                         }
-                        className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Add bullet</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* ================================================================
-              4. PROJECTS
-              ================================================================ */}
-          <section
-            ref={(el) => {
-              sectionRefs.current["projects"] = el;
-            }}
-            className="space-y-4"
-          >
-            <div className="flex items-baseline justify-between gap-2 border-b pb-2" style={{ borderColor: "var(--border-subtle)" }}>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Projects</h2>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Links, tech stack tags, and impact bullets
-                </p>
-              </div>
-              <span className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                {visibleProjects.length}
-              </span>
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!qaProjName.trim()) return;
-                const created: BioProjectItem = {
-                  id: dossierUid("prj"),
-                  name: qaProjName.trim(),
-                  roleOrContext: "",
-                  timeframe: qaProjTime.trim(),
-                  summary: qaProjSummary.trim(),
-                  links: [],
-                  techStack: [],
-                  bullets: [],
-                  updatedAt: new Date().toISOString(),
-                };
-                updateBioAndPropagate({ ...bio, projects: [created, ...bio.projects] });
-                setQaProjName("");
-                setQaProjTime("");
-                setQaProjSummary("");
-                onToast("Added project to Bio", "success");
-              }}
-              className="p-2.5 rounded-lg border flex flex-wrap items-center gap-2"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <input
-                type="text"
-                value={qaProjName}
-                onChange={(e) => setQaProjName(e.target.value)}
-                placeholder="Project name"
-                className="w-44 px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <input
-                type="text"
-                value={qaProjTime}
-                onChange={(e) => setQaProjTime(e.target.value)}
-                placeholder="Year / Dates"
-                className="w-28 px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <input
-                type="text"
-                value={qaProjSummary}
-                onChange={(e) => setQaProjSummary(e.target.value)}
-                placeholder="1-line summary..."
-                className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <button
-                type="submit"
-                className="min-h-[34px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
-                style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add</span>
-              </button>
-            </form>
-
-            <div className="space-y-3">
-              {visibleProjects.map((proj, idx) => {
-                const patchProj = (patch: Partial<BioProjectItem>) => {
-                  const nextBio: DossierBio = {
-                    ...bio,
-                    projects: bio.projects.map((x) =>
-                      x.id === proj.id ? { ...x, ...patch, updatedAt: new Date().toISOString() } : x,
-                    ),
-                  };
-                  updateBioAndPropagate(nextBio, proj.id);
-                };
-                return (
-                  <div
-                    key={proj.id}
-                    draggable
-                    onDragStart={() => setDragItem({ section: "projects", index: idx })}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
-                      if (!dragItem || dragItem.section !== "projects") return;
-                      updateBioAndPropagate({
-                        ...bio,
-                        projects: moveArrayItem(bio.projects, dragItem.index, idx),
-                      });
-                      setDragItem(null);
-                    }}
-                    className="p-3.5 rounded-xl border space-y-2.5"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-1 min-w-[200px]">
-                        <GripVertical className="w-3.5 h-3.5 shrink-0 cursor-grab" style={{ color: "var(--text-muted)" }} />
-                        <input
-                          type="text"
-                          value={proj.name}
-                          onChange={(e) => patchProj({ name: e.target.value })}
-                          placeholder="Project Name"
-                          className="text-sm font-semibold bg-transparent focus:outline-none min-w-0 flex-1"
-                        />
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <UsageBadgePopover bioId={proj.id} resumes={resumes} onOpenResume={onOpenResume} />
-                        <button
-                          type="button"
-                          onClick={() => patchProj({ pinned: !proj.pinned })}
-                          className="p-1.5 rounded cursor-pointer"
-                          style={{ color: proj.pinned ? "var(--accent)" : "var(--text-muted)" }}
-                        >
-                          <Star className={`w-3.5 h-3.5 ${proj.pinned ? "fill-current" : ""}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              projects: moveArrayItem(bio.projects, idx, idx - 1),
-                            })
-                          }
-                          disabled={idx === 0}
-                          className="p-1 rounded disabled:opacity-30 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              projects: moveArrayItem(bio.projects, idx, idx + 1),
-                            })
-                          }
-                          disabled={idx === visibleProjects.length - 1}
-                          className="p-1 rounded disabled:opacity-30 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              projects: bio.projects.filter((x) => x.id !== proj.id),
-                            })
-                          }
-                          className="p-1.5 rounded cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      <input
-                        type="text"
-                        value={proj.roleOrContext}
-                        onChange={(e) => patchProj({ roleOrContext: e.target.value })}
-                        placeholder="Role or context"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={proj.timeframe}
-                        onChange={(e) => patchProj({ timeframe: e.target.value })}
-                        placeholder="Timeframe"
-                        className="px-2.5 py-1.5 rounded border bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                    </div>
-
-                    <input
-                      type="text"
-                      value={proj.summary}
-                      onChange={(e) => patchProj({ summary: e.target.value })}
-                      placeholder="Concise project summary..."
-                      className="w-full px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    />
-
-                    {/* Tech stack input */}
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                        Stack:
-                      </span>
-                      {proj.techStack.map((tag, tIdx) => (
-                        <button
-                          key={`${tag}-${tIdx}`}
-                          type="button"
-                          onClick={() =>
-                            patchProj({ techStack: proj.techStack.filter((_, i) => i !== tIdx) })
-                          }
-                          className="px-2 py-0.5 rounded border text-[11px] inline-flex items-center gap-1 cursor-pointer hover:opacity-75"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                          title="Remove tag"
-                        >
-                          <span>{tag}</span>
-                          <X className="w-2.5 h-2.5" />
-                        </button>
-                      ))}
-                      <input
-                        type="text"
-                        placeholder="+ Add tech (Enter)"
-                        className="px-2 py-0.5 rounded border text-[11px] bg-transparent focus:outline-none w-32"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === ",") {
-                            e.preventDefault();
-                            const val = e.currentTarget.value.trim().replace(/,$/, "");
-                            if (val && !proj.techStack.includes(val)) {
-                              patchProj({ techStack: [...proj.techStack, val] });
-                            }
-                            e.currentTarget.value = "";
-                          }
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={() => {
+                          if (!dragItem || dragItem.section !== "summaries")
+                            return;
+                          const fromIdx = bio.summaries.findIndex(
+                            (x) => x.id === dragItem.id,
+                          );
+                          const toIdx = bio.summaries.findIndex(
+                            (x) => x.id === sum.id,
+                          );
+                          updateBioAndPropagate({
+                            ...bio,
+                            summaries: moveArrayItem(
+                              bio.summaries,
+                              fromIdx,
+                              toIdx,
+                            ),
+                          });
+                          setDragItem(null);
                         }}
-                      />
-                    </div>
+                        className="rounded-xl border overflow-hidden transition-shadow hover:shadow-sm"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {/* Editorial Header Bar */}
+                        <div
+                          className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: "var(--bg-canvas)",
+                          }}
+                        >
+                          <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                            <GripVertical
+                              className="w-3.5 h-3.5 shrink-0 cursor-grab"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                            <input
+                              type="text"
+                              value={sum.titleTag}
+                              onChange={(e) =>
+                                patchSum({ titleTag: e.target.value })
+                              }
+                              placeholder="Title tag"
+                              className="text-xs font-semibold bg-transparent focus:outline-none min-w-[90px] max-w-[180px] rounded px-1.5 py-0.5 focus:bg-[var(--bg-surface)]"
+                            />
+                            <span style={{ color: "var(--text-muted)" }}>·</span>
+                            <input
+                              type="text"
+                              value={sum.targetRole}
+                              onChange={(e) =>
+                                patchSum({ targetRole: e.target.value })
+                              }
+                              placeholder="Target role"
+                              className="text-xs bg-transparent focus:outline-none flex-1 min-w-[120px] rounded px-1.5 py-0.5 focus:bg-[var(--bg-surface)]"
+                              style={{ color: "var(--text-secondary)" }}
+                            />
+                          </div>
 
-                    {/* Links */}
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      {proj.links.map((lnk) => (
-                        <div key={lnk.id} className="flex items-center gap-1">
-                          <input
-                            type="text"
-                            value={lnk.label}
-                            onChange={(e) =>
-                              patchProj({
-                                links: proj.links.map((l) =>
-                                  l.id === lnk.id ? { ...l, label: e.target.value } : l,
-                                ),
-                              })
-                            }
-                            placeholder="GitHub"
-                            className="w-20 px-2 py-1 rounded border text-[11px] bg-transparent focus:outline-none"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          />
-                          <input
-                            type="text"
-                            value={lnk.url}
-                            onChange={(e) =>
-                              patchProj({
-                                links: proj.links.map((l) =>
-                                  l.id === lnk.id ? { ...l, url: e.target.value } : l,
-                                ),
-                              })
-                            }
-                            placeholder="https://..."
-                            className="w-40 px-2 py-1 rounded border text-[11px] bg-transparent focus:outline-none"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          />
-                          {lnk.url && (
-                            <a
-                              href={lnk.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="p-1"
+                          <div className="flex items-center gap-1 shrink-0">
+                            <UsageBadgePopover
+                              bioId={sum.id}
+                              resumes={resumes}
+                              onOpenResume={onOpenResume}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => patchSum({ pinned: !sum.pinned })}
+                              className="p-1.5 rounded cursor-pointer"
+                              style={{
+                                color: sum.pinned
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                              title="Star"
+                            >
+                              <Star
+                                className={`w-3.5 h-3.5 ${sum.pinned ? "fill-current" : ""}`}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveSumSibling(-1)}
+                              disabled={idx === 0}
+                              className="p-1 rounded disabled:opacity-30 cursor-pointer"
                               style={{ color: "var(--text-muted)" }}
                             >
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              patchProj({ links: proj.links.filter((l) => l.id !== lnk.id) })
-                            }
-                            className="p-1 cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveSumSibling(1)}
+                              disabled={idx === visibleSummaries.length - 1}
+                              className="p-1 rounded disabled:opacity-30 cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBioAndPropagate({
+                                  ...bio,
+                                  summaries: bio.summaries.filter(
+                                    (x) => x.id !== sum.id,
+                                  ),
+                                })
+                              }
+                              className="p-1.5 rounded cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchProj({
-                            links: [...proj.links, { id: dossierUid("pl"), label: "Link", url: "" }],
-                          })
-                        }
-                        className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Add link</span>
-                      </button>
-                    </div>
 
-                    {/* Impact Bullets */}
-                    <div className="space-y-1.5">
-                      {proj.bullets.map((bul) => (
-                        <div key={bul.id} className="flex items-center gap-1.5">
-                          <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-                            •
-                          </span>
-                          <input
-                            type="text"
-                            value={bul.text}
-                            onChange={(e) =>
-                              patchProj({
-                                bullets: proj.bullets.map((b) =>
-                                  b.id === bul.id ? { ...b, text: e.target.value } : b,
-                                ),
-                              })
+                        {/* Zero-jump content-sized Editorial Pitch Editor (no word count) */}
+                        <div className="px-4 py-3">
+                          <AutoResizeTextarea
+                            value={sum.text}
+                            onChange={(nextText) =>
+                              patchSum({ text: nextText })
                             }
-                            placeholder="Impact bullet..."
-                            className="flex-1 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                            style={{ borderColor: "var(--border-subtle)" }}
+                            placeholder="Write your role-tailored pitch..."
+                            className="text-sm leading-relaxed rounded-lg px-2 -mx-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)] transition-colors"
+                            style={{ color: "var(--text-primary)" }}
                           />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              patchProj({ bullets: proj.bullets.filter((b) => b.id !== bul.id) })
-                            }
-                            className="p-1 cursor-pointer"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
                         </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchProj({
-                            bullets: [...proj.bullets, { id: dossierUid("pb"), text: "" }],
-                          })
-                        }
-                        className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
-                        style={{ color: "var(--accent)" }}
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Add bullet</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* ================================================================
-              5. SKILLS (CATEGORIZED GROUPS WITH INDIVIDUAL CLICKABLE TAGS)
+              3. EXPERIENCE (Dedicated split timeline tab)
               ================================================================ */}
-          <section
-            ref={(el) => {
-              sectionRefs.current["skills"] = el;
-            }}
-            className="space-y-4"
-          >
-            <div className="flex items-baseline justify-between gap-2 border-b pb-2" style={{ borderColor: "var(--border-subtle)" }}>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Skills</h2>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Categorized skill groups—each skill slots individually into any resume
-                </p>
-              </div>
-              <span className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                {visibleSkillGroups.reduce((acc, g) => acc + g.skills.length, 0)} skills
-              </span>
-            </div>
+          {activeTab === "experience" && renderTimelineSection("experience")}
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!qaSkillCat.trim()) return;
-                const tokens = qaSkillTokens
-                  .split(/[,;]+/)
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-                  .map((name) => ({ id: dossierUid("sk"), name }));
-                const created: BioSkillGroup = {
-                  id: dossierUid("skg"),
-                  category: qaSkillCat.trim(),
-                  skills: tokens,
-                  updatedAt: new Date().toISOString(),
-                };
-                updateBioAndPropagate({ ...bio, skillGroups: [...bio.skillGroups, created] });
-                setQaSkillCat("");
-                setQaSkillTokens("");
-                onToast("Added skill group to Bio", "success");
-              }}
-              className="p-2.5 rounded-lg border flex flex-wrap items-center gap-2"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <input
-                type="text"
-                value={qaSkillCat}
-                onChange={(e) => setQaSkillCat(e.target.value)}
-                placeholder="Category (e.g. Cloud & DevOps)"
-                className="w-48 px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <input
-                type="text"
-                value={qaSkillTokens}
-                onChange={(e) => setQaSkillTokens(e.target.value)}
-                placeholder="Comma-separated skills (e.g. Docker, AWS, Terraform)"
-                className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <button
-                type="submit"
-                className="min-h-[34px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
-                style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Group</span>
-              </button>
-            </form>
+          {/* ================================================================
+              4. PROJECTS (Redesigned header-band cards + Sort dropdown)
+              ================================================================ */}
+          {activeTab === "projects" && (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    Projects
+                  </h2>
+                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    Links, tech stack tags, and impact bullets
+                  </p>
+                </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {visibleSkillGroups.map((grp, idx) => {
-                const addSkillToGroup = () => {
-                  const raw = (skillInputs[grp.id] || "").trim();
-                  if (!raw) return;
-                  const newTokens = raw
-                    .split(/[,;]+/)
-                    .map((s) => s.trim())
-                    .filter(Boolean)
-                    .map((name) => ({ id: dossierUid("sk"), name }));
-                  const nextBio: DossierBio = {
-                    ...bio,
-                    skillGroups: bio.skillGroups.map((g) =>
-                      g.id === grp.id
-                        ? { ...g, skills: [...g.skills, ...newTokens], updatedAt: new Date().toISOString() }
-                        : g,
-                    ),
-                  };
-                  updateBioAndPropagate(nextBio);
-                  setSkillInputs((p) => ({ ...p, [grp.id]: "" }));
-                };
-
-                return (
-                  <div
-                    key={grp.id}
-                    draggable
-                    onDragStart={() => setDragItem({ section: "skills", index: idx })}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
-                      if (!dragItem || dragItem.section !== "skills") return;
-                      updateBioAndPropagate({
-                        ...bio,
-                        skillGroups: moveArrayItem(bio.skillGroups, dragItem.index, idx),
-                      });
-                      setDragItem(null);
-                    }}
-                    className="p-3.5 rounded-xl border space-y-2.5"
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <label
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
                     }}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                        <GripVertical className="w-3.5 h-3.5 shrink-0 cursor-grab" style={{ color: "var(--text-muted)" }} />
-                        <input
-                          type="text"
-                          value={grp.category}
-                          onChange={(e) => {
-                            const nextBio: DossierBio = {
-                              ...bio,
-                              skillGroups: bio.skillGroups.map((g) =>
-                                g.id === grp.id
-                                  ? { ...g, category: e.target.value, updatedAt: new Date().toISOString() }
-                                  : g,
-                              ),
-                            };
-                            onCommit(nextBio);
-                          }}
-                          className="text-xs font-semibold bg-transparent focus:outline-none min-w-0 flex-1"
-                        />
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              skillGroups: bio.skillGroups.map((g) =>
-                                g.id === grp.id ? { ...g, pinned: !g.pinned } : g,
-                              ),
-                            })
-                          }
-                          className="p-1 cursor-pointer"
-                          style={{ color: grp.pinned ? "var(--accent)" : "var(--text-muted)" }}
-                        >
-                          <Star className={`w-3.5 h-3.5 ${grp.pinned ? "fill-current" : ""}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateBioAndPropagate({
-                              ...bio,
-                              skillGroups: bio.skillGroups.filter((g) => g.id !== grp.id),
-                            })
-                          }
-                          className="p-1 cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {grp.skills.map((tok) => (
-                        <div
-                          key={tok.id}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <input
-                            type="text"
-                            value={tok.name}
-                            onChange={(e) => {
-                              const nextBio: DossierBio = {
-                                ...bio,
-                                skillGroups: bio.skillGroups.map((g) =>
-                                  g.id === grp.id
-                                    ? {
-                                        ...g,
-                                        skills: g.skills.map((s) =>
-                                          s.id === tok.id ? { ...s, name: e.target.value } : s,
-                                        ),
-                                      }
-                                    : g,
-                                ),
-                              };
-                              updateBioAndPropagate(nextBio, tok.id);
-                            }}
-                            style={{ width: `${Math.max(4, tok.name.length + 1)}ch` }}
-                            className="bg-transparent text-xs focus:outline-none max-w-[160px]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateBioAndPropagate({
-                                ...bio,
-                                skillGroups: bio.skillGroups.map((g) =>
-                                  g.id === grp.id
-                                    ? { ...g, skills: g.skills.filter((s) => s.id !== tok.id) }
-                                    : g,
-                                ),
-                              })
-                            }
-                            className="opacity-60 hover:opacity-100 cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={skillInputs[grp.id] || ""}
-                        onChange={(e) =>
-                          setSkillInputs((p) => ({ ...p, [grp.id]: e.target.value }))
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            addSkillToGroup();
-                          }
-                        }}
-                        placeholder="Add skill + Enter..."
-                        className="flex-1 px-2.5 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <button
-                        type="button"
-                        onClick={addSkillToGroup}
-                        className="min-h-[28px] px-2.5 rounded border text-xs font-medium cursor-pointer"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        Add
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* ================================================================
-              6. CUSTOM SECTIONS (4 FIELD STRUCTURES)
-              ================================================================ */}
-          <section className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: "var(--border-subtle)" }}>
-              <div>
-                <h2 className="text-base font-semibold tracking-tight">Custom Sections</h2>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Create custom sections formatted as Entries, Tag Groups, Prose, or Key-Value Pairs
-                </p>
+                    <ArrowUpDown
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                    <span
+                      className="text-[11px] font-medium"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Sort:
+                    </span>
+                    <select
+                      value={projectSort}
+                      onChange={(e) =>
+                        setProjectSort(e.target.value as ProjectSortMode)
+                      }
+                      className="text-xs font-medium bg-transparent focus:outline-none cursor-pointer"
+                      aria-label="Sort projects"
+                    >
+                      <option value="manual">Manual Order</option>
+                      <option value="timeframe-desc">Timeframe Newest</option>
+                      <option value="name-asc">Name A–Z</option>
+                      <option value="updated-desc">Recently Updated</option>
+                    </select>
+                  </label>
+                  <span
+                    className="text-xs tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {visibleProjects.length}
+                  </span>
+                </div>
               </div>
+
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!qaCustomTitle.trim()) return;
-                  const created: BioCustomSection = {
-                    id: dossierUid("csec"),
-                    title: qaCustomTitle.trim(),
-                    structure: qaCustomStructure,
-                    entries: [],
-                    tags: [],
-                    prose: [],
-                    kv: [],
+                  if (!qaProjName.trim()) return;
+                  const created: BioProjectItem = {
+                    id: dossierUid("prj"),
+                    name: qaProjName.trim(),
+                    roleOrContext: "",
+                    timeframe: qaProjTime.trim(),
+                    summary: qaProjSummary.trim(),
+                    links: [],
+                    techStack: [],
+                    bullets: [],
                     updatedAt: new Date().toISOString(),
                   };
                   updateBioAndPropagate({
                     ...bio,
-                    customSections: [...bio.customSections, created],
+                    projects: [created, ...bio.projects],
                   });
-                  setQaCustomTitle("");
-                  onToast("Created custom Bio section", "success");
+                  setQaProjName("");
+                  setQaProjTime("");
+                  setQaProjSummary("");
+                  onToast("Added project to Bio", "success");
                 }}
-                className="flex flex-wrap items-center gap-1.5"
+                className="p-2.5 rounded-xl border flex flex-wrap items-center gap-2"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
               >
                 <input
                   type="text"
-                  value={qaCustomTitle}
-                  onChange={(e) => setQaCustomTitle(e.target.value)}
-                  placeholder="New section title..."
-                  className="w-40 px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                  value={qaProjName}
+                  onChange={(e) => setQaProjName(e.target.value)}
+                  placeholder="Project name"
+                  className="w-44 px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
                   style={{ borderColor: "var(--border-subtle)" }}
                 />
-                <select
-                  value={qaCustomStructure}
-                  onChange={(e) => setQaCustomStructure(e.target.value as BioCustomStructure)}
-                  className="px-2 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none cursor-pointer"
+                <input
+                  type="text"
+                  value={qaProjTime}
+                  onChange={(e) => setQaProjTime(e.target.value)}
+                  placeholder="Year / Dates"
+                  className="w-28 px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
                   style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <option value="entries">Entry Cards</option>
-                  <option value="tags">Tag Groups</option>
-                  <option value="prose">Freeform Text</option>
-                  <option value="kv">Key-Value Pairs</option>
-                </select>
+                />
+                <input
+                  type="text"
+                  value={qaProjSummary}
+                  onChange={(e) => setQaProjSummary(e.target.value)}
+                  placeholder="1-line summary..."
+                  className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                />
                 <button
                   type="submit"
-                  className="min-h-[32px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                  style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+                  className="min-h-[34px] px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Add Section</span>
+                  <span>Add Project</span>
                 </button>
               </form>
-            </div>
 
-            {bio.customSections.map((cs) => (
-              <CustomBioSectionBlock
-                key={cs.id}
-                section={cs}
-                resumes={resumes}
-                pinnedOnly={pinnedOnly}
-                innerRef={(el) => {
-                  sectionRefs.current[`custom-${cs.id}`] = el;
-                }}
-                onOpenResume={onOpenResume}
-                onUpdateSection={(nextSec, changedBioId) => {
-                  const nextBio: DossierBio = {
-                    ...bio,
-                    customSections: bio.customSections.map((x) =>
-                      x.id === cs.id ? nextSec : x,
-                    ),
+              {visibleProjects.length === 0 ? (
+                <EmptyTabState label="No projects match your filters yet." />
+              ) : (
+                <div className="space-y-3.5">
+                  {visibleProjects.map((proj, idx) => {
+                    const patchProj = (patch: Partial<BioProjectItem>) => {
+                      const nextBio: DossierBio = {
+                        ...bio,
+                        projects: bio.projects.map((x) =>
+                          x.id === proj.id
+                            ? {
+                                ...x,
+                                ...patch,
+                                updatedAt: new Date().toISOString(),
+                              }
+                            : x,
+                        ),
+                      };
+                      updateBioAndPropagate(nextBio, proj.id);
+                    };
+
+                    const isManualSort = projectSort === "manual";
+                    const moveProjSibling = (delta: -1 | 1) => {
+                      const sibling = visibleProjects[idx + delta];
+                      if (!sibling) return;
+                      const fromIdx = bio.projects.findIndex(
+                        (x) => x.id === proj.id,
+                      );
+                      const toIdx = bio.projects.findIndex(
+                        (x) => x.id === sibling.id,
+                      );
+                      updateBioAndPropagate({
+                        ...bio,
+                        projects: moveArrayItem(bio.projects, fromIdx, toIdx),
+                      });
+                    };
+
+                    return (
+                      <article
+                        key={proj.id}
+                        draggable={isManualSort}
+                        onDragStart={() => {
+                          if (isManualSort) {
+                            setDragItem({ section: "projects", id: proj.id });
+                          }
+                        }}
+                        onDragOver={(e) => {
+                          if (isManualSort) e.preventDefault();
+                        }}
+                        onDrop={() => {
+                          if (!isManualSort) return;
+                          if (!dragItem || dragItem.section !== "projects")
+                            return;
+                          const fromIdx = bio.projects.findIndex(
+                            (x) => x.id === dragItem.id,
+                          );
+                          const toIdx = bio.projects.findIndex(
+                            (x) => x.id === proj.id,
+                          );
+                          updateBioAndPropagate({
+                            ...bio,
+                            projects: moveArrayItem(
+                              bio.projects,
+                              fromIdx,
+                              toIdx,
+                            ),
+                          });
+                          setDragItem(null);
+                        }}
+                        className="rounded-xl border overflow-hidden transition-shadow hover:shadow-sm"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {/* Clean Header Band: Project Name · Role/Context · Timeframe + Actions */}
+                        <div
+                          className="px-4 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[220px]">
+                            <GripVertical
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                isManualSort
+                                  ? "cursor-grab"
+                                  : "opacity-35 cursor-default"
+                              }`}
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                            <input
+                              type="text"
+                              value={proj.name}
+                              onChange={(e) =>
+                                patchProj({ name: e.target.value })
+                              }
+                              placeholder="Project Name"
+                              className="text-sm font-semibold bg-transparent focus:outline-none min-w-[110px] max-w-[220px] rounded px-1.5 py-0.5 focus:bg-[var(--bg-surface)]"
+                            />
+                            <span style={{ color: "var(--text-muted)" }}>·</span>
+                            <input
+                              type="text"
+                              value={proj.roleOrContext}
+                              onChange={(e) =>
+                                patchProj({ roleOrContext: e.target.value })
+                              }
+                              placeholder="Role / context"
+                              className="text-xs bg-transparent focus:outline-none flex-1 min-w-[110px] rounded px-1.5 py-0.5 focus:bg-[var(--bg-surface)]"
+                              style={{ color: "var(--text-secondary)" }}
+                            />
+                            <span style={{ color: "var(--text-muted)" }}>·</span>
+                            <input
+                              type="text"
+                              value={proj.timeframe}
+                              onChange={(e) =>
+                                patchProj({ timeframe: e.target.value })
+                              }
+                              placeholder="Year / Dates"
+                              className="w-28 text-xs tabular-nums bg-transparent focus:outline-none rounded px-1.5 py-0.5 focus:bg-[var(--bg-surface)]"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <UsageBadgePopover
+                              bioId={proj.id}
+                              resumes={resumes}
+                              onOpenResume={onOpenResume}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchProj({ pinned: !proj.pinned })
+                              }
+                              className="p-1.5 rounded cursor-pointer"
+                              style={{
+                                color: proj.pinned
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                              title={
+                                proj.pinned
+                                  ? "Unstar"
+                                  : "Star for quick slotting"
+                              }
+                            >
+                              <Star
+                                className={`w-3.5 h-3.5 ${proj.pinned ? "fill-current" : ""}`}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveProjSibling(-1)}
+                              disabled={!isManualSort || idx === 0}
+                              className="p-1 rounded disabled:opacity-30 cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                              title={
+                                isManualSort
+                                  ? "Move up"
+                                  : "Switch sort to Manual Order to reorder"
+                              }
+                            >
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveProjSibling(1)}
+                              disabled={
+                                !isManualSort ||
+                                idx === visibleProjects.length - 1
+                              }
+                              className="p-1 rounded disabled:opacity-30 cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                              title={
+                                isManualSort
+                                  ? "Move down"
+                                  : "Switch sort to Manual Order to reorder"
+                              }
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBioAndPropagate({
+                                  ...bio,
+                                  projects: bio.projects.filter(
+                                    (x) => x.id !== proj.id,
+                                  ),
+                                })
+                              }
+                              className="p-1.5 rounded cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                              title="Delete project"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Card Body: Auto-sized Summary + Icon-Labeled Links + Tech Tags + Bullets */}
+                        <div className="px-4 py-3.5 space-y-3">
+                          <AutoResizeTextarea
+                            value={proj.summary}
+                            onChange={(val) => patchProj({ summary: val })}
+                            placeholder="Write concise project summary..."
+                            className="text-xs leading-relaxed rounded-lg px-2 -mx-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)] transition-colors"
+                            style={{ color: "var(--text-primary)" }}
+                          />
+
+                          {/* Icon-labeled Links */}
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span
+                              className="inline-flex items-center gap-1 text-[11px] font-medium mr-1 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <Link2 className="w-3 h-3" />
+                              <span>Links</span>
+                            </span>
+                            {proj.links.map((lnk) => (
+                              <div
+                                key={lnk.id}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border"
+                                style={{
+                                  backgroundColor: "var(--bg-canvas)",
+                                  borderColor: "var(--border-subtle)",
+                                }}
+                              >
+                                <Globe
+                                  className="w-3 h-3 shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                />
+                                <input
+                                  type="text"
+                                  value={lnk.label}
+                                  onChange={(e) =>
+                                    patchProj({
+                                      links: proj.links.map((l) =>
+                                        l.id === lnk.id
+                                          ? { ...l, label: e.target.value }
+                                          : l,
+                                      ),
+                                    })
+                                  }
+                                  placeholder="Label"
+                                  className="w-16 text-[11px] font-medium bg-transparent focus:outline-none"
+                                />
+                                <span style={{ color: "var(--border-subtle)" }}>
+                                  /
+                                </span>
+                                <input
+                                  type="text"
+                                  value={lnk.url}
+                                  onChange={(e) =>
+                                    patchProj({
+                                      links: proj.links.map((l) =>
+                                        l.id === lnk.id
+                                          ? { ...l, url: e.target.value }
+                                          : l,
+                                      ),
+                                    })
+                                  }
+                                  placeholder="https://..."
+                                  className="w-36 text-[11px] bg-transparent focus:outline-none"
+                                  style={{ color: "var(--text-secondary)" }}
+                                />
+                                {lnk.url && (
+                                  <a
+                                    href={lnk.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="p-0.5 hover:opacity-80"
+                                    style={{ color: "var(--accent)" }}
+                                    title="Open link"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchProj({
+                                      links: proj.links.filter(
+                                        (l) => l.id !== lnk.id,
+                                      ),
+                                    })
+                                  }
+                                  className="p-0.5 cursor-pointer opacity-70 hover:opacity-100"
+                                  style={{ color: "var(--text-muted)" }}
+                                  aria-label="Remove link"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchProj({
+                                  links: [
+                                    ...proj.links,
+                                    {
+                                      id: dossierUid("pl"),
+                                      label: "Repo",
+                                      url: "",
+                                    },
+                                  ],
+                                })
+                              }
+                              className="text-[11px] font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add link</span>
+                            </button>
+                          </div>
+
+                          {/* Tech Stack Tags */}
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span
+                              className="inline-flex items-center gap-1 text-[11px] font-medium mr-1 shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <Code2 className="w-3 h-3" />
+                              <span>Tech</span>
+                            </span>
+                            {proj.techStack.map((tag, tIdx) => (
+                              <button
+                                key={`${tag}-${tIdx}`}
+                                type="button"
+                                onClick={() =>
+                                  patchProj({
+                                    techStack: proj.techStack.filter(
+                                      (_, i) => i !== tIdx,
+                                    ),
+                                  })
+                                }
+                                className="px-2 py-0.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer hover:opacity-75"
+                                style={{
+                                  backgroundColor: "var(--bg-canvas)",
+                                  borderColor: "var(--border-subtle)",
+                                }}
+                                title="Remove tag"
+                              >
+                                <span>{tag}</span>
+                                <X className="w-2.5 h-2.5 opacity-60" />
+                              </button>
+                            ))}
+                            <input
+                              type="text"
+                              placeholder="+ Add tech (Enter)"
+                              className="px-2 py-0.5 rounded-md border text-[11px] bg-transparent focus:outline-none w-32"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === ",") {
+                                  e.preventDefault();
+                                  const val = e.currentTarget.value
+                                    .trim()
+                                    .replace(/,$/, "");
+                                  if (val && !proj.techStack.includes(val)) {
+                                    patchProj({
+                                      techStack: [...proj.techStack, val],
+                                    });
+                                  }
+                                  e.currentTarget.value = "";
+                                }
+                              }}
+                            />
+                          </div>
+
+                          {/* Impact Bullets */}
+                          <div
+                            className="space-y-1.5 pt-2 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            {proj.bullets.map((bul) => (
+                              <div
+                                key={bul.id}
+                                className="flex items-center gap-1.5"
+                              >
+                                <span
+                                  className="text-xs"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  •
+                                </span>
+                                <input
+                                  type="text"
+                                  value={bul.text}
+                                  onChange={(e) =>
+                                    patchProj({
+                                      bullets: proj.bullets.map((b) =>
+                                        b.id === bul.id
+                                          ? { ...b, text: e.target.value }
+                                          : b,
+                                      ),
+                                    })
+                                  }
+                                  placeholder="Impact bullet..."
+                                  className="flex-1 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
+                                  style={{ borderColor: "var(--border-subtle)" }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchProj({
+                                      bullets: proj.bullets.filter(
+                                        (b) => b.id !== bul.id,
+                                      ),
+                                    })
+                                  }
+                                  className="p-1 cursor-pointer"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patchProj({
+                                  bullets: [
+                                    ...proj.bullets,
+                                    { id: dossierUid("pb"), text: "" },
+                                  ],
+                                })
+                              }
+                              className="text-xs font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add bullet</span>
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* ================================================================
+              5. EDUCATION (Dedicated split timeline tab)
+              ================================================================ */}
+          {activeTab === "education" && renderTimelineSection("education")}
+
+          {/* ================================================================
+              6. SKILLS (Fixed-height 2-col cards, exact-fit chips, pinned footer)
+              ================================================================ */}
+          {activeTab === "skills" && (
+            <section className="space-y-4">
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    Skills
+                  </h2>
+                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    Click any skill name to rename inline — each skill slots individually into resumes
+                  </p>
+                </div>
+                <span
+                  className="text-xs tabular-nums"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {visibleSkillGroups.reduce(
+                    (acc, g) => acc + g.skills.length,
+                    0,
+                  )}{" "}
+                  skills
+                </span>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!qaSkillCat.trim()) return;
+                  const tokens = qaSkillTokens
+                    .split(/[,;]+/)
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                    .map((name) => ({ id: dossierUid("sk"), name }));
+                  const created: BioSkillGroup = {
+                    id: dossierUid("skg"),
+                    category: qaSkillCat.trim(),
+                    skills: tokens,
+                    updatedAt: new Date().toISOString(),
                   };
-                  updateBioAndPropagate(nextBio, changedBioId);
-                }}
-                onDeleteSection={() => {
                   updateBioAndPropagate({
                     ...bio,
-                    customSections: bio.customSections.filter((x) => x.id !== cs.id),
+                    skillGroups: [...bio.skillGroups, created],
                   });
+                  setQaSkillCat("");
+                  setQaSkillTokens("");
+                  onToast("Added skill group to Bio", "success");
                 }}
-              />
-            ))}
-          </section>
+                className="p-2.5 rounded-xl border flex flex-wrap items-center gap-2"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <input
+                  type="text"
+                  value={qaSkillCat}
+                  onChange={(e) => setQaSkillCat(e.target.value)}
+                  placeholder="Category (e.g. Cloud & DevOps)"
+                  className="w-48 px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                />
+                <input
+                  type="text"
+                  value={qaSkillTokens}
+                  onChange={(e) => setQaSkillTokens(e.target.value)}
+                  placeholder="Comma-separated skills (e.g. Docker, AWS, Terraform)"
+                  className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                />
+                <button
+                  type="submit"
+                  className="min-h-[34px] px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Group</span>
+                </button>
+              </form>
+
+              {visibleSkillGroups.length === 0 ? (
+                <EmptyTabState label="No skill groups match your filters yet." />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {visibleSkillGroups.map((grp) => {
+                    const addSkillToGroup = () => {
+                      const raw = (skillInputs[grp.id] || "").trim();
+                      if (!raw) return;
+                      const newTokens = raw
+                        .split(/[,;]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                        .map((name) => ({ id: dossierUid("sk"), name }));
+                      const nextBio: DossierBio = {
+                        ...bio,
+                        skillGroups: bio.skillGroups.map((g) =>
+                          g.id === grp.id
+                            ? {
+                                ...g,
+                                skills: [...g.skills, ...newTokens],
+                                updatedAt: new Date().toISOString(),
+                              }
+                            : g,
+                        ),
+                      };
+                      updateBioAndPropagate(nextBio);
+                      setSkillInputs((p) => ({ ...p, [grp.id]: "" }));
+                    };
+
+                    return (
+                      <div
+                        key={grp.id}
+                        draggable
+                        onDragStart={() =>
+                          setDragItem({ section: "skills", id: grp.id })
+                        }
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={() => {
+                          if (!dragItem || dragItem.section !== "skills")
+                            return;
+                          const fromIdx = bio.skillGroups.findIndex(
+                            (x) => x.id === dragItem.id,
+                          );
+                          const toIdx = bio.skillGroups.findIndex(
+                            (x) => x.id === grp.id,
+                          );
+                          updateBioAndPropagate({
+                            ...bio,
+                            skillGroups: moveArrayItem(
+                              bio.skillGroups,
+                              fromIdx,
+                              toIdx,
+                            ),
+                          });
+                          setDragItem(null);
+                        }}
+                        className="h-[280px] rounded-xl border flex flex-col overflow-hidden"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {/* Card Header */}
+                        <div
+                          className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                            <GripVertical
+                              className="w-3.5 h-3.5 shrink-0 cursor-grab"
+                              style={{ color: "var(--text-muted)" }}
+                            />
+                            <input
+                              type="text"
+                              value={grp.category}
+                              onChange={(e) => {
+                                const nextBio: DossierBio = {
+                                  ...bio,
+                                  skillGroups: bio.skillGroups.map((g) =>
+                                    g.id === grp.id
+                                      ? {
+                                          ...g,
+                                          category: e.target.value,
+                                          updatedAt: new Date().toISOString(),
+                                        }
+                                      : g,
+                                  ),
+                                };
+                                onCommit(nextBio);
+                              }}
+                              className="text-xs font-semibold bg-transparent focus:outline-none min-w-0 flex-1"
+                            />
+                            <span
+                              className="text-[11px] tabular-nums shrink-0"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {grp.skills.length}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBioAndPropagate({
+                                  ...bio,
+                                  skillGroups: bio.skillGroups.map((g) =>
+                                    g.id === grp.id
+                                      ? { ...g, pinned: !g.pinned }
+                                      : g,
+                                  ),
+                                })
+                              }
+                              className="p-1 cursor-pointer"
+                              style={{
+                                color: grp.pinned
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                            >
+                              <Star
+                                className={`w-3.5 h-3.5 ${grp.pinned ? "fill-current" : ""}`}
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateBioAndPropagate({
+                                  ...bio,
+                                  skillGroups: bio.skillGroups.filter(
+                                    (g) => g.id !== grp.id,
+                                  ),
+                                })
+                              }
+                              className="p-1 cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Scrollable Skill Chips Area */}
+                        <div className="flex-1 min-h-0 overflow-y-auto p-3.5">
+                          {grp.skills.length === 0 ? (
+                            <div
+                              className="h-full flex items-center justify-center text-xs"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              No skills yet — add one below
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap content-start gap-1.5">
+                              {grp.skills.map((tok) => {
+                                const isEditingChip = editingSkillId === tok.id;
+                                return (
+                                  <div
+                                    key={tok.id}
+                                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-md border text-xs"
+                                    style={{
+                                      backgroundColor: "var(--bg-canvas)",
+                                      borderColor: isEditingChip
+                                        ? "var(--accent)"
+                                        : "var(--border-subtle)",
+                                    }}
+                                  >
+                                    {isEditingChip ? (
+                                      <input
+                                        type="text"
+                                        autoFocus
+                                        value={tok.name}
+                                        onChange={(e) => {
+                                          const nextBio: DossierBio = {
+                                            ...bio,
+                                            skillGroups: bio.skillGroups.map(
+                                              (g) =>
+                                                g.id === grp.id
+                                                  ? {
+                                                      ...g,
+                                                      skills: g.skills.map(
+                                                        (s) =>
+                                                          s.id === tok.id
+                                                            ? {
+                                                                ...s,
+                                                                name: e.target
+                                                                  .value,
+                                                              }
+                                                            : s,
+                                                      ),
+                                                    }
+                                                  : g,
+                                            ),
+                                          };
+                                          updateBioAndPropagate(
+                                            nextBio,
+                                            tok.id,
+                                          );
+                                        }}
+                                        onBlur={() => setEditingSkillId(null)}
+                                        onKeyDown={(e) => {
+                                          if (
+                                            e.key === "Enter" ||
+                                            e.key === "Escape"
+                                          ) {
+                                            setEditingSkillId(null);
+                                          }
+                                        }}
+                                        size={Math.max(1, tok.name.length)}
+                                        className="bg-transparent text-xs font-medium focus:outline-none max-w-[180px]"
+                                      />
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingSkillId(tok.id)
+                                        }
+                                        className="text-xs font-medium whitespace-nowrap cursor-text text-left leading-tight"
+                                        title="Click to rename"
+                                      >
+                                        {tok.name || "Untitled"}
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateBioAndPropagate({
+                                          ...bio,
+                                          skillGroups: bio.skillGroups.map(
+                                            (g) =>
+                                              g.id === grp.id
+                                                ? {
+                                                    ...g,
+                                                    skills: g.skills.filter(
+                                                      (s) => s.id !== tok.id,
+                                                    ),
+                                                  }
+                                                : g,
+                                          ),
+                                        })
+                                      }
+                                      className="opacity-55 hover:opacity-100 cursor-pointer shrink-0"
+                                      aria-label={`Remove ${tok.name}`}
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Pinned Footer Add-Skill Bar */}
+                        <div
+                          className="shrink-0 px-3 py-2 border-t flex items-center gap-1.5"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <input
+                            type="text"
+                            value={skillInputs[grp.id] || ""}
+                            onChange={(e) =>
+                              setSkillInputs((p) => ({
+                                ...p,
+                                [grp.id]: e.target.value,
+                              }))
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                addSkillToGroup();
+                              }
+                            }}
+                            placeholder="Add skill + Enter..."
+                            className="flex-1 min-w-0 px-2.5 py-1 rounded-md border text-xs focus:outline-none"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={addSkillToGroup}
+                            className="min-h-[28px] px-2.5 rounded-md text-xs font-medium cursor-pointer shrink-0"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* ================================================================
+              7. CUSTOM SECTIONS (Single Custom pill showing all custom sections)
+              ================================================================ */}
+          {activeTab === "custom" && (
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold tracking-tight">
+                    Custom Sections
+                  </h2>
+                  <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                    Create custom sections formatted as Entries, Tag Groups, Prose, or Key-Value Pairs
+                  </p>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!qaCustomTitle.trim()) return;
+                    const created: BioCustomSection = {
+                      id: dossierUid("csec"),
+                      title: qaCustomTitle.trim(),
+                      structure: qaCustomStructure,
+                      entries: [],
+                      tags: [],
+                      prose: [],
+                      kv: [],
+                      updatedAt: new Date().toISOString(),
+                    };
+                    updateBioAndPropagate({
+                      ...bio,
+                      customSections: [...bio.customSections, created],
+                    });
+                    setQaCustomTitle("");
+                    onToast("Created custom Bio section", "success");
+                  }}
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={qaCustomTitle}
+                    onChange={(e) => setQaCustomTitle(e.target.value)}
+                    placeholder="New section title..."
+                    className="w-40 px-2.5 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  />
+                  <select
+                    value={qaCustomStructure}
+                    onChange={(e) =>
+                      setQaCustomStructure(e.target.value as BioCustomStructure)
+                    }
+                    className="px-2 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none cursor-pointer"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <option value="entries">Entry Cards</option>
+                    <option value="tags">Tag Groups</option>
+                    <option value="prose">Freeform Text</option>
+                    <option value="kv">Key-Value Pairs</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="min-h-[32px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Section</span>
+                  </button>
+                </form>
+              </div>
+
+              {visibleCustomSections.length === 0 ? (
+                <EmptyTabState label="No custom sections created yet." />
+              ) : (
+                <div className="space-y-4">
+                  {visibleCustomSections.map((cs) => (
+                    <CustomBioSectionBlock
+                      key={cs.id}
+                      section={cs}
+                      resumes={resumes}
+                      pinnedOnly={pinnedOnly}
+                      onOpenResume={onOpenResume}
+                      onUpdateSection={(nextSec, changedBioId) => {
+                        const nextBio: DossierBio = {
+                          ...bio,
+                          customSections: bio.customSections.map((x) =>
+                            x.id === cs.id ? nextSec : x,
+                          ),
+                        };
+                        updateBioAndPropagate(nextBio, changedBioId);
+                      }}
+                      onDeleteSection={() => {
+                        updateBioAndPropagate({
+                          ...bio,
+                          customSections: bio.customSections.filter(
+                            (x) => x.id !== cs.id,
+                          ),
+                        });
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       </div>
 
@@ -2105,7 +3062,11 @@ export const BioView: React.FC<BioViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  triggerDownloadText("kanso-bio.md", bioToMarkdown(bio), "text/markdown");
+                  triggerDownloadText(
+                    "kanso-bio.md",
+                    bioToMarkdown(bio),
+                    "text/markdown",
+                  );
                   onToast("Exported Bio Markdown", "success");
                 }}
                 className="min-h-[36px] px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
@@ -2134,9 +3095,14 @@ export const BioView: React.FC<BioViewProps> = ({
               </button>
             </div>
 
-            <div className="space-y-2 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+            <div
+              className="space-y-2 border-t pt-3"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium">Paste Bio JSON or Markdown to Import</span>
+                <span className="text-xs font-medium">
+                  Paste Bio JSON or Markdown to Import
+                </span>
                 <label
                   className="text-xs font-medium cursor-pointer hover:underline"
                   style={{ color: "var(--accent)" }}
@@ -2169,9 +3135,16 @@ export const BioView: React.FC<BioViewProps> = ({
                     onClick={() => setImportMode("merge")}
                     className="px-2.5 py-1 rounded border cursor-pointer"
                     style={{
-                      backgroundColor: importMode === "merge" ? "var(--accent)" : "transparent",
-                      borderColor: importMode === "merge" ? "var(--accent)" : "var(--border-subtle)",
-                      color: importMode === "merge" ? "var(--accent-fg)" : "var(--text-secondary)",
+                      backgroundColor:
+                        importMode === "merge" ? "var(--accent)" : "transparent",
+                      borderColor:
+                        importMode === "merge"
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      color:
+                        importMode === "merge"
+                          ? "var(--accent-fg)"
+                          : "var(--text-secondary)",
                     }}
                   >
                     Merge with Bio
@@ -2181,9 +3154,18 @@ export const BioView: React.FC<BioViewProps> = ({
                     onClick={() => setImportMode("replace")}
                     className="px-2.5 py-1 rounded border cursor-pointer"
                     style={{
-                      backgroundColor: importMode === "replace" ? "var(--accent)" : "transparent",
-                      borderColor: importMode === "replace" ? "var(--accent)" : "var(--border-subtle)",
-                      color: importMode === "replace" ? "var(--accent-fg)" : "var(--text-secondary)",
+                      backgroundColor:
+                        importMode === "replace"
+                          ? "var(--accent)"
+                          : "transparent",
+                      borderColor:
+                        importMode === "replace"
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      color:
+                        importMode === "replace"
+                          ? "var(--accent-fg)"
+                          : "var(--text-secondary)",
                     }}
                   >
                     Replace Bio
@@ -2204,10 +3186,16 @@ export const BioView: React.FC<BioViewProps> = ({
                         headers: [...parsed.headers, ...bio.headers],
                         summaries: [...parsed.summaries, ...bio.summaries],
                         timelineTracks: bio.timelineTracks,
-                        timelineEntries: [...parsed.timelineEntries, ...bio.timelineEntries],
+                        timelineEntries: [
+                          ...parsed.timelineEntries,
+                          ...bio.timelineEntries,
+                        ],
                         projects: [...parsed.projects, ...bio.projects],
                         skillGroups: [...bio.skillGroups, ...parsed.skillGroups],
-                        customSections: [...bio.customSections, ...parsed.customSections],
+                        customSections: [
+                          ...bio.customSections,
+                          ...parsed.customSections,
+                        ],
                       });
                     }
                     setImportText("");
@@ -2215,7 +3203,10 @@ export const BioView: React.FC<BioViewProps> = ({
                     onToast("Imported Bio items", "success");
                   }}
                   className="min-h-[36px] px-4 rounded-lg text-xs font-medium cursor-pointer"
-                  style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
                 >
                   Import
                 </button>
@@ -2228,11 +3219,22 @@ export const BioView: React.FC<BioViewProps> = ({
   );
 };
 
+const EmptyTabState: React.FC<{ label: string }> = ({ label }) => (
+  <div
+    className="py-12 px-4 rounded-xl border border-dashed text-center text-xs"
+    style={{
+      borderColor: "var(--border-subtle)",
+      color: "var(--text-muted)",
+    }}
+  >
+    {label}
+  </div>
+);
+
 const CustomBioSectionBlock: React.FC<{
   section: BioCustomSection;
   resumes: DossierResume[];
   pinnedOnly: boolean;
-  innerRef: (el: HTMLElement | null) => void;
   onOpenResume: (id: string) => void;
   onUpdateSection: (next: BioCustomSection, changedId?: string) => void;
   onDeleteSection: () => void;
@@ -2240,7 +3242,6 @@ const CustomBioSectionBlock: React.FC<{
   section,
   resumes,
   pinnedOnly,
-  innerRef,
   onOpenResume,
   onUpdateSection,
   onDeleteSection,
@@ -2301,7 +3302,6 @@ const CustomBioSectionBlock: React.FC<{
 
   return (
     <div
-      ref={innerRef}
       className="p-4 rounded-xl border space-y-3"
       style={{
         backgroundColor: "var(--bg-surface)",
@@ -2313,10 +3313,15 @@ const CustomBioSectionBlock: React.FC<{
           <input
             type="text"
             value={section.title}
-            onChange={(e) => onUpdateSection({ ...section, title: e.target.value })}
+            onChange={(e) =>
+              onUpdateSection({ ...section, title: e.target.value })
+            }
             className="text-sm font-semibold bg-transparent focus:outline-none min-w-0 flex-1"
           />
-          <span className="text-xs shrink-0" style={{ color: "var(--text-muted)" }}>
+          <span
+            className="text-xs shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          >
             {section.structure === "entries"
               ? "Entries"
               : section.structure === "tags"
@@ -2337,7 +3342,6 @@ const CustomBioSectionBlock: React.FC<{
         </button>
       </div>
 
-      {/* Inline quick-add tailored to structure */}
       <form onSubmit={addQuickItem} className="flex flex-wrap gap-2">
         <input
           type="text"
@@ -2376,7 +3380,9 @@ const CustomBioSectionBlock: React.FC<{
             type="text"
             value={f3}
             onChange={(e) => setF3(e.target.value)}
-            placeholder={section.structure === "entries" ? "Dates" : "Detail (optional)"}
+            placeholder={
+              section.structure === "entries" ? "Dates" : "Detail (optional)"
+            }
             className="w-32 px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
             style={{ borderColor: "var(--border-subtle)" }}
           />
@@ -2384,13 +3390,15 @@ const CustomBioSectionBlock: React.FC<{
         <button
           type="submit"
           className="min-h-[32px] px-3 rounded-lg text-xs font-medium cursor-pointer"
-          style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+          style={{
+            backgroundColor: "var(--accent)",
+            color: "var(--accent-fg)",
+          }}
         >
           Add
         </button>
       </form>
 
-      {/* Items */}
       <div className="space-y-2">
         {section.structure === "entries" &&
           section.entries
@@ -2401,7 +3409,9 @@ const CustomBioSectionBlock: React.FC<{
                   {
                     ...section,
                     entries: section.entries.map((x) =>
-                      x.id === e.id ? { ...x, ...patch, updatedAt: new Date().toISOString() } : x,
+                      x.id === e.id
+                        ? { ...x, ...patch, updatedAt: new Date().toISOString() }
+                        : x,
                     ),
                   },
                   e.id,
@@ -2411,7 +3421,10 @@ const CustomBioSectionBlock: React.FC<{
                 <div
                   key={e.id}
                   className="p-2.5 rounded-lg border space-y-2"
-                  style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap gap-1.5 flex-1">
@@ -2426,7 +3439,9 @@ const CustomBioSectionBlock: React.FC<{
                       <input
                         type="text"
                         value={e.subtitle}
-                        onChange={(ev) => patchItem({ subtitle: ev.target.value })}
+                        onChange={(ev) =>
+                          patchItem({ subtitle: ev.target.value })
+                        }
                         placeholder="Subtitle"
                         className="px-2 py-1 rounded border text-xs bg-transparent focus:outline-none flex-1 min-w-[120px]"
                         style={{ borderColor: "var(--border-subtle)" }}
@@ -2441,21 +3456,33 @@ const CustomBioSectionBlock: React.FC<{
                       />
                     </div>
                     <div className="flex items-center gap-1">
-                      <UsageBadgePopover bioId={e.id} resumes={resumes} onOpenResume={onOpenResume} />
+                      <UsageBadgePopover
+                        bioId={e.id}
+                        resumes={resumes}
+                        onOpenResume={onOpenResume}
+                      />
                       <button
                         type="button"
                         onClick={() => patchItem({ pinned: !e.pinned })}
                         className="p-1 cursor-pointer"
-                        style={{ color: e.pinned ? "var(--accent)" : "var(--text-muted)" }}
+                        style={{
+                          color: e.pinned
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
                       >
-                        <Star className={`w-3.5 h-3.5 ${e.pinned ? "fill-current" : ""}`} />
+                        <Star
+                          className={`w-3.5 h-3.5 ${e.pinned ? "fill-current" : ""}`}
+                        />
                       </button>
                       <button
                         type="button"
                         onClick={() =>
                           onUpdateSection({
                             ...section,
-                            entries: section.entries.filter((x) => x.id !== e.id),
+                            entries: section.entries.filter(
+                              (x) => x.id !== e.id,
+                            ),
                           })
                         }
                         className="p-1 cursor-pointer"
@@ -2467,7 +3494,10 @@ const CustomBioSectionBlock: React.FC<{
                   </div>
                   {e.bullets.map((b) => (
                     <div key={b.id} className="flex items-center gap-1.5 pl-2">
-                      <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                      <span
+                        className="text-xs"
+                        style={{ color: "var(--text-muted)" }}
+                      >
                         •
                       </span>
                       <input
@@ -2476,7 +3506,9 @@ const CustomBioSectionBlock: React.FC<{
                         onChange={(ev) =>
                           patchItem({
                             bullets: e.bullets.map((x) =>
-                              x.id === b.id ? { ...x, text: ev.target.value } : x,
+                              x.id === b.id
+                                ? { ...x, text: ev.target.value }
+                                : x,
                             ),
                           })
                         }
@@ -2486,7 +3518,9 @@ const CustomBioSectionBlock: React.FC<{
                       <button
                         type="button"
                         onClick={() =>
-                          patchItem({ bullets: e.bullets.filter((x) => x.id !== b.id) })
+                          patchItem({
+                            bullets: e.bullets.filter((x) => x.id !== b.id),
+                          })
                         }
                         className="p-1 cursor-pointer"
                         style={{ color: "var(--text-muted)" }}
@@ -2498,7 +3532,12 @@ const CustomBioSectionBlock: React.FC<{
                   <button
                     type="button"
                     onClick={() =>
-                      patchItem({ bullets: [...e.bullets, { id: dossierUid("cb"), text: "" }] })
+                      patchItem({
+                        bullets: [
+                          ...e.bullets,
+                          { id: dossierUid("cb"), text: "" },
+                        ],
+                      })
                     }
                     className="text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                     style={{ color: "var(--accent)" }}
@@ -2519,7 +3558,9 @@ const CustomBioSectionBlock: React.FC<{
                   {
                     ...section,
                     tags: section.tags.map((x) =>
-                      x.id === t.id ? { ...x, ...patch, updatedAt: new Date().toISOString() } : x,
+                      x.id === t.id
+                        ? { ...x, ...patch, updatedAt: new Date().toISOString() }
+                        : x,
                     ),
                   },
                   t.id,
@@ -2529,24 +3570,39 @@ const CustomBioSectionBlock: React.FC<{
                 <div
                   key={t.id}
                   className="p-2.5 rounded-lg border space-y-2"
-                  style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <input
                       type="text"
                       value={t.groupName}
-                      onChange={(ev) => patchItem({ groupName: ev.target.value })}
+                      onChange={(ev) =>
+                        patchItem({ groupName: ev.target.value })
+                      }
                       className="text-xs font-semibold bg-transparent focus:outline-none flex-1"
                     />
                     <div className="flex items-center gap-1">
-                      <UsageBadgePopover bioId={t.id} resumes={resumes} onOpenResume={onOpenResume} />
+                      <UsageBadgePopover
+                        bioId={t.id}
+                        resumes={resumes}
+                        onOpenResume={onOpenResume}
+                      />
                       <button
                         type="button"
                         onClick={() => patchItem({ pinned: !t.pinned })}
                         className="p-1 cursor-pointer"
-                        style={{ color: t.pinned ? "var(--accent)" : "var(--text-muted)" }}
+                        style={{
+                          color: t.pinned
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
                       >
-                        <Star className={`w-3.5 h-3.5 ${t.pinned ? "fill-current" : ""}`} />
+                        <Star
+                          className={`w-3.5 h-3.5 ${t.pinned ? "fill-current" : ""}`}
+                        />
                       </button>
                       <button
                         type="button"
@@ -2569,7 +3625,9 @@ const CustomBioSectionBlock: React.FC<{
                         key={tok.id}
                         type="button"
                         onClick={() =>
-                          patchItem({ items: t.items.filter((x) => x.id !== tok.id) })
+                          patchItem({
+                            items: t.items.filter((x) => x.id !== tok.id),
+                          })
                         }
                         className="px-2 py-0.5 rounded border text-xs inline-flex items-center gap-1 cursor-pointer"
                         style={{ borderColor: "var(--border-subtle)" }}
@@ -2586,9 +3644,16 @@ const CustomBioSectionBlock: React.FC<{
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === ",") {
                           e.preventDefault();
-                          const val = e.currentTarget.value.trim().replace(/,$/, "");
+                          const val = e.currentTarget.value
+                            .trim()
+                            .replace(/,$/, "");
                           if (val) {
-                            patchItem({ items: [...t.items, { id: dossierUid("tag"), name: val }] });
+                            patchItem({
+                              items: [
+                                ...t.items,
+                                { id: dossierUid("tag"), name: val },
+                              ],
+                            });
                           }
                           e.currentTarget.value = "";
                         }
@@ -2608,7 +3673,9 @@ const CustomBioSectionBlock: React.FC<{
                   {
                     ...section,
                     prose: section.prose.map((x) =>
-                      x.id === p.id ? { ...x, ...patch, updatedAt: new Date().toISOString() } : x,
+                      x.id === p.id
+                        ? { ...x, ...patch, updatedAt: new Date().toISOString() }
+                        : x,
                     ),
                   },
                   p.id,
@@ -2618,7 +3685,10 @@ const CustomBioSectionBlock: React.FC<{
                 <div
                   key={p.id}
                   className="p-2.5 rounded-lg border space-y-1.5"
-                  style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <input
@@ -2629,14 +3699,24 @@ const CustomBioSectionBlock: React.FC<{
                       className="text-xs font-semibold bg-transparent focus:outline-none flex-1"
                     />
                     <div className="flex items-center gap-1">
-                      <UsageBadgePopover bioId={p.id} resumes={resumes} onOpenResume={onOpenResume} />
+                      <UsageBadgePopover
+                        bioId={p.id}
+                        resumes={resumes}
+                        onOpenResume={onOpenResume}
+                      />
                       <button
                         type="button"
                         onClick={() => patchItem({ pinned: !p.pinned })}
                         className="p-1 cursor-pointer"
-                        style={{ color: p.pinned ? "var(--accent)" : "var(--text-muted)" }}
+                        style={{
+                          color: p.pinned
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
                       >
-                        <Star className={`w-3.5 h-3.5 ${p.pinned ? "fill-current" : ""}`} />
+                        <Star
+                          className={`w-3.5 h-3.5 ${p.pinned ? "fill-current" : ""}`}
+                        />
                       </button>
                       <button
                         type="button"
@@ -2653,11 +3733,11 @@ const CustomBioSectionBlock: React.FC<{
                       </button>
                     </div>
                   </div>
-                  <textarea
-                    rows={3}
+                  <AutoResizeTextarea
                     value={p.body}
-                    onChange={(ev) => patchItem({ body: ev.target.value })}
-                    className="w-full px-2 py-1.5 rounded border text-xs bg-transparent focus:outline-none resize-y"
+                    onChange={(body) => patchItem({ body })}
+                    placeholder="Write prose content..."
+                    className="px-2 py-1.5 rounded border text-xs"
                     style={{ borderColor: "var(--border-subtle)" }}
                   />
                 </div>
@@ -2673,7 +3753,9 @@ const CustomBioSectionBlock: React.FC<{
                   {
                     ...section,
                     kv: section.kv.map((x) =>
-                      x.id === k.id ? { ...x, ...patch, updatedAt: new Date().toISOString() } : x,
+                      x.id === k.id
+                        ? { ...x, ...patch, updatedAt: new Date().toISOString() }
+                        : x,
                     ),
                   },
                   k.id,
@@ -2683,7 +3765,10 @@ const CustomBioSectionBlock: React.FC<{
                 <div
                   key={k.id}
                   className="p-2.5 rounded-lg border flex flex-wrap items-center gap-2"
-                  style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
                 >
                   <input
                     type="text"
@@ -2710,14 +3795,22 @@ const CustomBioSectionBlock: React.FC<{
                     style={{ borderColor: "var(--border-subtle)" }}
                   />
                   <div className="flex items-center gap-1 ml-auto">
-                    <UsageBadgePopover bioId={k.id} resumes={resumes} onOpenResume={onOpenResume} />
+                    <UsageBadgePopover
+                      bioId={k.id}
+                      resumes={resumes}
+                      onOpenResume={onOpenResume}
+                    />
                     <button
                       type="button"
                       onClick={() => patchItem({ pinned: !k.pinned })}
                       className="p-1 cursor-pointer"
-                      style={{ color: k.pinned ? "var(--accent)" : "var(--text-muted)" }}
+                      style={{
+                        color: k.pinned ? "var(--accent)" : "var(--text-muted)",
+                      }}
                     >
-                      <Star className={`w-3.5 h-3.5 ${k.pinned ? "fill-current" : ""}`} />
+                      <Star
+                        className={`w-3.5 h-3.5 ${k.pinned ? "fill-current" : ""}`}
+                      />
                     </button>
                     <button
                       type="button"
