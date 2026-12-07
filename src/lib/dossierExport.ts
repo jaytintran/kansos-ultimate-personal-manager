@@ -79,21 +79,31 @@ export function resumeToMarkdown(resume: DossierResume): string {
       }
       lines.push("");
     } else if (sec.kind === "custom") {
+      const cfg = sec.customConfig ?? {};
+      const showDates = cfg.showDates ?? true;
+      const showSubtitles = cfg.showSubtitles ?? true;
+      const showBullets = cfg.showBullets ?? true;
       for (const item of visibleItems as ResumeCustomItem[]) {
         if (item.structure === "entries") {
           lines.push(
-            `### ${item.title || ""}${item.subtitle ? ` — ${item.subtitle}` : ""}${item.dates ? ` (${item.dates})` : ""}`,
+            `### ${item.title || ""}${showSubtitles && item.subtitle ? ` — ${item.subtitle}` : ""}${showDates && item.dates ? ` (${item.dates})` : ""}`,
           );
-          for (const b of item.bullets ?? []) {
-            if (!b.hidden && b.text.trim()) lines.push(`- ${b.text.trim()}`);
+          if (showBullets) {
+            for (const b of item.bullets ?? []) {
+              if (!b.hidden && b.text.trim()) lines.push(`- ${b.text.trim()}`);
+            }
           }
         } else if (item.structure === "tags") {
-          lines.push(`- **${item.groupName || "Items"}**: ${(item.tagNames ?? []).join(", ")}`);
+          lines.push(
+            `- ${showSubtitles && item.groupName ? `**${item.groupName}**: ` : ""}${(item.tagNames ?? []).join(", ")}`,
+          );
         } else if (item.structure === "prose") {
           if (item.heading) lines.push(`### ${item.heading}`);
           if (item.body) lines.push(item.body);
         } else {
-          lines.push(`- **${item.label || ""}**: ${item.value || ""}${item.detail ? ` (${item.detail})` : ""}`);
+          lines.push(
+            `- **${item.label || ""}**${showSubtitles && item.value ? `: ${item.value}` : ""}${showDates && item.detail ? ` (${item.detail})` : ""}`,
+          );
         }
       }
       lines.push("");

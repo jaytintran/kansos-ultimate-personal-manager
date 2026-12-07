@@ -231,6 +231,7 @@ export interface ResumeCustomItem {
   label?: string;
   value?: string;
   detail?: string;
+  starred?: boolean;
   hidden?: boolean;
   pageBreakBefore?: boolean;
 }
@@ -251,6 +252,8 @@ export interface ResumeSection {
   pageBreakBefore?: boolean;
   bioCustomSectionId?: string;
   customStructure?: BioCustomStructure;
+  customPresetId?: ResumeCustomPresetId;
+  customConfig?: ResumeCustomSectionConfig;
   skillsConfig?: ResumeSkillsSectionConfig;
   items: ResumeSectionItem[];
 }
@@ -322,6 +325,34 @@ export interface ResumeSkillsSectionConfig {
   chipStyle?: ResumeSkillChipStyle;
   categoryOrder?: string[];
   hiddenCategories?: string[];
+}
+
+export type ResumeCustomPresetId =
+  | "awards"
+  | "certifications"
+  | "languages"
+  | "volunteer"
+  | "publications"
+  | "patents"
+  | "speaking"
+  | "hobbies"
+  | "references"
+  | "custom";
+
+export type ResumeCustomDisplayLayout =
+  | "list"
+  | "grid"
+  | "chips"
+  | "table"
+  | "prose";
+
+export interface ResumeCustomSectionConfig {
+  layout?: ResumeCustomDisplayLayout;
+  columns?: 1 | 2;
+  separator?: ResumeSkillSeparator;
+  showDates?: boolean;
+  showSubtitles?: boolean;
+  showBullets?: boolean;
 }
 export type ResumeBulletStyle = "disc" | "square" | "dash" | "chevron" | "none";
 export type ResumeDateAlignment = "right" | "stacked";

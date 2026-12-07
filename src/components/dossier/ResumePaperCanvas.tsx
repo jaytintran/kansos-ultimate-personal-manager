@@ -807,25 +807,89 @@ function buildSectionItemNode(
     );
   }
 
-  // Custom item
+  // Custom item (1-column list or prose flow)
   const c = item as ResumeCustomItem;
+  const cfg = sec.customConfig ?? {};
+  const showDates = cfg.showDates ?? true;
+  const showSubtitles = cfg.showSubtitles ?? true;
+  const showBullets = cfg.showBullets ?? true;
+  const sepStr = getSeparatorStr(cfg.separator ?? "comma");
+  const starGlyph = c.starred ? (
+    <span style={{ color: display.accentColor, marginRight: "4px" }}>★</span>
+  ) : null;
+
+  if (cfg.layout === "prose") {
+    const primary =
+      c.structure === "entries"
+        ? c.title
+        : c.structure === "tags"
+          ? c.groupName
+          : c.structure === "kv"
+            ? c.label
+            : c.heading;
+    const secondary =
+      c.structure === "entries"
+        ? [
+            showSubtitles ? c.subtitle : "",
+            showDates ? c.dates : "",
+            showBullets
+              ? (c.bullets ?? [])
+                  .filter((b) => !b.hidden && b.text.trim())
+                  .map((b) => b.text.trim())
+                  .join(sepStr)
+              : "",
+          ]
+            .filter(Boolean)
+            .join(sepStr)
+        : c.structure === "tags"
+          ? (c.tagNames ?? []).join(sepStr)
+          : c.structure === "kv"
+            ? [showSubtitles ? c.value : "", showDates ? c.detail : ""]
+                .filter(Boolean)
+                .join(sepStr)
+            : c.body;
+    return (
+      <div {...wrapperProps} style={{ ...wrapperProps.style, color: ink.secondary }}>
+        {starGlyph}
+        {primary && (
+          <strong style={{ color: c.starred ? display.accentColor : ink.primary }}>
+            {primary}
+            {secondary ? ": " : ""}
+          </strong>
+        )}
+        {secondary && <span>{secondary}</span>}
+      </div>
+    );
+  }
+
   if (c.structure === "entries") {
-    const visibleBullets = (c.bullets ?? []).filter((b) => !b.hidden && b.text.trim());
+    const visibleBullets = showBullets
+      ? (c.bullets ?? []).filter((b) => !b.hidden && b.text.trim())
+      : [];
     return (
       <div {...wrapperProps}>
         {timelineDot}
         <div className="flex items-baseline justify-between gap-2">
-          <div style={{ fontWeight: 700, color: ink.primary }}>
+          <div
+            style={{
+              fontWeight: 700,
+              color: c.starred ? display.accentColor : ink.primary,
+            }}
+          >
+            {starGlyph}
             {c.title}
-            {c.subtitle && (
+            {showSubtitles && c.subtitle && (
               <span style={{ fontWeight: 400, color: ink.secondary }}>
                 {" "}
                 · {c.subtitle}
               </span>
             )}
           </div>
-          {c.dates && (
-            <div className="shrink-0 tabular-nums" style={{ fontSize: "0.88em", color: ink.muted }}>
+          {showDates && c.dates && (
+            <div
+              className="shrink-0 tabular-nums"
+              style={{ fontSize: "0.88em", color: ink.muted }}
+            >
               {c.dates}
             </div>
           )}
@@ -837,10 +901,13 @@ function buildSectionItemNode(
   if (c.structure === "tags") {
     return (
       <div {...wrapperProps} style={{ ...wrapperProps.style, color: ink.secondary }}>
-        {c.groupName && (
-          <strong style={{ color: ink.primary }}>{c.groupName}: </strong>
+        {starGlyph}
+        {showSubtitles && c.groupName && (
+          <strong style={{ color: c.starred ? display.accentColor : ink.primary }}>
+            {c.groupName}:{" "}
+          </strong>
         )}
-        <span>{(c.tagNames ?? []).join(", ")}</span>
+        <span>{(c.tagNames ?? []).join(sepStr)}</span>
       </div>
     );
   }
@@ -848,17 +915,288 @@ function buildSectionItemNode(
     return (
       <div {...wrapperProps}>
         {c.heading && (
-          <div style={{ fontWeight: 600, color: ink.primary }}>{c.heading}</div>
+          <div
+            style={{
+              fontWeight: 600,
+              color: c.starred ? display.accentColor : ink.primary,
+            }}
+          >
+            {starGlyph}
+            {c.heading}
+          </div>
         )}
-        {c.body && <p style={{ margin: "2px 0 0 0", color: ink.secondary }}>{c.body}</p>}
+        {c.body && (
+          <p style={{ margin: "2px 0 0 0", color: ink.secondary }}>
+            {!c.heading && starGlyph}
+            {c.body}
+          </p>
+        )}
       </div>
     );
   }
   return (
     <div {...wrapperProps} style={{ ...wrapperProps.style, color: ink.secondary }}>
-      <strong style={{ color: ink.primary }}>{c.label}: </strong>
-      <span>{c.value}</span>
-      {c.detail && <span style={{ color: ink.muted }}> ({c.detail})</span>}
+      {starGlyph}
+      <strong style={{ color: c.starred ? display.accentColor : ink.primary }}>
+        {c.label}
+        {showSubtitles && c.value ? ": " : ""}
+      </strong>
+      {showSubtitles && <span>{c.value}</span>}
+      {showDates && c.detail && (
+        <span style={{ color: ink.muted }}> ({c.detail})</span>
+      )}
+    </div>
+  );
+}
+
+function buildCustomContentNode(
+  sec: ResumeSection,
+  items: ResumeCustomItem[],
+  display: ResumeDisplayConfig,
+  ink: ReturnType<typeof getInkColors>,
+  headingFont: string,
+  interactive: boolean,
+  focusedItemId: string | null | undefined,
+  onFocus?: (target: ResumeFocusTarget) => void,
+): React.ReactNode {
+  const cfg = sec.customConfig ?? {};
+  const layout = cfg.layout ?? "list";
+  const cols = cfg.columns ?? 1;
+  const showDates = cfg.showDates ?? true;
+  const showSubtitles = cfg.showSubtitles ?? true;
+  const showBullets = cfg.showBullets ?? true;
+  const sepStr = getSeparatorStr(cfg.separator ?? "comma");
+
+  const getCustomPrimary = (c: ResumeCustomItem) =>
+    c.structure === "entries"
+      ? c.title || ""
+      : c.structure === "tags"
+        ? c.groupName || ""
+        : c.structure === "kv"
+          ? c.label || ""
+          : c.heading || "";
+
+  const getCustomSecondary = (c: ResumeCustomItem) => {
+    if (c.structure === "entries") {
+      return [showSubtitles ? c.subtitle : "", showDates ? c.dates : ""]
+        .filter(Boolean)
+        .join(sepStr);
+    }
+    if (c.structure === "tags") {
+      return (c.tagNames ?? []).join(sepStr);
+    }
+    if (c.structure === "kv") {
+      return [showSubtitles ? c.value : "", showDates ? c.detail : ""]
+        .filter(Boolean)
+        .join(sepStr);
+    }
+    return c.body || "";
+  };
+
+  if (layout === "chips") {
+    return (
+      <div
+        onClick={
+          interactive && onFocus
+            ? (e) => {
+                e.stopPropagation();
+                onFocus({ kind: "section", sectionId: sec.id });
+              }
+            : undefined
+        }
+        className={interactive ? "cursor-pointer space-y-1.5" : "space-y-1.5"}
+      >
+        {items.map((c) => {
+          const itemFocused = focusedItemId === c.id;
+          const clickItem =
+            interactive && onFocus
+              ? (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  onFocus({ kind: "section", sectionId: sec.id, itemId: c.id });
+                }
+              : undefined;
+
+          if (c.structure === "tags") {
+            return (
+              <div
+                key={c.id}
+                onClick={clickItem}
+                className="space-y-1"
+                style={{
+                  outline: itemFocused
+                    ? `1.5px solid ${display.accentColor}`
+                    : "none",
+                  borderRadius: "4px",
+                }}
+              >
+                {showSubtitles && c.groupName && (
+                  <div
+                    style={{
+                      fontSize: "0.88em",
+                      fontWeight: 700,
+                      color: c.starred ? display.accentColor : ink.primary,
+                    }}
+                  >
+                    {c.starred && "★ "}
+                    {c.groupName}
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-1">
+                  {(c.tagNames ?? []).map((tag, i) => (
+                    <span
+                      key={`${c.id}_${i}`}
+                      style={{
+                        fontSize: "0.86em",
+                        padding: "1.5px 6px",
+                        border: `1px solid ${
+                          c.starred
+                            ? hexToRgba(display.accentColor, 0.45)
+                            : ink.rule
+                        }`,
+                        backgroundColor: hexToRgba(
+                          display.accentColor,
+                          c.starred ? 0.12 : 0.05,
+                        ),
+                        color: ink.primary,
+                        borderRadius: "4px",
+                        display: "inline-block",
+                      }}
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          }
+
+          const primary = getCustomPrimary(c);
+          const secText = getCustomSecondary(c);
+          return (
+            <span
+              key={c.id}
+              onClick={clickItem}
+              style={{
+                fontSize: "0.86em",
+                padding: "2px 7px",
+                marginRight: "4px",
+                marginBottom: "4px",
+                border: `1px solid ${
+                  c.starred ? hexToRgba(display.accentColor, 0.5) : ink.rule
+                }`,
+                backgroundColor: hexToRgba(
+                  display.accentColor,
+                  c.starred ? 0.12 : 0.05,
+                ),
+                color: ink.primary,
+                borderRadius: "4px",
+                display: "inline-block",
+                outline: itemFocused
+                  ? `1.5px solid ${display.accentColor}`
+                  : "none",
+              }}
+            >
+              {c.starred && (
+                <span style={{ color: display.accentColor, marginRight: "3px" }}>
+                  ★
+                </span>
+              )}
+              <strong>{primary}</strong>
+              {secText ? (
+                <span style={{ color: ink.secondary }}>{`${sepStr}${secText}`}</span>
+              ) : null}
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
+
+  if (layout === "table") {
+    return (
+      <div className="space-y-1">
+        {items.map((c) => {
+          const itemFocused = focusedItemId === c.id;
+          const primary = getCustomPrimary(c);
+          const secondary = getCustomSecondary(c);
+          const extraBullets =
+            showBullets && c.structure === "entries"
+              ? (c.bullets ?? [])
+                  .filter((b) => !b.hidden && b.text.trim())
+                  .map((b) => b.text.trim())
+                  .join(sepStr)
+              : "";
+          return (
+            <div
+              key={c.id}
+              onClick={
+                interactive && onFocus
+                  ? (e) => {
+                      e.stopPropagation();
+                      onFocus({
+                        kind: "section",
+                        sectionId: sec.id,
+                        itemId: c.id,
+                      });
+                    }
+                  : undefined
+              }
+              className={interactive ? "cursor-pointer" : ""}
+              style={{
+                display: "grid",
+                gridTemplateColumns: "126px minmax(0, 1fr)",
+                gap: "8px",
+                alignItems: "baseline",
+                lineHeight: display.lineHeight,
+                outline: itemFocused
+                  ? `1.5px solid ${display.accentColor}`
+                  : "none",
+                borderRadius: "3px",
+              }}
+            >
+              <strong
+                style={{
+                  color: c.starred ? display.accentColor : ink.primary,
+                  fontSize: "0.92em",
+                }}
+              >
+                {c.starred && "★ "}
+                {primary}
+              </strong>
+              <span style={{ color: ink.secondary }}>
+                {[secondary, extraBullets].filter(Boolean).join(sepStr)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // Grid or 2-column list
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+        columnGap: "14px",
+        rowGap: `${Math.max(4, display.itemSpacingPx)}px`,
+      }}
+    >
+      {items.map((c) => (
+        <div key={c.id}>
+          {buildSectionItemNode(
+            sec,
+            c,
+            display,
+            ink,
+            headingFont,
+            interactive,
+            focusedItemId === c.id,
+            onFocus,
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -1364,6 +1702,51 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
                 activeFocusItemId,
                 onFocusBlock,
               )}
+            </div>
+          ),
+        };
+        targetArr.push(blk);
+        map.set(key, blk);
+        continue;
+      }
+
+      const customLayout = sec.customConfig?.layout ?? "list";
+      const customCols = sec.customConfig?.columns ?? 1;
+      if (
+        sec.kind === "custom" &&
+        (customLayout === "grid" ||
+          customLayout === "chips" ||
+          customLayout === "table" ||
+          customCols === 2)
+      ) {
+        const key = `sec_${sec.id}_custom`;
+        const blk: MeasuredBlock = {
+          key,
+          column: targetCol,
+          sectionId: sec.id,
+          pageBreakBefore: Boolean(sec.pageBreakBefore),
+          render: () => (
+            <div style={{ marginTop: `${display.sectionSpacingPx}px` }}>
+              {buildSectionHeadingNode(
+                sec,
+                display,
+                ink,
+                fontMeta.headingFont,
+                interactive,
+                onFocusBlock,
+              )}
+              <div style={{ marginTop: "3px" }}>
+                {buildCustomContentNode(
+                  sec,
+                  visibleItems as ResumeCustomItem[],
+                  display,
+                  ink,
+                  fontMeta.headingFont,
+                  interactive,
+                  activeFocusItemId,
+                  onFocusBlock,
+                )}
+              </div>
             </div>
           ),
         };

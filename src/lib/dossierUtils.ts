@@ -1746,3 +1746,148 @@ export function syncSkillCategoryToBio(
 
   return { nextBio, nextResumes, createdGroup, addedCount };
 }
+
+/**
+ * Saves or syncs an entire custom resume section into Bio View customSections,
+ * creating the Bio custom section if missing and linking all items.
+ */
+export function saveCustomSectionToBio(
+  bio: DossierBio,
+  resumes: DossierResume[],
+  resumeId: string,
+  sectionId: string,
+): { nextBio: DossierBio; nextResumes: DossierResume[]; createdSection: boolean; syncedCount: number } {
+  const now = new Date().toISOString();
+  const targetResume = resumes.find((r) => r.id === resumeId);
+  const sec = targetResume?.sections.find((s) => s.id === sectionId);
+  if (!sec || sec.kind !== "custom") {
+    return { nextBio: bio, nextResumes: resumes, createdSection: false, syncedCount: 0 };
+  }
+
+  const structure = sec.customStructure ?? "entries";
+  const existingBioSec =
+    bio.customSections.find((cs) => cs.id === sec.bioCustomSectionId) ||
+    bio.customSections.find(
+      (cs) =>
+        cs.title.trim().toLowerCase() === sec.title.trim().toLowerCase() &&
+        cs.structure === structure,
+    );
+
+  const createdSection = !existingBioSec;
+  const bioSec: BioCustomSection = existingBioSec
+    ? cloneDossierSafe(existingBioSec)
+    : {
+        id: dossierUid("csec"),
+        title: sec.title || "Custom Section",
+        structure,
+        entries: [],
+        tags: [],
+        prose: [],
+        kv: [],
+        updatedAt: now,
+      };
+
+  bioSec.title = sec.title || bioSec.title;
+  bioSec.updatedAt = now;
+
+  let syncedCount = 0;
+  const linkMap = new Map<string, string>();
+
+  for (const raw of sec.items) {
+    const c = raw as ResumeCustomItem;
+    const itemStructure = c.structure ?? structure;
+    const targetBioId = c.bioSourceId || dossierUid("bio");
+    linkMap.set(c.id, targetBioId);
+
+    if (itemStructure === "entries") {
+      const idx = bioSec.entries.findIndex((e) => e.id === c.bioSourceId);
+      const nextEntry: BioCustomEntryItem = {
+        id: targetBioId,
+        title: c.title || "",
+        subtitle: c.subtitle || "",
+        dates: c.dates || "",
+        bullets: (c.bullets ?? []).map((b) => ({ id: dossierUid("bb"), text: b.text })),
+        updatedAt: now,
+      };
+      if (idx >= 0) bioSec.entries[idx] = { ...bioSec.entries[idx], ...nextEntry };
+      else {
+        bioSec.entries.push(nextEntry);
+        syncedCount += 1;
+      }
+    } else if (itemStructure === "tags") {
+      const idx = bioSec.tags.findIndex((t) => t.id === c.bioSourceId);
+      const nextTag: BioCustomTagItem = {
+        id: targetBioId,
+        groupName: c.groupName || "",
+        items: (c.tagNames ?? []).map((n) => ({ id: dossierUid("tag"), name: n })),
+        updatedAt: now,
+      };
+      if (idx >= 0) bioSec.tags[idx] = { ...bioSec.tags[idx], ...nextTag };
+      else {
+        bioSec.tags.push(nextTag);
+        syncedCount += 1;
+      }
+    } else if (itemStructure === "prose") {
+      const idx = bioSec.prose.findIndex((p) => p.id === c.bioSourceId);
+      const nextProse: BioCustomProseItem = {
+        id: targetBioId,
+        heading: c.heading || "",
+        body: c.body || "",
+        updatedAt: now,
+      };
+      if (idx >= 0) bioSec.prose[idx] = { ...bioSec.prose[idx], ...nextProse };
+      else {
+        bioSec.prose.push(nextProse);
+        syncedCount += 1;
+      }
+    } else {
+      const idx = bioSec.kv.findIndex((k) => k.id === c.bioSourceId);
+      const nextKv: BioCustomKvItem = {
+        id: targetBioId,
+        label: c.label || "",
+        value: c.value || "",
+        detail: c.detail || "",
+        updatedAt: now,
+      };
+      if (idx >= 0) bioSec.kv[idx] = { ...bioSec.kv[idx], ...nextKv };
+      else {
+        bioSec.kv.push(nextKv);
+        syncedCount += 1;
+      }
+    }
+  }
+
+  const nextBio: DossierBio = {
+    ...bio,
+    customSections: createdSection
+      ? [...bio.customSections, bioSec]
+      : bio.customSections.map((cs) => (cs.id === bioSec.id ? bioSec : cs)),
+  };
+
+  const nextResumes = resumes.map((r) => {
+    if (r.id !== resumeId) return r;
+    return {
+      ...r,
+      sections: r.sections.map((s) => {
+        if (s.id !== sectionId) return s;
+        return {
+          ...s,
+          bioCustomSectionId: bioSec.id,
+          items: s.items.map((raw) => {
+            const bioSourceId = linkMap.get(raw.id);
+            if (!bioSourceId) return raw;
+            return {
+              ...raw,
+              bioSourceId,
+              bioCustomSectionId: bioSec.id,
+              linkWithBio: true,
+            } as ResumeCustomItem;
+          }),
+        };
+      }),
+      updatedAt: now,
+    };
+  });
+
+  return { nextBio, nextResumes, createdSection, syncedCount };
+}

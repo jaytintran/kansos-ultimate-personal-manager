@@ -37,6 +37,7 @@ import {
   Ruler,
   Scissors,
   Sparkles,
+  Star,
   Trash2,
   User,
   Wrench,
@@ -75,6 +76,7 @@ import {
   MARGIN_PRESETS,
   propagateBioHeaderToResumes,
   propagateBioItemToResumes,
+  saveCustomSectionToBio,
   saveManualResumeItemToBio,
   slotCustomEntryFromBio,
   slotHeaderFromBio,
@@ -86,6 +88,12 @@ import {
   syncSkillCategoryToBio,
   type TemplateMeta,
 } from "../../lib/dossierUtils";
+import {
+  createBlankCustomItemForStructure,
+  getCustomFieldLabels,
+  type CoreSectionCatalogItem,
+  type CustomSectionPresetMeta,
+} from "../../lib/dossierCustomPresets";
 import { resumeToMarkdown, triggerDownloadText } from "../../lib/dossierExport";
 import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import {
@@ -101,6 +109,8 @@ import {
 import { ResumeTemplatesTab } from "./ResumeTemplatesTab";
 import { ResumeDisplayTab } from "./ResumeDisplayTab";
 import { ResumeSkillsEditor } from "./ResumeSkillsEditor";
+import { AddSectionPopover } from "./AddSectionPopover";
+import { CustomSectionControls } from "./CustomSectionControls";
 import {
   useDossierDnd,
   type DossierDragItemMeta,
@@ -254,11 +264,10 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
   const itemElementRefs = useRef<Record<string, HTMLElement | null>>({});
 
-  // Add custom section inline composer
+  // Add section catalog popover
   const [addingSectionOpen, setAddingSectionOpen] = useState(false);
-  const [newSectionTitle, setNewSectionTitle] = useState("");
-  const [newSectionStructure, setNewSectionStructure] =
-    useState<BioCustomStructure>("entries");
+  const [addSectionAnchorRect, setAddSectionAnchorRect] =
+    useState<BioSlotAnchorRect | null>(null);
 
   // Auto-fit to 1 page progressive runner
   const [autoFitStep, setAutoFitStep] = useState<number | null>(null);
@@ -1017,24 +1026,10 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
       };
     } else {
       const structure = section.customStructure ?? "entries";
-      created = {
-        id: dossierUid("rit"),
-        linkWithBio: false,
+      created = createBlankCustomItemForStructure(
         structure,
-        title: structure === "entries" ? "New Entry" : undefined,
-        subtitle: structure === "entries" ? "" : undefined,
-        dates: structure === "entries" ? "" : undefined,
-        bullets:
-          structure === "entries"
-            ? [{ id: dossierUid("rb"), text: "" }]
-            : undefined,
-        groupName: structure === "tags" ? "Group" : undefined,
-        tagNames: structure === "tags" ? [] : undefined,
-        heading: structure === "prose" ? "Heading" : undefined,
-        body: structure === "prose" ? "" : undefined,
-        label: structure === "kv" ? "Label" : undefined,
-        value: structure === "kv" ? "Value" : undefined,
-      };
+        section.customPresetId,
+      );
     }
 
     updateSection(section.id, (s) => ({
@@ -1043,6 +1038,150 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
     }));
     setExpandedItemId(created.id);
     setFocusItemId(created.id);
+  };
+
+  const openAddSectionCatalog = (triggerEl?: HTMLElement | null) => {
+    if (triggerEl) {
+      const r = triggerEl.getBoundingClientRect();
+      setAddSectionAnchorRect({
+        top: r.top,
+        bottom: r.bottom,
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        height: r.height,
+      });
+    } else {
+      setAddSectionAnchorRect(null);
+    }
+    setAddingSectionOpen(true);
+  };
+
+  const handleSelectSectionPreset = (preset: CustomSectionPresetMeta) => {
+    const firstBlank = createBlankCustomItemForStructure(
+      preset.structure,
+      preset.id,
+    );
+    const newSec: ResumeSection = {
+      id: dossierUid("sec"),
+      kind: "custom",
+      title: preset.title,
+      column: twoColumn ? preset.defaultColumn : "main",
+      hidden: false,
+      customStructure: preset.structure,
+      customPresetId: preset.id,
+      customConfig: { ...preset.defaultConfig },
+      items: [firstBlank],
+    };
+    onUpdateResume(resume.id, (prev) => ({
+      ...prev,
+      sections: [...prev.sections, newSec],
+    }));
+    setSelectedDetailId(newSec.id);
+    setMobileTab(newSec.id);
+    setFocusSectionId(newSec.id);
+    setExpandedItemId(firstBlank.id);
+    onToast(`Added ${preset.title} section`, "success");
+  };
+
+  const handleSelectCoreSection = (core: CoreSectionCatalogItem) => {
+    const newSec: ResumeSection = {
+      id: dossierUid("sec"),
+      kind: core.kind,
+      title: core.title,
+      column: twoColumn ? core.defaultColumn : "main",
+      hidden: false,
+      items: [],
+    };
+    onUpdateResume(resume.id, (prev) => ({
+      ...prev,
+      sections: [...prev.sections, newSec],
+    }));
+    setSelectedDetailId(newSec.id);
+    setMobileTab(newSec.id);
+    setFocusSectionId(newSec.id);
+    setExpandedItemId(null);
+    onToast(`Added ${core.title} section`, "success");
+  };
+
+  const handleCreateBlankCustom = (
+    title: string,
+    structure: BioCustomStructure,
+  ) => {
+    const firstBlank = createBlankCustomItemForStructure(structure, "custom");
+    const defaultLayout =
+      structure === "tags"
+        ? "chips"
+        : structure === "kv"
+          ? "grid"
+          : structure === "prose"
+            ? "prose"
+            : "list";
+    const newSec: ResumeSection = {
+      id: dossierUid("sec"),
+      kind: "custom",
+      title,
+      column: twoColumn ? "side" : "main",
+      hidden: false,
+      customStructure: structure,
+      customPresetId: "custom",
+      customConfig: {
+        layout: defaultLayout,
+        columns: defaultLayout === "grid" ? 2 : 1,
+        separator: "dot",
+        showDates: true,
+        showSubtitles: true,
+        showBullets: true,
+      },
+      items: [firstBlank],
+    };
+    onUpdateResume(resume.id, (prev) => ({
+      ...prev,
+      sections: [...prev.sections, newSec],
+    }));
+    setSelectedDetailId(newSec.id);
+    setMobileTab(newSec.id);
+    setFocusSectionId(newSec.id);
+    setExpandedItemId(firstBlank.id);
+  };
+
+  const handleSaveCustomSectionToBio = (section: ResumeSection) => {
+    let message = `Saved "${section.title}" to Bio`;
+    onUpdateDossierState(({ bio: prevBio, resumes: prevResumes }) => {
+      const { nextBio, nextResumes, createdSection, syncedCount } =
+        saveCustomSectionToBio(prevBio, prevResumes, resume.id, section.id);
+      message = createdSection
+        ? `Saved "${section.title}" section to Bio View`
+        : syncedCount > 0
+          ? `Synced "${section.title}" (+${syncedCount} item${syncedCount > 1 ? "s" : ""}) to Bio`
+          : `Linked "${section.title}" with Bio`;
+      return { bio: nextBio, resumes: nextResumes };
+    });
+    onToast(message, "success");
+  };
+
+  const handleDuplicateCustomSection = (section: ResumeSection) => {
+    const duplicatedItems = section.items.map((it) => ({
+      ...cloneDossierSafe(it),
+      id: dossierUid("rit"),
+      linkWithBio: false,
+    }));
+    const copySec: ResumeSection = {
+      ...cloneDossierSafe(section),
+      id: dossierUid("sec"),
+      title: `${section.title} (Copy)`,
+      items: duplicatedItems,
+    };
+    onUpdateResume(resume.id, (prev) => {
+      const idx = prev.sections.findIndex((s) => s.id === section.id);
+      const next = [...prev.sections];
+      next.splice(idx >= 0 ? idx + 1 : next.length, 0, copySec);
+      return { ...prev, sections: next };
+    });
+    setSelectedDetailId(copySec.id);
+    setMobileTab(copySec.id);
+    setExpandedItemId(duplicatedItems[0]?.id ?? null);
+    onToast(`Duplicated "${section.title}"`, "success");
   };
 
   // BioSlotPicker already slotted IDs for the active target
@@ -1519,6 +1658,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
     kind: ResumeSectionKind,
     item: ResumeSectionItem,
     commit: (fn: (prev: ResumeSectionItem) => ResumeSectionItem) => void,
+    sectionMeta?: ResumeSection,
   ) => {
     if (kind === "summary") {
       const s = item as ResumeSummaryItem;
@@ -1762,8 +1902,12 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
       );
     }
 
-    // Custom item
+    // Custom item with preset-tailored labels & placeholders
     const c = item as ResumeCustomItem;
+    const customFields = getCustomFieldLabels(
+      sectionMeta?.customPresetId,
+      sectionMeta?.title,
+    );
     if (c.structure === "entries") {
       return (
         <div className="space-y-2">
@@ -1774,7 +1918,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
               onChange={(ev) =>
                 commit((p) => ({ ...p, title: ev.target.value }))
               }
-              placeholder="Title"
+              placeholder={customFields.primaryPlaceholder}
               className="text-xs font-semibold bg-transparent focus:outline-none rounded-md px-2 -mx-1 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
             />
             <input
@@ -1783,7 +1927,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
               onChange={(ev) =>
                 commit((p) => ({ ...p, subtitle: ev.target.value }))
               }
-              placeholder="Subtitle"
+              placeholder={customFields.secondaryPlaceholder}
               className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
               style={{ color: "var(--text-secondary)" }}
             />
@@ -1793,7 +1937,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
               onChange={(ev) =>
                 commit((p) => ({ ...p, dates: ev.target.value }))
               }
-              placeholder="Dates"
+              placeholder={customFields.tertiaryPlaceholder}
               className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)] tabular-nums"
               style={{ color: "var(--text-muted)" }}
             />
@@ -1802,7 +1946,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             c.id,
             c.bullets ?? [],
             (bullets) => commit((p) => ({ ...p, bullets })),
-            "Detail bullet",
+            customFields.bulletPlaceholder,
           )}
         </div>
       );
@@ -1810,31 +1954,66 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
 
     if (c.structure === "tags") {
       return (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input
-            type="text"
-            value={c.groupName ?? ""}
-            onChange={(ev) =>
-              commit((p) => ({ ...p, groupName: ev.target.value }))
-            }
-            placeholder="Group Name"
-            className="text-xs font-medium bg-transparent focus:outline-none rounded-md px-2 -mx-1 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-          />
-          <input
-            type="text"
-            value={(c.tagNames ?? []).join(", ")}
-            onChange={(ev) =>
-              commit((p) => ({
-                ...p,
-                tagNames: ev.target.value
-                  .split(",")
-                  .map((t) => t.trim())
-                  .filter(Boolean),
-              }))
-            }
-            placeholder="Comma-separated items"
-            className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-          />
+        <div className="space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={c.groupName ?? ""}
+              onChange={(ev) =>
+                commit((p) => ({ ...p, groupName: ev.target.value }))
+              }
+              placeholder={customFields.primaryPlaceholder}
+              className="text-xs font-medium bg-transparent focus:outline-none rounded-md px-2 -mx-1 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
+            />
+            <input
+              type="text"
+              placeholder="+ Add tag / item (Enter or comma)"
+              className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 border"
+              style={{ borderColor: "var(--border-subtle)" }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === ",") {
+                  e.preventDefault();
+                  const val = e.currentTarget.value.trim().replace(/,$/, "");
+                  if (val) {
+                    const existing = c.tagNames ?? [];
+                    if (!existing.includes(val)) {
+                      commit((p) => ({
+                        ...p,
+                        tagNames: [...((p as ResumeCustomItem).tagNames ?? []), val],
+                      }));
+                    }
+                  }
+                  e.currentTarget.value = "";
+                }
+              }}
+            />
+          </div>
+          {(c.tagNames ?? []).length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {(c.tagNames ?? []).map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() =>
+                    commit((p) => ({
+                      ...p,
+                      tagNames: ((p as ResumeCustomItem).tagNames ?? []).filter(
+                        (t) => t !== tag,
+                      ),
+                    }))
+                  }
+                  className="px-2 py-0.5 rounded-md border text-[11px] inline-flex items-center gap-1 cursor-pointer hover:opacity-80"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <span>{tag}</span>
+                  <X className="w-2.5 h-2.5 opacity-60" />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       );
     }
@@ -1848,13 +2027,13 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             onChange={(ev) =>
               commit((p) => ({ ...p, heading: ev.target.value }))
             }
-            placeholder="Heading"
+            placeholder={customFields.primaryPlaceholder}
             className="w-full text-xs font-semibold bg-transparent focus:outline-none rounded-md px-2 -mx-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
           />
           <AutoResizeTextarea
             value={c.body ?? ""}
             onChange={(body) => commit((p) => ({ ...p, body }))}
-            placeholder="Body copy..."
+            placeholder={customFields.secondaryPlaceholder}
             className="text-xs leading-relaxed rounded-md px-2 -mx-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
           />
         </div>
@@ -1867,21 +2046,21 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
           type="text"
           value={c.label ?? ""}
           onChange={(ev) => commit((p) => ({ ...p, label: ev.target.value }))}
-          placeholder="Label"
+          placeholder={customFields.primaryPlaceholder}
           className="text-xs font-medium bg-transparent focus:outline-none rounded-md px-2 -mx-1 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
         />
         <input
           type="text"
           value={c.value ?? ""}
           onChange={(ev) => commit((p) => ({ ...p, value: ev.target.value }))}
-          placeholder="Value"
+          placeholder={customFields.secondaryPlaceholder}
           className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
         />
         <input
           type="text"
           value={c.detail ?? ""}
           onChange={(ev) => commit((p) => ({ ...p, detail: ev.target.value }))}
-          placeholder="Detail (optional)"
+          placeholder={customFields.tertiaryPlaceholder || "Detail (optional)"}
           className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
         />
       </div>
@@ -1926,9 +2105,19 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
         };
       }
       const c = item as ResumeCustomItem;
+      const customFields = getCustomFieldLabels(sec.customPresetId, sec.title);
       return {
-        title: c.title || c.groupName || c.heading || c.label || "Custom Item",
-        subtitle: c.subtitle || c.dates || c.value || "",
+        title:
+          c.title ||
+          c.groupName ||
+          c.heading ||
+          c.label ||
+          `Untitled ${customFields.primaryLabel}`,
+        subtitle:
+          c.subtitle ||
+          c.dates ||
+          c.value ||
+          (c.tagNames?.length ? c.tagNames.slice(0, 3).join(", ") : ""),
       };
     };
 
@@ -2120,10 +2309,24 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             }
           />
         ) : (
-          <div
-            ref={(el) => dnd.registerContainerRef(entryContainerId, el)}
-            className="space-y-2"
-          >
+          <div className="space-y-3">
+            {sec.kind === "custom" && (
+              <CustomSectionControls
+                sec={sec}
+                twoColumn={twoColumn}
+                onUpdateSection={(updater) => updateSection(sec.id, updater)}
+                onSaveSectionToBio={() => handleSaveCustomSectionToBio(sec)}
+                onDuplicateSection={() => handleDuplicateCustomSection(sec)}
+                onQuickCreatedItem={(newId) => {
+                  setExpandedItemId(newId);
+                  setFocusItemId(newId);
+                }}
+              />
+            )}
+            <div
+              ref={(el) => dnd.registerContainerRef(entryContainerId, el)}
+              className="space-y-2"
+            >
             {sec.items.length === 0 && (
               <div
                 className="py-8 px-4 text-center text-xs rounded-lg border border-dashed space-y-2"
@@ -2327,6 +2530,41 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                           </button>
                         )}
 
+                        {sec.kind === "custom" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSectionItem(sec.id, item.id, (prev) => ({
+                                ...prev,
+                                starred: !(
+                                  "starred" in prev && prev.starred
+                                ),
+                              }))
+                            }
+                            className="p-1 rounded cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              color:
+                                "starred" in item && item.starred
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                            }}
+                            title={
+                              "starred" in item && item.starred
+                                ? "Remove paper accent highlight"
+                                : "Highlight item on paper with ★ accent"
+                            }
+                          >
+                            <Star
+                              className="w-3.5 h-3.5"
+                              fill={
+                                "starred" in item && item.starred
+                                  ? "currentColor"
+                                  : "none"
+                              }
+                            />
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={() =>
@@ -2393,8 +2631,11 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                         className="px-3.5 py-3 border-t"
                         style={{ borderColor: "var(--border-subtle)" }}
                       >
-                        {renderEntryCardBody(sec.kind, item, (fn) =>
-                          updateSectionItem(sec.id, item.id, fn),
+                        {renderEntryCardBody(
+                          sec.kind,
+                          item,
+                          (fn) => updateSectionItem(sec.id, item.id, fn),
+                          sec,
                         )}
                       </div>
                     )}
@@ -2403,6 +2644,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                 </div>
               );
             })}
+            </div>
           </div>
         )}
       </div>
@@ -2589,98 +2831,23 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             })}
           </div>
 
-          {/* Pinned Add Custom Section Footer */}
+          {/* Pinned Add Section Catalog Trigger */}
           <div
             className="p-2 border-t shrink-0"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-            {addingSectionOpen ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const title = newSectionTitle.trim();
-                  if (!title) return;
-                  const newSec: ResumeSection = {
-                    id: dossierUid("sec"),
-                    kind: "custom",
-                    title,
-                    column: twoColumn ? "side" : "main",
-                    hidden: false,
-                    customStructure: newSectionStructure,
-                    items: [],
-                  };
-                  onUpdateResume(resume.id, (prev) => ({
-                    ...prev,
-                    sections: [...prev.sections, newSec],
-                  }));
-                  setSelectedDetailId(newSec.id);
-                  setNewSectionTitle("");
-                  setAddingSectionOpen(false);
-                }}
-                className="space-y-1.5"
-              >
-                <input
-                  type="text"
-                  value={newSectionTitle}
-                  onChange={(e) => setNewSectionTitle(e.target.value)}
-                  placeholder="Section title..."
-                  autoFocus
-                  className="w-full px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                />
-                <select
-                  value={newSectionStructure}
-                  onChange={(e) =>
-                    setNewSectionStructure(
-                      e.target.value as BioCustomStructure,
-                    )
-                  }
-                  className="w-full px-2 py-1 rounded border text-[11px]"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <option value="entries">Entries</option>
-                  <option value="tags">Tag Groups</option>
-                  <option value="prose">Freeform Prose</option>
-                  <option value="kv">Key-Value</option>
-                </select>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setAddingSectionOpen(false)}
-                    className="flex-1 py-1 rounded border text-[11px] cursor-pointer"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-1 rounded text-[11px] font-semibold cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    Add
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setAddingSectionOpen(true)}
-                className="w-full py-1.5 px-2 rounded-md border border-dashed text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer hover:opacity-85"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Section</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={(e) => openAddSectionCatalog(e.currentTarget)}
+              className="w-full h-8 px-2 rounded-md border border-dashed text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Section</span>
+            </button>
           </div>
         </aside>
 
@@ -3538,6 +3705,19 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                 </button>
               ))}
 
+              <button
+                type="button"
+                onClick={(e) => openAddSectionCatalog(e.currentTarget)}
+                className="h-6 px-2 mx-1 rounded-md border border-dashed text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--accent)",
+                }}
+              >
+                <Plus className="w-3 h-3" />
+                <span>Section</span>
+              </button>
+
               {(
                 [
                   ["templates", "Templates"],
@@ -3809,6 +3989,16 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
           }));
           setExpandedItemId(slotted.id);
         }}
+      />
+
+      <AddSectionPopover
+        open={addingSectionOpen}
+        anchorRect={addSectionAnchorRect}
+        twoColumn={twoColumn}
+        onClose={() => setAddingSectionOpen(false)}
+        onSelectPreset={handleSelectSectionPreset}
+        onSelectCoreSection={handleSelectCoreSection}
+        onCreateBlankCustom={handleCreateBlankCustom}
       />
 
       <DossierDragFloatingPill activeDrag={dnd.activeDrag} />
