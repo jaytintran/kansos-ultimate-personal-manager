@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Briefcase, FileText, Layers, UserCheck } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
 import type { DossierResume, DossierSubView } from "../types/dossier";
@@ -9,6 +9,35 @@ import { ResumeCreateModal } from "../components/dossier/ResumeCreateModal";
 import { ResumeCockpit } from "../components/dossier/ResumeCockpit";
 import { ResumePrintPortal } from "../components/dossier/ResumePaperCanvas";
 import { ResumeV2Workspace } from "../components/dossier/v2/ResumeV2Workspace";
+
+const DOSSIER_NAV_STATE_KEY = "kanso_dossier_nav_state_v1";
+
+function readInitialDossierNavState(): {
+  subView: DossierSubView;
+  activeFolderId: string | null;
+  activeResumeId: string | null;
+} {
+  try {
+    const raw = localStorage.getItem(DOSSIER_NAV_STATE_KEY);
+    if (!raw) return { subView: "bio", activeFolderId: null, activeResumeId: null };
+    const parsed = JSON.parse(raw) as Partial<{
+      subView: string;
+      activeFolderId: string | null;
+      activeResumeId: string | null;
+    }>;
+    const subView: DossierSubView =
+      parsed.subView === "resume" || parsed.subView === "resume-v2" || parsed.subView === "bio"
+        ? parsed.subView
+        : "bio";
+    return {
+      subView,
+      activeFolderId: typeof parsed.activeFolderId === "string" ? parsed.activeFolderId : null,
+      activeResumeId: typeof parsed.activeResumeId === "string" ? parsed.activeResumeId : null,
+    };
+  } catch {
+    return { subView: "bio", activeFolderId: null, activeResumeId: null };
+  }
+}
 
 export const DossierView: React.FC = () => {
   const {
@@ -31,14 +60,26 @@ export const DossierView: React.FC = () => {
   const folders = workspace.dossierFolders ?? [];
   const resumes = workspace.dossierResumes ?? [];
 
-  const [subView, setSubView] = useState<DossierSubView>("bio");
-  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
-  const [activeResumeId, setActiveResumeId] = useState<string | null>(null);
+  const [initialNav] = useState(readInitialDossierNavState);
+  const [subView, setSubView] = useState<DossierSubView>(initialNav.subView);
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(initialNav.activeFolderId);
+  const [activeResumeId, setActiveResumeId] = useState<string | null>(initialNav.activeResumeId);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [printingState, setPrintingState] = useState<{
     resume: DossierResume;
     variant: "v1" | "v2";
   } | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        DOSSIER_NAV_STATE_KEY,
+        JSON.stringify({ subView, activeFolderId, activeResumeId }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [subView, activeFolderId, activeResumeId]);
 
   const activeResume = useMemo(
     () =>

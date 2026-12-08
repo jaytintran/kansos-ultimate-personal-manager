@@ -319,6 +319,7 @@ function isTextEditableElement(el: Element | null): boolean {
 }
 
 const DESKTOP_SIDEBAR_COLLAPSED_KEY = "kanso_desktop_sidebar_collapsed_v1";
+const LAST_ACTIVE_VIEW_KEY = "kanso_last_active_view_v1";
 
 interface RailTooltipState {
   label: string;
@@ -351,9 +352,19 @@ const KansoShell: React.FC = () => {
     () => resolveNavigationConfig(workspace.settings.navigation),
     [workspace.settings.navigation],
   );
-  const initialView: ViewId = navConfig.resolveSafeView(
-    workspace.settings.defaultView,
-  );
+  const initialView: ViewId = useMemo(() => {
+    try {
+      const saved = localStorage.getItem(LAST_ACTIVE_VIEW_KEY) as ViewId | null;
+      if (saved && saved in VIEW_META_MAP && !navConfig.hiddenSet.has(saved)) {
+        return navConfig.resolveSafeView(saved);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return navConfig.resolveSafeView(workspace.settings.defaultView);
+    // Compute initial landing view once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [activeView, setActiveView] = useState<ViewId>(initialView);
   const activeViewRef = useRef<ViewId>(activeView);
   activeViewRef.current = activeView;
@@ -526,6 +537,11 @@ const KansoShell: React.FC = () => {
   const aiVaultContextHandlersRef = useRef<AiVaultContextHandlers | null>(null);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(LAST_ACTIVE_VIEW_KEY, activeView);
+    } catch {
+      // Ignore storage access errors
+    }
     if (mainRef.current) {
       mainRef.current.scrollTop = 0;
     }
