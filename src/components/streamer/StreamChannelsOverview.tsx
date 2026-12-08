@@ -17,6 +17,7 @@ import {
   Play,
   Plus,
   Search,
+  Square,
   Star,
   Tag,
   Trash2,
@@ -115,6 +116,9 @@ interface StreamChannelsOverviewProps {
   onOpenChannelSettings: (channelName: string) => void;
   onOpenChannelBatchEdit: (channelName: string) => void;
   onOpenChannelDelete: (channelName: string) => void;
+  vaultPlayedIdSet?: Set<string>;
+  onPlayInVault?: (streamId: string) => void;
+  onOpenStreamContextMenu?: (streamId: string, e: React.MouseEvent) => void;
 }
 
 const CHANNEL_BATCH_SIZE = 48;
@@ -144,6 +148,9 @@ interface ChannelStreamCardProps {
   bulkMode: boolean;
   isCustomStreamSort: boolean;
   isDraggingAny: boolean;
+  inVaultPlayer?: boolean;
+  onPlayInVault?: (streamId: string) => void;
+  onContextMenu?: (streamId: string, e: React.MouseEvent) => void;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
   onToggleSelect: (streamId: string) => void;
@@ -162,8 +169,10 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
   isBrokenThumb,
   cardDensity,
   bulkMode,
-  isCustomStreamSort,
   isDraggingAny,
+  inVaultPlayer = false,
+  onPlayInVault,
+  onContextMenu,
   onPointerDown,
   shouldSuppressClick,
   onToggleSelect,
@@ -176,6 +185,15 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
     data-vault-reorder-id={item.id}
     data-vault-reorder-axis="x"
     onPointerDown={(e) => onPointerDown(item.id, e)}
+    onContextMenu={
+      onContextMenu
+        ? (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onContextMenu(item.id, e);
+          }
+        : undefined
+    }
     className={`relative ${cardDensity === 'compact' ? 'w-52' : 'w-64'} shrink-0 rounded-xl border flex flex-col [content-visibility:auto] ${
       isDraggingAny ? '' : 'transition-colors duration-150'
     } ${isBeingDragged ? 'opacity-45' : ''} ${
@@ -264,71 +282,105 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
       </div>
 
       <div className={`${cardDensity === 'compact' ? 'p-2.5' : 'p-3'} flex-1 flex flex-col justify-between gap-2`}>
-        <div className="flex items-start gap-1.5 min-w-0">
-          <div
-            data-stream-drag-handle="true"
-            aria-label="Drag to reorder stream"
-            title="Drag to reorder stream"
-            className="lg:hidden touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-          >
-            <GripVertical className="w-3.5 h-3.5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => {
-                if (shouldSuppressClick()) return;
-                if (bulkMode) {
-                  onToggleSelect(item.id);
-                } else {
-                  onEditStream(item.id);
-                }
-              }}
-              className="text-left w-full"
+        <div className="flex items-start justify-between gap-1.5 min-w-0">
+          <div className="flex items-start gap-1.5 min-w-0 flex-1">
+            <div
+              data-stream-drag-handle="true"
+              aria-label="Drag to reorder stream"
+              title="Drag to reorder stream"
+              className="lg:hidden touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
             >
-              <h4 className="text-xs font-semibold leading-snug line-clamp-2">
-                {item.customLabel || item.title}
-              </h4>
-            </button>
-            <p
-              className="text-[11px] truncate mt-0.5"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {item.category || 'General'}
-            </p>
+              <GripVertical className="w-3.5 h-3.5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (shouldSuppressClick()) return;
+                  if (bulkMode) {
+                    onToggleSelect(item.id);
+                  } else {
+                    onEditStream(item.id);
+                  }
+                }}
+                className="text-left w-full"
+              >
+                <h4 className="text-xs font-semibold leading-snug line-clamp-2">
+                  {item.customLabel || item.title}
+                </h4>
+              </button>
+              <p
+                className="text-[11px] truncate mt-0.5"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {item.category || 'General'}
+              </p>
+            </div>
           </div>
-        </div>
-
-        <div
-          className="flex items-center justify-between gap-1 pt-1.5 border-t"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={() => onStackStream(item.id)}
-            className="h-6 px-2 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-            style={{
-              backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
-              borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
-              color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
-            }}
-          >
-            <Plus className="w-2.5 h-2.5" />
-            <span>{inGrid ? 'Layer' : 'Stack'}</span>
-          </button>
 
           <button
             type="button"
             data-no-stream-drag="true"
             onClick={() => onToggleFavorite(item.id, !item.favorite)}
-            className="h-6 w-6 rounded-md flex items-center justify-center cursor-pointer"
+            className="h-6 w-6 -mr-1 -mt-0.5 rounded-md flex items-center justify-center shrink-0 cursor-pointer"
             style={{
               color: item.favorite ? 'var(--warning)' : 'var(--text-muted)',
             }}
             aria-label={item.favorite ? 'Unfavorite' : 'Favorite'}
           >
             <Star className={`w-3 h-3 ${item.favorite ? 'fill-current' : ''}`} />
+          </button>
+        </div>
+
+        <div
+          className="flex items-center gap-1.5 pt-1.5 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {onPlayInVault && (
+            <button
+              type="button"
+              data-no-stream-drag="true"
+              onClick={() => {
+                if (shouldSuppressClick()) return;
+                onPlayInVault(item.id);
+              }}
+              className={`flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+                inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
+              }`}
+              style={{
+                backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
+                borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
+                color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
+              }}
+              title={inVaultPlayer ? 'Remove from Vault Player' : 'Add to Vault Player'}
+              aria-label={
+                inVaultPlayer
+                  ? `Stop and remove ${item.customLabel || item.title} from Vault Player`
+                  : `Add ${item.customLabel || item.title} to Vault Player`
+              }
+            >
+              {inVaultPlayer ? (
+                <Square className="w-2.5 h-2.5 fill-current" />
+              ) : (
+                <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
+              )}
+              <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={() => onStackStream(item.id)}
+            className="flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+            style={{
+              backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
+              borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
+              color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
+            }}
+            title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
+          >
+            <Plus className="w-3 h-3" />
+            <span>{inGrid ? 'Layer' : 'Stack'}</span>
           </button>
         </div>
       </div>
@@ -361,6 +413,9 @@ interface ChannelDetailRowProps {
   onToggleFavorite: (streamId: string, nextFavorite: boolean) => void;
   onToggleInGrid: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
+  inVaultPlayer?: boolean;
+  onPlayInVault?: (streamId: string) => void;
+  onContextMenu?: (streamId: string, e: React.MouseEvent) => void;
 }
 
 const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
@@ -382,8 +437,10 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
   onBrokenThumb,
   onIncrementListen,
   onToggleFavorite,
-  onToggleInGrid,
   onStackStream,
+  inVaultPlayer = false,
+  onPlayInVault,
+  onContextMenu,
 }) => {
   const dropShadow = reorderPosition
     ? reorderPosition === 'before'
@@ -396,6 +453,15 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis="y"
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenu(item.id, e);
+            }
+          : undefined
+      }
       className={`px-4 py-2.5 flex items-center justify-between gap-3 [content-visibility:auto] ${
         isDraggingAny ? '' : 'hover:bg-[var(--bg-surface-hover)]/50 transition-colors'
       } ${isBeingDragged ? 'opacity-45' : ''}`}
@@ -583,51 +649,49 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
           <Star className={`w-3.5 h-3.5 ${item.favorite ? 'fill-current' : ''}`} />
         </button>
 
-        {inGrid ? (
+        {onPlayInVault && (
           <button
             type="button"
             data-no-stream-drag="true"
-            onClick={() => onToggleInGrid(item.id)}
-            className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            onClick={() => onPlayInVault(item.id)}
+            className={`h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+              inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
+            }`}
             style={{
-              backgroundColor: 'var(--accent-soft)',
-              borderColor: 'var(--accent)',
-              color: 'var(--accent)',
+              backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
+              borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
+              color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
             }}
+            title={inVaultPlayer ? 'Remove from Vault Player' : 'Add to Vault Player'}
+            aria-label={
+              inVaultPlayer
+                ? `Stop and remove ${item.customLabel || item.title} from Vault Player`
+                : `Add ${item.customLabel || item.title} to Vault Player`
+            }
           >
-            <Check className="w-3 h-3" />
-            <span>Stacked</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={() => onStackStream(item.id)}
-            className="h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
-            style={{
-              backgroundColor: 'var(--bg-surface-subtle)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <Plus className="w-3 h-3" />
-            <span>Stack</span>
+            {inVaultPlayer ? (
+              <Square className="w-2.5 h-2.5 fill-current" />
+            ) : (
+              <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
+            )}
+            <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
           </button>
         )}
 
         <button
           type="button"
           data-no-stream-drag="true"
-          onClick={() => onEditStream(item.id)}
-          className="h-7 w-7 rounded-md border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          onClick={() => onStackStream(item.id)}
+          className="h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
           style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-secondary)',
+            backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
+            borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
+            color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
           }}
-          aria-label="Edit stream details"
+          title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
         >
-          <Pencil className="w-3 h-3" />
+          <Plus className="w-3 h-3" />
+          <span>{inGrid ? 'Layer' : 'Stack'}</span>
         </button>
       </div>
     </div>
@@ -686,6 +750,9 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   onOpenChannelSettings,
   onOpenChannelBatchEdit,
   onOpenChannelDelete,
+  vaultPlayedIdSet,
+  onPlayInVault,
+  onOpenStreamContextMenu,
 }) => {
   const isDraggingAny = Boolean(isDraggingStreams || draggingChannelName);
   const folderById = useMemo(() => {
@@ -1303,6 +1370,9 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 bulkMode={bulkMode}
                 isCustomStreamSort={isCustomStreamSort}
                 isDraggingAny={isDraggingAny}
+                inVaultPlayer={vaultPlayedIdSet?.has(item.id) ?? false}
+                onPlayInVault={onPlayInVault}
+                onContextMenu={onOpenStreamContextMenu}
                 onPointerDown={onStreamPointerDown}
                 shouldSuppressClick={shouldSuppressStreamClick}
                 onToggleSelect={onToggleSelectStream}
@@ -2416,6 +2486,9 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                   onToggleFavorite={handleToggleFavorite}
                   onToggleInGrid={onToggleStreamInGrid}
                   onStackStream={onStackStream}
+                  inVaultPlayer={vaultPlayedIdSet?.has(item.id) ?? false}
+                  onPlayInVault={onPlayInVault}
+                  onContextMenu={onOpenStreamContextMenu}
                 />
               );
             })}

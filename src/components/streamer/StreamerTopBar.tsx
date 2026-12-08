@@ -166,14 +166,29 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
             type="text"
             value={quickUrl}
             onChange={(e) => setQuickUrl(e.target.value)}
-            placeholder="Paste YouTube or Odysee URL..."
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.getData("text/plain");
+              if (pasted && /[\r\n]/.test(pasted)) {
+                e.preventDefault();
+                const normalized = pasted.replace(/[\r\n]+/g, " ").trim();
+                const input = e.currentTarget;
+                const start = input.selectionStart ?? quickUrl.length;
+                const end = input.selectionEnd ?? quickUrl.length;
+                const before = quickUrl.slice(0, start);
+                const after = quickUrl.slice(end);
+                const glueBefore = before && !/\s$/.test(before) ? " " : "";
+                const glueAfter = after && !/^\s/.test(after) ? " " : "";
+                setQuickUrl(`${before}${glueBefore}${normalized}${glueAfter}${after}`);
+              }
+            }}
+            placeholder="Paste YouTube URL(s)..."
             className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none transition-colors"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
               color: "var(--text-primary)",
             }}
-            aria-label="Paste YouTube or Odysee URL"
+            aria-label="Paste YouTube URL or multiple YouTube URLs"
           />
           <button
             type="submit"

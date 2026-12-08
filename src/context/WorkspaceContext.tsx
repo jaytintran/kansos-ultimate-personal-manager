@@ -77,8 +77,10 @@ import {
   StreamChannelMeta,
   StreamFolder,
   StreamItem,
+  StreamLayoutMode,
   StreamPlaylistFolder,
   StreamPreset,
+  StreamViewMode,
   StreamerState,
   ToastMessage,
   WorkspaceSettings,
@@ -633,6 +635,40 @@ function slugifyPlaylistCategory(label: string): string {
   );
 }
 
+function isLegacyOdyseeStream(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return true;
+  const item = raw as {
+    sourcePlatform?: string;
+    videoId?: string;
+    url?: string;
+  };
+  if (item.sourcePlatform === "odysee") return true;
+  if (typeof item.videoId === "string" && item.videoId.startsWith("odysee:")) {
+    return true;
+  }
+  if (typeof item.url === "string" && /(odysee\.com|lbry:\/\/)/i.test(item.url)) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeYouTubeStreams(rawStreams: unknown): StreamItem[] {
+  if (!Array.isArray(rawStreams)) return [];
+  const cleaned: StreamItem[] = [];
+  for (const entry of rawStreams) {
+    if (isLegacyOdyseeStream(entry)) continue;
+    const rawObj = entry as Record<string, unknown>;
+    const {
+      sourcePlatform: _sp,
+      streamMediaUrl: _smu,
+      embedUrl: _eu,
+      ...rest
+    } = rawObj;
+    cleaned.push(rest as unknown as StreamItem);
+  }
+  return cleaned;
+}
+
 function normalizeStreamerWorkspace(params: {
   rawFolders?: StreamPlaylistFolder[];
   rawPresets?: StreamPreset[];
@@ -1108,7 +1144,9 @@ function normalizeParsedWorkspace(
     libraryViewFolders: normalizedLib.libraryViewFolders,
     bookBookmarks: normalizedLib.bookBookmarks,
     bookHighlights: normalizedLib.bookHighlights,
-    streams: hasStreamsField ? parsed.streams! : seed.streams,
+    streams: sanitizeYouTubeStreams(
+      hasStreamsField ? parsed.streams! : seed.streams,
+    ),
     streamFolders: Array.isArray(parsed.streamFolders)
       ? parsed.streamFolders
       : hasStreamsField
@@ -1144,7 +1182,9 @@ function normalizeParsedWorkspace(
           ? { ...DEFAULT_STREAMER_STATE }
           : seed.streamerState,
       validStreamIds: new Set(
-        (hasStreamsField ? parsed.streams! : seed.streams).map((s) => s.id),
+        sanitizeYouTubeStreams(
+          hasStreamsField ? parsed.streams! : seed.streams,
+        ).map((s) => s.id),
       ),
       preserveLocalTabs: loadStreamerLocalTabs(),
     }),
@@ -1814,6 +1854,12 @@ interface WorkspaceContextValue {
     name?: string;
     folderId?: string | null;
     fromScratch?: boolean;
+    streamIds?: string[];
+    slots?: StackSlot[];
+    viewMode?: StreamViewMode;
+    layoutMode?: StreamLayoutMode;
+    customCols?: number;
+    playerMode?: "clean" | "native";
   }) => StreamPreset;
   moveStreamPlaylistToFolder: (
     presetId: string,
@@ -8090,6 +8136,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       name?: string;
       folderId?: string | null;
       fromScratch?: boolean;
+      streamIds?: string[];
+      slots?: StackSlot[];
+      viewMode?: StreamViewMode;
+      layoutMode?: StreamLayoutMode;
+      customCols?: number;
+      playerMode?: "clean" | "native";
     }): StreamPreset => {
       const ws = latestWorkspaceRef.current;
       const baseNum = ws.streamPresets.length + 1;
@@ -8098,7 +8150,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const scratch = ws.streamerState;
       const createdId = uid("preset");
       const localAudio = loadStreamerLocalAudioPrefs();
-      const scratchSlots = options?.fromScratch
+      const validIdsSet = new Set(ws.streams.map((s) => s.id));
+      const explicitStreamIds = Array.isArray(options?.streamIds)
+        ? Array.from(new Set(options.streamIds)).filter((id) =>
+            validIdsSet.has(id),
+          )
+        : [];
+      const explicitSlots = Array.isArray(options?.slots)
+        ? options.slots.filter((sl) => sl && validIdsSet.has(sl.streamId))
+        : [];
+      const preparedFromSlots = options?.fromScratch
         ? (scratch.activeSlots ?? []).map((sl) => {
             const resolvedAudio = resolveStreamerLocalSlotAudio(
               "scratch",
@@ -8114,42 +8175,74 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               }),
             };
           })
-        : [];
-      const sourceSlots: StackSlot[] = scratchSlots.map((entry) => ({
-        ...entry.syncSlot,
-        slotId: entry.newSlotId,
-      }));
-      if (scratchSlots.length > 0) {
+        : explicitSlots.length > 0
+          ? explicitSlots.map((sl) => {
+              const resolvedAudio = extractSlotAudioSettings(sl);
+              return {
+                newSlotId: uid("slot"),
+                resolvedAudio,
+                syncSlot: stripSlotToSyncDefaults({
+                  ...sl,
+                  slotId: "",
+                }),
+              };
+            })
+          : [];
+      const sourceSlots: StackSlot[] =
+        preparedFromSlots.length > 0
+          ? preparedFromSlots.map((entry) => ({
+              ...entry.syncSlot,
+              slotId: entry.newSlotId,
+            }))
+          : explicitStreamIds.map((sid) => createDefaultSlot(sid));
+      if (preparedFromSlots.length > 0) {
         setStreamerLocalSlotsAudioBatch(
           createdId,
-          scratchSlots.map((entry) => ({
+          preparedFromSlots.map((entry) => ({
             slotId: entry.newSlotId,
             patch: extractSlotAudioSettings(entry.resolvedAudio),
           })),
         );
-        removeStreamerLocalSlotsForTab("scratch");
+        if (options?.fromScratch) {
+          removeStreamerLocalSlotsForTab("scratch");
+        }
       }
-      const scratchLocalLayout = options?.fromScratch
+      const baseLayout = options?.fromScratch
         ? resolveStreamerTabLocalLayout("scratch", scratch)
         : resolveStreamerTabLocalLayout(null);
-      if (options?.fromScratch) {
-        setStreamerTabLocalLayout(createdId, scratchLocalLayout);
+      const nextLocalLayout = {
+        ...baseLayout,
+        ...(options?.viewMode ? { viewMode: options.viewMode } : {}),
+        ...(options?.layoutMode ? { layoutMode: options.layoutMode } : {}),
+        ...(typeof options?.customCols === "number"
+          ? { customCols: options.customCols }
+          : {}),
+        ...(options?.playerMode ? { playerMode: options.playerMode } : {}),
+      };
+      if (
+        options?.fromScratch ||
+        options?.viewMode ||
+        options?.layoutMode ||
+        typeof options?.customCols === "number" ||
+        options?.playerMode
+      ) {
+        setStreamerTabLocalLayout(createdId, nextLocalLayout);
       }
       const created: StreamPreset = {
         id: createdId,
         name: resolvedName,
         folderId: options?.folderId ?? null,
-        layoutMode: scratchLocalLayout.layoutMode,
-        customRows: scratchLocalLayout.customRows,
-        customCols: scratchLocalLayout.customCols,
-        viewMode: scratchLocalLayout.viewMode,
-        sizingMode: scratchLocalLayout.sizingMode,
-        playerMode: scratchLocalLayout.playerMode,
+        layoutMode: nextLocalLayout.layoutMode,
+        customRows: nextLocalLayout.customRows,
+        customCols: nextLocalLayout.customCols,
+        viewMode: nextLocalLayout.viewMode,
+        sizingMode: nextLocalLayout.sizingMode,
+        playerMode: nextLocalLayout.playerMode,
         streamIds: sourceSlots.map((sl) => sl.streamId),
         slots: sourceSlots,
         spotlightStreamId: options?.fromScratch
           ? scratch.spotlightStreamId
-          : null,
+          : sourceSlots[0]?.streamId ?? null,
         createdAt: new Date().toISOString(),
       };
       mutateWorkspace((prev) => {
@@ -8175,7 +8268,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           streamerState: nextStreamerState,
         };
       });
-      if (options?.fromScratch) {
+      if (
+        options?.fromScratch ||
+        explicitSlots.length > 0 ||
+        explicitStreamIds.length > 0
+      ) {
         pushToast(`Saved playlist "${resolvedName}"`, "success");
       }
       return created;
@@ -10582,9 +10679,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             bookHighlights: cleanNext.bookHighlights,
           });
 
-      const nextStreams = Array.isArray(cleanNext.streams)
-        ? cleanNext.streams
-        : [];
+      const nextStreams = sanitizeYouTubeStreams(cleanNext.streams);
       const validPulledStreamIds = new Set(nextStreams.map((s) => s.id));
 
       setWorkspace((prev) => {

@@ -17,7 +17,9 @@ import type { StreamPreset } from "../../types";
 import {
   ActiveStreamSlotDrag,
   isStreamSlotDragEvent,
+  isVaultStreamDragEvent,
   readStreamSlotDragPayload,
+  readVaultStreamDragId,
   StreamSlotDropHover,
 } from "../../utils/streamerSlotDrag";
 
@@ -41,6 +43,7 @@ interface StreamerTabStripProps {
     targetTabKey: string,
     mode: "move" | "copy",
   ) => void;
+  onDropVaultStreamToTab?: (streamId: string, targetTabKey: string) => void;
   onSelectTab: (tabKey: string) => void;
   onCloseTab: (tabKey: string) => void;
   onCloseOtherTabs: (keepTabKey: string) => void;
@@ -69,6 +72,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
   hoveredSlotDropTabKey = null,
   onSlotDropHoverChange,
   onDropStreamSlotToTab,
+  onDropVaultStreamToTab,
   onSelectTab,
   onCloseTab,
   onCloseOtherTabs,
@@ -647,6 +651,16 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                 data-stream-slot-drop-tab="scratch"
                 data-stream-slot-drop-label="Scratch Mix"
                 onDragOver={(e) => {
+                  if (isVaultStreamDragEvent(e)) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "copy";
+                    setSlotDropTabKey("scratch");
+                    onSlotDropHoverChange?.({
+                      targetTabKey: "scratch",
+                      targetLabel: "Scratch Mix",
+                    });
+                    return;
+                  }
                   if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
                   if (activeSlotDrag?.sourceTabKey === "scratch") return;
                   e.preventDefault();
@@ -667,6 +681,15 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   }
                 }}
                 onDrop={(e) => {
+                  if (isVaultStreamDragEvent(e)) {
+                    const streamId = readVaultStreamDragId(e);
+                    clearDragState();
+                    if (!streamId) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onDropVaultStreamToTab?.(streamId, "scratch");
+                    return;
+                  }
                   if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
                   const payload = readStreamSlotDragPayload(
                     e,
@@ -796,6 +819,16 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                       );
                       return;
                     }
+                    if (isVaultStreamDragEvent(e)) {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "copy";
+                      setSlotDropTabKey(preset.id);
+                      onSlotDropHoverChange?.({
+                        targetTabKey: preset.id,
+                        targetLabel: preset.name,
+                      });
+                      return;
+                    }
                     if (isStreamSlotDragEvent(e) || activeSlotDrag) {
                       if (activeSlotDrag?.sourceTabKey === preset.id) return;
                       e.preventDefault();
@@ -833,6 +866,15 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                       if (!draggedId || draggedId === preset.id) return;
                       e.preventDefault();
                       onReorderTabs(draggedId, preset.id, position);
+                      return;
+                    }
+                    if (isVaultStreamDragEvent(e)) {
+                      const streamId = readVaultStreamDragId(e);
+                      clearDragState();
+                      if (!streamId) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onDropVaultStreamToTab?.(streamId, preset.id);
                       return;
                     }
                     if (isStreamSlotDragEvent(e) || activeSlotDrag) {

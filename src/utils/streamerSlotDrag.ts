@@ -1,5 +1,6 @@
 export const STREAM_SLOT_DRAG_MIME = "application/x-kanso-stream-slot-id";
 export const STREAM_SLOT_PAYLOAD_MIME = "application/x-kanso-stream-slot-payload";
+export const STREAM_VAULT_ITEM_DRAG_MIME = "application/x-kanso-stream-item-id";
 
 export interface ActiveStreamSlotDrag {
   sourceTabKey: string;
@@ -21,6 +22,26 @@ export function isStreamSlotDragEvent(e: {
     types.includes(STREAM_SLOT_DRAG_MIME) ||
     types.includes(STREAM_SLOT_PAYLOAD_MIME)
   );
+}
+
+export function isVaultStreamDragEvent(e: {
+  dataTransfer?: DataTransfer | null;
+}): boolean {
+  const types = Array.from(e.dataTransfer?.types ?? []);
+  return types.includes(STREAM_VAULT_ITEM_DRAG_MIME);
+}
+
+export function isAnyStreamDragEvent(e: {
+  dataTransfer?: DataTransfer | null;
+}): boolean {
+  return isStreamSlotDragEvent(e) || isVaultStreamDragEvent(e);
+}
+
+export function readVaultStreamDragId(e: {
+  dataTransfer?: DataTransfer | null;
+}): string | null {
+  const raw = e.dataTransfer?.getData(STREAM_VAULT_ITEM_DRAG_MIME)?.trim();
+  return raw || null;
 }
 
 export function readStreamSlotDragPayload(

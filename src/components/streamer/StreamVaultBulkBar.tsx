@@ -21,6 +21,7 @@ interface StreamVaultBulkBarProps {
   onBulkFavorite: () => void;
   onOpenBulkRating: () => void;
   onBulkLoadToGrid: () => void;
+  onBulkStackToTab?: () => void;
   onBulkDelete: () => void;
   onCloseBulkMode: () => void;
 }
@@ -36,6 +37,7 @@ export const StreamVaultBulkBar: React.FC<StreamVaultBulkBarProps> = ({
   onBulkFavorite,
   onOpenBulkRating,
   onBulkLoadToGrid,
+  onBulkStackToTab,
   onBulkDelete,
   onCloseBulkMode,
 }) => {
@@ -88,20 +90,38 @@ export const StreamVaultBulkBar: React.FC<StreamVaultBulkBarProps> = ({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        {/* Load to Grid */}
+        {/* Load to Grid (replace) */}
         <button
           type="button"
           onClick={onBulkLoadToGrid}
-          className="h-7 px-2.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          className="h-7 px-2.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           style={{
             backgroundColor: 'var(--accent)',
             color: 'var(--accent-fg)',
           }}
-          title="Load selected streams to Live Grid"
+          title="Load selected streams into a new Live Grid"
         >
           <Play className="w-3 h-3 fill-current" />
           <span>Load Grid</span>
         </button>
+
+        {/* Stack into Active Tab (append) */}
+        {onBulkStackToTab && (
+          <button
+            type="button"
+            onClick={onBulkStackToTab}
+            className="h-7 px-2.5 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap cursor-pointer"
+            style={{
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--accent)',
+              color: 'var(--accent)',
+            }}
+            title="Stack selected streams onto active Streamer tab"
+          >
+            <Layers className="w-3 h-3" />
+            <span>Stack to Tab</span>
+          </button>
+        )}
 
         {/* Topic */}
         <button

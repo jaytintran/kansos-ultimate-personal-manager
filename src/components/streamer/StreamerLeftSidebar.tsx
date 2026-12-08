@@ -35,7 +35,10 @@ import { resolveStreamerLocalSlotAudio } from "../../utils/streamerLocalAudio";
 import {
   ActiveStreamSlotDrag,
   isStreamSlotDragEvent,
+  isVaultStreamDragEvent,
   readStreamSlotDragPayload,
+  readVaultStreamDragId,
+  STREAM_VAULT_ITEM_DRAG_MIME,
   StreamSlotDropHover,
 } from "../../utils/streamerSlotDrag";
 import { DynamicIcon } from "../IconLibrary";
@@ -118,6 +121,7 @@ interface StreamerLeftSidebarProps {
     targetTabKey: string,
     mode: "move" | "copy",
   ) => void;
+  onDropVaultStreamToTab?: (streamId: string, targetTabKey: string) => void;
 }
 
 function loadExpandedMap(): Record<string, boolean> {
@@ -272,7 +276,14 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
 
     return (
       <div
-        className="group rounded-lg p-1.5 flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] [content-visibility:auto]"
+        draggable
+        onDragStart={(e) => {
+          e.stopPropagation();
+          e.dataTransfer.setData(STREAM_VAULT_ITEM_DRAG_MIME, stream.id);
+          e.dataTransfer.setData("text/plain", displayTitle);
+          e.dataTransfer.effectAllowed = "copy";
+        }}
+        className="group rounded-lg p-1.5 flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing [content-visibility:auto]"
         style={{ containIntrinsicSize: "auto 44px" }}
       >
         <button
@@ -406,6 +417,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
   hoveredSlotDropTabKey = null,
   onSlotDropHoverChange,
   onDropStreamSlotToTab,
+  onDropVaultStreamToTab,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSection, setActiveSection] =
@@ -791,6 +803,17 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             );
             return;
           }
+          if (isVaultStreamDragEvent(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "copy";
+            setSlotDropRowKey(preset.id);
+            onSlotDropHoverChange?.({
+              targetTabKey: preset.id,
+              targetLabel: preset.name,
+            });
+            return;
+          }
           if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
           if (activeSlotDrag?.sourceTabKey === preset.id) return;
           e.preventDefault();
@@ -831,6 +854,15 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               position,
               options?.preserveFolder,
             );
+            return;
+          }
+          if (isVaultStreamDragEvent(e)) {
+            const streamId = readVaultStreamDragId(e);
+            clearDragState();
+            if (!streamId) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onDropVaultStreamToTab?.(streamId, preset.id);
             return;
           }
           if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
@@ -1629,6 +1661,17 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                   data-stream-slot-drop-tab="scratch"
                   data-stream-slot-drop-label="Scratch Mix"
                   onDragOver={(e) => {
+                    if (isVaultStreamDragEvent(e)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = "copy";
+                      setSlotDropRowKey("scratch");
+                      onSlotDropHoverChange?.({
+                        targetTabKey: "scratch",
+                        targetLabel: "Scratch Mix",
+                      });
+                      return;
+                    }
                     if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
                     if (activeSlotDrag?.sourceTabKey === "scratch") return;
                     e.preventDefault();
@@ -1650,6 +1693,15 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     }
                   }}
                   onDrop={(e) => {
+                    if (isVaultStreamDragEvent(e)) {
+                      const streamId = readVaultStreamDragId(e);
+                      clearDragState();
+                      if (!streamId) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onDropVaultStreamToTab?.(streamId, "scratch");
+                      return;
+                    }
                     if (!isStreamSlotDragEvent(e) && !activeSlotDrag) return;
                     const payload = readStreamSlotDragPayload(
                       e,

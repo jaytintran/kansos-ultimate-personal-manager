@@ -411,9 +411,6 @@ export interface StreamItem {
   id: string;
   url: string;
   videoId: string;
-  sourcePlatform?: "youtube" | "odysee";
-  streamMediaUrl?: string;
-  embedUrl?: string;
   title: string;
   channel: string;
   customLabel: string;
@@ -427,6 +424,9 @@ export interface StreamItem {
   rating?: number; // 0..5
   listenCount?: number;
   lastListenedAt?: string | null;
+  startSeconds?: number; // parsed from ?t= / ?start=
+  resumeSeconds?: number; // saved playback position (auto-saved for videos > 45 min)
+  durationSeconds?: number; // cached YouTube duration
   sortOrder?: number;
   addedAt: string;
 }

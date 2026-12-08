@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  FastForward,
   Headphones,
   Infinity as InfinityIcon,
   Pause,
@@ -18,7 +19,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { StackSlot, StreamItem } from "../../types";
-import { getStreamPlatform, getStreamWatchUrl } from "../../utils/streamMedia";
+import { getYouTubeWatchUrl } from "../../utils/youtube";
 
 interface StreamCardContextMenuProps {
   x: number;
@@ -39,6 +40,7 @@ interface StreamCardContextMenuProps {
   onResetLoops: () => void;
   onSetLoopInfinite: () => void;
   onSetLoopCount: (count: number) => void;
+  onSetPlaybackRate: (rate: number) => void;
   onEditDetails: () => void;
   onToggleFavorite: () => void;
   onCopyUrl: () => void;
@@ -46,6 +48,7 @@ interface StreamCardContextMenuProps {
 }
 
 const LOOP_PRESETS = [3, 5, 10] as const;
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
   x,
@@ -66,6 +69,7 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
   onResetLoops,
   onSetLoopInfinite,
   onSetLoopCount,
+  onSetPlaybackRate,
   onEditDetails,
   onToggleFavorite,
   onCopyUrl,
@@ -73,15 +77,18 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const submenuRef = useRef<HTMLDivElement | null>(null);
+  const speedSubmenuRef = useRef<HTMLDivElement | null>(null);
   const loopRowRef = useRef<HTMLButtonElement | null>(null);
+  const speedRowRef = useRef<HTMLButtonElement | null>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
 
   const [loopSubmenuOpen, setLoopSubmenuOpen] = useState(false);
+  const [speedSubmenuOpen, setSpeedSubmenuOpen] = useState(false);
 
   const displayTitle = stream.customLabel || stream.title;
-  const platform = getStreamPlatform(stream);
-  const watchUrl = getStreamWatchUrl(stream);
+  const watchUrl = getYouTubeWatchUrl(stream);
   const isInfinite = slot.loopMode === "infinite";
+  const playbackRate = slot.playbackRate ?? 1;
 
   // Clamp main menu within viewport
   const menuWidth = 238;
@@ -98,11 +105,13 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
         )
       : y;
 
-  // Compute submenu position dynamically relative to Loop row
+  // Compute submenu position dynamically relative to trigger row
   const submenuWidth = 164;
-  const approxSubmenuHeight = 168;
-  const getSubmenuPos = () => {
-    const rowRect = loopRowRef.current?.getBoundingClientRect();
+  const getSubmenuPos = (
+    rowEl: HTMLButtonElement | null,
+    approxHeight: number,
+  ) => {
+    const rowRect = rowEl?.getBoundingClientRect();
     const menuRect = menuRef.current?.getBoundingClientRect();
     if (!rowRect || !menuRect || typeof window === "undefined") {
       return { left: safeX + menuWidth + 4, top: safeY + 140 };
@@ -113,7 +122,7 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
       : Math.min(window.innerWidth - submenuWidth - 8, menuRect.right + 4);
     const top = Math.min(
       Math.max(8, rowRect.top - 4),
-      Math.max(8, window.innerHeight - approxSubmenuHeight - 8),
+      Math.max(8, window.innerHeight - approxHeight - 8),
     );
     return { left, top };
   };
@@ -124,7 +133,8 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
       if (!target) return;
       if (
         menuRef.current?.contains(target) ||
-        submenuRef.current?.contains(target)
+        submenuRef.current?.contains(target) ||
+        speedSubmenuRef.current?.contains(target)
       ) {
         return;
       }
@@ -144,7 +154,8 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
         e.type === "scroll" &&
         e.target instanceof Node &&
         (menuRef.current?.contains(e.target) ||
-          submenuRef.current?.contains(e.target))
+          submenuRef.current?.contains(e.target) ||
+          speedSubmenuRef.current?.contains(e.target))
       ) {
         return;
       }
@@ -177,6 +188,7 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
     cancelHoverClose();
     hoverCloseTimerRef.current = window.setTimeout(() => {
       setLoopSubmenuOpen(false);
+      setSpeedSubmenuOpen(false);
       hoverCloseTimerRef.current = null;
     }, 120);
   };
@@ -184,7 +196,12 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
   const itemCls =
     "w-full h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-2 text-left transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]";
 
-  const submenuPos = loopSubmenuOpen ? getSubmenuPos() : null;
+  const submenuPos = loopSubmenuOpen
+    ? getSubmenuPos(loopRowRef.current, 168)
+    : null;
+  const speedSubmenuPos = speedSubmenuOpen
+    ? getSubmenuPos(speedRowRef.current, 210)
+    : null;
 
   if (typeof document === "undefined") return null;
 
@@ -353,10 +370,14 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
           aria-expanded={loopSubmenuOpen}
           onMouseEnter={() => {
             cancelHoverClose();
+            setSpeedSubmenuOpen(false);
             setLoopSubmenuOpen(true);
           }}
           onMouseLeave={scheduleHoverClose}
-          onClick={() => setLoopSubmenuOpen((prev) => !prev)}
+          onClick={() => {
+            setSpeedSubmenuOpen(false);
+            setLoopSubmenuOpen((prev) => !prev);
+          }}
           className={itemCls}
           style={{
             color: "var(--text-primary)",
@@ -382,6 +403,56 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
             style={{ color: "var(--text-muted)" }}
           >
             {isInfinite ? "∞" : `${slot.loopCount}×`}
+          </span>
+          <ChevronRight
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          />
+        </button>
+
+        {/* Playback Speed Submenu Trigger */}
+        <button
+          ref={speedRowRef}
+          type="button"
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={speedSubmenuOpen}
+          onMouseEnter={() => {
+            cancelHoverClose();
+            setLoopSubmenuOpen(false);
+            setSpeedSubmenuOpen(true);
+          }}
+          onMouseLeave={scheduleHoverClose}
+          onClick={() => {
+            setLoopSubmenuOpen(false);
+            setSpeedSubmenuOpen((prev) => !prev);
+          }}
+          className={itemCls}
+          style={{
+            color: "var(--text-primary)",
+            backgroundColor: speedSubmenuOpen
+              ? "var(--bg-surface-hover)"
+              : undefined,
+          }}
+        >
+          <FastForward
+            className="w-3.5 h-3.5 shrink-0"
+            style={{
+              color:
+                playbackRate !== 1
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
+            }}
+          />
+          <span className="flex-1">Playback Speed</span>
+          <span
+            className="text-[10px] font-mono tabular-nums"
+            style={{
+              color:
+                playbackRate !== 1 ? "var(--accent)" : "var(--text-muted)",
+            }}
+          >
+            {playbackRate}×
           </span>
           <ChevronRight
             className="w-3.5 h-3.5 shrink-0"
@@ -449,7 +520,7 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
             className="w-3.5 h-3.5 shrink-0"
             style={{ color: "var(--text-secondary)" }}
           />
-          <span>{platform === "odysee" ? "Copy Odysee URL" : "Copy YouTube URL"}</span>
+          <span>Copy YouTube URL</span>
         </button>
 
         {/* Open external */}
@@ -466,7 +537,7 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
             className="w-3.5 h-3.5 shrink-0"
             style={{ color: "var(--text-secondary)" }}
           />
-          <span>{platform === "odysee" ? "Open on Odysee" : "Open on YouTube"}</span>
+          <span>Open on YouTube</span>
         </a>
 
         <div
@@ -553,6 +624,54 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
               >
                 <Repeat className="w-3.5 h-3.5 shrink-0" />
                 <span className="flex-1 font-mono tabular-nums">{preset}×</span>
+                {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Playback Speed Submenu Flyout */}
+      {speedSubmenuOpen && speedSubmenuPos && (
+        <div
+          ref={speedSubmenuRef}
+          role="menu"
+          aria-label="Playback speed presets"
+          onMouseEnter={cancelHoverClose}
+          onMouseLeave={scheduleHoverClose}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[81] rounded-xl border p-1.5 space-y-0.5 select-none"
+          style={{
+            width: submenuWidth,
+            left: speedSubmenuPos.left,
+            top: speedSubmenuPos.top,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-strong)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+        >
+          {SPEED_PRESETS.map((rate) => {
+            const active = playbackRate === rate;
+            return (
+              <button
+                key={rate}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                onClick={() => {
+                  onSetPlaybackRate(rate);
+                  onClose();
+                }}
+                className={itemCls}
+                style={{
+                  backgroundColor: active ? "var(--accent-soft)" : undefined,
+                  color: active ? "var(--accent)" : "var(--text-primary)",
+                }}
+              >
+                <FastForward className="w-3.5 h-3.5 shrink-0" />
+                <span className="flex-1 font-mono tabular-nums">
+                  {rate === 1 ? "1× (Normal)" : `${rate}×`}
+                </span>
                 {active && <Check className="w-3.5 h-3.5 shrink-0" />}
               </button>
             );

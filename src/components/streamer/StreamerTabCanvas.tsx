@@ -5,7 +5,21 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Bookmark, Equal, FolderKanban, LayoutGrid, Volume1, Volume2, VolumeX } from "lucide-react";
+import {
+  Bookmark,
+  Clock,
+  Equal,
+  FolderKanban,
+  LayoutGrid,
+  Link2,
+  ListMusic,
+  MonitorPlay,
+  Pin,
+  Plus,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import {
   StackSlot,
   StreamItem,
@@ -19,18 +33,16 @@ import {
   reportAndroidBackgroundPauseNotice,
 } from "../../utils/androidSaf";
 import {
-  getOdyseeEmbedUrl,
-  getStreamPlatform,
-  getStreamWatchUrl,
-  resolveOdyseeStream,
-} from "../../utils/streamMedia";
-import {
+  formatMediaTimestamp,
+  getYouTubeWatchUrl,
   parseYouTubeMessage,
   registerYouTubeListener,
   sendYouTubeCommand,
 } from "../../utils/youtube";
 import {
   ActiveStreamSlotDrag,
+  isVaultStreamDragEvent,
+  readVaultStreamDragId,
   STREAM_SLOT_DRAG_MIME,
   STREAM_SLOT_PAYLOAD_MIME,
   StreamSlotDropHover,
@@ -78,9 +90,14 @@ interface StreamerTabCanvasProps {
   isVisible: boolean;
   isDesktopGridViewport: boolean;
   streamById: Map<string, StreamItem>;
+  recentVaultStreams?: StreamItem[];
+  pinnedPlaylists?: StreamPreset[];
   firstSortedPlaylist: StreamPreset | null;
   onBrowseVault: () => void;
   onLoadFirstPlaylist: (presetId: string) => void;
+  onQuickAddUrl?: (rawUrl: string) => Promise<boolean>;
+  onStackStreamToTab?: (streamId: string) => void;
+  onUpdateStream?: (id: string, patch: Partial<StreamItem>) => void;
   onUpdateSlot: (slotId: string, patch: Partial<StackSlot>) => void;
   onUpdateAllSlots: (updater: (slot: StackSlot) => StackSlot) => void;
   onRemoveSlot: (slotId: string) => void;
@@ -170,9 +187,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   isVisible,
   isDesktopGridViewport,
   streamById,
+  recentVaultStreams = [],
+  pinnedPlaylists = [],
   firstSortedPlaylist,
   onBrowseVault,
   onLoadFirstPlaylist,
+  onQuickAddUrl,
+  onStackStreamToTab,
+  onUpdateStream,
   onUpdateSlot,
   onUpdateAllSlots,
   onRemoveSlot,
@@ -247,22 +269,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     y: number;
   } | null>(null);
 
+  const [emptyQuickUrl, setEmptyQuickUrl] = useState("");
+  const [emptyQuickBusy, setEmptyQuickBusy] = useState(false);
+  const [isVaultDragOverCanvas, setIsVaultDragOverCanvas] = useState(false);
+
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
-  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
-  const [odyseeEngineStates, setOdyseeEngineStates] = useState<
-    Record<
-      string,
-      {
-        streamUrl: string;
-        status: "loading" | "native" | "iframe";
-        mediaUrl?: string;
-        embedUrl: string;
-        retryCount: number;
-      }
-    >
-  >({});
-  const odyseeEngineStatesRef = useRef(odyseeEngineStates);
-  odyseeEngineStatesRef.current = odyseeEngineStates;
   const pausedSlotIdsRef = useRef<string[]>([]);
   const handshakeTimersRef = useRef<Record<string, number[]>>({});
   const allPausedRef = useRef(allPaused);
@@ -288,10 +299,18 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   sleepTimerActiveRef.current = Boolean(sleepTimerActive);
   const streamByIdRef = useRef(streamById);
   streamByIdRef.current = streamById;
+  const onUpdateStreamRef = useRef(onUpdateStream);
+  onUpdateStreamRef.current = onUpdateStream;
   const pendingProgressRef = useRef<
     Record<string, { currentTime: number; duration: number }>
   >({});
+  const latestProgressRef = useRef<
+    Record<string, { currentTime: number; duration: number }>
+  >({});
   const lastProgressCommitAtRef = useRef<Record<string, number>>({});
+  const lastSavedResumeRef = useRef<
+    Record<string, { atMs: number; sec: number }>
+  >({});
 
   useEffect(() => {
     if (sleepTimerActive) return;
@@ -385,13 +404,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       const shouldMute =
         viewMutedRef.current || slot.muted || effectiveVol === 0;
 
-      const video = videoRefs.current[slot.slotId] || null;
-      if (video) {
-        video.muted = shouldMute;
-        video.volume = shouldMute ? 0 : effectiveVol / 100;
-        return;
-      }
-
       if (!iframe) return;
       if (shouldMute) {
         sendYouTubeCommand(iframe, "mute", [], slot.slotId);
@@ -403,51 +415,23 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [],
   );
 
-  const controlSlotPlay = useCallback(
-    (slot: StackSlot) => {
-      const video = videoRefs.current[slot.slotId] || null;
-      if (video) {
-        applySlotAudio(slot, null, sleepFadeRef.current);
-        void video.play().catch(() => {});
-        return;
-      }
-      const iframe = iframeRefs.current[slot.slotId] || null;
-      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
-    },
-    [applySlotAudio],
-  );
+  const controlSlotPlay = useCallback((slot: StackSlot) => {
+    const iframe = iframeRefs.current[slot.slotId] || null;
+    sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
+  }, []);
 
   const controlSlotPause = useCallback((slotId: string) => {
-    const video = videoRefs.current[slotId] || null;
-    if (video) {
-      video.pause();
-      return;
-    }
     const iframe = iframeRefs.current[slotId] || null;
     sendYouTubeCommand(iframe, "pauseVideo", [], slotId);
   }, []);
 
   const controlSlotSeek = useCallback((slotId: string, seconds: number) => {
     const safeSeconds = Math.max(0, seconds);
-    const video = videoRefs.current[slotId] || null;
-    if (video) {
-      const dur = video.duration;
-      video.currentTime =
-        Number.isFinite(dur) && dur > 0
-          ? Math.min(dur, safeSeconds)
-          : safeSeconds;
-      return;
-    }
     const iframe = iframeRefs.current[slotId] || null;
     sendYouTubeCommand(iframe, "seekTo", [safeSeconds, true], slotId);
   }, []);
 
   const controlSlotMute = useCallback((slotId: string) => {
-    const video = videoRefs.current[slotId] || null;
-    if (video) {
-      video.muted = true;
-      return;
-    }
     const iframe = iframeRefs.current[slotId] || null;
     sendYouTubeCommand(iframe, "mute", [], slotId);
   }, []);
@@ -456,8 +440,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   useEffect(() => {
     for (const slot of activeSlots) {
       const iframe = iframeRefs.current[slot.slotId] || null;
-      const video = videoRefs.current[slot.slotId] || null;
-      if (iframe || video) {
+      if (iframe) {
         applySlotAudio(slot, iframe, sleepFadeMultiplier);
       }
     }
@@ -469,70 +452,20 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     applySlotAudio,
   ]);
 
-  // Resolve Odysee direct playable stream URLs with automatic iframe fallback
+  // Re-sync YouTube playback speeds whenever slot.playbackRate changes
   useEffect(() => {
-    let cancelled = false;
-    const toResolve: Array<{ slotId: string; stream: StreamItem }> = [];
-
     for (const slot of activeSlots) {
-      const stream = streamById.get(slot.streamId);
-      if (!stream || getStreamPlatform(stream) !== "odysee") continue;
-      const existing = odyseeEngineStatesRef.current[slot.slotId];
-      if (!existing || existing.streamUrl !== stream.url) {
-        toResolve.push({ slotId: slot.slotId, stream });
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      if (iframe) {
+        sendYouTubeCommand(
+          iframe,
+          "setPlaybackRate",
+          [slot.playbackRate ?? 1],
+          slot.slotId,
+        );
       }
     }
-
-    if (toResolve.length > 0) {
-      setOdyseeEngineStates((prev) => {
-        const next = { ...prev };
-        for (const { slotId, stream } of toResolve) {
-          next[slotId] = {
-            streamUrl: stream.url,
-            status: "loading",
-            embedUrl: getOdyseeEmbedUrl(stream),
-            retryCount: 0,
-          };
-        }
-        return next;
-      });
-
-      for (const { slotId, stream } of toResolve) {
-        void resolveOdyseeStream(stream.url).then((resolved) => {
-          if (cancelled) return;
-          setOdyseeEngineStates((prev) => {
-            const cur = prev[slotId];
-            if (!cur || cur.streamUrl !== stream.url) return prev;
-            if (resolved?.streamMediaUrl) {
-              return {
-                ...prev,
-                [slotId]: {
-                  streamUrl: stream.url,
-                  status: "native",
-                  mediaUrl: resolved.streamMediaUrl,
-                  embedUrl: resolved.embedUrl,
-                  retryCount: cur.retryCount,
-                },
-              };
-            }
-            return {
-              ...prev,
-              [slotId]: {
-                streamUrl: stream.url,
-                status: "iframe",
-                embedUrl: resolved?.embedUrl || getOdyseeEmbedUrl(stream),
-                retryCount: cur.retryCount,
-              },
-            };
-          });
-        });
-      }
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeSlots, streamById]);
+  }, [activeSlots]);
 
   // Apply YouTube quality hint ('tiny' in Low-Power mode, 'default' otherwise)
   useEffect(() => {
@@ -597,6 +530,13 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
     }
 
+    for (const key of Object.keys(latestProgressRef.current)) {
+      if (!activeSlotIdSet.has(key)) {
+        delete latestProgressRef.current[key];
+        delete lastSavedResumeRef.current[key];
+      }
+    }
+
     for (const key of Array.from(playingIntentsRef.current)) {
       if (!activeSlotIdSet.has(key)) {
         playingIntentsRef.current.delete(key);
@@ -606,16 +546,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         }
       }
     }
-
-    setOdyseeEngineStates((prev) => {
-      let changed = false;
-      const next: typeof prev = {};
-      for (const key of Object.keys(prev)) {
-        if (activeSlotIdSet.has(key)) next[key] = prev[key];
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
 
     if (activeSlots.length === 0) {
       setViewMuted(false);
@@ -871,6 +801,17 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           }
         } else if (nextState === 2) {
           playingIntentsRef.current.delete(matchedSlotId);
+          if (slot) {
+            const prog = latestProgressRef.current[matchedSlotId];
+            if (prog && prog.duration > 2700 && prog.currentTime > 15) {
+              const sec = prog.duration - prog.currentTime <= 15 ? 0 : Math.floor(prog.currentTime);
+              lastSavedResumeRef.current[matchedSlotId] = { atMs: Date.now(), sec };
+              onUpdateStreamRef.current?.(slot.streamId, {
+                resumeSeconds: sec,
+                durationSeconds: Math.floor(prog.duration),
+              });
+            }
+          }
         } else if (nextState === 0 && slot) {
           const nextCount = (completedLoopsRef.current[matchedSlotId] || 0) + 1;
           completedLoopsRef.current = {
@@ -893,6 +834,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             markIntentionalPause();
             setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: true }));
             sendYouTubeCommand(iframe, "pauseVideo", [], slot.slotId);
+            const prog = latestProgressRef.current[matchedSlotId];
+            if (prog && prog.duration > 2700) {
+              lastSavedResumeRef.current[matchedSlotId] = { atMs: Date.now(), sec: 0 };
+              onUpdateStreamRef.current?.(slot.streamId, {
+                resumeSeconds: 0,
+                durationSeconds: Math.floor(prog.duration),
+              });
+            }
           }
         }
 
@@ -904,10 +853,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
 
       if (parsed.currentTime !== undefined || parsed.duration !== undefined) {
-        const prevBuffered = pendingProgressRef.current[matchedSlotId] ?? {
-          currentTime: 0,
-          duration: 0,
-        };
+        const prevBuffered =
+          pendingProgressRef.current[matchedSlotId] ??
+          latestProgressRef.current[matchedSlotId] ?? {
+            currentTime: 0,
+            duration: 0,
+          };
         const nextBufferedTime =
           parsed.currentTime !== undefined
             ? parsed.currentTime
@@ -920,6 +871,40 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           currentTime: nextBufferedTime,
           duration: nextBufferedDur,
         };
+        latestProgressRef.current[matchedSlotId] = {
+          currentTime: nextBufferedTime,
+          duration: nextBufferedDur,
+        };
+
+        // Auto-save resume position for YouTube videos longer than 45 minutes (> 2700s)
+        const matchedSlot = activeSlotsRef.current.find(
+          (sl) => sl.slotId === matchedSlotId,
+        );
+        if (matchedSlot && nextBufferedDur > 2700) {
+          const nowMs = Date.now();
+          const lastSaved = lastSavedResumeRef.current[matchedSlotId];
+          const nearEnd = nextBufferedDur - nextBufferedTime <= 15;
+          if (nearEnd) {
+            if (!lastSaved || lastSaved.sec !== 0) {
+              lastSavedResumeRef.current[matchedSlotId] = { atMs: nowMs, sec: 0 };
+              onUpdateStreamRef.current?.(matchedSlot.streamId, {
+                resumeSeconds: 0,
+                durationSeconds: Math.floor(nextBufferedDur),
+              });
+            }
+          } else if (nextBufferedTime > 15) {
+            const targetSec = Math.floor(nextBufferedTime);
+            const elapsedMs = lastSaved ? nowMs - lastSaved.atMs : Infinity;
+            const deltaSec = lastSaved ? Math.abs(targetSec - lastSaved.sec) : Infinity;
+            if (elapsedMs >= 12_000 || deltaSec >= 20) {
+              lastSavedResumeRef.current[matchedSlotId] = { atMs: nowMs, sec: targetSec };
+              onUpdateStreamRef.current?.(matchedSlot.streamId, {
+                resumeSeconds: targetSec,
+                durationSeconds: Math.floor(nextBufferedDur),
+              });
+            }
+          }
+        }
 
         const now = Date.now();
         const lastCommit = lastProgressCommitAtRef.current[matchedSlotId] || 0;
@@ -973,6 +958,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
       registerYouTubeListener(iframe, slotId);
       applySlotAudio(slot, iframe, sleepFadeRef.current);
+      if ((slot.playbackRate ?? 1) !== 1) {
+        sendYouTubeCommand(
+          iframe,
+          "setPlaybackRate",
+          [slot.playbackRate ?? 1],
+          slotId,
+        );
+      }
       if (lowPowerModeRef.current) {
         sendYouTubeCommand(iframe, "setPlaybackQuality", ["tiny"], slotId);
       }
@@ -985,6 +978,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           const latestSlot =
             activeSlotsRef.current.find((sl) => sl.slotId === slotId) || slot;
           applySlotAudio(latestSlot, el, sleepFadeRef.current);
+          if ((latestSlot.playbackRate ?? 1) !== 1) {
+            sendYouTubeCommand(
+              el,
+              "setPlaybackRate",
+              [latestSlot.playbackRate ?? 1],
+              slotId,
+            );
+          }
           if (lowPowerModeRef.current) {
             sendYouTubeCommand(el, "setPlaybackQuality", ["tiny"], slotId);
           }
@@ -993,170 +994,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     },
     [applySlotAudio],
   );
-
-  // Native HTMLVideoElement lifecycle handlers for Odysee streams
-  const handleVideoLoadedMetadata = useCallback(
-    (slot: StackSlot, video: HTMLVideoElement) => {
-      applySlotAudio(slot, null, sleepFadeRef.current);
-      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-      const cur = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-      if (dur > 0 || cur > 0) {
-        setPlaybackProgress((prev) => ({
-          ...prev,
-          [slot.slotId]: { currentTime: cur, duration: dur },
-        }));
-      }
-      if (playingIntentsRef.current.has(slot.slotId)) {
-        void video.play().catch(() => {});
-      }
-    },
-    [applySlotAudio],
-  );
-
-  const handleVideoPlay = useCallback(
-    (slot: StackSlot) => {
-      playingIntentsRef.current.add(slot.slotId);
-      setAllPaused(false);
-      applySlotAudio(slot, null, sleepFadeRef.current);
-      setPlayerStates((prev) =>
-        prev[slot.slotId] === 1 ? prev : { ...prev, [slot.slotId]: 1 },
-      );
-    },
-    [applySlotAudio],
-  );
-
-  const handleVideoPause = useCallback(
-    (slot: StackSlot, video: HTMLVideoElement) => {
-      if (video.ended) return;
-      playingIntentsRef.current.delete(slot.slotId);
-      setPlayerStates((prev) =>
-        prev[slot.slotId] === 2 ? prev : { ...prev, [slot.slotId]: 2 },
-      );
-    },
-    [],
-  );
-
-  const handleVideoEnded = useCallback(
-    (slot: StackSlot, video: HTMLVideoElement) => {
-      const nextCount = (completedLoopsRef.current[slot.slotId] || 0) + 1;
-      completedLoopsRef.current = {
-        ...completedLoopsRef.current,
-        [slot.slotId]: nextCount,
-      };
-      setCompletedLoops((prev) => ({
-        ...prev,
-        [slot.slotId]: nextCount,
-      }));
-
-      if (slot.loopMode === "infinite" || nextCount < slot.loopCount) {
-        playingIntentsRef.current.add(slot.slotId);
-        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
-        video.currentTime = 0;
-        applySlotAudio(slot, null, sleepFadeRef.current);
-        void video.play().catch(() => {});
-        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
-      } else {
-        playingIntentsRef.current.delete(slot.slotId);
-        markIntentionalPause();
-        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: true }));
-        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
-      }
-    },
-    [applySlotAudio, markIntentionalPause],
-  );
-
-  const handleVideoTimeUpdate = useCallback(
-    (slot: StackSlot, video: HTMLVideoElement) => {
-      const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-      const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-      pendingProgressRef.current[slot.slotId] = { currentTime, duration };
-
-      const now = Date.now();
-      const lastCommit = lastProgressCommitAtRef.current[slot.slotId] || 0;
-      const minIntervalMs = shouldThrottleProgressRef.current ? 30_000 : 250;
-      if (now - lastCommit < minIntervalMs) {
-        return;
-      }
-
-      lastProgressCommitAtRef.current[slot.slotId] = now;
-      delete pendingProgressRef.current[slot.slotId];
-
-      setPlaybackProgress((prev) => {
-        const cur = prev[slot.slotId] ?? { currentTime: 0, duration: 0 };
-        if (
-          Math.abs(cur.currentTime - currentTime) < 0.2 &&
-          cur.duration === duration
-        ) {
-          return prev;
-        }
-        return {
-          ...prev,
-          [slot.slotId]: { currentTime, duration },
-        };
-      });
-    },
-    [],
-  );
-
-  const handleVideoError = useCallback((slot: StackSlot, stream: StreamItem) => {
-    const curState = odyseeEngineStatesRef.current[slot.slotId];
-    if (!curState || curState.retryCount >= 1) {
-      setOdyseeEngineStates((prev) => ({
-        ...prev,
-        [slot.slotId]: {
-          streamUrl: stream.url,
-          status: "iframe",
-          embedUrl: curState?.embedUrl || getOdyseeEmbedUrl(stream),
-          retryCount: (curState?.retryCount ?? 0) + 1,
-        },
-      }));
-      return;
-    }
-
-    setOdyseeEngineStates((prev) => ({
-      ...prev,
-      [slot.slotId]: {
-        ...(prev[slot.slotId] || {
-          streamUrl: stream.url,
-          status: "loading" as const,
-          embedUrl: getOdyseeEmbedUrl(stream),
-        }),
-        status: "loading",
-        retryCount: 1,
-      },
-    }));
-
-    void resolveOdyseeStream(stream.url, { forceRefresh: true }).then((resolved) => {
-      setOdyseeEngineStates((prev) => {
-        const latest = prev[slot.slotId];
-        if (!latest || latest.streamUrl !== stream.url) return prev;
-        if (
-          resolved?.streamMediaUrl &&
-          resolved.streamMediaUrl !== curState.mediaUrl
-        ) {
-          return {
-            ...prev,
-            [slot.slotId]: {
-              streamUrl: stream.url,
-              status: "native",
-              mediaUrl: resolved.streamMediaUrl,
-              embedUrl: resolved.embedUrl,
-              retryCount: 1,
-            },
-          };
-        }
-        return {
-          ...prev,
-          [slot.slotId]: {
-            streamUrl: stream.url,
-            status: "iframe",
-            embedUrl: resolved?.embedUrl || getOdyseeEmbedUrl(stream),
-            retryCount: 2,
-          },
-        };
-      });
-    });
-  }, []);
 
   // Derived audio & playback summary for this tab
   const allIndividuallyMuted = useMemo(
@@ -1696,19 +1533,49 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleCopyStreamUrl = useCallback(
     async (stream: StreamItem) => {
-      const url = getStreamWatchUrl(stream);
-      const platform = getStreamPlatform(stream);
+      const url = getYouTubeWatchUrl(stream);
       try {
         await navigator.clipboard.writeText(url);
-        onNotify(
-          platform === "odysee" ? "Odysee URL copied" : "YouTube URL copied",
-          "success",
-        );
+        onNotify("YouTube URL copied", "success");
       } catch {
         onNotify("Could not copy URL", "error");
       }
     },
     [onNotify],
+  );
+
+  const handleChangePlaybackRate = useCallback(
+    (slot: StackSlot, nextRate: number) => {
+      onUpdateSlot(slot.slotId, { playbackRate: nextRate });
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      if (iframe) {
+        sendYouTubeCommand(iframe, "setPlaybackRate", [nextRate], slot.slotId);
+      }
+    },
+    [onUpdateSlot],
+  );
+
+  const handleSaveSlotTimestamp = useCallback(
+    (
+      slot: StackSlot,
+      stream: StreamItem,
+      seconds: number,
+      durationSeconds: number,
+    ) => {
+      const safeSec = Math.max(0, Math.floor(seconds));
+      lastSavedResumeRef.current[slot.slotId] = { atMs: Date.now(), sec: safeSec };
+      onUpdateStream?.(stream.id, {
+        startSeconds: safeSec,
+        ...(durationSeconds > 2700
+          ? { resumeSeconds: safeSec, durationSeconds: Math.floor(durationSeconds) }
+          : {}),
+      });
+      onNotify(
+        `Saved timestamp ${formatMediaTimestamp(safeSec)} for "${stream.customLabel || stream.title}"`,
+        "success",
+      );
+    },
+    [onUpdateStream, onNotify],
   );
 
   const handleSetLoopMode = useCallback(
@@ -1857,35 +1724,93 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [tabKey],
   );
 
+  const isDenseGrid =
+    isDesktopGridViewport &&
+    viewMode !== "mixer" &&
+    viewMode !== "table" &&
+    desktopColumns >= 3;
+
+  const handleSubmitEmptyQuickUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = emptyQuickUrl.trim();
+    if (!raw || !onQuickAddUrl) return;
+    setEmptyQuickBusy(true);
+    try {
+      const ok = await onQuickAddUrl(raw);
+      if (ok) setEmptyQuickUrl("");
+    } finally {
+      setEmptyQuickBusy(false);
+    }
+  };
+
   return (
     <div
       aria-hidden={!isVisible}
+      onDragOver={(e) => {
+        if (!onStackStreamToTab || !isVaultStreamDragEvent(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        if (!isVaultDragOverCanvas) setIsVaultDragOverCanvas(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsVaultDragOverCanvas(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (!onStackStreamToTab || !isVaultStreamDragEvent(e)) return;
+        const streamId = readVaultStreamDragId(e);
+        setIsVaultDragOverCanvas(false);
+        if (!streamId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onStackStreamToTab(streamId);
+      }}
       className={
         isVisible
-          ? `flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-none ${
+          ? `relative flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-none ${
               sizingMode === "canvas" &&
               viewMode !== "mixer" &&
               viewMode !== "table"
                 ? "overflow-x-auto"
                 : "overflow-x-hidden"
-            } p-3.5 sm:p-5`
+            } p-3.5 sm:p-5 ${
+              isVaultDragOverCanvas
+                ? "ring-2 ring-inset ring-[var(--accent)] bg-[var(--accent-soft)]/15"
+                : ""
+            }`
           : "fixed -left-[9999px] top-0 w-[1024px] h-[600px] opacity-0 pointer-events-none select-none overflow-hidden"
       }
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
-      {activeSlots.length === 0 ? (
-        <div className="h-full min-h-[340px] flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-4">
+      {isVaultDragOverCanvas && isVisible && (
+        <div className="pointer-events-none sticky top-2 z-30 flex justify-center">
           <div
-            className="w-12 h-12 rounded-2xl border flex items-center justify-center"
+            className="px-3 py-1 rounded-full border text-xs font-semibold shadow-sm"
             style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--accent)",
               color: "var(--accent)",
             }}
           >
-            <LayoutGrid className="w-5 h-5" />
+            Drop to add stream to “{tabLabel}”
           </div>
-          <div className="space-y-1.5">
+        </div>
+      )}
+
+      {activeSlots.length === 0 ? (
+        <div className="min-h-[340px] flex flex-col items-center justify-center py-6 max-w-2xl mx-auto space-y-6">
+          <div className="text-center space-y-2 max-w-md">
+            <div
+              className="w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--accent)",
+              }}
+            >
+              <LayoutGrid className="w-5 h-5" />
+            </div>
             <h2 className="font-display text-base font-bold">
               {tabKey === "scratch"
                 ? "Scratch Mix is empty"
@@ -1895,21 +1820,78 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               className="text-xs leading-relaxed"
               style={{ color: "var(--text-secondary)" }}
             >
-              Paste a YouTube or Odysee URL above, or pick tracks from Vault in
-              the sidebar to add them directly to this tab.
+              Paste one or more YouTube links below, drag streams from the
+              sidebar, or pick from your recent Vault and pinned playlists.
             </p>
           </div>
+
+          {onQuickAddUrl && (
+            <form
+              onSubmit={handleSubmitEmptyQuickUrl}
+              className="w-full max-w-lg flex items-center gap-2"
+            >
+              <div className="relative flex-1 min-w-0">
+                <Link2
+                  className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  style={{ color: "var(--text-muted)" }}
+                />
+                <input
+                  type="text"
+                  value={emptyQuickUrl}
+                  onChange={(e) => setEmptyQuickUrl(e.target.value)}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData.getData("text");
+                    if (/[\r\n]/.test(pasted)) {
+                      e.preventDefault();
+                      const normalized = pasted
+                        .split(/[\r\n]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                        .join(" ");
+                      setEmptyQuickUrl((prev) =>
+                        prev.trim() ? `${prev.trim()} ${normalized}` : normalized,
+                      );
+                    }
+                  }}
+                  placeholder="Paste YouTube URL(s) (with optional ?t= timestamp)..."
+                  className="w-full h-9 pl-8 pr-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={emptyQuickBusy || !emptyQuickUrl.trim()}
+                className="h-9 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{emptyQuickBusy ? "Adding..." : "Add to Tab"}</span>
+              </button>
+            </form>
+          )}
+
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
               onClick={onBrowseVault}
-              className="h-9 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-3.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-primary)",
               }}
             >
-              <FolderKanban className="w-3.5 h-3.5" />
+              <FolderKanban
+                className="w-3.5 h-3.5"
+                style={{ color: "var(--accent)" }}
+              />
               <span>Browse Vault</span>
             </button>
             {tabKey === "scratch" && firstSortedPlaylist && (
@@ -1928,6 +1910,129 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               </button>
             )}
           </div>
+
+          {pinnedPlaylists.length > 0 && (
+            <div className="w-full space-y-2">
+              <div
+                className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Pin className="w-3 h-3" style={{ color: "var(--accent)" }} />
+                <span>Pinned Playlists</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {pinnedPlaylists.slice(0, 4).map((preset) => {
+                  const trackCount =
+                    preset.slots && preset.slots.length > 0
+                      ? preset.slots.length
+                      : preset.streamIds.length;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onLoadFirstPlaylist(preset.id)}
+                      className="rounded-xl border p-2.5 flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div className="min-w-0 flex items-center gap-2">
+                        <ListMusic
+                          className="w-4 h-4 shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">
+                            {preset.name}
+                          </div>
+                          <div
+                            className="text-[10px] font-mono tabular-nums"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {trackCount} {trackCount === 1 ? "track" : "tracks"}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className="text-[11px] font-medium shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        Open
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {recentVaultStreams.length > 0 && onStackStreamToTab && (
+            <div className="w-full space-y-2">
+              <div
+                className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Clock className="w-3 h-3" style={{ color: "var(--accent)" }} />
+                <span>Recent in Vault</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {recentVaultStreams.slice(0, 6).map((item) => {
+                  const label = item.customLabel || item.title;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onStackStreamToTab(item.id)}
+                      className="group rounded-xl border p-2 flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <div
+                        className="w-12 h-8 rounded overflow-hidden shrink-0 border flex items-center justify-center"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {item.thumbnailUrl ? (
+                          <img
+                            src={item.thumbnailUrl}
+                            alt=""
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <MonitorPlay
+                            className="w-3.5 h-3.5"
+                            style={{ color: "var(--text-muted)" }}
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-medium truncate">
+                          {label}
+                        </div>
+                        <div
+                          className="text-[10px] truncate"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {item.channel || "YouTube"}
+                        </div>
+                      </div>
+                      <Plus
+                        className="w-3.5 h-3.5 shrink-0 opacity-60 group-hover:opacity-100"
+                        style={{ color: "var(--accent)" }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div
@@ -2214,6 +2319,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 viewMode={viewMode}
                 cleanPlayer={playerMode === "clean"}
                 lowPowerMode={lowPowerMode}
+                isDenseGrid={isDenseGrid}
                 isDesktopGridViewport={isDesktopGridViewport}
                 isFirstRow={visualIndex === 0}
                 isLastRow={visualIndex === activeSlots.length - 1}
@@ -2237,16 +2343,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   iframeRefs.current[slot.slotId] = el;
                 }}
                 onIframeLoad={(el) => handleIframeLoad(slot, el)}
-                odyseeEngineState={odyseeEngineStates[slot.slotId]}
-                videoRef={(el) => {
-                  videoRefs.current[slot.slotId] = el;
-                }}
-                onVideoLoadedMetadata={(video) => handleVideoLoadedMetadata(slot, video)}
-                onVideoPlay={() => handleVideoPlay(slot)}
-                onVideoPause={(video) => handleVideoPause(slot, video)}
-                onVideoEnded={(video) => handleVideoEnded(slot, video)}
-                onVideoTimeUpdate={(video) => handleVideoTimeUpdate(slot, video)}
-                onVideoError={() => handleVideoError(slot, stream)}
                 onDragStart={(e) => {
                   const streamTitle = stream.customLabel || stream.title;
                   const payload: ActiveStreamSlotDrag = {
@@ -2405,8 +2501,17 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 onHeaderTouchDragCancel={clearSlotDragState}
                 onTogglePlayPause={() => handleToggleCardPlayPause(slot)}
                 onSeek={(secs) => handleSeekSlot(slot, secs)}
+                onSaveTimestamp={
+                  onUpdateStream
+                    ? (secs, dur) =>
+                        handleSaveSlotTimestamp(slot, stream, secs, dur)
+                    : undefined
+                }
                 onToggleMute={() => handleToggleCardMute(slot)}
                 onChangeVolume={(vol) => handleChangeCardVolume(slot, vol)}
+                onChangePlaybackRate={(rate) =>
+                  handleChangePlaybackRate(slot, rate)
+                }
                 onSetLoopMode={(mode) => handleSetLoopMode(slot, mode)}
                 onChangeLoopCount={(count) =>
                   handleChangeLoopCount(slot, count)
@@ -2478,6 +2583,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               }
               onSetLoopCount={(count) =>
                 handleChangeLoopCount(targetSlot, count)
+              }
+              onSetPlaybackRate={(rate) =>
+                handleChangePlaybackRate(targetSlot, rate)
               }
               onEditDetails={() => onQuickEditStream(targetStream.id)}
               onToggleFavorite={() => onToggleFavoriteStream(targetStream.id)}

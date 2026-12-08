@@ -13,6 +13,9 @@ import {
   FolderKanban,
   LayoutGrid,
   Library,
+  Link2,
+  MonitorPlay,
+  Pin,
   Plus,
   SlidersHorizontal,
 } from "lucide-react";
@@ -83,10 +86,10 @@ import {
   StreamSlotDropHover,
 } from "../utils/streamerSlotDrag";
 import {
-  fetchStreamMetadata,
-  getStreamWatchUrl,
-  parseStreamUrl,
-} from "../utils/streamMedia";
+  fetchYouTubeMetadata,
+  getYouTubeWatchUrl,
+  parseBatchYouTubeUrls,
+} from "../utils/youtube";
 
 export interface StreamerPlaybackSummary {
   activeCount: number;
@@ -483,11 +486,27 @@ export const StreamerView = forwardRef<
     }
   }, [subView]);
 
+  const [emptyQuickUrl, setEmptyQuickUrl] = useState("");
+  const [emptyAddingUrl, setEmptyAddingUrl] = useState(false);
+
   const firstSortedPlaylist = useMemo(() => {
     if (streamPresets.length === 0) return null;
     const pinned = streamPresets.find((p) => Boolean(p.pinned));
     return pinned ?? streamPresets[0];
   }, [streamPresets]);
+
+  const pinnedPlaylists = useMemo(
+    () => streamPresets.filter((p) => Boolean(p.pinned)),
+    [streamPresets],
+  );
+
+  const recentVaultStreams = useMemo(
+    () =>
+      [...streams]
+        .sort((a, b) => b.addedAt.localeCompare(a.addedAt))
+        .slice(0, 6),
+    [streams],
+  );
 
   // Build descriptor for any open tab (Scratch Mix or saved Playlist)
   const buildTabDescriptor = useCallback(
@@ -1061,76 +1080,89 @@ export const StreamerView = forwardRef<
     [globalToggleMute, globalTogglePauseAll, globalStopAll],
   );
 
-  // Quick-Add URL handler (YouTube or Odysee; adds to Vault + active tab)
+  // Quick-Add URL handler (YouTube only, supports single or multi-line batch URLs + ?t= timestamps; adds to Vault + active tab)
   const handleQuickAddUrl = useCallback(
     async (rawUrl: string): Promise<boolean> => {
-      const parsed = parseStreamUrl(rawUrl);
-      if (!parsed) {
-        pushToast("Enter a valid YouTube or Odysee URL", "error");
+      const parsedItems = parseBatchYouTubeUrls(rawUrl);
+      if (parsedItems.length === 0) {
+        pushToast("Enter one or more valid YouTube URLs", "error");
         return false;
       }
 
-      const existing = streams.find(
-        (s) =>
-          s.videoId === parsed.videoId ||
-          getStreamWatchUrl(s).toLowerCase() ===
-            parsed.normalizedUrl.toLowerCase(),
-      );
-      if (existing) {
-        addStreamSlot(existing.id, undefined, activeTabKey);
-        pushToast(
-          `Added "${existing.customLabel || existing.title}" to active tab`,
-          "success",
-        );
-        return true;
-      }
+      const targetTab = activeTabKey;
+      let addedCount = 0;
 
-      const meta = await fetchStreamMetadata(rawUrl);
-      const duplicateByCanonical =
-        meta?.normalizedUrl &&
-        streams.find(
+      for (const parsed of parsedItems) {
+        const existing = streams.find(
           (s) =>
-            getStreamWatchUrl(s).toLowerCase() ===
-            meta.normalizedUrl.toLowerCase(),
+            s.videoId === parsed.videoId ||
+            getYouTubeWatchUrl(s).toLowerCase() ===
+              parsed.normalizedUrl.toLowerCase(),
         );
-      if (duplicateByCanonical) {
-        addStreamSlot(duplicateByCanonical.id, undefined, activeTabKey);
-        pushToast(
-          `Added "${duplicateByCanonical.customLabel || duplicateByCanonical.title}" to active tab`,
-          "success",
+        if (existing) {
+          addStreamSlot(existing.id, undefined, targetTab);
+          addedCount++;
+          if (parsedItems.length === 1) {
+            pushToast(
+              `Added "${existing.customLabel || existing.title}" to active tab`,
+              "success",
+            );
+          }
+          continue;
+        }
+
+        const meta = await fetchYouTubeMetadata(parsed.normalizedUrl);
+        const duplicateByCanonical =
+          meta?.normalizedUrl &&
+          streams.find(
+            (s) =>
+              getYouTubeWatchUrl(s).toLowerCase() ===
+              meta.normalizedUrl.toLowerCase(),
+          );
+        if (duplicateByCanonical) {
+          addStreamSlot(duplicateByCanonical.id, undefined, targetTab);
+          addedCount++;
+          if (parsedItems.length === 1) {
+            pushToast(
+              `Added "${duplicateByCanonical.customLabel || duplicateByCanonical.title}" to active tab`,
+              "success",
+            );
+          }
+          continue;
+        }
+
+        addStream(
+          {
+            url: meta?.normalizedUrl || parsed.normalizedUrl,
+            videoId: meta?.videoId || parsed.videoId,
+            title: meta?.title || `YouTube Stream (${parsed.videoId})`,
+            channel: meta?.channel || "",
+            customLabel: "",
+            thumbnailUrl: meta?.thumbnailUrl || parsed.thumbnailUrl,
+            category: "Subliminals",
+            tags: [],
+            favorite: false,
+            notes: "",
+            affirmations: "",
+            folderIds: [],
+            rating: 0,
+            listenCount: 1,
+            lastListenedAt: new Date().toISOString(),
+            startSeconds: parsed.startSeconds,
+          },
+          true,
         );
-        return true;
+        addedCount++;
       }
 
-      const fallbackTitle =
-        parsed.platform === "odysee"
-          ? "Odysee Stream"
-          : `YouTube Stream (${parsed.videoId})`;
+      if (parsedItems.length > 1 && addedCount > 0) {
+        pushToast(
+          `Added ${addedCount} YouTube ${addedCount === 1 ? "stream" : "streams"} to Vault & active tab`,
+          "success",
+        );
+      }
 
-      addStream(
-        {
-          url: meta?.normalizedUrl || parsed.normalizedUrl,
-          videoId: meta?.videoId || parsed.videoId,
-          sourcePlatform: parsed.platform,
-          streamMediaUrl: meta?.streamMediaUrl,
-          embedUrl: meta?.embedUrl || parsed.embedUrl,
-          title: meta?.title || fallbackTitle,
-          channel: meta?.channel || "",
-          customLabel: "",
-          thumbnailUrl: meta?.thumbnailUrl || parsed.thumbnailUrl,
-          category: "Subliminals",
-          tags: [],
-          favorite: false,
-          notes: "",
-          affirmations: "",
-          folderIds: [],
-          rating: 0,
-          listenCount: 1,
-          lastListenedAt: new Date().toISOString(),
-        },
-        true,
-      );
-      return true;
+      return addedCount > 0;
     },
     [streams, activeTabKey, addStreamSlot, addStream, pushToast],
   );
@@ -1162,6 +1194,23 @@ export const StreamerView = forwardRef<
       }
     },
     [streamById, activeTabStreamIdSet, activeTabKey, addStreamSlot, pushToast],
+  );
+
+  const handleDropVaultStreamToTab = useCallback(
+    (streamId: string, targetTabKey: string) => {
+      const stream = streamById.get(streamId);
+      if (!stream) return;
+      addStreamSlot(streamId, undefined, targetTabKey);
+      const targetLabel =
+        targetTabKey === "scratch"
+          ? "Scratch Mix"
+          : presetById.get(targetTabKey)?.name || "Tab";
+      pushToast(
+        `Added "${stream.customLabel || stream.title}" to "${targetLabel}"`,
+        "success",
+      );
+    },
+    [streamById, presetById, addStreamSlot, pushToast],
   );
 
   const handleVaultLoadStreams = useCallback(
@@ -1412,6 +1461,7 @@ export const StreamerView = forwardRef<
             hoveredSlotDropTabKey={hoveredSlotTarget?.targetTabKey ?? null}
             onSlotDropHoverChange={handleSlotDropHoverChange}
             onDropStreamSlotToTab={handleDropStreamSlotToTab}
+            onDropVaultStreamToTab={handleDropVaultStreamToTab}
           />
         )}
 
@@ -1437,6 +1487,7 @@ export const StreamerView = forwardRef<
               hoveredSlotDropTabKey={hoveredSlotTarget?.targetTabKey ?? null}
               onSlotDropHoverChange={handleSlotDropHoverChange}
               onDropStreamSlotToTab={handleDropStreamSlotToTab}
+              onDropVaultStreamToTab={handleDropVaultStreamToTab}
               onSelectTab={(tabKey) => {
                 if (tabKey === "scratch") openScratchMixTab();
                 else openStreamPlaylistTab(tabKey);
@@ -1484,11 +1535,25 @@ export const StreamerView = forwardRef<
                 }
                 isDesktopGridViewport={isDesktopGridViewport}
                 streamById={streamById}
+                recentVaultStreams={recentVaultStreams}
+                pinnedPlaylists={pinnedPlaylists}
                 firstSortedPlaylist={firstSortedPlaylist}
                 onBrowseVault={() => setSubView("vault")}
                 onLoadFirstPlaylist={(presetId) =>
                   openStreamPlaylistTab(presetId)
                 }
+                onQuickAddUrl={handleQuickAddUrl}
+                onStackStreamToTab={(streamId) => {
+                  addStreamSlot(streamId, undefined, tab.tabKey);
+                  const target = streamById.get(streamId);
+                  if (target) {
+                    pushToast(
+                      `Added "${target.customLabel || target.title}" to "${tab.tabLabel}"`,
+                      "success",
+                    );
+                  }
+                }}
+                onUpdateStream={updateStream}
                 onUpdateSlot={(slotId, patch) =>
                   updateStreamSlot(slotId, patch, tab.tabKey)
                 }
@@ -1544,37 +1609,85 @@ export const StreamerView = forwardRef<
             {/* Empty State when ALL tabs are closed */}
             {subView === "grid" && activeTabKey === null && (
               <div
-                className="flex-1 min-w-0 min-h-0 overflow-y-auto p-6 flex flex-col items-center justify-center text-center"
+                className="flex-1 min-w-0 min-h-0 overflow-y-auto p-6 flex flex-col items-center justify-center"
                 style={{ backgroundColor: "var(--bg-canvas)" }}
               >
-                <div className="max-w-md space-y-4">
-                  <div
-                    className="w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    <LayoutGrid className="w-5 h-5" />
-                  </div>
-                  <div className="space-y-1.5">
+                <div className="w-full max-w-2xl space-y-6 py-4">
+                  <div className="text-center space-y-2.5">
+                    <div
+                      className="w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      <LayoutGrid className="w-5 h-5" />
+                    </div>
                     <h2 className="font-display text-base font-bold">
                       No playlist tab open
                     </h2>
                     <p
-                      className="text-xs leading-relaxed"
+                      className="text-xs leading-relaxed max-w-md mx-auto"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      Open a saved playlist from the sidebar, create a new
-                      playlist tab, or open a temporary Scratch Mix.
+                      Paste a YouTube link (or batch multiple URLs) to launch a
+                      Scratch Mix, open a pinned playlist, or pick from your Vault.
                     </p>
                   </div>
+
+                  {/* Quick-Add YouTube URL prompt */}
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!emptyQuickUrl.trim() || emptyAddingUrl) return;
+                      setEmptyAddingUrl(true);
+                      try {
+                        const ok = await handleQuickAddUrl(emptyQuickUrl);
+                        if (ok) setEmptyQuickUrl("");
+                      } finally {
+                        setEmptyAddingUrl(false);
+                      }
+                    }}
+                    className="max-w-lg mx-auto flex items-center gap-2"
+                  >
+                    <div className="relative flex-1 min-w-0">
+                      <Link2
+                        className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <input
+                        type="text"
+                        value={emptyQuickUrl}
+                        onChange={(e) => setEmptyQuickUrl(e.target.value)}
+                        placeholder="Paste YouTube URL or multiple URLs (supports ?t=)"
+                        className="w-full h-9 pl-8 pr-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={!emptyQuickUrl.trim() || emptyAddingUrl}
+                      className="h-9 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{emptyAddingUrl ? "Adding…" : "Add & Open"}</span>
+                    </button>
+                  </form>
+
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
                       onClick={() => setMobileSidebarOpen(true)}
-                      className="md:hidden h-9 px-3.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className="md:hidden h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
@@ -1587,10 +1700,11 @@ export const StreamerView = forwardRef<
                     <button
                       type="button"
                       onClick={() => createNewStreamPlaylistTab()}
-                      className="h-9 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      className="h-8 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-fg)",
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
                       }}
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -1599,7 +1713,7 @@ export const StreamerView = forwardRef<
                     <button
                       type="button"
                       onClick={openScratchMixTab}
-                      className="h-9 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
@@ -1609,38 +1723,140 @@ export const StreamerView = forwardRef<
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                       <span>Open Scratch Mix</span>
                     </button>
-                    {firstSortedPlaylist ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openStreamPlaylistTab(firstSortedPlaylist.id)
-                        }
-                        className="h-9 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
-                        }}
-                      >
-                        <Bookmark className="w-3.5 h-3.5" />
-                        <span>Open {firstSortedPlaylist.name}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setSubView("vault")}
-                        className="h-9 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
-                          color: "var(--text-primary)",
-                        }}
-                      >
-                        <FolderKanban className="w-3.5 h-3.5" />
-                        <span>Browse Vault</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSubView("vault")}
+                      className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <FolderKanban className="w-3.5 h-3.5" />
+                      <span>Browse Vault</span>
+                    </button>
                   </div>
+
+                  {/* Pinned Playlists */}
+                  {pinnedPlaylists.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider px-0.5" style={{ color: "var(--text-muted)" }}>
+                        <Pin className="w-3 h-3" />
+                        <span>Pinned Playlists</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {pinnedPlaylists.slice(0, 4).map((preset) => {
+                          const count =
+                            preset.slots && preset.slots.length > 0
+                              ? preset.slots.length
+                              : preset.streamIds.length;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => openStreamPlaylistTab(preset.id)}
+                              className="p-2.5 rounded-xl border text-left flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Bookmark
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  style={{ color: "var(--accent)" }}
+                                />
+                                <span className="text-xs font-semibold truncate">
+                                  {preset.name}
+                                </span>
+                              </div>
+                              <span
+                                className="text-[11px] font-mono tabular-nums shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {count} {count === 1 ? "stream" : "streams"}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Recent Vault Streams */}
+                  {recentVaultStreams.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between px-0.5">
+                        <span
+                          className="text-[11px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Recent Vault Streams
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSubView("vault")}
+                          className="text-[11px] font-medium hover:underline cursor-pointer"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          Open Vault →
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                        {recentVaultStreams.slice(0, 6).map((stream) => {
+                          const title = stream.customLabel || stream.title;
+                          return (
+                            <button
+                              key={stream.id}
+                              type="button"
+                              onClick={() => addStreamSlot(stream.id, undefined, null)}
+                              className="group p-2 rounded-xl border text-left flex items-center gap-2.5 hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                              }}
+                              title={`Open "${title}" in Scratch Mix`}
+                            >
+                              <div
+                                className="w-12 h-8 rounded-md overflow-hidden shrink-0 border flex items-center justify-center"
+                                style={{
+                                  backgroundColor: "var(--bg-surface-subtle)",
+                                  borderColor: "var(--border-subtle)",
+                                }}
+                              >
+                                {stream.thumbnailUrl ? (
+                                  <img
+                                    src={stream.thumbnailUrl}
+                                    alt={title}
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <MonitorPlay
+                                    className="w-3.5 h-3.5"
+                                    style={{ color: "var(--text-muted)" }}
+                                  />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-medium truncate">
+                                  {title}
+                                </div>
+                                <div
+                                  className="text-[10px] truncate"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {stream.channel || "YouTube"}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1689,6 +1905,15 @@ export const StreamerView = forwardRef<
             onRenameOrMergeChannels={renameOrMergeStreamChannels}
             onBatchUpdateChannels={batchUpdateStreamChannels}
             onDeleteChannels={deleteStreamChannels}
+            onSavePlayedAsPlaylist={(name, streamIds, slots, layout) => {
+              createNewStreamPlaylistTab({
+                name,
+                streamIds,
+                slots,
+                ...layout,
+              });
+              setSubView("grid");
+            }}
             onNotify={pushToast}
           />
         )}

@@ -32,7 +32,6 @@ import {
   StreamSizingMode,
   StreamViewMode,
 } from "../../types";
-import { isAndroidCapacitor } from "../../utils/androidSaf";
 import { BottomSheet } from "../ui/BottomSheet";
 
 interface StreamerTransportBarProps {
@@ -158,7 +157,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
   onToggleLowPower,
 }) => {
   const [openPopover, setOpenPopover] = useState<
-    "layout" | "mix" | "sleep" | "save" | "volume" | null
+    "layout" | "audio" | "view" | "sleep" | "save" | "clear" | "volume" | null
   >(null);
   const [controlsSheetOpen, setControlsSheetOpen] = useState(false);
   const [confirmClearMobile, setConfirmClearMobile] = useState(false);
@@ -1261,12 +1260,11 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
       </BottomSheet>
 
       {/* ================================================================
-          DESKTOP TRANSPORT BAR (>= md)
+          DESKTOP TRANSPORT BAR (>= md) — Single Non-Wrapping Row
           ================================================================ */}
-      <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
-        {/* Left: Left Sidebar Toggle + Transport + Master Volume + Quick Mix Popover */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Left Sidebar Collapse / Expand Toggle (sole toggle location) */}
+      <div className="hidden md:flex flex-nowrap items-center justify-between gap-1.5 min-w-0">
+        {/* Left: Sidebar Toggle + Primary Transport + Combined Audio/Mix Popover */}
+        <div className="flex flex-nowrap items-center gap-1.5 min-w-0">
           <button
             type="button"
             onClick={onToggleSidebar}
@@ -1296,14 +1294,14 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             ) : (
               <PanelLeftOpen className="w-3.5 h-3.5" />
             )}
-            <span className="hidden lg:inline">Sidebar</span>
+            <span className="hidden xl:inline">Sidebar</span>
           </button>
 
           <button
             type="button"
             disabled={!hasStreams}
             onClick={onTogglePlayPauseAll}
-            className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45"
+            className="h-8 px-2.5 lg:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 cursor-pointer"
             style={{
               backgroundColor: "var(--accent)",
               color: "var(--accent-fg)",
@@ -1339,7 +1337,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               type="button"
               disabled={!hasStreams}
               onClick={onToggleMuteAll}
-              className="h-full px-2.5 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-45 hover:bg-[var(--bg-surface-hover)]"
+              className="h-full px-2.5 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-45 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
                 backgroundColor: allActiveMuted
                   ? "var(--accent-soft)"
@@ -1357,7 +1355,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               ) : (
                 <Volume2 className="w-3.5 h-3.5" />
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden xl:inline">
                 {allActiveMuted ? "Unmute" : "Mute"}
               </span>
             </button>
@@ -1365,7 +1363,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               type="button"
               disabled={!hasStreams}
               onClick={onSyncAll}
-              className="h-full px-2.5 border-l text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-45 hover:bg-[var(--bg-surface-hover)]"
+              className="h-full px-2.5 border-l text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-45 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
                 borderColor: "var(--border-subtle)",
                 color: "var(--text-secondary)",
@@ -1373,187 +1371,307 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               title="Restart all stacked streams together from 0:00"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sync</span>
+              <span className="hidden xl:inline">Sync</span>
             </button>
           </div>
 
-          {/* Master Volume Slider */}
-          <div
-            className="h-8 px-2.5 rounded-lg border inline-flex items-center gap-2 shrink-0"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <span
-              className="text-[11px] font-medium whitespace-nowrap hidden sm:inline"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Master
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={masterVolume}
-              onChange={(e) => onChangeMasterVolume(Number(e.target.value))}
-              className="w-16 sm:w-20 cursor-pointer"
-              style={{ accentColor: "var(--accent)" }}
-              aria-label="Master volume"
-            />
-            <span
-              className="text-[11px] font-mono tabular-nums w-7 text-right"
-              style={{ color: "var(--accent)" }}
-            >
-              {masterVolume}%
-            </span>
-          </div>
-
-          {/* Quick Mix Popover (Quiet Layer & Balance All) */}
-          <div className="relative">
+          {/* Combined Audio & Mix Popover */}
+          <div className="relative shrink-0">
             <button
               type="button"
-              disabled={!hasStreams}
-              onClick={() => setOpenPopover((p) => (p === "mix" ? null : "mix"))}
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45"
+              onClick={() =>
+                setOpenPopover((p) => (p === "audio" ? null : "audio"))
+              }
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
                 backgroundColor:
-                  openPopover === "mix"
+                  openPopover === "audio"
                     ? "var(--accent-soft)"
                     : "var(--bg-surface)",
                 borderColor:
-                  openPopover === "mix"
+                  openPopover === "audio"
                     ? "var(--accent)"
                     : "var(--border-subtle)",
                 color:
-                  openPopover === "mix"
+                  openPopover === "audio"
                     ? "var(--accent)"
                     : "var(--text-secondary)",
               }}
-              title="Quick volume mix presets"
+              title="Master volume slider & quick mix presets"
+              aria-expanded={openPopover === "audio"}
             >
-              <Equal className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Mix</span>
+              <VolumeIcon className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono tabular-nums text-[11px]">
+                {masterVolume}%
+              </span>
               <ChevronDown className="w-3 h-3 opacity-70" />
             </button>
 
-            {openPopover === "mix" && (
+            {openPopover === "audio" && (
               <div
-                className="absolute left-0 mt-1.5 w-52 rounded-xl border p-1.5 space-y-1 z-40"
+                className="absolute left-0 mt-1.5 w-64 rounded-xl border p-3 space-y-3 z-40"
                 style={{
                   backgroundColor: "var(--bg-elevated)",
                   borderColor: "var(--border-strong)",
                   boxShadow: "var(--shadow-popover)",
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    onQuietLayer();
-                    setOpenPopover(null);
-                  }}
-                  className="w-full px-2.5 py-2 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-subtle)] flex items-start gap-2"
-                >
-                  <Volume1
-                    className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold">Master Audio &amp; Mix</span>
+                  <span
+                    className="text-xs font-mono tabular-nums font-semibold"
                     style={{ color: "var(--accent)" }}
+                  >
+                    {masterVolume}%
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!hasStreams}
+                    onClick={onToggleMuteAll}
+                    className="h-7 w-7 rounded-lg border flex items-center justify-center shrink-0 disabled:opacity-45 cursor-pointer"
+                    style={{
+                      backgroundColor: allActiveMuted
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: allActiveMuted
+                        ? "var(--danger)"
+                        : "var(--border-subtle)",
+                      color: allActiveMuted
+                        ? "var(--danger)"
+                        : "var(--text-secondary)",
+                    }}
+                    title={allActiveMuted ? "Unmute all" : "Mute all"}
+                    aria-label={allActiveMuted ? "Unmute all" : "Mute all"}
+                  >
+                    {allActiveMuted ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={masterVolume}
+                    onChange={(e) => onChangeMasterVolume(Number(e.target.value))}
+                    className="flex-1 min-w-0 cursor-pointer"
+                    style={{ accentColor: "var(--accent)" }}
+                    aria-label="Master volume"
                   />
-                  <div className="min-w-0">
-                    <div
-                      className="text-xs font-medium"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      Quiet Layer
-                    </div>
-                    <div
-                      className="text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Lower all layers to 20% bed
-                    </div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onBalanceAll();
-                    setOpenPopover(null);
-                  }}
-                  className="w-full px-2.5 py-2 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-subtle)] flex items-start gap-2"
+                </div>
+
+                <div className="grid grid-cols-4 gap-1">
+                  {[25, 50, 75, 100].map((val) => {
+                    const active = masterVolume === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => onChangeMasterVolume(val)}
+                        className="h-6 rounded-md border text-[11px] font-mono tabular-nums font-medium transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          borderColor: active
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {val}%
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  className="pt-2 border-t space-y-1"
+                  style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  <Equal
-                    className="w-3.5 h-3.5 mt-0.5 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <div className="min-w-0">
-                    <div
-                      className="text-xs font-medium"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      Balance All
+                  <button
+                    type="button"
+                    disabled={!hasStreams}
+                    onClick={() => {
+                      onQuietLayer();
+                      setOpenPopover(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-subtle)] flex items-start gap-2 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Volume1
+                      className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <div className="min-w-0">
+                      <div
+                        className="text-xs font-medium"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        Quiet Layer
+                      </div>
+                      <div
+                        className="text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Lower all layers to 20% bed
+                      </div>
                     </div>
-                    <div
-                      className="text-[11px]"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      Equalize all streams to 50%
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasStreams}
+                    onClick={() => {
+                      onBalanceAll();
+                      setOpenPopover(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-subtle)] flex items-start gap-2 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Equal
+                      className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <div className="min-w-0">
+                      <div
+                        className="text-xs font-medium"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        Balance All
+                      </div>
+                      <div
+                        className="text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Equalize all streams to 50%
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
+                </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* Right: View Mode + Compact Layout Popover + Sleep Timer + Save + Clear */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* View Mode Switcher: Grid | Mixer | Tiles | Table */}
-          <div
-            className="inline-flex items-center h-8 gap-0.5 p-0.5 rounded-lg border shrink-0"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-            role="group"
-            aria-label="Live stack view mode"
-          >
-            {(
-              [
-                { id: "grid", icon: LayoutGrid, label: "Grid" },
-                { id: "mixer", icon: SlidersHorizontal, label: "Mixer" },
-                { id: "tiles", icon: Rows3, label: "Tiles" },
-                { id: "table", icon: Table2, label: "Table" },
-              ] as {
+        {/* Right: View Dropdown + Clean|Native + Low-Power + Layout Popover + Timer + Save + Clear (2-step) */}
+        <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+          {/* View Mode Dropdown */}
+          <div className="relative shrink-0">
+            {(() => {
+              const viewOptions: {
                 id: StreamViewMode;
-                icon: React.ComponentType<{ className?: string }>;
+                icon: React.ComponentType<{
+                  className?: string;
+                  style?: React.CSSProperties;
+                }>;
                 label: string;
-              }[]
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = viewMode === opt.id;
+                hint: string;
+              }[] = [
+                { id: "grid", icon: LayoutGrid, label: "Grid", hint: "Video cards in adjustable columns" },
+                { id: "mixer", icon: SlidersHorizontal, label: "Mixer", hint: "Wide faders & ambient strips" },
+                { id: "tiles", icon: Rows3, label: "Tiles", hint: "Compact stacked tiles" },
+                { id: "table", icon: Table2, label: "Table", hint: "Spreadsheet transport view" },
+              ];
+              const current = viewOptions.find((o) => o.id === viewMode) ?? viewOptions[0];
+              const ActiveIcon = current.icon;
               return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onChangeViewMode(opt.id)}
-                  title={opt.label}
-                  className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                    color: active ? "var(--accent)" : "var(--text-muted)",
-                  }}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span className="hidden xl:inline">{opt.label}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenPopover((p) => (p === "view" ? null : "view"))
+                    }
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        openPopover === "view"
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                      borderColor:
+                        openPopover === "view"
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      color:
+                        openPopover === "view"
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                    }}
+                    title="Live stack view mode"
+                    aria-expanded={openPopover === "view"}
+                  >
+                    <ActiveIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden lg:inline">{current.label}</span>
+                    <ChevronDown className="w-3 h-3 opacity-70" />
+                  </button>
+
+                  {openPopover === "view" && (
+                    <div
+                      className="absolute right-0 mt-1.5 w-56 rounded-xl border p-1.5 space-y-0.5 z-40"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                      role="menu"
+                    >
+                      {viewOptions.map((opt) => {
+                        const Icon = opt.icon;
+                        const active = viewMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              onChangeViewMode(opt.id);
+                              setOpenPopover(null);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-lg text-left transition-colors hover:bg-[var(--bg-surface-subtle)] flex items-start gap-2 cursor-pointer"
+                            style={{
+                              backgroundColor: active
+                                ? "var(--accent-soft)"
+                                : "transparent",
+                            }}
+                          >
+                            <Icon
+                              className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                              style={{
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <div
+                                className="text-xs font-medium"
+                                style={{
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                                }}
+                              >
+                                {opt.label}
+                              </div>
+                              <div
+                                className="text-[11px] leading-tight"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {opt.hint}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               );
-            })}
+            })()}
           </div>
 
-          {/* Clean vs Native YouTube Player Toggle */}
+          {/* Visible Clean vs Native YouTube Player Toggle */}
           <div
             className="inline-flex items-center h-8 gap-0.5 p-0.5 rounded-lg border shrink-0"
             style={{
@@ -1594,7 +1712,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                   onClick={() => onChangePlayerMode(opt.id)}
                   title={opt.title}
                   aria-pressed={active}
-                  className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                  className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
                   style={{
                     backgroundColor: active
                       ? "var(--accent-soft)"
@@ -1609,12 +1727,13 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             })}
           </div>
 
-          {onToggleLowPower && (isAndroidCapacitor() || lowPowerActive) && (
+          {/* Low-Power Audio Mode (Available on desktop too) */}
+          {onToggleLowPower && (
             <button
               type="button"
               onClick={onToggleLowPower}
               aria-pressed={lowPowerActive}
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
                 backgroundColor: lowPowerActive
                   ? "var(--accent-soft)"
@@ -1629,19 +1748,19 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               title="Low-Power Audio Mode (hide YouTube video frames and show static thumbnails)"
             >
               <Zap className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">Low-Power</span>
+              <span className="hidden xl:inline">Low-Power</span>
             </button>
           )}
 
           {/* Compact Layout & Sizing Popover */}
           {viewMode !== "mixer" && viewMode !== "table" && (
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() =>
                   setOpenPopover((p) => (p === "layout" ? null : "layout"))
                 }
-                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)]"
+                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   backgroundColor:
                     openPopover === "layout"
@@ -1662,7 +1781,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 <span className="font-mono tabular-nums text-[11px]">
                   {activeLayoutLabel}
                 </span>
-                <span className="hidden sm:inline text-[11px] opacity-65">
+                <span className="hidden xl:inline text-[11px] opacity-65">
                   · {sizingMode === "fit" ? "Fit" : "Canvas"}
                 </span>
                 <ChevronDown className="w-3 h-3 opacity-70" />
@@ -1777,13 +1896,13 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
           )}
 
           {/* Sleep Timer Popover */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
               onClick={() =>
                 setOpenPopover((p) => (p === "sleep" ? null : "sleep"))
               }
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)]"
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{
                 backgroundColor:
                   sleepRemainingSeconds !== null || openPopover === "sleep"
@@ -1806,7 +1925,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                   {formatTimer(sleepRemainingSeconds)}
                 </span>
               ) : (
-                <span className="hidden lg:inline">Timer</span>
+                <span className="hidden xl:inline">Timer</span>
               )}
             </button>
 
@@ -1920,14 +2039,14 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
           </div>
 
           {/* Save / Save Copy Popover */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
               disabled={!hasStreams}
               onClick={() =>
                 setOpenPopover((p) => (p === "save" ? null : "save"))
               }
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45"
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45 cursor-pointer"
               style={{
                 backgroundColor:
                   openPopover === "save"
@@ -1949,7 +2068,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               }
             >
               <BookmarkPlus className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">
+              <span className="hidden xl:inline">
                 {isPlaylistTab ? "Save Copy" : "Save"}
               </span>
             </button>
@@ -2030,23 +2149,84 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             )}
           </div>
 
-          {/* Clear Tab Streams */}
-          <button
-            type="button"
-            disabled={!hasStreams}
-            onClick={onClearStack}
-            className="h-8 w-8 lg:w-auto lg:px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-muted)",
-            }}
-            title="Clear all streams in this tab"
-            aria-label="Clear tab streams"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Clear</span>
-          </button>
+          {/* Clear Tab Streams (Two-step confirmation on desktop) */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              disabled={!hasStreams}
+              onClick={() =>
+                setOpenPopover((p) => (p === "clear" ? null : "clear"))
+              }
+              className="h-8 w-8 xl:w-auto xl:px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45 cursor-pointer"
+              style={{
+                backgroundColor:
+                  openPopover === "clear"
+                    ? "var(--bg-surface-subtle)"
+                    : "var(--bg-surface)",
+                borderColor:
+                  openPopover === "clear"
+                    ? "var(--danger)"
+                    : "var(--border-subtle)",
+                color:
+                  openPopover === "clear"
+                    ? "var(--danger)"
+                    : "var(--text-muted)",
+              }}
+              title="Clear all streams in this tab"
+              aria-label="Clear tab streams"
+              aria-expanded={openPopover === "clear"}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Clear</span>
+            </button>
+
+            {openPopover === "clear" && (
+              <div
+                className="absolute right-0 mt-1.5 w-64 rounded-xl border p-3 space-y-2.5 z-40"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--danger)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
+              >
+                <div
+                  className="text-xs font-medium leading-snug"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  Clear all {stackedCount}{" "}
+                  {stackedCount === 1 ? "stream" : "streams"} from this tab?
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setOpenPopover(null)}
+                    className="h-7 rounded-lg border text-xs font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearStack();
+                      setOpenPopover(null);
+                    }}
+                    className="h-7 rounded-lg text-xs font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--danger)",
+                      color: "#ffffff",
+                    }}
+                  >
+                    Yes, Clear All
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

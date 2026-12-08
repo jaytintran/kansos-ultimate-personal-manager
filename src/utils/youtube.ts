@@ -160,6 +160,44 @@ export function parseYouTubeUrl(input: string): ParsedYouTubeInfo | null {
 }
 
 /**
+ * Parses one or multiple YouTube URLs / video IDs separated by newlines, spaces, or commas.
+ */
+export function parseBatchYouTubeUrls(input: string): ParsedYouTubeInfo[] {
+  const tokens = input
+    .split(/[\r\n\s,]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const seenIds = new Set<string>();
+  const results: ParsedYouTubeInfo[] = [];
+  for (const token of tokens) {
+    const parsed = parseYouTubeUrl(token);
+    if (!parsed || seenIds.has(parsed.videoId)) continue;
+    seenIds.add(parsed.videoId);
+    results.push(parsed);
+  }
+  return results;
+}
+
+/**
+ * Builds the canonical YouTube watch URL (including ?t= offset when provided).
+ */
+export function getYouTubeWatchUrl(stream: {
+  url: string;
+  videoId?: string;
+  startSeconds?: number;
+  resumeSeconds?: number;
+}): string {
+  const parsed = parseYouTubeUrl(stream.url);
+  const videoId = parsed?.videoId || (/^[a-zA-Z0-9_-]{11}$/.test(stream.videoId || '') ? stream.videoId! : '');
+  if (!videoId) return stream.url;
+  const start = stream.resumeSeconds ?? stream.startSeconds ?? parsed?.startSeconds;
+  if (start && start >= 1) {
+    return `https://www.youtube.com/watch?v=${videoId}&t=${Math.floor(start)}s`;
+  }
+  return `https://www.youtube.com/watch?v=${videoId}`;
+}
+
+/**
  * Auto-fetches YouTube title, channel, and thumbnail via CORS-friendly oEmbed when online,
  * falling back cleanly to deterministic thumbnail + editable placeholder when offline.
  */
@@ -277,7 +315,11 @@ export async function fetchYouTubeCourseMetadata(
 /**
  * Embed URL starting UNMUTED by default with YouTube JS API enabled for per-card, global mute, and pause/resume control.
  */
-export function buildYouTubeEmbedUrl(videoId: string, cleanControls = false): string {
+export function buildYouTubeEmbedUrl(
+  videoId: string,
+  cleanControls = false,
+  startSeconds?: number,
+): string {
   const params = new URLSearchParams({
     enablejsapi: '1',
     rel: '0',
@@ -289,6 +331,9 @@ export function buildYouTubeEmbedUrl(videoId: string, cleanControls = false): st
     params.set('controls', '0');
     params.set('disablekb', '1');
     params.set('fs', '0');
+  }
+  if (startSeconds && startSeconds >= 1) {
+    params.set('start', String(Math.floor(startSeconds)));
   }
   if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
     params.set('origin', window.location.origin);

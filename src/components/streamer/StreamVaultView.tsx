@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   List,
   ListFilter,
+  ListMusic,
   Menu,
   MonitorPlay,
   MoreHorizontal,
@@ -30,6 +31,7 @@ import {
   Search,
   SlidersHorizontal,
   Smile,
+  Square,
   Star,
   Tag,
   Trash2,
@@ -40,9 +42,20 @@ import {
 } from 'lucide-react';
 import { useVaultChannelDrag } from '../../hooks/useVaultChannelDrag';
 import { useVaultStreamDrag } from '../../hooks/useVaultStreamDrag';
-import { StreamChannelMeta, StreamFolder, StreamItem } from '../../types';
+import {
+  StackSlot,
+  StreamChannelMeta,
+  StreamFolder,
+  StreamItem,
+  StreamLayoutMode,
+  StreamViewMode,
+} from '../../types';
 import { stripHtmlToText } from '../../utils/noteMarkdown';
 import { VIEW_PREFERENCE_SYNC_EVENT } from '../../utils/viewPreferences';
+import {
+  formatMediaTimestamp,
+  getYouTubeWatchUrl,
+} from '../../utils/youtube';
 import { DynamicIcon } from '../IconLibrary';
 import { FloatingStreamFolderDropDock } from './FloatingStreamFolderDropDock';
 import {
@@ -58,6 +71,11 @@ import {
   ChannelSummaryEntry,
   StreamChannelsOverview,
 } from './StreamChannelsOverview';
+import {
+  StreamerTabCanvas,
+  TabPlaybackController,
+  TabRuntimeSummary,
+} from './StreamerTabCanvas';
 import { StreamEditorDrawer } from './StreamEditorDrawer';
 import { StreamFolderAddStreamsModal } from './StreamFolderAddStreamsModal';
 import {
@@ -91,11 +109,128 @@ import {
   StreamVaultSidebar,
   VaultScope,
 } from './StreamVaultSidebar';
+import { VaultCardContextMenu } from './VaultCardContextMenu';
 
 const VAULT_SORT_PREFS_KEY = 'kanso_streamer_vault_sort_v1';
 const VAULT_DENSITY_PREFS_KEY = 'kanso_streamer_vault_density_v1';
 const CHANNELS_PREFS_KEY = 'kanso_streamer_channels_prefs_v1';
+const VAULT_PLAYED_IDS_KEY = 'kanso_vault_played_ids_v1';
+const VAULT_PLAYED_SLOTS_KEY = 'kanso_vault_played_slots_v1';
+const VAULT_PLAYER_PREFS_KEY = 'kanso_vault_player_prefs_v1';
 const STREAM_BATCH_SIZE = 48;
+
+interface VaultPlayerPrefs {
+  viewMode: StreamViewMode;
+  layoutMode: StreamLayoutMode;
+  customCols: number;
+  playerMode: 'clean' | 'native';
+  lowPowerMode: boolean;
+  masterVolume: number;
+}
+
+const DEFAULT_VAULT_PLAYER_PREFS: VaultPlayerPrefs = {
+  viewMode: 'grid',
+  layoutMode: 'auto',
+  customCols: 2,
+  playerMode: 'clean',
+  lowPowerMode: false,
+  masterVolume: 100,
+};
+
+function createVaultPlayedSlot(streamId: string): StackSlot {
+  return {
+    slotId: `vslot_${streamId}_${Math.random().toString(36).slice(2, 8)}`,
+    streamId,
+    volume: 100,
+    muted: false,
+    loopMode: 'infinite',
+    loopCount: 10,
+    playbackRate: 1,
+  };
+}
+
+function loadVaultPlayedSlots(): StackSlot[] {
+  try {
+    const rawSlots = localStorage.getItem(VAULT_PLAYED_SLOTS_KEY);
+    if (rawSlots) {
+      const parsed = JSON.parse(rawSlots);
+      if (Array.isArray(parsed)) {
+        const clean: StackSlot[] = [];
+        for (const entry of parsed) {
+          if (!entry || typeof entry !== 'object' || typeof entry.streamId !== 'string') continue;
+          const sid = entry.streamId.trim();
+          if (!sid) continue;
+          clean.push({
+            slotId:
+              typeof entry.slotId === 'string' && entry.slotId.trim()
+                ? entry.slotId
+                : `vslot_${sid}_${Math.random().toString(36).slice(2, 8)}`,
+            streamId: sid,
+            volume:
+              typeof entry.volume === 'number' && Number.isFinite(entry.volume)
+                ? Math.max(0, Math.min(100, Math.round(entry.volume)))
+                : 100,
+            muted: typeof entry.muted === 'boolean' ? entry.muted : false,
+            loopMode: entry.loopMode === 'count' ? 'count' : 'infinite',
+            loopCount:
+              typeof entry.loopCount === 'number' && Number.isFinite(entry.loopCount)
+                ? Math.max(1, Math.min(999, Math.round(entry.loopCount)))
+                : 10,
+            playbackRate:
+              typeof entry.playbackRate === 'number' && Number.isFinite(entry.playbackRate)
+                ? Math.max(0.25, Math.min(2, entry.playbackRate))
+                : 1,
+          });
+        }
+        return clean;
+      }
+    }
+    const rawIds = localStorage.getItem(VAULT_PLAYED_IDS_KEY);
+    if (rawIds) {
+      const parsedIds = JSON.parse(rawIds);
+      if (Array.isArray(parsedIds)) {
+        return parsedIds
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => createVaultPlayedSlot(id));
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [];
+}
+
+function loadVaultPlayerPrefs(): VaultPlayerPrefs {
+  try {
+    const raw = localStorage.getItem(VAULT_PLAYER_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<VaultPlayerPrefs>;
+      return {
+        viewMode:
+          parsed.viewMode === 'grid' ||
+          parsed.viewMode === 'mixer' ||
+          parsed.viewMode === 'tiles' ||
+          parsed.viewMode === 'table'
+            ? parsed.viewMode
+            : 'grid',
+        layoutMode: parsed.layoutMode || 'auto',
+        customCols:
+          typeof parsed.customCols === 'number' && Number.isFinite(parsed.customCols)
+            ? Math.max(1, Math.min(8, Math.round(parsed.customCols)))
+            : 2,
+        playerMode: parsed.playerMode === 'native' ? 'native' : 'clean',
+        lowPowerMode: Boolean(parsed.lowPowerMode),
+        masterVolume:
+          typeof parsed.masterVolume === 'number' && Number.isFinite(parsed.masterVolume)
+            ? Math.max(0, Math.min(100, Math.round(parsed.masterVolume)))
+            : 100,
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_VAULT_PLAYER_PREFS;
+}
 
 const VALID_CHANNELS_VIEWS: ChannelsViewMode[] = ['carousels', 'directory', 'split'];
 const VALID_CHANNELS_SORTS: ChannelsSortMode[] = [
@@ -178,6 +313,17 @@ interface StreamVaultViewProps {
     update: { topic?: string; tags?: string[]; tagsMode?: 'append' | 'replace' },
   ) => number;
   onDeleteChannels?: (channelNames: string[]) => number;
+  onSavePlayedAsPlaylist?: (
+    name: string,
+    streamIds: string[],
+    slots?: StackSlot[],
+    layout?: {
+      viewMode?: StreamViewMode;
+      layoutMode?: StreamLayoutMode;
+      customCols?: number;
+      playerMode?: 'clean' | 'native';
+    },
+  ) => void;
   onNotify: (text: string, tone?: 'neutral' | 'success' | 'error') => void;
 }
 
@@ -194,6 +340,9 @@ interface VaultStreamRowProps {
   isDraggingStreams: boolean;
   itemFolderNames: string;
   previewText: string;
+  inVaultPlayer?: boolean;
+  onPlayInVault?: (streamId: string) => void;
+  onContextMenu?: (streamId: string, e: React.MouseEvent) => void;
   onPointerDown: (streamId: string, e: React.PointerEvent) => void;
   shouldSuppressClick: () => boolean;
   onToggleSelect: (streamId: string) => void;
@@ -225,6 +374,9 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   isDraggingStreams,
   itemFolderNames,
   previewText,
+  inVaultPlayer = false,
+  onPlayInVault,
+  onContextMenu,
   onPointerDown,
   shouldSuppressClick,
   onToggleSelect,
@@ -235,7 +387,6 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   onToggleFavorite,
   onSetRating,
   onIncrementListen,
-  onToggleInGrid,
   onStackStream,
 }) => {
   const rating = item.rating ?? 0;
@@ -247,6 +398,15 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis={singleCol ? 'y' : 'x'}
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenu(item.id, e);
+            }
+          : undefined
+      }
       className={`relative rounded-xl border flex flex-col [content-visibility:auto] ${
         isDraggingStreams ? '' : 'transition-colors duration-150'
       } ${isBeingDragged ? 'opacity-45' : ''} ${
@@ -281,6 +441,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
 
       <div className="rounded-[11px] overflow-hidden flex-1 flex flex-col">
         {/* Thumbnail */}
+        <div className="relative aspect-video w-full overflow-hidden group select-none" style={{ backgroundColor: 'var(--bg-surface-subtle)' }}>
         <button
           type="button"
           draggable={false}
@@ -293,8 +454,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             }
             onOpenEdit(item.id);
           }}
-          className="relative aspect-video w-full overflow-hidden text-left group select-none"
-          style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
+          className="relative w-full h-full overflow-hidden text-left block"
         >
           {!isBrokenThumb && item.thumbnailUrl ? (
             <img
@@ -346,7 +506,15 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               Stacked
             </span>
           )}
+          {(item.resumeSeconds ?? item.startSeconds ?? 0) > 0 && (
+            <span
+              className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-white font-mono text-[10px] pointer-events-none"
+            >
+              {formatMediaTimestamp(item.resumeSeconds ?? item.startSeconds ?? 0)}
+            </span>
+          )}
         </button>
+        </div>
 
         {/* Body */}
         <div
@@ -517,61 +685,55 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
             }`}
             style={{ borderColor: 'var(--border-subtle)' }}
           >
-            {inGrid ? (
-              <>
-                {!isCompactDensity && (
-                  <button
-                    type="button"
-                    data-no-stream-drag="true"
-                    onClick={() => onToggleInGrid(item.id)}
-                    className="h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
-                    style={{
-                      backgroundColor: 'var(--bg-surface-subtle)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-secondary)',
-                    }}
-                    title="Remove from Live Stack"
-                  >
-                    <Check className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                    <span>Stacked</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  data-no-stream-drag="true"
-                  onClick={() => onStackStream(item.id)}
-                  className={`flex-1 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap ${
-                    isCompactDensity ? 'h-7 px-2' : 'h-8 px-2.5'
-                  }`}
-                  style={{
-                    backgroundColor: 'var(--accent-soft)',
-                    borderColor: 'var(--accent)',
-                    color: 'var(--accent)',
-                  }}
-                  title="Add another independent layer to stack"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Layer</span>
-                </button>
-              </>
-            ) : (
+            {onPlayInVault && (
               <button
                 type="button"
                 data-no-stream-drag="true"
-                onClick={() => onStackStream(item.id)}
-                className={`flex-1 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-[var(--bg-surface-hover)] ${
-                  isCompactDensity ? 'h-7 px-2' : 'h-8 px-2.5'
-                }`}
-                style={{
-                  backgroundColor: 'var(--bg-surface-subtle)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
+                onClick={() => {
+                  if (shouldSuppressClick()) return;
+                  onPlayInVault(item.id);
                 }}
+                className={`flex-1 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+                  isCompactDensity ? 'h-7 px-2' : 'h-8 px-2.5'
+                } ${inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'}`}
+                style={{
+                  backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
+                  borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
+                }}
+                title={inVaultPlayer ? 'Remove from Vault Player' : 'Add to Vault Player'}
+                aria-label={
+                  inVaultPlayer
+                    ? `Stop and remove ${item.customLabel || item.title} from Vault Player`
+                    : `Add ${item.customLabel || item.title} to Vault Player`
+                }
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Stack</span>
+                {inVaultPlayer ? (
+                  <Square className="w-3 h-3 fill-current" />
+                ) : (
+                  <Play className="w-3 h-3 fill-current" style={{ color: 'var(--accent)' }} />
+                )}
+                <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              data-no-stream-drag="true"
+              onClick={() => onStackStream(item.id)}
+              className={`flex-1 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+                isCompactDensity ? 'h-7 px-2' : 'h-8 px-2.5'
+              } ${inGrid ? '' : 'hover:bg-[var(--bg-surface-hover)]'}`}
+              style={{
+                backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
+                borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
+                color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
+              }}
+              title={inGrid ? 'Add another independent layer to stack' : 'Add stream to stack'}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{inGrid ? 'Layer' : 'Stack'}</span>
+            </button>
 
             {isCompactDensity && (
               <button
@@ -594,24 +756,6 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
                 <Folder className="w-3 h-3" />
               </button>
             )}
-
-            <button
-              type="button"
-              data-no-stream-drag="true"
-              onClick={() => onOpenEdit(item.id)}
-              className={`rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 whitespace-nowrap hover:bg-[var(--bg-surface-hover)] ${
-                isCompactDensity ? 'h-7 w-7 shrink-0' : 'h-8 px-2.5'
-              }`}
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-              aria-label="Edit details"
-            >
-              <Pencil className="w-3 h-3" />
-              {!isCompactDensity && <span>Details</span>}
-            </button>
           </div>
         </div>
       </div>
@@ -641,6 +785,9 @@ interface VaultMobileRowProps {
   ) => void;
   onBrokenThumb: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
+  inVaultPlayer?: boolean;
+  onPlayInVault?: (streamId: string) => void;
+  onContextMenu?: (streamId: string, e: React.MouseEvent) => void;
 }
 
 const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
@@ -661,6 +808,9 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
   onOpenInlinePopover,
   onBrokenThumb,
   onStackStream,
+  inVaultPlayer = false,
+  onPlayInVault,
+  onContextMenu,
 }) => {
   const rating = item.rating ?? 0;
   const folderCount = item.folderIds?.length ?? 0;
@@ -670,6 +820,15 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis="y"
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenu(item.id, e);
+            }
+          : undefined
+      }
       className={`relative px-3 py-2.5 flex items-center gap-2.5 [content-visibility:auto] ${
         isDraggingStreams ? '' : 'transition-colors'
       } ${isBeingDragged ? 'opacity-45' : ''}`}
@@ -837,11 +996,39 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
       </div>
 
       <div className="inline-flex items-center gap-1 shrink-0">
+        {onPlayInVault && (
+          <button
+            type="button"
+            data-no-stream-drag="true"
+            onClick={() => onPlayInVault(item.id)}
+            className={`h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+              inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
+            }`}
+            style={{
+              backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
+              borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
+              color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
+            }}
+            title={inVaultPlayer ? 'Remove from Vault Player' : 'Add to Vault Player'}
+            aria-label={
+              inVaultPlayer
+                ? `Stop and remove ${item.customLabel || item.title} from Vault Player`
+                : `Add ${item.customLabel || item.title} to Vault Player`
+            }
+          >
+            {inVaultPlayer ? (
+              <Square className="w-2.5 h-2.5 fill-current" />
+            ) : (
+              <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
+            )}
+            <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
+          </button>
+        )}
         <button
           type="button"
           data-no-stream-drag="true"
           onClick={() => onStackStream(item.id)}
-          className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1"
+          className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
           style={{
             backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
             borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
@@ -850,20 +1037,6 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
         >
           <Plus className="w-3 h-3" />
           <span>{inGrid ? 'Layer' : 'Stack'}</span>
-        </button>
-        <button
-          type="button"
-          data-no-stream-drag="true"
-          onClick={() => onOpenEdit(item.id)}
-          className="h-7 w-7 rounded-md border inline-flex items-center justify-center"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-secondary)',
-          }}
-          aria-label="Edit stream details"
-        >
-          <Pencil className="w-3 h-3" />
         </button>
       </div>
     </div>
@@ -897,6 +1070,9 @@ interface VaultDesktopTableRowProps {
   onIncrementListen: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
   onDeleteStream: (streamId: string) => void;
+  inVaultPlayer?: boolean;
+  onPlayInVault?: (streamId: string) => void;
+  onContextMenu?: (streamId: string, e: React.MouseEvent) => void;
 }
 
 const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
@@ -921,7 +1097,9 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
   onSetRating,
   onIncrementListen,
   onStackStream,
-  onDeleteStream,
+  inVaultPlayer = false,
+  onPlayInVault,
+  onContextMenu,
 }) => {
   const rating = item.rating ?? 0;
   const listens = item.listenCount ?? 0;
@@ -936,6 +1114,15 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
       data-vault-reorder-id={item.id}
       data-vault-reorder-axis="y"
       onPointerDown={(e) => onPointerDown(item.id, e)}
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenu(item.id, e);
+            }
+          : undefined
+      }
       className={`${
         isDraggingStreams ? '' : 'transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]'
       } ${isBeingDragged ? 'opacity-45' : ''}`}
@@ -1159,11 +1346,39 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
         style={{ boxShadow: rowDropShadow }}
       >
         <div className="inline-flex items-center gap-1">
+          {onPlayInVault && (
+            <button
+              type="button"
+              data-no-stream-drag="true"
+              onClick={() => onPlayInVault(item.id)}
+              className={`h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
+              }`}
+              style={{
+                backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
+                borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
+                color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
+              }}
+              title={inVaultPlayer ? 'Remove from Vault Player' : 'Add to Vault Player'}
+              aria-label={
+                inVaultPlayer
+                  ? `Stop and remove ${item.customLabel || item.title} from Vault Player`
+                  : `Add ${item.customLabel || item.title} to Vault Player`
+              }
+            >
+              {inVaultPlayer ? (
+                <Square className="w-2.5 h-2.5 fill-current" />
+              ) : (
+                <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
+              )}
+              <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
+            </button>
+          )}
           <button
             type="button"
             data-no-stream-drag="true"
             onClick={() => onStackStream(item.id)}
-            className="h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1"
+            className="h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
             style={{
               backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
               borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
@@ -1173,34 +1388,6 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
           >
             <Plus className="w-3 h-3" />
             <span>{inGrid ? 'Layer' : 'Stack'}</span>
-          </button>
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={() => onOpenEdit(item.id)}
-            className="h-7 w-7 rounded-md border inline-flex items-center justify-center"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-secondary)',
-            }}
-            aria-label="Edit details"
-          >
-            <Pencil className="w-3 h-3" />
-          </button>
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={() => onDeleteStream(item.id)}
-            className="h-7 w-7 rounded-md border inline-flex items-center justify-center"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--danger)',
-            }}
-            aria-label="Delete stream"
-          >
-            <Trash2 className="w-3 h-3" />
           </button>
         </div>
       </td>
@@ -1244,9 +1431,21 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   onRenameOrMergeChannels,
   onBatchUpdateChannels,
   onDeleteChannels,
+  onSavePlayedAsPlaylist,
   onNotify,
 }) => {
   const [scope, setScope] = useState<VaultScope>({ kind: 'channels' });
+  const [vaultPlayedSlots, setVaultPlayedSlots] = useState<StackSlot[]>(loadVaultPlayedSlots);
+  const [vaultPlayerPrefs, setVaultPlayerPrefs] = useState<VaultPlayerPrefs>(loadVaultPlayerPrefs);
+  const [vaultPlayerRuntime, setVaultPlayerRuntime] = useState<TabRuntimeSummary | null>(null);
+  const vaultPlayerControllerRef = useRef<TabPlaybackController | null>(null);
+  const [savingPlayedPlaylist, setSavingPlayedPlaylist] = useState(false);
+  const [playedPlaylistDraft, setPlayedPlaylistDraft] = useState('');
+  const [vaultCardContextMenu, setVaultCardContextMenu] = useState<{
+    streamId: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<VaultViewMode>('grid');
@@ -1436,11 +1635,18 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     setSubfolderDraft('');
     setConfirmClearStackDesktop(false);
     setOpenToolbarPopover(null);
+    setVaultCardContextMenu(null);
     if (scope.kind !== 'channels') {
       setChannelBulkMode(false);
       setSelectedChannelNames(new Set());
     }
   }, [scope]);
+
+  useEffect(() => {
+    if (!isActiveView) {
+      setVaultCardContextMenu(null);
+    }
+  }, [isActiveView]);
 
   useEffect(() => {
     if (!openToolbarPopover) return;
@@ -1585,6 +1791,13 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           breadcrumb: 'Vault / Top Rated',
           title: 'Top Rated (4–5 Stars)',
           description: 'Your highest-rated streams by personal effectiveness.',
+          canBatchLoad: true,
+        };
+      case 'vault-played':
+        return {
+          breadcrumb: 'Vault / Vault Player',
+          title: 'Vault Player',
+          description: 'Streams played directly inside Vault — resume where you left off or save as a Streamer playlist.',
           canBatchLoad: true,
         };
       case 'folder': {
@@ -1872,6 +2085,103 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     compareChannelEntries,
   ]);
 
+  const vaultStreamById = useMemo(() => {
+    const map = new Map<string, StreamItem>();
+    for (const s of streams) map.set(s.id, s);
+    return map;
+  }, [streams]);
+
+  const validVaultPlayedSlots = useMemo(
+    () => vaultPlayedSlots.filter((sl) => vaultStreamById.has(sl.streamId)),
+    [vaultPlayedSlots, vaultStreamById],
+  );
+
+  const validVaultPlayedIds = useMemo(
+    () => validVaultPlayedSlots.map((sl) => sl.streamId),
+    [validVaultPlayedSlots],
+  );
+
+  const vaultPlayedIdSet = useMemo(
+    () => new Set(validVaultPlayedIds),
+    [validVaultPlayedIds],
+  );
+
+  const vaultPlayedIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    validVaultPlayedIds.forEach((id, idx) => map.set(id, idx));
+    return map;
+  }, [validVaultPlayedIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VAULT_PLAYED_SLOTS_KEY, JSON.stringify(validVaultPlayedSlots));
+      localStorage.setItem(VAULT_PLAYED_IDS_KEY, JSON.stringify(validVaultPlayedIds));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [validVaultPlayedSlots, validVaultPlayedIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VAULT_PLAYER_PREFS_KEY, JSON.stringify(vaultPlayerPrefs));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [vaultPlayerPrefs]);
+
+  const handleUpdateVaultPlayerSlot = useCallback(
+    (slotId: string, patch: Partial<StackSlot>) => {
+      setVaultPlayedSlots((prev) =>
+        prev.map((sl) => (sl.slotId === slotId ? { ...sl, ...patch } : sl)),
+      );
+    },
+    [],
+  );
+
+  const handleUpdateAllVaultPlayerSlots = useCallback(
+    (updater: (slot: StackSlot) => StackSlot) => {
+      setVaultPlayedSlots((prev) => prev.map((sl) => updater(sl)));
+    },
+    [],
+  );
+
+  const handleRemoveVaultPlayerSlot = useCallback((slotId: string) => {
+    setVaultPlayedSlots((prev) => prev.filter((sl) => sl.slotId !== slotId));
+  }, []);
+
+  const handleVaultPlayerRuntimeChange = useCallback(
+    (_tabKey: string, summary: TabRuntimeSummary) => {
+      setVaultPlayerRuntime(summary);
+    },
+    [],
+  );
+
+  const handleRegisterVaultPlayerController = useCallback(
+    (_tabKey: string, controller: TabPlaybackController | null) => {
+      vaultPlayerControllerRef.current = controller;
+    },
+    [],
+  );
+
+  const handlePlayInVault = useCallback(
+    (streamId: string) => {
+      const target = streams.find((s) => s.id === streamId);
+      if (!target) return;
+      if (vaultPlayedIdSet.has(streamId)) {
+        setVaultPlayedSlots((prev) => prev.filter((sl) => sl.streamId !== streamId));
+        onNotify('Removed from Vault Player');
+        return;
+      }
+      setVaultPlayedSlots((prev) => {
+        const existing = prev.find((sl) => sl.streamId === streamId);
+        const slotEntry = existing ?? createVaultPlayedSlot(streamId);
+        return [slotEntry, ...prev.filter((sl) => sl.streamId !== streamId)];
+      });
+      onNotify('Added in Vault Player', 'success');
+    },
+    [streams, vaultPlayedIdSet, onNotify],
+  );
+
   // Filter + sort visible streams
   const visibleStreams = useMemo(() => {
     if (scope.kind === 'channels') {
@@ -1886,6 +2196,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       if (scope.kind === 'in-grid' && !activeIdSet.has(s.id)) return false;
       if (scope.kind === 'favorites' && !s.favorite) return false;
       if (scope.kind === 'top-rated' && (s.rating ?? 0) < 4) return false;
+      if (scope.kind === 'vault-played' && !vaultPlayedIdSet.has(s.id)) return false;
       if (scope.kind === 'folder' && folderSubtree) {
         if (!s.folderIds?.some((fid) => folderSubtree.has(fid))) return false;
       }
@@ -1932,6 +2243,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
 
     const sorted = [...filtered];
     sorted.sort((a, b) => {
+      if (scope.kind === 'vault-played' && sortBy === 'recent') {
+        return (vaultPlayedIndexMap.get(a.id) ?? 0) - (vaultPlayedIndexMap.get(b.id) ?? 0);
+      }
       switch (sortBy) {
         case 'custom':
           return customStreamOrderCompare(a, b);
@@ -1954,6 +2268,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     scope,
     folders,
     activeIdSet,
+    vaultPlayedIdSet,
+    vaultPlayedIndexMap,
     selectedTags,
     minRating,
     gridStatusFilter,
@@ -2467,6 +2783,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   } = useVaultStreamDrag({
     enabled:
       isActiveView &&
+      scope.kind !== 'vault-played' &&
       !isDraggingChannel &&
       !drawerState.open &&
       !bulkModalType &&
@@ -2477,7 +2794,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
       !topicIconModalTarget &&
       !mobileControlsOpen &&
       !mobileScopeActionsOpen &&
-      !anyChannelModalOpen,
+      !anyChannelModalOpen &&
+      !vaultCardContextMenu,
     streams,
     selectedIds: selectedStreamIds,
     allowReorder: !(scope.kind === 'all' && groupBy !== 'none'),
@@ -2706,6 +3024,14 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     onNotify(`Loaded ${selectedStreamIds.size} streams to Live Grid`, 'success');
   }, [selectedStreamIds, onLoadStreamsToGrid, onNotify]);
 
+  const handleBulkStackToTab = useCallback(() => {
+    const count = selectedStreamIds.size;
+    onLoadStreamsToGrid(Array.from(selectedStreamIds), 'append', 'Selected Streams');
+    setSelectedStreamIds(new Set());
+    setBulkMode(false);
+    onNotify(`Stacked ${count} ${count === 1 ? 'stream' : 'streams'} into active tab`, 'success');
+  }, [selectedStreamIds, onLoadStreamsToGrid, onNotify]);
+
   const handleBulkConfirmDelete = useCallback(() => {
     const count = selectedStreamIds.size;
     for (const id of selectedStreamIds) {
@@ -2738,6 +3064,59 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     return cache;
   }, [renderedStreams, folderById]);
 
+  const visibleVaultStreamIdSet = useMemo(
+    () => new Set(visibleStreams.map((s) => s.id)),
+    [visibleStreams],
+  );
+
+  const filteredVaultPlayedSlots = useMemo(
+    () =>
+      validVaultPlayedSlots.filter((sl) => visibleVaultStreamIdSet.has(sl.streamId)),
+    [validVaultPlayedSlots, visibleVaultStreamIdSet],
+  );
+
+  const handleReorderVaultPlayerSlots = useCallback(
+    (fromFilteredIdx: number, toFilteredIdx: number) => {
+      if (fromFilteredIdx === toFilteredIdx) return;
+      const fromSlot = filteredVaultPlayedSlots[fromFilteredIdx];
+      const toSlot = filteredVaultPlayedSlots[toFilteredIdx];
+      if (!fromSlot || !toSlot) return;
+      setVaultPlayedSlots((prev) => {
+        const realFrom = prev.findIndex((sl) => sl.slotId === fromSlot.slotId);
+        const realTo = prev.findIndex((sl) => sl.slotId === toSlot.slotId);
+        if (realFrom === -1 || realTo === -1 || realFrom === realTo) return prev;
+        const copy = [...prev];
+        const [moved] = copy.splice(realFrom, 1);
+        copy.splice(realTo, 0, moved);
+        return copy;
+      });
+    },
+    [filteredVaultPlayedSlots],
+  );
+
+  const handleOpenVaultCardContextMenu = useCallback(
+    (streamId: string, e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setVaultCardContextMenu({ streamId, x: e.clientX, y: e.clientY });
+    },
+    [],
+  );
+
+  const handleCopyVaultStreamUrl = useCallback(
+    async (item: StreamItem) => {
+      const url = getYouTubeWatchUrl(item);
+      if (!url) return;
+      try {
+        await navigator.clipboard?.writeText(url);
+        onNotify('Copied stream URL', 'success');
+      } catch {
+        onNotify('Unable to copy URL', 'error');
+      }
+    },
+    [onNotify],
+  );
+
   const renderStreamCard = (item: StreamItem) => {
     const meta = itemMetaCache.get(item.id);
     const reorderPosition =
@@ -2761,6 +3140,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         isDraggingStreams={isDraggingStreams}
         itemFolderNames={meta?.folderNames ?? ''}
         previewText={meta?.previewText ?? ''}
+        inVaultPlayer={vaultPlayedIdSet.has(item.id)}
+        onPlayInVault={handlePlayInVault}
+        onContextMenu={handleOpenVaultCardContextMenu}
         onPointerDown={handleStreamPointerDown}
         shouldSuppressClick={shouldSuppressClick}
         onToggleSelect={toggleSelectStream}
@@ -2805,6 +3187,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         onOpenInlinePopover={handleOpenInlinePopover}
         onBrokenThumb={handleBrokenThumb}
         onStackStream={onStackStream}
+        inVaultPlayer={vaultPlayedIdSet.has(item.id)}
+        onPlayInVault={handlePlayInVault}
+        onContextMenu={handleOpenVaultCardContextMenu}
       />
     );
   };
@@ -2842,6 +3227,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         onIncrementListen={onIncrementListen}
         onStackStream={onStackStream}
         onDeleteStream={onDeleteStream}
+        inVaultPlayer={vaultPlayedIdSet.has(item.id)}
+        onPlayInVault={handlePlayInVault}
+        onContextMenu={handleOpenVaultCardContextMenu}
       />
     );
   };
@@ -2965,6 +3353,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           topicIcons={topicIcons}
           topicOrder={topicOrder}
           activeIdSet={activeIdSet}
+          playedCount={validVaultPlayedIds.length}
           scope={scope}
           selectedTags={selectedTags}
           scrollContainerRef={sidebarScrollRef}
@@ -3027,6 +3416,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 topicIcons={topicIcons}
                 topicOrder={topicOrder}
                 activeIdSet={activeIdSet}
+                playedCount={validVaultPlayedIds.length}
                 scope={scope}
                 selectedTags={selectedTags}
                 isMobileDrawer
@@ -3291,8 +3681,39 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               </div>
             </div>
 
-            {/* Mobile Row 1 Right Actions: Load + More Sheet + Add URL */}
+            {/* Mobile Row 1 Right Actions: Load + Save Playlist (for Vault Player) + More Sheet + Add URL */}
             <div className="flex md:hidden items-center gap-1.5 shrink-0">
+              {scope.kind === 'vault-played' &&
+                filteredVaultPlayedSlots.length > 0 &&
+                onSavePlayedAsPlaylist && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSavePlayedAsPlaylist(
+                        `Vault Mix · ${new Date().toLocaleDateString()}`,
+                        filteredVaultPlayedSlots.map((sl) => sl.streamId),
+                        filteredVaultPlayedSlots,
+                        {
+                          viewMode: vaultPlayerPrefs.viewMode,
+                          layoutMode: vaultPlayerPrefs.layoutMode,
+                          customCols: vaultPlayerPrefs.customCols,
+                          playerMode: vaultPlayerPrefs.playerMode,
+                        },
+                      );
+                    }}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent)',
+                    }}
+                    title="Save Vault Player cards & mix settings as a Streamer playlist"
+                  >
+                    <ListMusic className="w-3.5 h-3.5" />
+                    <span>Save</span>
+                  </button>
+                )}
+
               {scopeMeta.canBatchLoad && visibleStreams.length > 0 && (
                 <button
                   type="button"
@@ -3616,6 +4037,163 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                 </div>
               )}
 
+              {scope.kind === 'vault-played' && filteredVaultPlayedSlots.length > 0 && (
+                <div className="inline-flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => vaultPlayerControllerRef.current?.togglePauseAll(false)}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor: vaultPlayerRuntime?.isAllPaused
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-surface)',
+                      borderColor: vaultPlayerRuntime?.isAllPaused
+                        ? 'var(--accent)'
+                        : 'var(--border-subtle)',
+                      color: vaultPlayerRuntime?.isAllPaused
+                        ? 'var(--accent)'
+                        : 'var(--text-secondary)',
+                    }}
+                  >
+                    {vaultPlayerRuntime?.isAllPaused ? (
+                      <Play className="w-3.5 h-3.5" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5" />
+                    )}
+                    <span>{vaultPlayerRuntime?.isAllPaused ? 'Play All' : 'Pause All'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => vaultPlayerControllerRef.current?.toggleMuteAll(false)}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor: vaultPlayerRuntime?.allActiveMuted
+                        ? 'var(--bg-surface-subtle)'
+                        : 'var(--bg-surface)',
+                      borderColor: vaultPlayerRuntime?.allActiveMuted
+                        ? 'var(--danger)'
+                        : 'var(--border-subtle)',
+                      color: vaultPlayerRuntime?.allActiveMuted
+                        ? 'var(--danger)'
+                        : 'var(--text-secondary)',
+                    }}
+                  >
+                    {vaultPlayerRuntime?.allActiveMuted ? (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{vaultPlayerRuntime?.allActiveMuted ? 'Unmute' : 'Mute'}</span>
+                  </button>
+
+                  {onSavePlayedAsPlaylist && (
+                    savingPlayedPlaylist ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed =
+                            playedPlaylistDraft.trim() ||
+                            `Vault Mix · ${new Date().toLocaleDateString()}`;
+                          onSavePlayedAsPlaylist(
+                            trimmed,
+                            filteredVaultPlayedSlots.map((sl) => sl.streamId),
+                            filteredVaultPlayedSlots,
+                            {
+                              viewMode: vaultPlayerPrefs.viewMode,
+                              layoutMode: vaultPlayerPrefs.layoutMode,
+                              customCols: vaultPlayerPrefs.customCols,
+                              playerMode: vaultPlayerPrefs.playerMode,
+                            },
+                          );
+                          setSavingPlayedPlaylist(false);
+                          setPlayedPlaylistDraft('');
+                        }}
+                        className="inline-flex items-center gap-1"
+                      >
+                        <input
+                          type="text"
+                          autoFocus
+                          value={playedPlaylistDraft}
+                          onChange={(e) => setPlayedPlaylistDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setSavingPlayedPlaylist(false);
+                            }
+                          }}
+                          placeholder="Playlist name…"
+                          className="h-8 w-44 px-2.5 rounded-lg border text-xs outline-none"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--accent)',
+                            color: 'var(--text-primary)',
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="h-8 px-2.5 rounded-lg text-xs font-semibold cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--accent)',
+                            color: 'var(--accent-fg)',
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSavingPlayedPlaylist(false)}
+                          className="h-8 w-8 rounded-lg border inline-flex items-center justify-center cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-muted)',
+                          }}
+                          aria-label="Cancel save playlist"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPlayedPlaylistDraft(`Vault Mix · ${new Date().toLocaleDateString()}`);
+                          setSavingPlayedPlaylist(true);
+                        }}
+                        className="h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent)',
+                          color: 'var(--accent)',
+                        }}
+                        title="Save Vault Player mix & per-card settings back as a playlist tab in Streamer"
+                      >
+                        <ListMusic className="w-3.5 h-3.5" />
+                        <span>Save as Playlist</span>
+                      </button>
+                    )
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVaultPlayedSlots([]);
+                      onNotify('Cleared Vault Player list');
+                    }}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                    title="Clear Vault Player queue"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => setDrawerState({ open: true, mode: 'create' })}
@@ -3878,8 +4456,130 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               </button>
             </div>
 
-            {/* Desktop Row 2: Unified Sort/Reorder Popover + Filters Popover + Group + Select + Density + View Switch */}
+            {/* Desktop Row 2: Unified Sort/Reorder Popover + Filters Popover + Group + Select + Density + View Switch OR Vault Player Mix Controls */}
             <div className="hidden md:flex items-center gap-2 shrink-0 flex-wrap">
+              {scope.kind === 'vault-played' ? (
+                <>
+                  <select
+                    aria-label="Vault Player grid layout"
+                    value={vaultPlayerPrefs.layoutMode}
+                    onChange={(e) =>
+                      setVaultPlayerPrefs((prev) => ({
+                        ...prev,
+                        layoutMode: e.target.value as StreamLayoutMode,
+                      }))
+                    }
+                    className="h-8 px-2 rounded-lg border text-xs font-medium outline-none cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <option value="auto">Layout: Auto</option>
+                    <option value="1">1×1</option>
+                    <option value="2x2">2×2</option>
+                    <option value="3x3">3×3</option>
+                    <option value="4x4">4×4</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVaultPlayerPrefs((prev) => ({
+                        ...prev,
+                        playerMode: prev.playerMode === 'clean' ? 'native' : 'clean',
+                      }))
+                    }
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{
+                      backgroundColor:
+                        vaultPlayerPrefs.playerMode === 'native'
+                          ? 'var(--accent-soft)'
+                          : 'var(--bg-surface)',
+                      borderColor:
+                        vaultPlayerPrefs.playerMode === 'native'
+                          ? 'var(--accent)'
+                          : 'var(--border-subtle)',
+                      color:
+                        vaultPlayerPrefs.playerMode === 'native'
+                          ? 'var(--accent)'
+                          : 'var(--text-secondary)',
+                    }}
+                    title="Switch between Clean and Native YouTube controls"
+                  >
+                    <Tv className="w-3.5 h-3.5" />
+                    <span>{vaultPlayerPrefs.playerMode === 'clean' ? 'Clean' : 'Native'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVaultPlayerPrefs((prev) => ({
+                        ...prev,
+                        lowPowerMode: !prev.lowPowerMode,
+                      }))
+                    }
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{
+                      backgroundColor: vaultPlayerPrefs.lowPowerMode
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-surface)',
+                      borderColor: vaultPlayerPrefs.lowPowerMode
+                        ? 'var(--accent)'
+                        : 'var(--border-subtle)',
+                      color: vaultPlayerPrefs.lowPowerMode
+                        ? 'var(--accent)'
+                        : 'var(--text-secondary)',
+                    }}
+                    title="Toggle Low-Power audio mode"
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                    <span>Audio</span>
+                  </button>
+
+                  <div
+                    className="inline-flex items-center h-8 gap-0.5 p-0.5 rounded-lg border shrink-0"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                    role="group"
+                    aria-label="Vault Player view mode"
+                  >
+                    {(
+                      [
+                        ['grid', 'Grid'],
+                        ['mixer', 'Mixer'],
+                        ['tiles', 'Tiles'],
+                        ['table', 'Table'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() =>
+                          setVaultPlayerPrefs((prev) => ({ ...prev, viewMode: id }))
+                        }
+                        className="h-full px-2 rounded-md text-xs font-medium inline-flex items-center transition-colors whitespace-nowrap cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            vaultPlayerPrefs.viewMode === id
+                              ? 'var(--accent-soft)'
+                              : 'transparent',
+                          color:
+                            vaultPlayerPrefs.viewMode === id
+                              ? 'var(--accent)'
+                              : 'var(--text-muted)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
               {/* Merged Sort & Reorder Popover */}
               <div className="relative">
                 <button
@@ -4582,6 +5282,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                   </button>
                 </div>
               )}
+                </>
+              )}
             </div>
           </div>
 
@@ -4681,6 +5383,64 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
 
         {/* Main Scrollable Catalog Area + Floating Folder Drop Dock Wrapper */}
         <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
+        {scope.kind === 'vault-played' && filteredVaultPlayedSlots.length > 0 ? (
+          <StreamerTabCanvas
+            tabKey="vault-player"
+            tabLabel="Vault Player"
+            slots={filteredVaultPlayedSlots}
+            viewMode={vaultPlayerPrefs.viewMode}
+            layoutMode={vaultPlayerPrefs.layoutMode}
+            customCols={vaultPlayerPrefs.customCols}
+            sizingMode="fit"
+            playerMode={vaultPlayerPrefs.playerMode}
+            lowPowerMode={vaultPlayerPrefs.lowPowerMode}
+            masterVolume={vaultPlayerPrefs.masterVolume}
+            sleepFadeMultiplier={1}
+            isVisible={isActiveView && scope.kind === 'vault-played'}
+            isDesktopGridViewport={isDesktopViewport}
+            streamById={vaultStreamById}
+            firstSortedPlaylist={null}
+            onBrowseVault={() => setScope({ kind: 'all' })}
+            onLoadFirstPlaylist={() => {}}
+            onUpdateStream={onUpdateStream}
+            onUpdateSlot={handleUpdateVaultPlayerSlot}
+            onUpdateAllSlots={handleUpdateAllVaultPlayerSlots}
+            onRemoveSlot={handleRemoveVaultPlayerSlot}
+            onReorderSlots={handleReorderVaultPlayerSlots}
+            onNotify={(message, tone) => onNotify(message, tone)}
+            onRuntimeChange={handleVaultPlayerRuntimeChange}
+            onRegisterController={handleRegisterVaultPlayerController}
+            onQuickEditStream={handleOpenEditDrawer}
+            onToggleFavoriteStream={(streamId) => {
+              const target = vaultStreamById.get(streamId);
+              if (target) {
+                handleToggleFavoriteStream(streamId, !target.favorite);
+              }
+            }}
+            onChangeMasterVolume={(vol) =>
+              setVaultPlayerPrefs((prev) => ({
+                ...prev,
+                masterVolume: Math.max(0, Math.min(100, Math.round(vol))),
+              }))
+            }
+            onQuietLayer={() => {
+              handleUpdateAllVaultPlayerSlots((sl) => ({
+                ...sl,
+                volume: 20,
+                muted: false,
+              }));
+              onNotify('Quiet Layer set (20% bed)', 'success');
+            }}
+            onBalanceAll={() => {
+              handleUpdateAllVaultPlayerSlots((sl) => ({
+                ...sl,
+                volume: 50,
+                muted: false,
+              }));
+              onNotify('Balanced all layers to 50%', 'success');
+            }}
+          />
+        ) : (
         <div
           ref={mainScrollRef}
           onScroll={handleMainScroll}
@@ -4814,6 +5574,9 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
                   { name: channelName, count: entry?.count ?? 0 },
                 ]);
               }}
+              vaultPlayedIdSet={vaultPlayedIdSet}
+              onPlayInVault={handlePlayInVault}
+              onOpenStreamContextMenu={handleOpenVaultCardContextMenu}
             />
           ) : visibleStreams.length === 0 ? (
             <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-3">
@@ -4829,19 +5592,44 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               </div>
               <div className="space-y-1">
                 <h3 className="font-display text-sm font-bold">
-                  {streams.length === 0 ? 'Your Vault is empty' : 'No matching streams'}
+                  {scope.kind === 'vault-played'
+                    ? validVaultPlayedSlots.length === 0
+                      ? 'Your Vault Player is empty'
+                      : 'No matching Vault Player cards'
+                    : streams.length === 0
+                      ? 'Your Vault is empty'
+                      : 'No matching streams'}
                 </h3>
                 <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  {streams.length === 0
-                    ? 'Save YouTube subliminals, frequencies, and ambient videos here to organize them by folder, topic, and channel.'
-                    : 'Try clearing your search or tag filters, or add a new URL to this view.'}
+                  {scope.kind === 'vault-played'
+                    ? validVaultPlayedSlots.length === 0
+                      ? 'Click Play on any Vault stream card or right-click and choose Play in Vault to queue stream cards here for multi-stream mixing.'
+                      : 'Try clearing your search or tag filters to show queued Vault Player stream cards.'
+                    : streams.length === 0
+                      ? 'Save YouTube subliminals, frequencies, and ambient videos here to organize them by folder, topic, and channel.'
+                      : 'Try clearing your search or tag filters, or add a new URL to this view.'}
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                {scope.kind === 'vault-played' && validVaultPlayedSlots.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setScope({ kind: 'all' })}
+                    className="h-9 px-3.5 rounded-lg border text-xs font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    Browse Vault
+                  </button>
+                )}
                 {(searchQuery ||
                   activeSecondaryFilterCount > 0 ||
                   groupBy !== 'none' ||
-                  scope.kind !== 'all') && (
+                  (scope.kind !== 'all' &&
+                    !(scope.kind === 'vault-played' && validVaultPlayedSlots.length === 0))) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -4952,6 +5740,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
             </>
           )}
         </div>
+        )}
 
         {/* Floating Folder & "More" Drag-and-Drop Dock */}
         <FloatingStreamFolderDropDock
@@ -5012,6 +5801,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
           onBulkFavorite={handleBulkFavorite}
           onOpenBulkRating={() => setBulkModalType('rating')}
           onBulkLoadToGrid={handleBulkLoadToGrid}
+          onBulkStackToTab={handleBulkStackToTab}
           onBulkDelete={() => setBulkModalType('delete')}
           onCloseBulkMode={() => {
             setBulkMode(false);
@@ -5301,6 +6091,40 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         onAddFolder={(name, parentId) => onAddFolder(name, parentId ?? null)}
         onClose={() => setInlinePopover(null)}
       />
+
+      {isActiveView &&
+        vaultCardContextMenu &&
+        (() => {
+          const targetStream = vaultStreamById.get(vaultCardContextMenu.streamId);
+          if (!targetStream) return null;
+          return (
+            <VaultCardContextMenu
+              x={vaultCardContextMenu.x}
+              y={vaultCardContextMenu.y}
+              stream={targetStream}
+              inGrid={activeIdSet.has(targetStream.id)}
+              inVaultPlayer={vaultPlayedIdSet.has(targetStream.id)}
+              onClose={() => setVaultCardContextMenu(null)}
+              onPlayInVault={() => handlePlayInVault(targetStream.id)}
+              onEditDetails={() => handleOpenEditDrawer(targetStream.id)}
+              onToggleInGrid={() => onToggleStreamInGrid(targetStream.id)}
+              onLayerStream={() => onStackStream(targetStream.id)}
+              onToggleFavorite={() =>
+                handleToggleFavoriteStream(targetStream.id, !targetStream.favorite)
+              }
+              onCopyUrl={() => {
+                void handleCopyVaultStreamUrl(targetStream);
+              }}
+              onDeleteStream={() => {
+                onDeleteStream(targetStream.id);
+                onNotify(
+                  `Deleted “${targetStream.customLabel || targetStream.title}”`,
+                  'success',
+                );
+              }}
+            />
+          );
+        })()}
 
       {renderDragPreview()}
       {renderChannelDragPreview()}

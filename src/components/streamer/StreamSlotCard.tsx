@@ -3,10 +3,10 @@ import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronDown,
+  Clock,
   ExternalLink,
   Headphones,
   Infinity as InfinityIcon,
-  Loader2,
   Maximize2,
   Minimize2,
   Pause,
@@ -18,8 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { StackSlot, StreamItem, StreamViewMode } from '../../types';
-import { getOdyseeEmbedUrl, getStreamPlatform, getStreamWatchUrl } from '../../utils/streamMedia';
-import { buildYouTubeEmbedUrl } from '../../utils/youtube';
+import { buildYouTubeEmbedUrl, getYouTubeWatchUrl } from '../../utils/youtube';
 
 interface StreamSlotCardProps {
   slot: StackSlot;
@@ -28,6 +27,7 @@ interface StreamSlotCardProps {
   viewMode: StreamViewMode;
   cleanPlayer: boolean;
   lowPowerMode?: boolean;
+  isDenseGrid?: boolean;
   isDesktopGridViewport?: boolean;
   isFirstRow?: boolean;
   isLastRow?: boolean;
@@ -46,18 +46,6 @@ interface StreamSlotCardProps {
   cardRef?: (el: HTMLElement | null) => void;
   iframeRef: (el: HTMLIFrameElement | null) => void;
   onIframeLoad: (iframe: HTMLIFrameElement | null) => void;
-  odyseeEngineState?: {
-    status: 'loading' | 'native' | 'iframe';
-    mediaUrl?: string;
-    embedUrl: string;
-  };
-  videoRef?: (el: HTMLVideoElement | null) => void;
-  onVideoLoadedMetadata?: (video: HTMLVideoElement) => void;
-  onVideoPlay?: (video: HTMLVideoElement) => void;
-  onVideoPause?: (video: HTMLVideoElement) => void;
-  onVideoEnded?: (video: HTMLVideoElement) => void;
-  onVideoTimeUpdate?: (video: HTMLVideoElement) => void;
-  onVideoError?: () => void;
   onDragStart: (e: React.DragEvent) => void;
   onDragOver: (e: React.DragEvent) => void;
   onDragLeave: (e: React.DragEvent) => void;
@@ -69,8 +57,10 @@ interface StreamSlotCardProps {
   onHeaderTouchDragCancel: () => void;
   onTogglePlayPause: () => void;
   onSeek: (seconds: number) => void;
+  onSaveTimestamp?: (seconds: number, durationSeconds: number) => void;
   onToggleMute: () => void;
   onChangeVolume: (volume: number) => void;
+  onChangePlaybackRate?: (rate: number) => void;
   onSetLoopMode: (mode: 'infinite' | 'count') => void;
   onChangeLoopCount: (count: number) => void;
   onResetLoop: () => void;
@@ -99,6 +89,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   viewMode,
   cleanPlayer,
   lowPowerMode = false,
+  isDenseGrid = false,
   isDesktopGridViewport = true,
   isFirstRow = false,
   isLastRow = false,
@@ -117,14 +108,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   cardRef,
   iframeRef,
   onIframeLoad,
-  odyseeEngineState,
-  videoRef,
-  onVideoLoadedMetadata,
-  onVideoPlay,
-  onVideoPause,
-  onVideoEnded,
-  onVideoTimeUpdate,
-  onVideoError,
   onDragStart,
   onDragOver,
   onDragLeave,
@@ -136,8 +119,10 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   onHeaderTouchDragCancel,
   onTogglePlayPause,
   onSeek,
+  onSaveTimestamp,
   onToggleMute,
   onChangeVolume,
+  onChangePlaybackRate,
   onSetLoopMode,
   onChangeLoopCount,
   onResetLoop,
@@ -149,6 +134,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 }) => {
   const effectiveMuted = isGloballyMuted || slot.muted || slot.volume === 0;
   const displayedVolume = effectiveMuted ? 0 : slot.volume;
+  const playbackRate = slot.playbackRate ?? 1;
   const isInfinite = slot.loopMode === 'infinite';
   const loopStatusText = isInfinite
     ? `${completedLoops}/∞ loops`
@@ -161,16 +147,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   const isTable = viewMode === 'table';
   const isMobileTable = isTable && !isDesktopGridViewport;
   const isMobileMixer = isMixer && !isDesktopGridViewport;
-
-  const platform = getStreamPlatform(stream);
-  const isOdysee = platform === 'odysee';
-  const isOdyseeIframeFallback = isOdysee && odyseeEngineState?.status === 'iframe';
-  const isOdyseeNative = isOdysee && odyseeEngineState?.status === 'native' && Boolean(odyseeEngineState.mediaUrl);
-  const isOdyseeLoading = isOdysee && !isOdyseeIframeFallback && !isOdyseeNative;
+  const compactDense = isDenseGrid && !isMixer && !isTable && isDesktopGridViewport;
 
   const displayTitle = stream.customLabel || stream.title;
   const subtitleParts = [
-    stream.channel || (isOdysee ? 'Odysee' : 'YouTube'),
+    stream.channel || 'YouTube',
     stream.category || 'General',
     isMobileTable || isMobileMixer ? '' : loopStatusText,
   ].filter(Boolean);
@@ -184,17 +165,39 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     }
   }, [isTable, isDesktopGridViewport]);
 
-  const watchUrl = getStreamWatchUrl(stream);
+  const watchUrl = getYouTubeWatchUrl(stream);
   const fallbackThumbUrl =
-    stream.thumbnailUrl ||
-    (!isOdysee ? `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg` : '');
+    stream.thumbnailUrl || `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg`;
   const [thumbFailed, setThumbFailed] = useState(false);
 
   useEffect(() => {
     setThumbFailed(false);
   }, [stream.videoId, stream.thumbnailUrl]);
 
-  // Manual numeric loop count draft & compact loop dropdown state
+  // Capture initial start/resume offset once per slot/video mount so auto-saving resumeSeconds
+  // during playback never mutates the iframe URL or reloads playback.
+  const mountStartRef = useRef<{ key: string; seconds: number | undefined }>({
+    key: '',
+    seconds: undefined,
+  });
+  const mountKey = `${slot.slotId}:${stream.videoId}`;
+  if (mountStartRef.current.key !== mountKey) {
+    const initialSec =
+      typeof stream.resumeSeconds === 'number' && stream.resumeSeconds > 0
+        ? Math.floor(stream.resumeSeconds)
+        : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
+          ? Math.floor(stream.startSeconds)
+          : undefined;
+    mountStartRef.current = { key: mountKey, seconds: initialSec };
+  }
+  const savedStartSeconds =
+    typeof stream.resumeSeconds === 'number' && stream.resumeSeconds > 0
+      ? Math.floor(stream.resumeSeconds)
+      : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
+        ? Math.floor(stream.startSeconds)
+        : 0;
+
+  // Manual numeric loop count draft & compact loop/speed dropdown state
   const [loopDraft, setLoopDraft] = useState(String(slot.loopCount));
   const [isEditingLoop, setIsEditingLoop] = useState(false);
   const [loopMenuOpen, setLoopMenuOpen] = useState(false);
@@ -205,6 +208,15 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   } | null>(null);
   const loopTriggerRef = useRef<HTMLButtonElement | null>(null);
   const loopMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const [speedMenuPos, setSpeedMenuPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
+  const speedTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const speedMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!isEditingLoop) {
@@ -293,6 +305,74 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       window.removeEventListener('resize', handleScrollOrResize);
     };
   }, [loopMenuOpen]);
+
+  const openOrToggleSpeedMenu = () => {
+    if (speedMenuOpen) {
+      setSpeedMenuOpen(false);
+      return;
+    }
+    const triggerEl = speedTriggerRef.current;
+    if (!triggerEl) return;
+    const rect = triggerEl.getBoundingClientRect();
+    const menuWidth = 128;
+    const left = Math.min(
+      Math.max(8, window.innerWidth - menuWidth - 8),
+      Math.max(8, rect.right - menuWidth),
+    );
+    const spaceBelow = window.innerHeight - rect.bottom;
+    if (spaceBelow >= 210 || spaceBelow >= rect.top) {
+      setSpeedMenuPos({ left, top: rect.bottom + 6 });
+    } else {
+      setSpeedMenuPos({ left, bottom: window.innerHeight - rect.top + 6 });
+    }
+    setLoopMenuOpen(false);
+    setSpeedMenuOpen(true);
+  };
+
+  useEffect(() => {
+    if (!speedMenuOpen) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        speedTriggerRef.current?.contains(target) ||
+        speedMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setSpeedMenuOpen(false);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSpeedMenuOpen(false);
+        speedTriggerRef.current?.focus();
+      }
+    };
+
+    const handleScrollOrResize = (e: Event) => {
+      if (
+        e.type === 'scroll' &&
+        e.target instanceof Node &&
+        speedMenuRef.current?.contains(e.target)
+      ) {
+        return;
+      }
+      setSpeedMenuOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('resize', handleScrollOrResize);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
+  }, [speedMenuOpen]);
 
   // Header-only drag guard (desktop HTML5 drag + mobile touch-hold)
   const dragAllowedFromHeaderRef = useRef(false);
@@ -1057,6 +1137,95 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     </div>
   );
 
+  const renderSpeedControls = (compact: boolean, hideUntilHoverWhenDefault = false) => {
+    if (!onChangePlaybackRate) return null;
+    const isCustomRate = playbackRate !== 1;
+    const rates = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+    return (
+      <div
+        className={`shrink-0 ${
+          hideUntilHoverWhenDefault && !isCustomRate && !speedMenuOpen
+            ? 'opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 transition-opacity'
+            : ''
+        }`}
+      >
+        <button
+          ref={speedTriggerRef}
+          type="button"
+          onClick={openOrToggleSpeedMenu}
+          aria-haspopup="menu"
+          aria-expanded={speedMenuOpen}
+          aria-label={`Playback speed for ${displayTitle}: ${playbackRate}x`}
+          title={`Playback speed (${playbackRate}×)`}
+          className={`${
+            compact
+              ? 'h-6.5 px-1.5 rounded-lg text-[10px]'
+              : 'h-7 px-2 rounded-lg text-[11px]'
+          } border font-mono tabular-nums font-medium inline-flex items-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+          style={{
+            backgroundColor: isCustomRate || speedMenuOpen
+              ? 'var(--accent-soft)'
+              : 'var(--bg-surface-subtle)',
+            borderColor: isCustomRate || speedMenuOpen
+              ? 'var(--accent)'
+              : 'var(--border-subtle)',
+            color: isCustomRate || speedMenuOpen
+              ? 'var(--accent)'
+              : 'var(--text-secondary)',
+          }}
+        >
+          <span>{playbackRate}×</span>
+        </button>
+
+        {speedMenuOpen &&
+          speedMenuPos &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={speedMenuRef}
+              data-slot-loop-menu="true"
+              role="menu"
+              aria-label={`Playback speed for ${displayTitle}`}
+              className="fixed z-[70] w-[128px] rounded-xl border p-1.5 space-y-0.5"
+              style={{
+                left: speedMenuPos.left,
+                top: speedMenuPos.top,
+                bottom: speedMenuPos.bottom,
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: 'var(--shadow-popover)',
+              }}
+            >
+              {rates.map((rate) => {
+                const active = playbackRate === rate;
+                return (
+                  <button
+                    key={rate}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    onClick={() => {
+                      onChangePlaybackRate(rate);
+                      setSpeedMenuOpen(false);
+                    }}
+                    className="w-full h-7 px-2 rounded-lg text-xs font-mono tabular-nums font-medium flex items-center justify-between transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                      color: active ? 'var(--accent)' : 'var(--text-primary)',
+                    }}
+                  >
+                    <span>{rate}×</span>
+                    {active && <Check className="w-3 h-3 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>,
+            document.body,
+          )}
+      </div>
+    );
+  };
+
   return (
     <article
       ref={cardRef}
@@ -1185,86 +1354,27 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         >
           <div className="relative w-full aspect-video bg-black">
             <div className="absolute inset-0 overflow-hidden">
-              {!isOdysee ? (
-                <iframe
-                  ref={iframeRef}
-                  onLoad={(e) => onIframeLoad(e.currentTarget)}
-                  src={buildYouTubeEmbedUrl(stream.videoId, cleanPlayer)}
-                  title={displayTitle}
-                  className={
-                    lowPowerMode
-                      ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
-                      : `absolute inset-0 w-full h-full border-0 ${
-                          cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
-                            ? 'pointer-events-none'
-                            : ''
-                        }`
-                  }
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
-                />
-              ) : isOdyseeNative ? (
-                <video
-                  ref={videoRef}
-                  src={odyseeEngineState!.mediaUrl}
-                  poster={fallbackThumbUrl || undefined}
-                  playsInline
-                  preload="metadata"
-                  controls={
-                    !cleanPlayer &&
-                    !lowPowerMode &&
-                    !isAnyDragging &&
-                    (!isTable || isTableExpanded) &&
-                    !isMobileMixer
-                  }
-                  onLoadedMetadata={(e) => onVideoLoadedMetadata?.(e.currentTarget)}
-                  onPlay={(e) => onVideoPlay?.(e.currentTarget)}
-                  onPause={(e) => onVideoPause?.(e.currentTarget)}
-                  onEnded={(e) => onVideoEnded?.(e.currentTarget)}
-                  onTimeUpdate={(e) => onVideoTimeUpdate?.(e.currentTarget)}
-                  onError={() => onVideoError?.()}
-                  className={
-                    lowPowerMode
-                      ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none'
-                      : `absolute inset-0 w-full h-full object-contain bg-black ${
-                          cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
-                            ? 'pointer-events-none'
-                            : ''
-                        }`
-                  }
-                />
-              ) : isOdyseeIframeFallback ? (
-                <iframe
-                  src={odyseeEngineState?.embedUrl || getOdyseeEmbedUrl(stream)}
-                  title={displayTitle}
-                  className={
-                    lowPowerMode
-                      ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
-                      : `absolute inset-0 w-full h-full border-0 ${
-                          isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
-                            ? 'pointer-events-none'
-                            : ''
-                        }`
-                  }
-                  allow="autoplay; fullscreen; picture-in-picture"
-                  allowFullScreen
-                />
-              ) : (
-                <div className="absolute inset-0 flex items-center justify-center bg-neutral-950">
-                  {fallbackThumbUrl && !thumbFailed && (
-                    <img
-                      src={fallbackThumbUrl}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      onError={() => setThumbFailed(true)}
-                      className="w-full h-full object-cover opacity-55"
-                    />
-                  )}
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <Loader2 className="w-5 h-5 text-white/80 animate-spin" />
-                  </div>
-                </div>
-              )}
+              <iframe
+                ref={iframeRef}
+                onLoad={(e) => onIframeLoad(e.currentTarget)}
+                src={buildYouTubeEmbedUrl(
+                  stream.videoId,
+                  cleanPlayer,
+                  mountStartRef.current.seconds,
+                )}
+                title={displayTitle}
+                className={
+                  lowPowerMode
+                    ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
+                    : `absolute inset-0 w-full h-full border-0 ${
+                        cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
+                          ? 'pointer-events-none'
+                          : ''
+                      }`
+                }
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+              />
               {lowPowerMode && (
                 <div
                   aria-hidden="true"
@@ -1299,11 +1409,11 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   ) : (
                     <div
                       className={`pointer-events-none absolute left-2.5 flex items-center gap-1.5 text-white/90 font-medium drop-shadow ${
-                        isTiles ? 'bottom-3 text-[10px]' : 'bottom-3.5 text-[11px]'
+                        isTiles || compactDense ? 'bottom-3 text-[10px]' : 'bottom-3.5 text-[11px]'
                       }`}
                     >
                       <Headphones className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isTiles ? 'Audio' : 'Audio only · Low-Power'}</span>
+                      <span>{isTiles || compactDense ? 'Audio' : 'Audio only · Low-Power'}</span>
                     </div>
                   )}
                 </div>
@@ -1352,7 +1462,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 )
               ) : (
                 /* Clean-player, Low-Power & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
-                (!isOdyseeIframeFallback && !isOdyseeLoading && (cleanPlayer || lowPowerMode || isAnyDragging)) && (
+                (cleanPlayer || lowPowerMode || isAnyDragging) && (
                   <div
                     role={cleanPlayer || lowPowerMode ? 'button' : undefined}
                     tabIndex={cleanPlayer || lowPowerMode ? 0 : undefined}
@@ -1398,37 +1508,81 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               )}
             </div>
 
-            {/* Top-left Play/Pause pill on the video frame in Clean or Low-Power mode (hidden on collapsed Table & Mobile Mixer mini preview) */}
+            {/* Top-left Play/Pause pill + Mini Clickable Time Badge on the video frame */}
             {(cleanPlayer || lowPowerMode) &&
-              !isOdyseeIframeFallback &&
-              !isOdyseeLoading &&
               !isAnyDragging &&
               (!isTable || isTableExpanded) &&
               !isMobileMixer && (
-              <button
-                type="button"
-                onPointerDown={handlePlayButtonPointerDown}
-                onClick={handlePlayButtonClick}
-                title={isPlaying ? 'Pause stream' : 'Play stream'}
-                aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
-                className={`absolute top-2 left-2 z-20 inline-flex items-center justify-center rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-xs border border-white/15 shadow-sm transition-colors cursor-pointer ${
-                  isTiles
-                    ? 'h-6.5 w-6.5'
-                    : 'h-7 px-2.5 gap-1.5 text-[11px] font-medium'
-                }`}
-              >
-                {isPlaying ? (
-                  <>
-                    <Pause className="w-3 h-3 fill-current shrink-0" />
-                    {!isTiles && <span>Pause</span>}
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3 h-3 fill-current shrink-0 ml-0.5" />
-                    {!isTiles && <span>Play</span>}
-                  </>
-                )}
-              </button>
+              <div className="absolute top-2 left-2 z-20 flex items-center gap-1">
+                <button
+                  type="button"
+                  onPointerDown={handlePlayButtonPointerDown}
+                  onClick={handlePlayButtonClick}
+                  title={isPlaying ? 'Pause stream' : 'Play stream'}
+                  aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                  className={`inline-flex items-center justify-center rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-xs border border-white/15 shadow-sm transition-colors cursor-pointer ${
+                    isTiles || compactDense
+                      ? 'h-6.5 w-6.5'
+                      : 'h-7 px-2.5 gap-1.5 text-[11px] font-medium'
+                  }`}
+                >
+                  {isPlaying ? (
+                    <>
+                      <Pause className="w-3 h-3 fill-current shrink-0" />
+                      {!isTiles && !compactDense && <span>Pause</span>}
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3 h-3 fill-current shrink-0 ml-0.5" />
+                      {!isTiles && !compactDense && <span>Play</span>}
+                    </>
+                  )}
+                </button>
+
+                {(() => {
+                  const displaySec = currentTime > 0 ? currentTime : savedStartSeconds;
+                  const canJumpToSaved = savedStartSeconds > 0 && currentTime < 2;
+                  return (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (canJumpToSaved) {
+                          onSeek(savedStartSeconds);
+                          if (!isPlaying) onTogglePlayPause();
+                        } else if (currentTime > 0) {
+                          onSaveTimestamp?.(Math.floor(currentTime), Math.floor(duration));
+                        }
+                      }}
+                      title={
+                        canJumpToSaved
+                          ? `Jump to saved position ${formatPlaybackTimestamp(savedStartSeconds)}`
+                          : currentTime > 0
+                            ? `Save current position (${formatPlaybackTimestamp(currentTime)})`
+                            : 'Timestamp position'
+                      }
+                      aria-label={
+                        canJumpToSaved
+                          ? `Jump to saved position ${formatPlaybackTimestamp(savedStartSeconds)}`
+                          : `Save current timestamp ${formatPlaybackTimestamp(displaySec)}`
+                      }
+                      className={`inline-flex items-center gap-1 rounded-full backdrop-blur-xs border shadow-sm transition-colors cursor-pointer font-mono tabular-nums ${
+                        isTiles || compactDense
+                          ? 'h-6.5 px-1.5 text-[10px]'
+                          : 'h-7 px-2 text-[10.5px]'
+                      } ${
+                        savedStartSeconds > 0
+                          ? 'bg-black/75 border-white/30 text-white hover:bg-black/90'
+                          : 'bg-black/55 border-white/15 text-white/90 hover:bg-black/75'
+                      }`}
+                    >
+                      <Clock className="w-2.5 h-2.5 shrink-0 opacity-85" />
+                      <span>{formatPlaybackTimestamp(displaySec)}</span>
+                    </button>
+                  );
+                })()}
+              </div>
             )}
 
             {/* Desktop inline expanded collapse button */}
@@ -1450,8 +1604,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
 
             {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge (hidden in Table & Mobile Mixer mini thumb) */}
             {(cleanPlayer || lowPowerMode) &&
-              !isOdyseeIframeFallback &&
-              !isOdyseeLoading &&
               !isAnyDragging &&
               !isTable &&
               !isMobileMixer &&
@@ -1580,8 +1732,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 onClick={(e) => e.stopPropagation()}
                 className="h-7 w-7 hidden md:flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
                 style={{ color: 'var(--text-muted)' }}
-                title={isOdysee ? 'Open video on Odysee' : 'Open video on YouTube'}
-                aria-label={`Open ${displayTitle} on ${isOdysee ? 'Odysee' : 'YouTube'}`}
+                title="Open video on YouTube"
+                aria-label={`Open ${displayTitle} on YouTube`}
               >
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
@@ -1621,7 +1773,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               className={`${
                 isMobileMixer
                   ? 'col-start-2 row-start-1 min-w-0 py-0.5 flex items-center justify-between gap-1.5 select-none'
-                  : `px-3 ${isTiles ? 'py-1.5' : 'py-2'} border-b flex items-center justify-between gap-2 select-none ${
+                  : `${isTiles || compactDense ? 'px-2 py-1' : 'px-3 py-2'} border-b flex items-center justify-between gap-1.5 select-none ${
                       isMixer ? '' : 'order-1'
                     }`
               } ${allowSlotDrag ? 'cursor-grab active:cursor-grabbing' : ''} ${
@@ -1646,13 +1798,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               <div className="min-w-0 flex-1">
                 <div
                   className={`${
-                    isTiles ? 'text-xs' : isMobileMixer ? 'text-[13px]' : 'text-sm'
+                    isTiles || compactDense
+                      ? 'text-xs'
+                      : isMobileMixer
+                        ? 'text-[13px]'
+                        : 'text-sm'
                   } font-medium leading-snug truncate`}
                   title={displayTitle}
                 >
                   {displayTitle}
                 </div>
-                {!isTiles && (
+                {!isTiles && !compactDense && (
                   <div
                     className={`text-[11px] truncate ${
                       isMobileMixer ? '' : 'font-mono tabular-nums'
@@ -1666,23 +1822,29 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-0.5 shrink-0">
+              <div
+                className={`flex items-center gap-0.5 shrink-0 ${
+                  compactDense
+                    ? 'opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 transition-opacity'
+                    : ''
+                }`}
+              >
                 <a
                   href={watchUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
-                  className="h-7 w-7 hidden md:flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0"
+                  className={`${compactDense ? 'h-6 w-6' : 'h-7 w-7'} hidden md:flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0`}
                   style={{ color: 'var(--text-muted)' }}
-                  title={isOdysee ? 'Open video on Odysee' : 'Open video on YouTube'}
-                  aria-label={`Open ${displayTitle} on ${isOdysee ? 'Odysee' : 'YouTube'}`}
+                  title="Open video on YouTube"
+                  aria-label={`Open ${displayTitle} on YouTube`}
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
                 <button
                   type="button"
                   onClick={onRemove}
-                  className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                  className={`${compactDense ? 'h-6 w-6' : 'h-7 w-7'} flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer`}
                   style={{ color: 'var(--text-muted)' }}
                   title="Remove from stack"
                   aria-label={`Remove ${displayTitle} from stack`}
@@ -1696,7 +1858,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             {isTiles ? (
               /* Tiles Mode: Ultra-minimal single row */
               <div
-                className="px-2 py-1.5 border-t order-3 flex items-center gap-1.5"
+                className="px-2 py-1.5 border-t order-3 flex items-center gap-1"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--bg-surface)',
@@ -1740,6 +1902,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 </button>
 
                 {renderVolumeSlider()}
+
+                {renderSpeedControls(true, compactDense)}
 
                 {renderLoopControls(true)}
               </div>
@@ -1874,7 +2038,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     })}
                   </div>
 
-                  <div className="ml-auto shrink-0">
+                  <div className="ml-auto flex items-center gap-1 shrink-0">
+                    {renderSpeedControls(false)}
                     {renderLoopControls(false)}
                   </div>
                 </div>
@@ -1882,7 +2047,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             ) : (
               /* Grid & Desktop Mixer Mode: Clean single transport row below video (seekbar lives flush on video bottom edge) */
               <div
-                className={`px-3 py-2 flex items-center gap-1.5 ${
+                className={`${compactDense ? 'px-2 py-1 gap-1' : 'px-3 py-2 gap-1.5'} flex items-center ${
                   isMixer ? 'border-t md:border-t-0' : 'border-t order-3'
                 }`}
                 style={{
@@ -1895,7 +2060,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     type="button"
                     onPointerDown={handlePlayButtonPointerDown}
                     onClick={handlePlayButtonClick}
-                    className="h-7 w-7 -ml-1 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                    className={`${compactDense ? 'h-6.5 w-6.5' : 'h-7 w-7 -ml-1'} rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
                     style={{
                       color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
@@ -1903,9 +2068,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
                   >
                     {isPlaying ? (
-                      <Pause className="w-4 h-4 fill-current" />
+                      <Pause className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current`} />
                     ) : (
-                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                      <Play className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current ml-0.5`} />
                     )}
                   </button>
                 )}
@@ -1913,7 +2078,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 <button
                   type="button"
                   onClick={onToggleMute}
-                  className={`h-7 w-7 ${cleanPlayer ? '' : '-ml-1'} rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
+                  className={`${compactDense ? 'h-6.5 w-6.5' : `h-7 w-7 ${cleanPlayer ? '' : '-ml-1'}`} rounded-md flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]`}
                   style={{
                     color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
                   }}
@@ -1921,15 +2086,17 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   aria-label={effectiveMuted ? 'Unmute card' : 'Mute card'}
                 >
                   {effectiveMuted ? (
-                    <VolumeX className="w-4 h-4" />
+                    <VolumeX className={compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
                   ) : (
-                    <Volume2 className="w-4 h-4" />
+                    <Volume2 className={compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
                   )}
                 </button>
 
                 {renderVolumeSlider()}
 
-                {renderLoopControls(false)}
+                {renderSpeedControls(compactDense, compactDense)}
+
+                {renderLoopControls(compactDense)}
               </div>
             )}
           </div>
