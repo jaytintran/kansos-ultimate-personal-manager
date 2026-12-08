@@ -36,11 +36,7 @@ import {
 } from "../../lib/noteGraphUtils";
 import { isVisibleOnTimeline } from "../../utils/date";
 import type { Entry, NoteNotebook } from "../../types";
-import {
-  makeNotebookTabKey,
-  makeSmartViewTabKey,
-  type SmartViewKind,
-} from "./NotesTabStrip";
+import { makeNotebookTabKey } from "./NotesTabStrip";
 import { SidebarNotebookRow, SidebarPageRow } from "./NotesSidebarRows";
 
 export const DEFAULT_NOTES_SIDEBAR_WIDTH = 252;
@@ -83,6 +79,7 @@ export interface NotesWorkspaceTreeProps {
   ) => void;
   onOpenQuickSwitcher?: () => void;
   onPinScopeTab?: (tabKey: string) => void;
+  onUnpinScopeTab?: (tabKey: string) => void;
   onCreateNote: (options: {
     notebookId?: string | null;
     parentId?: string | null;
@@ -201,6 +198,7 @@ const NotesWorkspaceTreeBody: React.FC<
   onOpenNote,
   onOpenQuickSwitcher,
   onPinScopeTab,
+  onUnpinScopeTab,
   onCreateNote,
   onOpenTemplateModal,
   onRenameNote,
@@ -250,13 +248,6 @@ const NotesWorkspaceTreeBody: React.FC<
   const [rowContextMenu, setRowContextMenu] = useState<
     | { kind: "page"; note: Entry; x: number; y: number }
     | { kind: "notebook"; notebook: NoteNotebook; x: number; y: number }
-    | {
-        kind: "smart";
-        smartKind: SmartViewKind;
-        label: string;
-        x: number;
-        y: number;
-      }
     | null
   >(null);
   const [mobileActionMenu, setMobileActionMenu] = useState<
@@ -861,34 +852,21 @@ const NotesWorkspaceTreeBody: React.FC<
   }, []);
 
   const handleSelectNotebookClick = useCallback(
-    (nbId: string, modKey: boolean) => {
-      if (modKey) {
-        callbacksRef.current.onPinScopeTab?.(makeNotebookTabKey(nbId));
-      } else {
-        callbacksRef.current.onSelectScope(
-          { kind: "notebook", notebookId: nbId },
-          { preview: !isTab },
-        );
-      }
+    (nbId: string, _modKey: boolean) => {
+      callbacksRef.current.onSelectScope({ kind: "notebook", notebookId: nbId });
     },
-    [isTab],
+    [],
   );
 
-  const handleSelectNotebookDoubleClick = useCallback((nbId: string) => {
-    callbacksRef.current.onSelectScope(
-      { kind: "notebook", notebookId: nbId },
-      { preview: false },
-    );
+  const handleSelectNotebookDoubleClick = useCallback((_nbId: string) => {
+    // Double-clicking a notebook does not pin or create a tab
   }, []);
 
   const handleFocusNotebookBranch = useCallback(
     (nbId: string) => {
       setExpandedKeysTrue([`nb:${nbId}`]);
       setFocusedNotebookId(nbId);
-      callbacksRef.current.onSelectScope(
-        { kind: "notebook", notebookId: nbId },
-        { preview: true },
-      );
+      callbacksRef.current.onSelectScope({ kind: "notebook", notebookId: nbId });
     },
     [setExpandedKeysTrue],
   );
@@ -935,7 +913,7 @@ const NotesWorkspaceTreeBody: React.FC<
       ? children.length > 0
       : Boolean(expandedNodes[`note:${note.id}`]);
     const isActiveOnCanvas = activeCanvasNoteId === note.id;
-    const isPinnedTab = openTabIdSet.has(note.id);
+    const isOpenTab = openTabIdSet.has(note.id);
     const isRenaming = renamingNoteId === note.id;
 
     return (
@@ -948,8 +926,8 @@ const NotesWorkspaceTreeBody: React.FC<
           hasChildren={hasChildren}
           isExpanded={isExpanded}
           isActiveOnCanvas={isActiveOnCanvas}
-          isPinnedTab={isPinnedTab}
-          isPreview={previewTabKey === note.id && !isPinnedTab}
+          isOpenTab={isOpenTab}
+          isPreview={previewTabKey === note.id && !isOpenTab}
           dropMode={pageDropTarget?.id === note.id ? pageDropTarget.mode : null}
           isRenaming={isRenaming}
           renamingTitle={isRenaming ? renamingNoteTitle : ""}
@@ -1034,9 +1012,7 @@ const NotesWorkspaceTreeBody: React.FC<
           isNbExpanded={isNbExpanded}
           isActiveOnCanvas={isActiveOnCanvas}
           isPinnedTab={isPinnedTab}
-          isPreview={
-            previewTabKey === makeNotebookTabKey(nb.id) && !isPinnedTab
-          }
+          isPreview={false}
           isDropHover={dropHighlightKey === `nb:${nb.id}`}
           dropMode={nbDropTarget?.id === nb.id ? nbDropTarget.mode : null}
           isRenaming={isRenaming}
@@ -1428,12 +1404,8 @@ const NotesWorkspaceTreeBody: React.FC<
                   <div className="grid grid-cols-2 gap-1">
                     {smartViewItems.map((item) => {
                       const Icon = item.icon;
-                      const isSmartActive =
+                      const active =
                         isScopeActiveOnCanvas && scope.kind === item.kind;
-                      const isSmartPinned = pinnedScopeKeySet.has(
-                        makeSmartViewTabKey(item.kind),
-                      );
-                      const active = isSmartActive || isSmartPinned;
                       const dropKey = `smart:${item.kind}`;
                       const isUnfiledHover =
                         "isDropUnfiled" in item && dropHighlightKey === dropKey;
@@ -1442,36 +1414,7 @@ const NotesWorkspaceTreeBody: React.FC<
                       <button
                         key={item.kind}
                         type="button"
-                        onClick={(e) => {
-                          if (e.ctrlKey || e.metaKey) {
-                            e.preventDefault();
-                            onPinScopeTab?.(makeSmartViewTabKey(item.kind));
-                          } else {
-                            onSelectScope(
-                              { kind: item.kind },
-                              { preview: !isTab },
-                            );
-                          }
-                        }}
-                        onDoubleClick={(e) => {
-                          if (isTab) return;
-                          e.stopPropagation();
-                          onSelectScope(
-                            { kind: item.kind },
-                            { preview: false },
-                          );
-                        }}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setRowContextMenu({
-                            kind: "smart",
-                            smartKind: item.kind,
-                            label: item.label,
-                            x: e.clientX,
-                            y: e.clientY,
-                          });
-                        }}
+                        onClick={() => onSelectScope({ kind: item.kind })}
                         onDragOver={(e) => {
                           if (!("isDropUnfiled" in item)) return;
                           if (
@@ -1508,7 +1451,7 @@ const NotesWorkspaceTreeBody: React.FC<
                             clearParent: true,
                           });
                         }}
-                        title={`${item.label} · Ctrl+Click to pin tab`}
+                        title={item.label}
                         className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                           isTab
                             ? "px-2.5 py-2 rounded-lg text-xs"
@@ -1530,20 +1473,12 @@ const NotesWorkspaceTreeBody: React.FC<
                           <Icon className="w-3.5 h-3.5 shrink-0" />
                           <span
                             className={`truncate ${
-                              previewTabKey === makeSmartViewTabKey(item.kind) &&
-                              !isSmartPinned
-                                ? "italic font-normal"
-                                : active
-                                  ? "font-semibold"
-                                  : "font-medium"
+                              active ? "font-semibold" : "font-medium"
                             }`}
                           >
                             {item.label}
                           </span>
                         </span>
-                        {!isTab && isSmartPinned && (
-                          <Pin className="w-3 h-3 shrink-0" />
-                        )}
                       </button>
                     );
                   })}
@@ -1742,93 +1677,44 @@ const NotesWorkspaceTreeBody: React.FC<
       </div>
 
       {/* Pinned Bottom Utility Footer (Archive) */}
-      {(() => {
-        const isArchivePinned = pinnedScopeKeySet.has(
-          makeSmartViewTabKey("archive"),
-        );
-        const isArchiveSelected = isArchiveActive || isArchivePinned;
-        return (
-          <div
-            className={`shrink-0 border-t ${isTab ? "px-3.5 py-2.5" : "px-2 py-2"}`}
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                if (e.ctrlKey || e.metaKey) {
-                  e.preventDefault();
-                  onPinScopeTab?.(makeSmartViewTabKey("archive"));
-                } else {
-                  onSelectScope(
-                    { kind: "archive" },
-                    { preview: !isTab },
-                  );
-                }
-              }}
-              onDoubleClick={(e) => {
-                if (isTab) return;
-                e.stopPropagation();
-                onSelectScope({ kind: "archive" }, { preview: false });
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setRowContextMenu({
-                  kind: "smart",
-                  smartKind: "archive",
-                  label: "Archive",
-                  x: e.clientX,
-                  y: e.clientY,
-                });
-              }}
-              title="Archive · Double-click to keep tab open · Ctrl+Click to pin tab"
-              className={`w-full flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] rounded-lg ${
-                isTab
-                  ? "px-2.5 py-2 text-[13px]"
-                  : "min-h-[28px] px-2 py-1 text-[12.5px]"
-              }`}
+      <div
+        className={`shrink-0 border-t ${isTab ? "px-3.5 py-2.5" : "px-2 py-2"}`}
+        style={{ borderColor: "var(--border-subtle)" }}
+      >
+        <button
+          type="button"
+          onClick={() => onSelectScope({ kind: "archive" })}
+          title="Archive"
+          className={`w-full flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] rounded-lg ${
+            isTab
+              ? "px-2.5 py-2 text-[13px]"
+              : "min-h-[28px] px-2 py-1 text-[12.5px]"
+          }`}
+          style={{
+            backgroundColor: isArchiveActive
+              ? "color-mix(in srgb, var(--accent) 12%, transparent)"
+              : "transparent",
+            color: isArchiveActive ? "var(--accent)" : "var(--text-secondary)",
+            boxShadow: isArchiveActive
+              ? "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)"
+              : undefined,
+          }}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <Archive className="w-3.5 h-3.5 shrink-0" />
+            <span
+              className={isArchiveActive ? "font-semibold" : "font-medium"}
               style={{
-                backgroundColor: isArchiveSelected
-                  ? "color-mix(in srgb, var(--accent) 12%, transparent)"
-                  : "transparent",
-                color: isArchiveSelected
-                  ? "var(--accent)"
+                color: isArchiveActive
+                  ? "var(--text-primary)"
                   : "var(--text-secondary)",
-                boxShadow: isArchiveSelected
-                  ? "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)"
-                  : undefined,
               }}
             >
-              <span className="flex items-center gap-2 min-w-0">
-                <Archive className="w-3.5 h-3.5 shrink-0" />
-                <span
-                  className={
-                    previewTabKey === makeSmartViewTabKey("archive") &&
-                    !isArchivePinned
-                      ? "italic font-normal"
-                      : isArchiveSelected
-                        ? "font-semibold"
-                        : "font-medium"
-                  }
-                  style={{
-                    color: isArchiveSelected
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  Archive
-                </span>
-              </span>
-              {!isTab && isArchivePinned && (
-                <Pin
-                  className="w-3 h-3 shrink-0"
-                  style={{ color: "var(--accent)" }}
-                />
-              )}
-            </button>
-          </div>
-        );
-      })()}
+              Archive
+            </span>
+          </span>
+        </button>
+      </div>
 
       {/* Quiet Hover Peek Card for Narrow / Truncated Sidebar Titles */}
       {hoverPeek && !isTab && typeof window !== "undefined" && (
@@ -1910,11 +1796,7 @@ const NotesWorkspaceTreeBody: React.FC<
                   ? Math.min(
                       Math.max(12, rowContextMenu.y),
                       window.innerHeight -
-                        (rowContextMenu.kind === "page"
-                          ? 275
-                          : rowContextMenu.kind === "notebook"
-                            ? 240
-                            : 100),
+                        (rowContextMenu.kind === "page" ? 275 : 240),
                     )
                   : rowContextMenu.y,
               backgroundColor: "var(--bg-elevated)",
@@ -1931,9 +1813,7 @@ const NotesWorkspaceTreeBody: React.FC<
             >
               {rowContextMenu.kind === "page"
                 ? rowContextMenu.note.title || "Untitled Note"
-                : rowContextMenu.kind === "notebook"
-                  ? rowContextMenu.notebook.name
-                  : rowContextMenu.label}
+                : rowContextMenu.notebook.name}
             </div>
 
             {rowContextMenu.kind === "page" ? (
@@ -2047,7 +1927,7 @@ const NotesWorkspaceTreeBody: React.FC<
                   </button>
                 )}
               </>
-            ) : rowContextMenu.kind === "notebook" ? (
+            ) : (
               <>
                 <button
                   type="button"
@@ -2069,14 +1949,26 @@ const NotesWorkspaceTreeBody: React.FC<
                     type="button"
                     onClick={() => {
                       const target = rowContextMenu.notebook;
+                      const tabKey = makeNotebookTabKey(target.id);
+                      const isPinned = pinnedScopeKeySet.has(tabKey);
                       setRowContextMenu(null);
-                      onPinScopeTab(makeNotebookTabKey(target.id));
+                      if (isPinned) {
+                        onUnpinScopeTab?.(tabKey);
+                      } else {
+                        onPinScopeTab(tabKey);
+                      }
                     }}
                     className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                     style={{ color: "var(--text-primary)" }}
                   >
                     <Pin className="w-3.5 h-3.5 opacity-75" />
-                    <span>Pin Tab</span>
+                    <span>
+                      {pinnedScopeKeySet.has(
+                        makeNotebookTabKey(rowContextMenu.notebook.id),
+                      )
+                        ? "Unpin Tab"
+                        : "Pin Tab"}
+                    </span>
                   </button>
                 )}
                 <button
@@ -2148,24 +2040,6 @@ const NotesWorkspaceTreeBody: React.FC<
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete Notebook</span>
                 </button>
-              </>
-            ) : (
-              <>
-                {onPinScopeTab && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const kind = rowContextMenu.smartKind;
-                      setRowContextMenu(null);
-                      onPinScopeTab(makeSmartViewTabKey(kind));
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Pin className="w-3.5 h-3.5 opacity-75" />
-                    <span>Pin Tab</span>
-                  </button>
-                )}
               </>
             )}
           </div>

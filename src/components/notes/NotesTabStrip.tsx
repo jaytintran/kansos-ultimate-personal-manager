@@ -448,7 +448,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
           <div
             ref={scrollerRef}
             onScroll={updateScrollState}
-            className="flex-1 min-w-0 h-full flex items-end gap-1 overflow-x-auto no-scrollbar"
+            className="flex-1 min-w-0 h-full px-1 flex items-end gap-1 overflow-x-auto no-scrollbar"
           >
             {/* Mobile-Only First Tab: Workspace Tree View (preserved) */}
             {onSelectWorkspace && (
@@ -580,28 +580,36 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                             : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
                       }`}
                     >
+                      {!isPreview && (
+                        <span
+                          aria-hidden="true"
+                          title={`Pinned ${item.kind === "smart" ? "view" : "notebook"}`}
+                          className="pointer-events-none absolute -top-[3px] -right-[3px] z-10 w-3.5 h-3.5 rounded-full border flex items-center justify-center shadow-xs"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--accent)",
+                          }}
+                        >
+                          <Pin className="w-2 h-2 rotate-45" />
+                        </span>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
                           onSelectTab(item.tabKey);
-                          if (isPreview) onPromotePreviewTab?.(item.tabKey);
                         }}
                         onDoubleClick={() => {
                           if (isPreview) onPromotePreviewTab?.(item.tabKey);
                         }}
                         title={
                           isPreview
-                            ? `Preview: ${item.label} (Click to keep open)`
+                            ? `Preview: ${item.label} (Double-click to keep open)`
                             : `Pinned ${item.kind === "smart" ? "view" : "notebook"}: ${item.label}`
                         }
                         className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
                       >
-                        {!isPreview && (
-                          <Pin
-                            className="w-2.5 h-2.5 shrink-0"
-                            style={{ color: "var(--accent)" }}
-                          />
-                        )}
                         {SmartIcon ? (
                           <SmartIcon
                             className={`w-3 h-3 shrink-0 ${
@@ -738,18 +746,32 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                       />
                     )}
 
+                    {note.pinned && (
+                      <span
+                        aria-hidden="true"
+                        title="Pinned note"
+                        className="pointer-events-none absolute -top-[3px] -right-[3px] z-10 w-3.5 h-3.5 rounded-full border flex items-center justify-center shadow-xs"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        <Pin className="w-2 h-2 rotate-45" />
+                      </span>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
                         onSelectTab(note.id);
-                        if (isPreview) onPromotePreviewTab?.(note.id);
                       }}
                       onDoubleClick={() => {
                         if (isPreview) onPromotePreviewTab?.(note.id);
                       }}
                       title={
                         isPreview
-                          ? `Preview: ${label} (Click to keep open)`
+                          ? `Preview: ${label} (Double-click to keep open)`
                           : isSplit
                             ? `${label} (Split Pane)`
                             : label
@@ -758,20 +780,9 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                     >
                       {isSplit ? (
                         <Columns2 className="w-3 h-3 shrink-0 text-[var(--accent)]" />
-                      ) : note.icon ? (
-                        <NotePageIcon
-                          icon={note.icon}
-                          className={`w-3 h-3 shrink-0 ${
-                            isActive
-                              ? "text-[var(--accent)]"
-                              : "text-[var(--text-muted)]"
-                          }`}
-                        />
-                      ) : note.pinned ? (
-                        <Pin className="w-3 h-3 shrink-0 text-[var(--accent)]" />
                       ) : (
                         <NotePageIcon
-                          icon={null}
+                          icon={note.icon}
                           className={`w-3 h-3 shrink-0 ${
                             isActive
                               ? "text-[var(--accent)]"
@@ -913,7 +924,6 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                               onClick={() => {
                                 setTabsMenuOpen(false);
                                 onSelectTab(item.tabKey);
-                                if (isPreview) onPromotePreviewTab?.(item.tabKey);
                               }}
                               className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
                               style={{
@@ -978,7 +988,6 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                             onClick={() => {
                               setTabsMenuOpen(false);
                               onSelectTab(note.id);
-                              if (isPreview) onPromotePreviewTab?.(note.id);
                             }}
                             className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
                             style={{

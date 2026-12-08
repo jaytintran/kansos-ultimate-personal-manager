@@ -19,7 +19,7 @@ export interface SidebarPageRowProps {
   hasChildren: boolean;
   isExpanded: boolean;
   isActiveOnCanvas: boolean;
-  isPinnedTab: boolean;
+  isOpenTab: boolean;
   isPreview: boolean;
   dropMode: "before" | "after" | "nest" | null;
   isRenaming: boolean;
@@ -58,7 +58,7 @@ export const SidebarPageRow = React.memo<SidebarPageRowProps>(
     hasChildren,
     isExpanded,
     isActiveOnCanvas,
-    isPinnedTab,
+    isOpenTab,
     isPreview,
     dropMode,
     isRenaming,
@@ -87,7 +87,7 @@ export const SidebarPageRow = React.memo<SidebarPageRowProps>(
     onOpenNoteDoubleClick,
     onOpenMobileActionMenu,
   }) => {
-    const isSelected = isActiveOnCanvas || isPinnedTab;
+    const isSelected = isActiveOnCanvas;
     const isNestHover = dropMode === "nest";
 
     const selectedPillBorder =
@@ -308,8 +308,8 @@ export const SidebarPageRow = React.memo<SidebarPageRowProps>(
                 isTab
                   ? note.title || "Untitled Note"
                   : canRename
-                    ? `${note.title || "Untitled Note"} · Double-click to keep tab open · F2 or Right-click to rename`
-                    : `${note.title || "Untitled Note"} · Double-click to keep tab open`
+                    ? `${note.title || "Untitled Note"} · Double-click to open in tab · F2 or Right-click to rename`
+                    : `${note.title || "Untitled Note"} · Double-click to open in tab`
               }
             >
               <span
@@ -318,7 +318,9 @@ export const SidebarPageRow = React.memo<SidebarPageRowProps>(
                     ? "italic font-normal"
                     : isSelected
                       ? "font-semibold"
-                      : "font-normal"
+                      : isOpenTab
+                        ? "font-medium"
+                        : "font-normal"
                 }`}
                 style={{
                   color: isSelected
@@ -332,13 +334,23 @@ export const SidebarPageRow = React.memo<SidebarPageRowProps>(
           )}
         </div>
 
-        {!isTab && isPinnedTab && (
-          <div className="flex items-center shrink-0">
-            <Pin
-              className="w-3 h-3 shrink-0"
-              style={{ color: "var(--accent)" }}
-              aria-label="Open in tab bar"
-            />
+        {!isTab && (note.pinned || (isOpenTab && !isActiveOnCanvas)) && (
+          <div className="flex items-center gap-1 shrink-0">
+            {isOpenTab && !isActiveOnCanvas && (
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: "var(--accent)", opacity: 0.7 }}
+                title="Open in tab"
+                aria-label="Open in tab"
+              />
+            )}
+            {note.pinned && (
+              <Pin
+                className="w-3 h-3 shrink-0"
+                style={{ color: "var(--accent)" }}
+                aria-label="Pinned note"
+              />
+            )}
           </div>
         )}
 
@@ -409,7 +421,7 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
     isNbExpanded,
     isActiveOnCanvas,
     isPinnedTab,
-    isPreview,
+    isPreview: _isPreview,
     isDropHover,
     dropMode,
     isRenaming,
@@ -432,12 +444,12 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
     onCancelRename,
     onStartRename,
     onSelectNotebookClick,
-    onSelectNotebookDoubleClick,
+    onSelectNotebookDoubleClick: _onSelectNotebookDoubleClick,
     onFocusNotebookBranch,
     onCreateNoteInNotebook,
     onOpenMobileActionMenu,
   }) => {
-    const active = isActiveOnCanvas || isPinnedTab;
+    const active = isActiveOnCanvas;
     const selectedPillBorder =
       "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)";
     let nbBoxShadow: string | undefined;
@@ -612,16 +624,11 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
             <div
               role="button"
               tabIndex={0}
-              onClick={(e) => onSelectNotebookClick(nb.id, e.ctrlKey || e.metaKey)}
-              onDoubleClick={(e) => {
-                if (isTab) return;
-                e.stopPropagation();
-                onSelectNotebookDoubleClick(nb.id);
-              }}
+              onClick={() => onSelectNotebookClick(nb.id, false)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  onSelectNotebookClick(nb.id, e.ctrlKey || e.metaKey);
+                  onSelectNotebookClick(nb.id, false);
                 } else if (e.key === "F2" && canRename) {
                   e.preventDefault();
                   e.stopPropagation();
@@ -633,18 +640,12 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
                 isTab
                   ? nb.name
                   : canRename
-                    ? `${nb.name} · Double-click to keep tab open · F2 or Right-click to rename`
-                    : `${nb.name} · Double-click to keep tab open`
+                    ? `${nb.name} · F2 or Right-click to rename`
+                    : nb.name
               }
             >
               <span
-                className={`truncate ${
-                  isPreview
-                    ? "italic font-normal"
-                    : active
-                      ? "font-semibold"
-                      : "font-medium"
-                }`}
+                className={`truncate ${active ? "font-semibold" : "font-medium"}`}
                 style={{
                   color: active ? "var(--text-primary)" : "var(--text-secondary)",
                 }}

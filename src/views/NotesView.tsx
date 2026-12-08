@@ -69,11 +69,8 @@ import {
 import {
   isScopeTabKey,
   makeNotebookTabKey,
-  makeSmartViewTabKey,
   NotesTabStrip,
   parseNotebookTabKey,
-  parseSmartViewTabKey,
-  type SmartViewKind,
 } from "../components/notes/NotesTabStrip";
 import { NotesQuickSwitcherModal } from "../components/notes/NotesQuickSwitcherModal";
 import { TimelineNotesCanvas } from "../components/notes/TimelineNotesCanvas";
@@ -260,7 +257,7 @@ function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
         new Set(
           parsed.pinnedScopeKeys.filter(
             (key): key is string =>
-              typeof key === "string" && isScopeTabKey(key),
+              typeof key === "string" && Boolean(parseNotebookTabKey(key)),
           ),
         ),
       );
@@ -287,14 +284,10 @@ function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
       typeof parsed?.previewTabKey === "string" && parsed.previewTabKey
         ? parsed.previewTabKey
         : null;
-    let previewTabKey: string | null = null;
-    if (rawPreview) {
-      if (isScopeTabKey(rawPreview)) {
-        previewTabKey = pinnedScopeKeys.includes(rawPreview) ? null : rawPreview;
-      } else {
-        previewTabKey = openTabIds.includes(rawPreview) ? null : rawPreview;
-      }
-    }
+    const previewTabKey: string | null =
+      rawPreview && !isScopeTabKey(rawPreview) && !openTabIds.includes(rawPreview)
+        ? rawPreview
+        : null;
     const rawAnchor =
       typeof parsed?.previewAnchorKey === "string" && parsed.previewAnchorKey
         ? parsed.previewAnchorKey
@@ -309,12 +302,12 @@ function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
       typeof parsed?.activeTabId === "string" ? parsed.activeTabId : null;
     let activeTabId: string | null = null;
     if (rawActive) {
-      if (isScopeTabKey(rawActive)) {
-        activeTabId =
-          pinnedScopeKeys.includes(rawActive) || rawActive === previewTabKey
-            ? rawActive
-            : null;
-      } else if (openTabIds.includes(rawActive) || rawActive === previewTabKey) {
+      if (parseNotebookTabKey(rawActive)) {
+        activeTabId = pinnedScopeKeys.includes(rawActive) ? rawActive : null;
+      } else if (
+        !isScopeTabKey(rawActive) &&
+        (openTabIds.includes(rawActive) || rawActive === previewTabKey)
+      ) {
         activeTabId = rawActive;
       }
     }
@@ -451,6 +444,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
   previewTabKeyRef.current = previewTabKey;
   const previewAnchorKeyRef = useRef(previewAnchorKey);
   previewAnchorKeyRef.current = previewAnchorKey;
+  const lastCanvasPointerDownRef = useRef<{
+    x: number;
+    y: number;
+    ts: number;
+  } | null>(null);
+  const lastCanvasNoteOpenRef = useRef<{
+    noteId: string;
+    x: number;
+    y: number;
+    ts: number;
+  } | null>(null);
   const hasReconciledInitialTabRef = useRef(false);
   const [search, setSearch] = useState("");
   const [selectedTag, setSelectedTag] = useState<string>("all");
@@ -613,10 +617,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const initNbId = parseNotebookTabKey(initActive);
     if (initNbId) {
       return [{ kind: "scope", scope: { kind: "notebook", notebookId: initNbId } }];
-    }
-    const initSv = parseSmartViewTabKey(initActive);
-    if (initSv) {
-      return [{ kind: "scope", scope: { kind: initSv } }];
     }
     return [{ kind: "scope", scope: initialWorkspaceState.scope }];
   });
@@ -912,7 +912,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setPinnedScopeKeys((prev) => {
       const next = prev.filter((key) => {
         const nbId = parseNotebookTabKey(key);
-        return nbId ? validNbIds.has(nbId) : Boolean(parseSmartViewTabKey(key));
+        return nbId ? validNbIds.has(nbId) : false;
       });
       return next.length === prev.length ? prev : next;
     });
@@ -1108,7 +1108,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const activePinnedNotebook = activePinnedNotebookId
     ? notebookMap.get(activePinnedNotebookId) ?? null
     : null;
-  const activePinnedSmartKind = parseSmartViewTabKey(activeTabId);
 
   const activeTabNote = useMemo(
     () =>
@@ -1135,11 +1134,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (activePinnedNotebook) {
       return { kind: "notebook", notebookId: activePinnedNotebook.id };
     }
-    if (activePinnedSmartKind) {
-      return { kind: activePinnedSmartKind };
-    }
     return scope;
-  }, [activePinnedNotebook, activePinnedSmartKind, scope]);
+  }, [activePinnedNotebook, scope]);
 
   const currentViewScopeKey = drilledParentId
     ? `page:${drilledParentId}`
@@ -1693,20 +1689,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     (targetKey?: string | null) => {
       const keyToPromote = targetKey ?? previewTabKeyRef.current;
       if (!keyToPromote || keyToPromote !== previewTabKeyRef.current) return;
+      if (isScopeTabKey(keyToPromote)) return;
       const anchor = previewAnchorKeyRef.current;
       setPreviewTabKey(null);
       setPreviewAnchorKey(null);
-
-      if (isScopeTabKey(keyToPromote)) {
-        const nbId = parseNotebookTabKey(keyToPromote);
-        const svKind = parseSmartViewTabKey(keyToPromote);
-        if (nbId && !notebookMap.has(nbId)) return;
-        if (!nbId && !svKind) return;
-        setPinnedScopeKeys((prev) =>
-          prev.includes(keyToPromote) ? prev : [...prev, keyToPromote],
-        );
-        return;
-      }
 
       if (!anyNoteById.has(keyToPromote)) return;
       setOpenTabIds((prev) => {
@@ -1722,16 +1708,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
         return [...prev, keyToPromote];
       });
     },
-    [notebookMap, anyNoteById],
+    [anyNoteById],
   );
-
-  const promoteBrowserPreviewIfActive = useCallback(() => {
-    const currPreview = previewTabKeyRef.current;
-    const currActive = activeTabIdRef.current;
-    if (currPreview && currActive === currPreview && isScopeTabKey(currPreview)) {
-      promoteNotesPreviewTab(currPreview);
-    }
-  }, [promoteNotesPreviewTab]);
 
   mobileShrinkPreviewCleanupRef.current = () => {
     const currPreview = previewTabKeyRef.current;
@@ -1750,19 +1728,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const handlePinScopeTab = useCallback(
     (tabKey: string) => {
       const nbId = parseNotebookTabKey(tabKey);
-      const svKind = parseSmartViewTabKey(tabKey);
-      if (nbId) {
-        if (!notebookMap.has(nbId)) return;
-        pushHistory({ kind: "scope", scope: { kind: "notebook", notebookId: nbId } });
-      } else if (svKind) {
-        pushHistory({ kind: "scope", scope: { kind: svKind } });
-      } else {
-        return;
-      }
-      if (previewTabKeyRef.current === tabKey) {
-        setPreviewTabKey(null);
-        setPreviewAnchorKey(null);
-      }
+      if (!nbId || !notebookMap.has(nbId)) return;
+      pushHistory({ kind: "scope", scope: { kind: "notebook", notebookId: nbId } });
       setPinnedScopeKeys((prev) =>
         prev.includes(tabKey) ? prev : [...prev, tabKey],
       );
@@ -1777,45 +1744,20 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const handleSelectScope = useCallback(
     (
       nextScope: NotesScope,
-      options?: { preview?: boolean; newTab?: boolean },
+      _options?: { preview?: boolean; newTab?: boolean },
     ) => {
-      const scopeKey =
-        nextScope.kind === "notebook"
-          ? makeNotebookTabKey(nextScope.notebookId)
-          : makeSmartViewTabKey(nextScope.kind as SmartViewKind);
-
-      if (options?.newTab) {
-        handlePinScopeTab(scopeKey);
-        return;
-      }
-
-      if (pinnedScopeKeysRef.current.includes(scopeKey)) {
-        setScope(nextScope);
-        setDrilledParentId(null);
-        setActiveTabId(scopeKey);
-        setSplitNoteId(null);
-        setIsWorkspaceTab(false);
-        setFocusedRowIndex(-1);
-        pushHistory({ kind: "scope", scope: nextScope });
-        return;
-      }
-
-      if (isDesktopViewportRef.current) {
-        if (options?.preview === false) {
-          handlePinScopeTab(scopeKey);
+      if (nextScope.kind === "notebook") {
+        const scopeKey = makeNotebookTabKey(nextScope.notebookId);
+        if (pinnedScopeKeysRef.current.includes(scopeKey)) {
+          setScope(nextScope);
+          setDrilledParentId(null);
+          setActiveTabId(scopeKey);
+          setSplitNoteId(null);
+          setIsWorkspaceTab(false);
+          setFocusedRowIndex(-1);
+          pushHistory({ kind: "scope", scope: nextScope });
           return;
         }
-        const anchor = resolvePreviewAnchor();
-        setPreviewAnchorKey(anchor);
-        setPreviewTabKey(scopeKey);
-        setScope(nextScope);
-        setDrilledParentId(null);
-        setActiveTabId(scopeKey);
-        setSplitNoteId(null);
-        setIsWorkspaceTab(false);
-        setFocusedRowIndex(-1);
-        pushHistory({ kind: "scope", scope: nextScope });
-        return;
       }
 
       setScope(nextScope);
@@ -1826,7 +1768,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       setFocusedRowIndex(-1);
       pushHistory({ kind: "scope", scope: nextScope });
     },
-    [handlePinScopeTab, pushHistory, resolvePreviewAnchor],
+    [pushHistory],
   );
 
   const handleJumpToBrowserScope = useCallback(
@@ -1834,15 +1776,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
       targetScope: NotesScope,
       options?: { newTab?: boolean; preview?: boolean },
     ) => {
-      if (options?.newTab) {
-        const key =
-          targetScope.kind === "notebook"
-            ? makeNotebookTabKey(targetScope.notebookId)
-            : makeSmartViewTabKey(targetScope.kind as SmartViewKind);
-        handlePinScopeTab(key);
+      if (options?.newTab && targetScope.kind === "notebook") {
+        handlePinScopeTab(makeNotebookTabKey(targetScope.notebookId));
         return;
       }
-      handleSelectScope(targetScope, { preview: options?.preview });
+      handleSelectScope(targetScope);
     },
     [handlePinScopeTab, handleSelectScope],
   );
@@ -1856,7 +1794,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const currOpen = openTabIdsRef.current;
       const currPreview = previewTabKeyRef.current;
 
-      // Ctrl+Click opens in a permanent background tab by default (activate defaults to false when newTab is true)
+      // Ctrl+Click opens in a normal background tab by default (activate defaults to false when newTab is true)
       if (options?.newTab) {
         const shouldActivate = options.activate ?? false;
         if (currPreview === noteId) {
@@ -1877,18 +1815,38 @@ export const NotesView: React.FC<NotesViewProps> = ({
         return;
       }
 
+      const wasInCanvasBrowser =
+        !activeTabIdRef.current || isScopeTabKey(activeTabIdRef.current);
+
       setFocusedNoteId(noteId);
       setIsWorkspaceTab(false);
       pushHistory({ kind: "note", noteId });
 
-      // Already permanent: focus without disturbing any active preview tab
+      // Already open as normal tab: focus without disturbing any active preview tab
       if (currOpen.includes(noteId)) {
+        lastCanvasNoteOpenRef.current = null;
         setActiveTabId(noteId);
         return;
       }
 
       // Desktop single-click: open / replace shared reusable Preview Tab
       if (isDesktopViewportRef.current && options?.preview !== false) {
+        const ptr = lastCanvasPointerDownRef.current;
+        if (
+          wasInCanvasBrowser &&
+          ptr &&
+          (ptr.x !== 0 || ptr.y !== 0) &&
+          performance.now() - ptr.ts < 500
+        ) {
+          lastCanvasNoteOpenRef.current = {
+            noteId,
+            x: ptr.x,
+            y: ptr.y,
+            ts: ptr.ts,
+          };
+        } else {
+          lastCanvasNoteOpenRef.current = null;
+        }
         const anchor = resolvePreviewAnchor();
         setPreviewAnchorKey(anchor);
         setPreviewTabKey(noteId);
@@ -1896,7 +1854,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
         return;
       }
 
-      // Desktop double-click or mobile: open / promote to a permanent tab
+      lastCanvasNoteOpenRef.current = null;
+
+      // Desktop double-click or mobile: open / promote to a normal tab (not pinned)
       const anchor = previewAnchorKeyRef.current;
       const wasPreviewing = currPreview === noteId;
       if (wasPreviewing) {
@@ -1958,6 +1918,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [noteJumpRequest, anyNoteById, pushToast, pushHistory]);
 
   const handleCloseTab = useCallback((tabKey: string) => {
+    lastCanvasNoteOpenRef.current = null;
     if (previewTabKeyRef.current === tabKey) {
       const permanentTabs = [
         ...pinnedScopeKeysRef.current,
@@ -2093,15 +2054,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
         setScope(nextScope);
         setDrilledParentId(null);
         setSplitNoteId(null);
-        const scopeKey =
-          nextScope.kind === "notebook"
-            ? makeNotebookTabKey(nextScope.notebookId)
-            : makeSmartViewTabKey(nextScope.kind as SmartViewKind);
-        if (pinnedScopeKeysRef.current.includes(scopeKey)) {
-          setActiveTabId(scopeKey);
-        } else if (isDesktopViewportRef.current) {
-          setPreviewTabKey(scopeKey);
-          setActiveTabId(scopeKey);
+        if (
+          nextScope.kind === "notebook" &&
+          pinnedScopeKeysRef.current.includes(makeNotebookTabKey(nextScope.notebookId))
+        ) {
+          setActiveTabId(makeNotebookTabKey(nextScope.notebookId));
         } else {
           setActiveTabId(null);
         }
@@ -3456,8 +3413,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   );
 
   const handleSelectNotebookFromRow = useCallback(
-    (notebookId: string, preview: boolean) => {
-      handleSelectScopeRef.current({ kind: "notebook", notebookId }, { preview });
+    (notebookId: string, _preview: boolean) => {
+      handleSelectScopeRef.current({ kind: "notebook", notebookId });
     },
     [],
   );
@@ -3803,6 +3760,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onOpenNote={handleOpenNoteById}
         onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
         onPinScopeTab={handlePinScopeTab}
+        onUnpinScopeTab={handleCloseTab}
         onCreateNote={handleCreateNoteDirect}
         onOpenTemplateModal={(nbId) => {
           setTemplateModalNotebookId(nbId);
@@ -3844,7 +3802,37 @@ export const NotesView: React.FC<NotesViewProps> = ({
       />
 
       {/* Center Notes Studio Canvas */}
-      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative">
+      <div
+        className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative"
+        onMouseDownCapture={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('[role="tablist"]')) return;
+          if (!activeTabNote) {
+            lastCanvasPointerDownRef.current = {
+              x: e.clientX,
+              y: e.clientY,
+              ts: performance.now(),
+            };
+          }
+        }}
+        onClickCapture={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('[role="tablist"]')) return;
+          const pending = lastCanvasNoteOpenRef.current;
+          if (!pending) return;
+          if (
+            activeTabNote &&
+            previewTabKeyRef.current === pending.noteId &&
+            performance.now() - pending.ts < 450 &&
+            Math.hypot(e.clientX - pending.x, e.clientY - pending.y) < 18
+          ) {
+            lastCanvasNoteOpenRef.current = null;
+            promoteNotesPreviewTab(pending.noteId);
+          } else if (performance.now() - pending.ts >= 450) {
+            lastCanvasNoteOpenRef.current = null;
+          }
+        }}
+      >
         <NotesTabStrip
           pinnedScopeKeys={pinnedScopeKeys}
           notebookMap={notebookMap}
@@ -3855,16 +3843,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
           previewAnchorKey={previewAnchorKey}
           splitNoteId={splitNoteId}
           isWorkspaceActive={isWorkspaceTab}
-          onSelectWorkspace={() => setIsWorkspaceTab(true)}
+          onSelectWorkspace={() => {
+            lastCanvasNoteOpenRef.current = null;
+            setIsWorkspaceTab(true);
+          }}
           onSelectTab={(tabKey) => {
+            lastCanvasNoteOpenRef.current = null;
             setIsWorkspaceTab(false);
             setActiveTabId(tabKey);
             const nbId = parseNotebookTabKey(tabKey);
-            const svKind = parseSmartViewTabKey(tabKey);
             if (nbId) {
               pushHistory({ kind: "scope", scope: { kind: "notebook", notebookId: nbId } });
-            } else if (svKind) {
-              pushHistory({ kind: "scope", scope: { kind: svKind } });
             } else {
               pushHistory({ kind: "note", noteId: tabKey });
             }
@@ -3903,6 +3892,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             onOpenNote={handleOpenNoteById}
             onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
             onPinScopeTab={handlePinScopeTab}
+            onUnpinScopeTab={handleCloseTab}
             onCreateNote={handleCreateNoteDirect}
             onOpenTemplateModal={(nbId) => {
               setTemplateModalNotebookId(nbId);
@@ -3970,7 +3960,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onOpenMobileConnections={() => setMobileConnOpen(true)}
                 onOpenNoteTab={handleOpenNoteById}
                 onJumpToBrowserScope={handleJumpToBrowserScope}
-                onCanvasInteract={() => promoteNotesPreviewTab(activeTabNote.id)}
                 onCreateNoteTab={handleCreateNoteDirect}
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}
@@ -4037,7 +4026,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
               onOpenMobileConnections={() => setMobileConnOpen(true)}
                 onOpenNoteTab={handleOpenNoteById}
                 onJumpToBrowserScope={handleJumpToBrowserScope}
-                onCanvasInteract={() => promoteNotesPreviewTab(activeTabNote.id)}
                 onCreateNoteTab={handleCreateNoteDirect}
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}
@@ -4053,14 +4041,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               />
             )
           ) : (
-        <div
-          className="flex-1 min-h-0 flex flex-col overflow-hidden"
-          onPointerDown={(e) => {
-            const target = e.target as HTMLElement | null;
-            if (target?.closest('[data-no-preview-promote="true"]')) return;
-            promoteBrowserPreviewIfActive();
-          }}
-        >
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Pinned Header + Mobile Notebooks Strip + Search/Sort Toolbar */}
           <div
             className="shrink-0 relative z-20 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] space-y-3"
@@ -4428,11 +4409,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           >
             <button
               type="button"
-              onClick={(e) =>
-                e.ctrlKey || e.metaKey
-                  ? handlePinScopeTab(makeSmartViewTabKey("all"))
-                  : handleSelectScope({ kind: "all" })
-              }
+              onClick={() => handleSelectScope({ kind: "all" })}
               className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
               style={{
                 borderColor:
@@ -4464,11 +4441,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             <button
               type="button"
-              onClick={(e) =>
-                e.ctrlKey || e.metaKey
-                  ? handlePinScopeTab(makeSmartViewTabKey("timeline"))
-                  : handleSelectScope({ kind: "timeline" })
-              }
+              onClick={() => handleSelectScope({ kind: "timeline" })}
               className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
               style={{
                 borderColor:
@@ -4502,11 +4475,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             <button
               type="button"
-              onClick={(e) =>
-                e.ctrlKey || e.metaKey
-                  ? handlePinScopeTab(makeSmartViewTabKey("book_notes"))
-                  : handleSelectScope({ kind: "book_notes" })
-              }
+              onClick={() => handleSelectScope({ kind: "book_notes" })}
               className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
               style={{
                 borderColor:
@@ -4540,11 +4509,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             <button
               type="button"
-              onClick={(e) =>
-                e.ctrlKey || e.metaKey
-                  ? handlePinScopeTab(makeSmartViewTabKey("list_notes"))
-                  : handleSelectScope({ kind: "list_notes" })
-              }
+              onClick={() => handleSelectScope({ kind: "list_notes" })}
               className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
               style={{
                 borderColor:
@@ -4659,19 +4624,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       reorderNoteNotebooks(draggedNbId, nb.id, position);
                     }
                   }}
-                  onClick={(e) =>
-                    e.ctrlKey || e.metaKey
-                      ? handlePinScopeTab(makeNotebookTabKey(nb.id))
-                      : handleSelectScope({ kind: "notebook", notebookId: nb.id })
+                  onClick={() =>
+                    handleSelectScope({ kind: "notebook", notebookId: nb.id })
                   }
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      if (e.ctrlKey || e.metaKey) {
-                        handlePinScopeTab(makeNotebookTabKey(nb.id));
-                      } else {
-                        handleSelectScope({ kind: "notebook", notebookId: nb.id });
-                      }
+                      handleSelectScope({ kind: "notebook", notebookId: nb.id });
                     }
                   }}
                   className={`relative h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap cursor-pointer ${
@@ -6535,24 +6494,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               setDraggingNotebookId(nb.id);
                             }}
                             onDragEnd={clearAllDragStates}
-                            onClick={(e) =>
-                              e.ctrlKey || e.metaKey
-                                ? handlePinScopeTab(makeNotebookTabKey(nb.id))
-                                : handleSelectScope({
-                                    kind: "notebook",
-                                    notebookId: nb.id,
-                                  })
+                            onClick={() =>
+                              handleSelectScope({
+                                kind: "notebook",
+                                notebookId: nb.id,
+                              })
                             }
-                            onDoubleClick={(e) => {
-                              e.stopPropagation();
-                              handleSelectScope(
-                                {
-                                  kind: "notebook",
-                                  notebookId: nb.id,
-                                },
-                                { preview: false },
-                              );
-                            }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
@@ -8128,13 +8075,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              handlePinScopeTab(makeNotebookTabKey(notebookCardMenu.notebook.id));
+              const tabKey = makeNotebookTabKey(notebookCardMenu.notebook.id);
+              if (pinnedScopeKeys.includes(tabKey)) {
+                handleCloseTab(tabKey);
+              } else {
+                handlePinScopeTab(tabKey);
+              }
               setNotebookCardMenu(null);
             }}
             className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
           >
             <Pin className="w-3.5 h-3.5 opacity-75" />
-            <span>Pin Tab</span>
+            <span>
+              {pinnedScopeKeys.includes(
+                makeNotebookTabKey(notebookCardMenu.notebook.id),
+              )
+                ? "Unpin Tab"
+                : "Pin Tab"}
+            </span>
           </button>
           <button
             type="button"

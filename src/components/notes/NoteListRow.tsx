@@ -475,11 +475,10 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                 data-no-preview-promote="true"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelectNotebookScope(notebookId, true);
+                  onSelectNotebookScope(notebookId, false);
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
-                  onSelectNotebookScope(notebookId, false);
                 }}
                 className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs hover:text-[var(--accent)] transition-colors cursor-pointer text-left"
                 style={{ color: "var(--text-secondary)" }}
