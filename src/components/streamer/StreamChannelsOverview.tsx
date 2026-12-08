@@ -352,11 +352,11 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
                 borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
                 color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
               }}
-              title={inVaultPlayer ? 'Remove from Vault Player' : 'Add to Vault Player'}
+              title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
               aria-label={
                 inVaultPlayer
-                  ? `Stop and remove ${item.customLabel || item.title} from Vault Player`
-                  : `Add ${item.customLabel || item.title} to Vault Player`
+                  ? `Stop playing ${item.customLabel || item.title} in Vault`
+                  : `Play ${item.customLabel || item.title} in Vault`
               }
             >
               {inVaultPlayer ? (
@@ -662,11 +662,11 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
               borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
               color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
             }}
-            title={inVaultPlayer ? 'Remove from Vault Player' : 'Add to Vault Player'}
+            title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
             aria-label={
               inVaultPlayer
-                ? `Stop and remove ${item.customLabel || item.title} from Vault Player`
-                : `Add ${item.customLabel || item.title} to Vault Player`
+                ? `Stop playing ${item.customLabel || item.title} in Vault`
+                : `Play ${item.customLabel || item.title} in Vault`
             }
           >
             {inVaultPlayer ? (

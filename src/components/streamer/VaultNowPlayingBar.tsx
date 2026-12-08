@@ -1,0 +1,1198 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ChevronDown,
+  ChevronUp,
+  Infinity as InfinityIcon,
+  ListMusic,
+  MonitorPlay,
+  Pause,
+  Play,
+  Repeat,
+  RotateCcw,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { StackSlot, StreamItem } from '../../types';
+import {
+  buildYouTubeEmbedUrl,
+  parseYouTubeMessage,
+  registerYouTubeListener,
+  sendYouTubeCommand,
+} from '../../utils/youtube';
+
+interface VaultNowPlayingBarProps {
+  slots: StackSlot[];
+  streamById: Map<string, StreamItem>;
+  isVaultActive: boolean;
+  autoPlaySlotIds: Set<string>;
+  onUpdateSlot: (slotId: string, patch: Partial<StackSlot>) => void;
+  onUpdateAllSlots: (updater: (slot: StackSlot) => StackSlot) => void;
+  onRemoveSlot: (slotId: string) => void;
+  onClearAll: () => void;
+  onSaveAsPlaylist?: (name: string, streamIds: string[], slots: StackSlot[]) => void;
+  onNotify?: (text: string, tone?: 'neutral' | 'success' | 'error') => void;
+}
+
+const VAULT_NOW_PLAYING_COLLAPSED_KEY = 'kanso_vault_now_playing_collapsed_v1';
+
+interface CompactVaultPlayerCardProps {
+  slot: StackSlot;
+  stream: StreamItem;
+  orderIndex: number;
+  autoPlayOnMount: boolean;
+  isPlaying: boolean;
+  isGloballyMuted: boolean;
+  completedLoops: number;
+  loopTargetReached: boolean;
+  iframeRef: (el: HTMLIFrameElement | null) => void;
+  onIframeLoad: (iframe: HTMLIFrameElement | null) => void;
+  onTogglePlayPause: () => void;
+  onToggleMute: () => void;
+  onChangeVolume: (volume: number) => void;
+  onSetLoopMode: (mode: 'infinite' | 'count') => void;
+  onChangeLoopCount: (count: number) => void;
+  onResetLoop: () => void;
+  onRemove: () => void;
+}
+
+const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
+  slot,
+  stream,
+  orderIndex,
+  autoPlayOnMount,
+  isPlaying,
+  isGloballyMuted,
+  completedLoops,
+  loopTargetReached,
+  iframeRef,
+  onIframeLoad,
+  onTogglePlayPause,
+  onToggleMute,
+  onChangeVolume,
+  onSetLoopMode,
+  onChangeLoopCount,
+  onResetLoop,
+  onRemove,
+}) => {
+  const effectiveMuted = isGloballyMuted || slot.muted || slot.volume === 0;
+  const displayedVolume = effectiveMuted ? 0 : slot.volume;
+  const isInfinite = slot.loopMode === 'infinite';
+  const displayTitle = stream.customLabel || stream.title;
+  const fallbackThumbUrl =
+    stream.thumbnailUrl || `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg`;
+
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const [loopMenuOpen, setLoopMenuOpen] = useState(false);
+  const [loopDraft, setLoopDraft] = useState(String(slot.loopCount));
+  const [loopMenuPos, setLoopMenuPos] = useState<{ left: number; top: number } | null>(
+    null,
+  );
+  const loopTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const loopMenuRef = useRef<HTMLDivElement | null>(null);
+  const localIframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    setThumbFailed(false);
+  }, [stream.videoId, stream.thumbnailUrl]);
+
+  useEffect(() => {
+    setLoopDraft(String(slot.loopCount));
+  }, [slot.loopCount]);
+
+  // Capture initial mount parameters so runtime updates never reload the iframe
+  const mountConfigRef = useRef<{
+    key: string;
+    embedUrl: string;
+  } | null>(null);
+  const mountKey = `${slot.slotId}:${stream.videoId}`;
+  if (!mountConfigRef.current || mountConfigRef.current.key !== mountKey) {
+    const startSec =
+      typeof stream.resumeSeconds === 'number' && stream.resumeSeconds > 0
+        ? Math.floor(stream.resumeSeconds)
+        : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
+          ? Math.floor(stream.startSeconds)
+          : undefined;
+    const baseUrl = buildYouTubeEmbedUrl(stream.videoId, false, startSec);
+    const embedUrl = autoPlayOnMount ? `${baseUrl}&autoplay=1` : baseUrl;
+    mountConfigRef.current = { key: mountKey, embedUrl };
+  }
+
+  useEffect(() => {
+    if (!loopMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        loopTriggerRef.current?.contains(target) ||
+        loopMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setLoopMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLoopMenuOpen(false);
+        loopTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [loopMenuOpen]);
+
+  const toggleLoopMenu = () => {
+    if (loopMenuOpen) {
+      setLoopMenuOpen(false);
+      return;
+    }
+    const trigger = loopTriggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = 192;
+    const left = Math.min(
+      Math.max(8, window.innerWidth - menuWidth - 8),
+      Math.max(8, rect.right - menuWidth),
+    );
+    const top = Math.min(window.innerHeight - 190, rect.bottom + 6);
+    setLoopMenuPos({ left, top });
+    setLoopMenuOpen(true);
+  };
+
+  const commitLoopDraft = () => {
+    const parsed = parseInt(loopDraft, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      const clamped = Math.min(999, parsed);
+      onChangeLoopCount(clamped);
+      setLoopDraft(String(clamped));
+    } else {
+      setLoopDraft(String(slot.loopCount));
+    }
+  };
+
+  return (
+    <article
+      className="w-[248px] sm:w-[268px] shrink-0 rounded-xl border overflow-hidden flex flex-col"
+      style={{
+        order: orderIndex,
+        backgroundColor: 'var(--bg-elevated)',
+        borderColor: isPlaying ? 'var(--accent)' : 'var(--border-subtle)',
+      }}
+    >
+      {/* Compact Header Row: Static Thumbnail + Title/Channel + Remove (X) */}
+      <div
+        className="px-2 py-1.5 border-b flex items-center gap-2 min-w-0"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div
+          className="w-10 h-6 rounded overflow-hidden shrink-0 border flex items-center justify-center"
+          style={{
+            backgroundColor: 'var(--bg-surface-subtle)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          {!thumbFailed && fallbackThumbUrl ? (
+            <img
+              src={fallbackThumbUrl}
+              alt={displayTitle}
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onError={() => setThumbFailed(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <MonitorPlay className="w-3 h-3" style={{ color: 'var(--text-muted)' }} />
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div
+            className="text-[11px] font-semibold truncate leading-tight"
+            style={{ color: 'var(--text-primary)' }}
+            title={displayTitle}
+          >
+            {displayTitle}
+          </div>
+          <div
+            className="text-[10px] truncate leading-tight"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {stream.channel || 'YouTube'}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onRemove}
+          className="h-6 w-6 rounded-md inline-flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+          style={{ color: 'var(--text-muted)' }}
+          title={`Remove ${displayTitle}`}
+          aria-label={`Remove ${displayTitle} from Now Playing`}
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* 16:9 Live Video + Static Thumbnail Poster Backing */}
+      <div className="relative aspect-video w-full bg-black overflow-hidden">
+        {!thumbFailed && fallbackThumbUrl && (
+          <img
+            src={fallbackThumbUrl}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            onError={() => setThumbFailed(true)}
+            className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+          />
+        )}
+        <iframe
+          ref={(el) => {
+            localIframeRef.current = el;
+            iframeRef(el);
+          }}
+          src={mountConfigRef.current.embedUrl}
+          title={displayTitle}
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          allowFullScreen
+          onLoad={(e) => onIframeLoad(e.currentTarget)}
+          className="relative z-10 w-full h-full border-0"
+        />
+      </div>
+
+      {/* Compact Control Strip: Play/Pause, Mute + Volume Slider, Loop Control */}
+      <div
+        className="px-2 py-1.5 border-t flex items-center gap-1.5"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={onTogglePlayPause}
+          className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+          style={{
+            backgroundColor: isPlaying ? 'var(--accent-soft)' : 'var(--bg-surface)',
+            borderColor: isPlaying ? 'var(--accent)' : 'var(--border-subtle)',
+            color: isPlaying ? 'var(--accent)' : 'var(--text-primary)',
+          }}
+          title={isPlaying ? 'Pause' : 'Play'}
+          aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+        >
+          {isPlaying ? (
+            <Pause className="w-3.5 h-3.5 fill-current" />
+          ) : (
+            <Play className="w-3.5 h-3.5 fill-current" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleMute}
+          className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+          style={{
+            backgroundColor: effectiveMuted
+              ? 'var(--bg-surface-subtle)'
+              : 'var(--bg-surface)',
+            borderColor: effectiveMuted ? 'var(--danger)' : 'var(--border-subtle)',
+            color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
+          }}
+          title={effectiveMuted ? 'Unmute' : 'Mute'}
+          aria-label={effectiveMuted ? `Unmute ${displayTitle}` : `Mute ${displayTitle}`}
+        >
+          {effectiveMuted ? (
+            <VolumeX className="w-3.5 h-3.5" />
+          ) : (
+            <Volume2 className="w-3.5 h-3.5" />
+          )}
+        </button>
+
+        <div className="flex-1 min-w-[64px] flex items-center gap-1.5">
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={displayedVolume}
+            onChange={(e) => onChangeVolume(Number(e.target.value))}
+            aria-label={`Volume for ${displayTitle}`}
+            className="w-full h-1.5 accent-[var(--accent)] cursor-pointer"
+          />
+          <span
+            className="text-[10px] font-mono tabular-nums w-6 text-right shrink-0"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {displayedVolume}
+          </span>
+        </div>
+
+        <button
+          ref={loopTriggerRef}
+          type="button"
+          onClick={toggleLoopMenu}
+          className="h-7 px-1.5 rounded-md border text-[10px] font-mono tabular-nums inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+          style={{
+            backgroundColor: loopTargetReached
+              ? 'var(--accent-soft)'
+              : 'var(--bg-surface)',
+            borderColor: loopTargetReached ? 'var(--accent)' : 'var(--border-subtle)',
+            color: loopTargetReached ? 'var(--accent)' : 'var(--text-secondary)',
+          }}
+          title={
+            isInfinite
+              ? `Looping infinitely (${completedLoops} completed)`
+              : `Loop target: ${completedLoops}/${slot.loopCount}`
+          }
+          aria-label={`Loop settings for ${displayTitle}`}
+          aria-expanded={loopMenuOpen}
+        >
+          {isInfinite ? (
+            <InfinityIcon className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+          ) : (
+            <Repeat className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+          )}
+          <span>{isInfinite ? `${completedLoops}/∞` : `${completedLoops}/${slot.loopCount}`}</span>
+        </button>
+      </div>
+
+      {loopMenuOpen &&
+        loopMenuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={loopMenuRef}
+            className="fixed z-[90] w-48 rounded-xl border p-2.5 space-y-2"
+            style={{
+              left: loopMenuPos.left,
+              top: loopMenuPos.top,
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-popover)',
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Loop Mode
+              </span>
+              {completedLoops > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetLoop();
+                    setLoopMenuOpen(false);
+                  }}
+                  className="text-[10px] font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => onSetLoopMode('infinite')}
+                className="h-7 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                style={{
+                  backgroundColor: isInfinite ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  borderColor: isInfinite ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: isInfinite ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <InfinityIcon className="w-3 h-3" />
+                <span>Infinite</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetLoopMode('count')}
+                className="h-7 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                style={{
+                  backgroundColor: !isInfinite ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  borderColor: !isInfinite ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: !isInfinite ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <Repeat className="w-3 h-3" />
+                <span>Count</span>
+              </button>
+            </div>
+
+            {!isInfinite && (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    value={loopDraft}
+                    onChange={(e) => setLoopDraft(e.target.value)}
+                    onBlur={commitLoopDraft}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        commitLoopDraft();
+                        setLoopMenuOpen(false);
+                      }
+                    }}
+                    className="h-7 w-full px-2 rounded-md border text-xs font-mono tabular-nums outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-primary)',
+                    }}
+                    aria-label="Target loop count"
+                  />
+                  <span className="text-[11px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                    ×
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {[2, 3, 5, 10].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        onChangeLoopCount(preset);
+                        setLoopDraft(String(preset));
+                      }}
+                      className="h-6 rounded border text-[10px] font-mono tabular-nums cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          slot.loopCount === preset
+                            ? 'var(--accent-soft)'
+                            : 'var(--bg-surface)',
+                        borderColor:
+                          slot.loopCount === preset
+                            ? 'var(--accent)'
+                            : 'var(--border-subtle)',
+                        color:
+                          slot.loopCount === preset
+                            ? 'var(--accent)'
+                            : 'var(--text-secondary)',
+                      }}
+                    >
+                      {preset}×
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
+    </article>
+  );
+};
+
+export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
+  slots,
+  streamById,
+  isVaultActive,
+  autoPlaySlotIds,
+  onUpdateSlot,
+  onUpdateAllSlots,
+  onRemoveSlot,
+  onClearAll,
+  onSaveAsPlaylist,
+  onNotify,
+}) => {
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(VAULT_NOW_PLAYING_COLLAPSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [viewMuted, setViewMuted] = useState(false);
+  const [allPaused, setAllPaused] = useState(false);
+  const [playerStates, setPlayerStates] = useState<Record<string, number>>({});
+  const [completedLoops, setCompletedLoops] = useState<Record<string, number>>({});
+  const [loopDoneMap, setLoopDoneMap] = useState<Record<string, boolean>>({});
+  const [savingPlaylist, setSavingPlaylist] = useState(false);
+  const [playlistDraft, setPlaylistDraft] = useState('');
+
+  const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const handshakeTimersRef = useRef<Record<string, number[]>>({});
+  const pausedSlotIdsRef = useRef<string[]>([]);
+  const activeSlotsRef = useRef<StackSlot[]>([]);
+  const viewMutedRef = useRef(viewMuted);
+  viewMutedRef.current = viewMuted;
+  const completedLoopsRef = useRef(completedLoops);
+  completedLoopsRef.current = completedLoops;
+  const playerStatesRef = useRef(playerStates);
+  playerStatesRef.current = playerStates;
+  const allPausedRef = useRef(allPaused);
+  allPausedRef.current = allPaused;
+  const autoPlayCapturedRef = useRef<Map<string, boolean>>(new Map());
+
+  const activeSlots = useMemo(
+    () => slots.filter((sl) => streamById.has(sl.streamId)),
+    [slots, streamById],
+  );
+  activeSlotsRef.current = activeSlots;
+
+  // Render cards in deterministic slotId DOM order with CSS order so adding/removing never moves active iframes
+  const domOrderedSlots = useMemo(
+    () => [...activeSlots].sort((a, b) => a.slotId.localeCompare(b.slotId)),
+    [activeSlots],
+  );
+
+  const slotOrderById = useMemo(() => {
+    const map = new Map<string, number>();
+    activeSlots.forEach((sl, idx) => map.set(sl.slotId, idx));
+    return map;
+  }, [activeSlots]);
+
+  const activeSlotIdSet = useMemo(
+    () => new Set(activeSlots.map((sl) => sl.slotId)),
+    [activeSlots],
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VAULT_NOW_PLAYING_COLLAPSED_KEY, String(isCollapsed));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isCollapsed]);
+
+  const applySlotAudio = useCallback(
+    (slot: StackSlot, iframe: HTMLIFrameElement | null) => {
+      if (!iframe) return;
+      const shouldMute = viewMutedRef.current || slot.muted || slot.volume === 0;
+      if (shouldMute) {
+        sendYouTubeCommand(iframe, 'mute', [], slot.slotId);
+      } else {
+        sendYouTubeCommand(iframe, 'unMute', [], slot.slotId);
+        sendYouTubeCommand(iframe, 'setVolume', [slot.volume], slot.slotId);
+      }
+    },
+    [],
+  );
+
+  // Sync audio changes immediately
+  useEffect(() => {
+    for (const slot of activeSlots) {
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      if (iframe) applySlotAudio(slot, iframe);
+    }
+  }, [activeSlots, viewMuted, applySlotAudio]);
+
+  // Clean up maps/timers for removed slots
+  useEffect(() => {
+    setPlayerStates((prev) => {
+      let changed = false;
+      const next: Record<string, number> = {};
+      for (const k of Object.keys(prev)) {
+        if (activeSlotIdSet.has(k)) next[k] = prev[k];
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    setCompletedLoops((prev) => {
+      let changed = false;
+      const next: Record<string, number> = {};
+      for (const k of Object.keys(prev)) {
+        if (activeSlotIdSet.has(k)) next[k] = prev[k];
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    setLoopDoneMap((prev) => {
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      for (const k of Object.keys(prev)) {
+        if (activeSlotIdSet.has(k)) next[k] = prev[k];
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+
+    for (const key of Object.keys(handshakeTimersRef.current)) {
+      if (!activeSlotIdSet.has(key)) {
+        for (const t of handshakeTimersRef.current[key]) window.clearTimeout(t);
+        delete handshakeTimersRef.current[key];
+      }
+    }
+    for (const key of Array.from(autoPlayCapturedRef.current.keys())) {
+      if (!activeSlotIdSet.has(key)) {
+        autoPlayCapturedRef.current.delete(key);
+      }
+    }
+    if (activeSlots.length === 0) {
+      setViewMuted(false);
+      setAllPaused(false);
+      setSavingPlaylist(false);
+      pausedSlotIdsRef.current = [];
+    }
+  }, [activeSlotIdSet, activeSlots.length]);
+
+  useEffect(() => {
+    return () => {
+      for (const timers of Object.values(handshakeTimersRef.current)) {
+        for (const t of timers) window.clearTimeout(t);
+      }
+      handshakeTimersRef.current = {};
+    };
+  }, []);
+
+  // YouTube message listener for live state + infinite/count loops
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      const parsed = parseYouTubeMessage(event);
+      if (!parsed) return;
+
+      let matchedSlotId: string | null = null;
+      for (const [slotId, iframe] of Object.entries(iframeRefs.current)) {
+        if (iframe && iframe.contentWindow && iframe.contentWindow === event.source) {
+          matchedSlotId = slotId;
+          break;
+        }
+      }
+      if (!matchedSlotId) return;
+
+      if (handshakeTimersRef.current[matchedSlotId]) {
+        for (const timer of handshakeTimersRef.current[matchedSlotId]) {
+          window.clearTimeout(timer);
+        }
+        delete handshakeTimersRef.current[matchedSlotId];
+      }
+
+      if (parsed.playerState !== undefined) {
+        const nextState = parsed.playerState;
+        const slot = activeSlotsRef.current.find((sl) => sl.slotId === matchedSlotId);
+        const iframe = iframeRefs.current[matchedSlotId] || null;
+
+        if (nextState === 1 || nextState === 3) {
+          setAllPaused(false);
+          if (slot && iframe) applySlotAudio(slot, iframe);
+        } else if (nextState === 0 && slot) {
+          const nextCount = (completedLoopsRef.current[matchedSlotId] || 0) + 1;
+          completedLoopsRef.current = {
+            ...completedLoopsRef.current,
+            [matchedSlotId]: nextCount,
+          };
+          setCompletedLoops((prev) => ({
+            ...prev,
+            [matchedSlotId!]: nextCount,
+          }));
+
+          if (slot.loopMode === 'infinite' || nextCount < slot.loopCount) {
+            setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: false }));
+            sendYouTubeCommand(iframe, 'seekTo', [0, true], slot.slotId);
+            sendYouTubeCommand(iframe, 'playVideo', [], slot.slotId);
+            applySlotAudio(slot, iframe);
+          } else {
+            setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: true }));
+            sendYouTubeCommand(iframe, 'pauseVideo', [], slot.slotId);
+          }
+        }
+
+        setPlayerStates((prev) =>
+          prev[matchedSlotId!] === nextState
+            ? prev
+            : { ...prev, [matchedSlotId!]: nextState },
+        );
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [applySlotAudio]);
+
+  const handleIframeLoad = useCallback(
+    (slot: StackSlot, iframe: HTMLIFrameElement | null) => {
+      if (!iframe) return;
+      const slotId = slot.slotId;
+      if (handshakeTimersRef.current[slotId]) {
+        for (const t of handshakeTimersRef.current[slotId]) window.clearTimeout(t);
+      }
+
+      registerYouTubeListener(iframe, slotId);
+      applySlotAudio(slot, iframe);
+
+      const shouldAutoPlay = autoPlayCapturedRef.current.get(slotId) ?? false;
+      if (shouldAutoPlay && isVaultActive) {
+        sendYouTubeCommand(iframe, 'playVideo', [], slotId);
+        setPlayerStates((prev) => ({ ...prev, [slotId]: 1 }));
+      }
+
+      const delays = [450, 1100, 2200, 4000, 7000];
+      handshakeTimersRef.current[slotId] = delays.map((delayMs) =>
+        window.setTimeout(() => {
+          const el = iframeRefs.current[slotId] || iframe;
+          registerYouTubeListener(el, slotId);
+          const latestSlot =
+            activeSlotsRef.current.find((sl) => sl.slotId === slotId) || slot;
+          applySlotAudio(latestSlot, el);
+        }, delayMs),
+      );
+    },
+    [applySlotAudio, isVaultActive],
+  );
+
+  const pauseAll = useCallback((silent = false) => {
+    const current = activeSlotsRef.current;
+    if (current.length === 0) return;
+    const playingIds = current
+      .filter((sl) => {
+        const st = playerStatesRef.current[sl.slotId];
+        return st === 1 || st === 3;
+      })
+      .map((sl) => sl.slotId);
+    if (playingIds.length > 0) {
+      pausedSlotIdsRef.current = playingIds;
+    }
+    for (const sl of current) {
+      const iframe = iframeRefs.current[sl.slotId] || null;
+      if (iframe) sendYouTubeCommand(iframe, 'pauseVideo', [], sl.slotId);
+    }
+    allPausedRef.current = true;
+    setAllPaused(true);
+    setPlayerStates((prev) => {
+      const next = { ...prev };
+      for (const sl of current) {
+        if (next[sl.slotId] === 1 || next[sl.slotId] === 3) {
+          next[sl.slotId] = 2;
+        }
+      }
+      return next;
+    });
+    if (!silent) onNotify?.('Paused Vault streams');
+  }, [onNotify]);
+
+  const playAll = useCallback((silent = false) => {
+    const current = activeSlotsRef.current;
+    if (current.length === 0) return;
+    const validIds = new Set(current.map((sl) => sl.slotId));
+    const savedTargets = pausedSlotIdsRef.current.filter((id) => validIds.has(id));
+    const targets =
+      savedTargets.length > 0 ? savedTargets : current.map((sl) => sl.slotId);
+
+    const resetIds: string[] = [];
+    for (const slotId of targets) {
+      const slot = current.find((sl) => sl.slotId === slotId);
+      const iframe = iframeRefs.current[slotId] || null;
+      if (!slot || !iframe) continue;
+      if (
+        slot.loopMode === 'count' &&
+        (completedLoopsRef.current[slotId] || 0) >= slot.loopCount
+      ) {
+        resetIds.push(slotId);
+        sendYouTubeCommand(iframe, 'seekTo', [0, true], slotId);
+      }
+      sendYouTubeCommand(iframe, 'playVideo', [], slotId);
+      applySlotAudio(slot, iframe);
+    }
+    if (resetIds.length > 0) {
+      const nextLoops = { ...completedLoopsRef.current };
+      for (const id of resetIds) nextLoops[id] = 0;
+      completedLoopsRef.current = nextLoops;
+      setCompletedLoops(nextLoops);
+      setLoopDoneMap((prev) => {
+        const next = { ...prev };
+        for (const id of resetIds) next[id] = false;
+        return next;
+      });
+    }
+    allPausedRef.current = false;
+    setAllPaused(false);
+    setPlayerStates((prev) => {
+      const next = { ...prev };
+      for (const id of targets) next[id] = 1;
+      return next;
+    });
+    if (!silent) onNotify?.('Playing Vault streams');
+  }, [applySlotAudio, onNotify]);
+
+  // Pause automatically whenever user leaves Vault View
+  const wasVaultActiveRef = useRef(isVaultActive);
+  useEffect(() => {
+    if (wasVaultActiveRef.current && !isVaultActive) {
+      pauseAll(true);
+    }
+    wasVaultActiveRef.current = isVaultActive;
+  }, [isVaultActive, pauseAll]);
+
+  const playingCount = useMemo(
+    () =>
+      activeSlots.filter((sl) => {
+        const st = playerStates[sl.slotId];
+        return st === 1 || st === 3;
+      }).length,
+    [activeSlots, playerStates],
+  );
+  const isAnyPlaying = playingCount > 0;
+  const isEffectivelyAllPaused = allPaused || (!isAnyPlaying && activeSlots.length > 0);
+
+  const allIndividuallyMuted = useMemo(
+    () =>
+      activeSlots.length > 0 &&
+      activeSlots.every((sl) => sl.muted || sl.volume === 0),
+    [activeSlots],
+  );
+  const allActiveMuted = viewMuted || allIndividuallyMuted;
+
+  const handleTogglePauseAll = () => {
+    if (isAnyPlaying && !allPaused) {
+      pauseAll(false);
+    } else {
+      playAll(false);
+    }
+  };
+
+  const handleToggleMuteAll = () => {
+    if (activeSlots.length === 0) return;
+    if (!allActiveMuted) {
+      setViewMuted(true);
+      for (const sl of activeSlots) {
+        const iframe = iframeRefs.current[sl.slotId] || null;
+        if (iframe) sendYouTubeCommand(iframe, 'mute', [], sl.slotId);
+      }
+      onNotify?.('Muted all Vault players');
+      return;
+    }
+
+    setViewMuted(false);
+    if (allIndividuallyMuted) {
+      onUpdateAllSlots((sl) => ({
+        ...sl,
+        muted: false,
+        volume: sl.volume === 0 ? 50 : sl.volume,
+      }));
+    } else {
+      for (const sl of activeSlots) {
+        const iframe = iframeRefs.current[sl.slotId] || null;
+        if (iframe && !sl.muted && sl.volume > 0) {
+          sendYouTubeCommand(iframe, 'unMute', [], sl.slotId);
+          sendYouTubeCommand(iframe, 'setVolume', [sl.volume], sl.slotId);
+        }
+      }
+    }
+    onNotify?.('Unmuted Vault players');
+  };
+
+  const handleToggleSlotPlayPause = (slot: StackSlot) => {
+    const iframe = iframeRefs.current[slot.slotId] || null;
+    if (!iframe) return;
+    const st = playerStates[slot.slotId];
+    const playing = st === 1 || st === 3;
+    if (playing) {
+      sendYouTubeCommand(iframe, 'pauseVideo', [], slot.slotId);
+      setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+    } else {
+      if (
+        slot.loopMode === 'count' &&
+        (completedLoopsRef.current[slot.slotId] || 0) >= slot.loopCount
+      ) {
+        const nextLoops = { ...completedLoopsRef.current, [slot.slotId]: 0 };
+        completedLoopsRef.current = nextLoops;
+        setCompletedLoops(nextLoops);
+        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+        sendYouTubeCommand(iframe, 'seekTo', [0, true], slot.slotId);
+      }
+      sendYouTubeCommand(iframe, 'playVideo', [], slot.slotId);
+      applySlotAudio(slot, iframe);
+      setAllPaused(false);
+      setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+    }
+  };
+
+  if (activeSlots.length === 0) {
+    return null;
+  }
+
+  return (
+    <section
+      aria-label="Vault Now Playing"
+      className="rounded-xl border overflow-hidden"
+      style={{
+        backgroundColor: 'var(--bg-surface-subtle)',
+        borderColor: 'var(--border-subtle)',
+      }}
+    >
+      {/* Section Header & Bar Controls */}
+      <div
+        className={`px-2.5 py-2 flex items-center justify-between gap-2 flex-wrap ${
+          isCollapsed ? '' : 'border-b'
+        }`}
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{
+              backgroundColor: isAnyPlaying ? 'var(--accent)' : 'var(--text-muted)',
+            }}
+          />
+          <span
+            className="text-xs font-semibold tracking-tight"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Now Playing
+          </span>
+          <span
+            className="text-xs font-mono tabular-nums"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {activeSlots.length}
+            {isAnyPlaying ? ` · ${playingCount} active` : ''}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={handleTogglePauseAll}
+            className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+            style={{
+              backgroundColor: isEffectivelyAllPaused
+                ? 'var(--accent-soft)'
+                : 'var(--bg-surface)',
+              borderColor: isEffectivelyAllPaused
+                ? 'var(--accent)'
+                : 'var(--border-subtle)',
+              color: isEffectivelyAllPaused
+                ? 'var(--accent)'
+                : 'var(--text-secondary)',
+            }}
+          >
+            {isEffectivelyAllPaused ? (
+              <Play className="w-3 h-3 fill-current" />
+            ) : (
+              <Pause className="w-3 h-3 fill-current" />
+            )}
+            <span>{isEffectivelyAllPaused ? 'Play All' : 'Pause All'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleMuteAll}
+            className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+            style={{
+              backgroundColor: allActiveMuted
+                ? 'var(--bg-surface-subtle)'
+                : 'var(--bg-surface)',
+              borderColor: allActiveMuted ? 'var(--danger)' : 'var(--border-subtle)',
+              color: allActiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
+            }}
+          >
+            {allActiveMuted ? (
+              <VolumeX className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+            <span>{allActiveMuted ? 'Unmute All' : 'Mute All'}</span>
+          </button>
+
+          {onSaveAsPlaylist &&
+            (savingPlaylist ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed =
+                    playlistDraft.trim() ||
+                    `Vault Mix · ${new Date().toLocaleDateString()}`;
+                  onSaveAsPlaylist(
+                    trimmed,
+                    activeSlots.map((sl) => sl.streamId),
+                    activeSlots,
+                  );
+                  setSavingPlaylist(false);
+                  setPlaylistDraft('');
+                }}
+                className="inline-flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={playlistDraft}
+                  onChange={(e) => setPlaylistDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setSavingPlaylist(false);
+                    }
+                  }}
+                  placeholder="Playlist name…"
+                  className="h-7 w-36 sm:w-44 px-2 rounded-lg border text-xs outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="h-7 px-2.5 rounded-lg text-xs font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSavingPlaylist(false)}
+                  className="h-7 w-7 rounded-lg border inline-flex items-center justify-center cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-muted)',
+                  }}
+                  aria-label="Cancel save playlist"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setPlaylistDraft(`Vault Mix · ${new Date().toLocaleDateString()}`);
+                  setSavingPlaylist(true);
+                }}
+                className="h-7 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent)',
+                  color: 'var(--accent)',
+                }}
+                title="Save active Vault players as a Streamer playlist"
+              >
+                <ListMusic className="w-3.5 h-3.5" />
+                <span>Save as Playlist</span>
+              </button>
+            ))}
+
+          <button
+            type="button"
+            onClick={onClearAll}
+            className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+            title="Stop and clear all Now Playing cards"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Clear All</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsCollapsed((prev) => !prev)}
+            className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+            aria-expanded={!isCollapsed}
+            title={
+              isCollapsed
+                ? 'Show horizontal player cards'
+                : 'Collapse horizontal player cards (keeps playing)'
+            }
+          >
+            {isCollapsed ? (
+              <ChevronDown className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronUp className="w-3.5 h-3.5" />
+            )}
+            <span>{isCollapsed ? 'Expand' : 'Collapse'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Horizontal Card Strip: keep mounted in DOM via `hidden` when collapsed so audio keeps playing */}
+      <div
+        className={
+          isCollapsed
+            ? 'hidden'
+            : 'p-2.5 flex items-stretch gap-2.5 overflow-x-auto'
+        }
+      >
+        {domOrderedSlots.map((slot) => {
+          const stream = streamById.get(slot.streamId);
+          if (!stream) return null;
+          if (!autoPlayCapturedRef.current.has(slot.slotId)) {
+            autoPlayCapturedRef.current.set(
+              slot.slotId,
+              autoPlaySlotIds.has(slot.slotId),
+            );
+          }
+          const st = playerStates[slot.slotId];
+          const isPlaying = st === 1 || st === 3;
+          return (
+            <CompactVaultPlayerCard
+              key={slot.slotId}
+              slot={slot}
+              stream={stream}
+              orderIndex={slotOrderById.get(slot.slotId) ?? 0}
+              autoPlayOnMount={autoPlayCapturedRef.current.get(slot.slotId) ?? false}
+              isPlaying={isPlaying}
+              isGloballyMuted={viewMuted}
+              completedLoops={completedLoops[slot.slotId] ?? 0}
+              loopTargetReached={Boolean(loopDoneMap[slot.slotId])}
+              iframeRef={(el) => {
+                iframeRefs.current[slot.slotId] = el;
+              }}
+              onIframeLoad={(iframe) => handleIframeLoad(slot, iframe)}
+              onTogglePlayPause={() => handleToggleSlotPlayPause(slot)}
+              onToggleMute={() => {
+                if (viewMuted && !slot.muted && slot.volume > 0) {
+                  setViewMuted(false);
+                } else {
+                  onUpdateSlot(slot.slotId, {
+                    muted: !slot.muted,
+                    volume: slot.muted && slot.volume === 0 ? 50 : slot.volume,
+                  });
+                }
+              }}
+              onChangeVolume={(volume) => {
+                const clamped = Math.max(0, Math.min(100, Math.round(volume)));
+                if (viewMuted && clamped > 0) {
+                  setViewMuted(false);
+                }
+                onUpdateSlot(slot.slotId, {
+                  volume: clamped,
+                  muted: clamped === 0,
+                });
+              }}
+              onSetLoopMode={(mode) => {
+                onUpdateSlot(slot.slotId, { loopMode: mode });
+                setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+              }}
+              onChangeLoopCount={(count) => {
+                onUpdateSlot(slot.slotId, { loopMode: 'count', loopCount: count });
+                setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+              }}
+              onResetLoop={() => {
+                const nextLoops = { ...completedLoopsRef.current, [slot.slotId]: 0 };
+                completedLoopsRef.current = nextLoops;
+                setCompletedLoops(nextLoops);
+                setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+              }}
+              onRemove={() => onRemoveSlot(slot.slotId)}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
+};

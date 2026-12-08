@@ -32,7 +32,6 @@ export type VaultScope =
   | { kind: 'in-grid' }
   | { kind: 'favorites' }
   | { kind: 'top-rated' }
-  | { kind: 'vault-played' }
   | { kind: 'channels' }
   | { kind: 'folder'; folderId: string }
   | { kind: 'topic'; topic: string }
@@ -44,7 +43,6 @@ interface StreamVaultSidebarProps {
   topicIcons?: Record<string, string>;
   topicOrder?: string[];
   activeIdSet: Set<string>;
-  playedCount?: number;
   scope: VaultScope;
   selectedTags: string[];
   isMobileDrawer?: boolean;
@@ -122,7 +120,6 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
   topicIcons = {},
   topicOrder = [],
   activeIdSet,
-  playedCount = 0,
   scope,
   selectedTags,
   isMobileDrawer = false,
@@ -691,7 +688,6 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
             { id: 'in-grid' as const, label: 'In Live Grid', icon: Radio, count: counts.inGrid },
             { id: 'favorites' as const, label: 'Favorites', icon: Star, count: counts.favorites },
             { id: 'top-rated' as const, label: 'Top Rated (4+)', icon: Star, count: counts.topRated },
-            { id: 'vault-played' as const, label: 'Vault Player', icon: Play, count: playedCount },
           ].map((item) => {
             const Icon = item.icon;
             const active = scope.kind === item.id;
