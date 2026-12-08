@@ -1512,6 +1512,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const splitListScrollRef = useRef<HTMLDivElement | null>(null);
+  const splitDetailScrollRef = useRef<HTMLDivElement | null>(null);
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const dockScrollRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -2677,6 +2678,8 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     onReorderChannels: handleReorderChannels,
   });
 
+  const isChannelsSplitMode = scope.kind === 'channels' && channelsViewMode === 'split';
+
   const {
     isDraggingStreams,
     activeDropTarget,
@@ -2702,7 +2705,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
     streams,
     selectedIds: selectedStreamIds,
     allowReorder: !(scope.kind === 'all' && groupBy !== 'none'),
-    mainScrollRef,
+    mainScrollRef: isChannelsSplitMode ? splitDetailScrollRef : mainScrollRef,
     sidebarScrollRef,
     dockScrollRef,
     onDropToFolder: handleDropToFolder,
@@ -4970,9 +4973,13 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
         <div
           ref={mainScrollRef}
           onScroll={handleMainScroll}
-          className={`flex-1 overflow-y-auto px-3 sm:px-6 py-4 ${
-            isDraggingStreams ? 'pb-40' : ''
-          }`}
+          className={
+            isChannelsSplitMode
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden px-3 sm:px-6 pt-3 pb-3 sm:py-4'
+              : `flex-1 overflow-y-auto px-3 sm:px-6 py-4 ${
+                  isDraggingStreams ? 'pb-40' : ''
+                }`
+          }
         >
           {scope.kind === 'channels' ? (
             <StreamChannelsOverview
@@ -5004,6 +5011,7 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
               shouldSuppressChannelClick={shouldSuppressChannelClick}
               mainScrollRef={mainScrollRef}
               splitListScrollRef={splitListScrollRef}
+              splitDetailScrollRef={splitDetailScrollRef}
               onToggleSelectStream={toggleSelectStream}
               onToggleSelectChannel={toggleSelectChannel}
               onSelectAllChannels={() =>
