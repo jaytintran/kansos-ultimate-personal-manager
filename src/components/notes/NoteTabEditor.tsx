@@ -67,6 +67,11 @@ import { IconPickerPopover } from "../IconPicker";
 import type { NotesScope } from "./NotesLeftSidebar";
 import { TruncatedNoteTitle } from "./TruncatedNoteTitle";
 import {
+  applyEditorSearchHighlight,
+  clearEditorSearchHighlight,
+  type NoteSearchHighlightRequest,
+} from "./searchHighlightExtension";
+import {
   DesktopFloatingToc,
   MobileStickyTocBar,
   MobileTocBottomSheet,
@@ -211,6 +216,8 @@ interface NoteTabEditorProps {
   onRequestDelete: (note: Entry) => void;
   onDuplicateNote?: (note: Entry) => void;
   onRestoreNote: (noteId: string) => void;
+  searchHighlightRequest?: NoteSearchHighlightRequest | null;
+  onClearSearchHighlight?: (nonce: number) => void;
 }
 
 function buildNoteMetaSnapshot(src: {
@@ -261,6 +268,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onRequestDelete,
   onDuplicateNote,
   onRestoreNote,
+  searchHighlightRequest = null,
+  onClearSearchHighlight,
 }) => {
   const { workspace, updateEntry, addNotePage, pushToast } = useWorkspace();
   const { content: resolvedContent, isLoading: isBodyLoading } =
@@ -462,6 +471,33 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       editorInstance.off("blur", flushBodySave);
     };
   }, [editorInstance, flushBodySave]);
+
+  const appliedSearchNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!editorInstance || editorInstance.isDestroyed) return;
+    if (!searchHighlightRequest || searchHighlightRequest.noteId !== note.id) {
+      appliedSearchNonceRef.current = null;
+      clearEditorSearchHighlight(editorInstance);
+      return;
+    }
+    if (isBodyLoading) return;
+    if (!content && Boolean(resolvedContent)) return;
+    if (appliedSearchNonceRef.current === searchHighlightRequest.nonce) return;
+
+    appliedSearchNonceRef.current = searchHighlightRequest.nonce;
+    const reqNonce = searchHighlightRequest.nonce;
+    applyEditorSearchHighlight(editorInstance, searchHighlightRequest, () => {
+      onClearSearchHighlight?.(reqNonce);
+    });
+  }, [
+    editorInstance,
+    searchHighlightRequest,
+    note.id,
+    isBodyLoading,
+    content,
+    resolvedContent,
+    onClearSearchHighlight,
+  ]);
 
   // Persist properties open/collapsed preference locally
   useEffect(() => {

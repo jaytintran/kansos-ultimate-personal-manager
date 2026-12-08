@@ -73,6 +73,7 @@ import {
   parseNotebookTabKey,
 } from "../components/notes/NotesTabStrip";
 import { NotesQuickSwitcherModal } from "../components/notes/NotesQuickSwitcherModal";
+import type { NoteSearchHighlightRequest } from "../components/notes/searchHighlightExtension";
 import { TimelineNotesCanvas } from "../components/notes/TimelineNotesCanvas";
 import { NoteGridCard } from "../components/notes/NoteGridCard";
 import {
@@ -456,6 +457,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
     ts: number;
   } | null>(null);
   const hasReconciledInitialTabRef = useRef(false);
+  const searchHighlightNonceRef = useRef(1);
+  const [searchHighlightRequest, setSearchHighlightRequest] =
+    useState<NoteSearchHighlightRequest | null>(null);
+  const handleClearSearchHighlight = useCallback((nonce: number) => {
+    setSearchHighlightRequest((prev) =>
+      prev && prev.nonce === nonce ? null : prev,
+    );
+  }, []);
   const [search, setSearch] = useState("");
   const [selectedTag, setSelectedTag] = useState<string>("all");
 
@@ -1788,9 +1797,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const handleOpenNoteById = useCallback(
     (
       noteId: string,
-      options?: { newTab?: boolean; activate?: boolean; preview?: boolean },
+      options?: {
+        newTab?: boolean;
+        activate?: boolean;
+        preview?: boolean;
+        preserveSearchHighlight?: boolean;
+      },
     ) => {
       if (!anyNoteById.has(noteId)) return;
+      if (!options?.preserveSearchHighlight) {
+        setSearchHighlightRequest(null);
+      }
       const currOpen = openTabIdsRef.current;
       const currPreview = previewTabKeyRef.current;
 
@@ -1919,6 +1936,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleCloseTab = useCallback((tabKey: string) => {
     lastCanvasNoteOpenRef.current = null;
+    setSearchHighlightRequest((prev) =>
+      prev && prev.noteId === tabKey ? null : prev,
+    );
     if (previewTabKeyRef.current === tabKey) {
       const permanentTabs = [
         ...pinnedScopeKeysRef.current,
@@ -3972,6 +3992,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   archiveNotePage(noteId, false, "promote");
                   pushToast("Note restored", "success");
                 }}
+                searchHighlightRequest={searchHighlightRequest}
+                onClearSearchHighlight={handleClearSearchHighlight}
               />
               <NoteTabEditor
                 key={`split-${splitTabNote.id}`}
@@ -4002,6 +4024,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   archiveNotePage(noteId, false, "promote");
                   pushToast("Note restored", "success");
                 }}
+                searchHighlightRequest={searchHighlightRequest}
+                onClearSearchHighlight={handleClearSearchHighlight}
               />
             </div>
           ) : (
@@ -4038,6 +4062,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   archiveNotePage(noteId, false, "promote");
                   pushToast("Note restored", "success");
                 }}
+                searchHighlightRequest={searchHighlightRequest}
+                onClearSearchHighlight={handleClearSearchHighlight}
               />
             )
           ) : (
@@ -8170,13 +8196,27 @@ export const NotesView: React.FC<NotesViewProps> = ({
         unfiledCount={notebookCounts.unfiled}
         notebooks={notebooks}
         onSelectScope={handleSelectScope}
-        onOpenNote={(noteId, opts) =>
+        onOpenNote={(noteId, opts) => {
+          if (opts?.searchHighlight?.query.trim()) {
+            const nextNonce = searchHighlightNonceRef.current++;
+            setSearchHighlightRequest({
+              noteId,
+              query: opts.searchHighlight.query,
+              targetMatchIndex: opts.searchHighlight.targetMatchIndex,
+              targetSnippetText: opts.searchHighlight.targetSnippetText,
+              targetSnippetOrdinal: opts.searchHighlight.targetSnippetOrdinal,
+              nonce: nextNonce,
+            });
+          } else {
+            setSearchHighlightRequest(null);
+          }
           handleOpenNoteById(noteId, {
             newTab: opts?.newTab,
             activate: opts?.newTab ? false : true,
             preview: opts?.preview,
-          })
-        }
+            preserveSearchHighlight: Boolean(opts?.searchHighlight?.query.trim()),
+          });
+        }}
       />
 
       <NoteTemplateModal

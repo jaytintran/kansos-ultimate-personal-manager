@@ -1020,6 +1020,23 @@
   text-decoration-color: var(--accent);
 }
 
+.kanso-tiptap .ProseMirror .kanso-search-hit {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text-primary);
+  border-radius: 3px;
+  padding: 0.04em 0.08em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+}
+
+.kanso-tiptap .ProseMirror .kanso-search-hit-target {
+  background-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1px;
+  font-weight: 500;
+}
+
 .kanso-callout-body p:last-child,
 .kanso-toggle-body p:last-child,
 .kanso-column-cell p:last-child {

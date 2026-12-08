@@ -2,14 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import {
   Archive,
-  ArrowLeft,
   BookOpen,
   CalendarDays,
   ChevronDown,
   ChevronRight,
   Copy,
   CornerLeftUp,
-  Crosshair,
   ExternalLink,
   FolderOpen,
   FolderPlus,
@@ -25,7 +23,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { DynamicIcon, NotePageIcon } from "../IconLibrary";
+import { NotePageIcon } from "../IconLibrary";
 import {
   buildNoteChildrenMap,
   buildNotebookChildrenMap,
@@ -226,9 +224,6 @@ const NotesWorkspaceTreeBody: React.FC<
 
   const [expandedNodes, setExpandedNodes] =
     useState<Record<string, boolean>>(loadExpandedIds);
-  const [focusedNotebookId, setFocusedNotebookId] = useState<string | null>(
-    null,
-  );
   const [dropHighlightKey, setDropHighlightKey] = useState<string | null>(null);
   const [draggingNotebookHasParent, setDraggingNotebookHasParent] =
     useState(false);
@@ -268,7 +263,6 @@ const NotesWorkspaceTreeBody: React.FC<
 
   const dragNoteIdRef = useRef<string | null>(null);
   const dragNotebookIdRef = useRef<string | null>(null);
-  const activeNoteRowRef = useRef<HTMLDivElement | null>(null);
   const springExpandRef = useRef<{ key: string; timer: number } | null>(null);
   const peekTimerRef = useRef<number | null>(null);
 
@@ -338,17 +332,6 @@ const NotesWorkspaceTreeBody: React.FC<
     onCreateNote,
   };
 
-  const focusedNotebook = useMemo(
-    () => (focusedNotebookId ? notebookMap.get(focusedNotebookId) ?? null : null),
-    [focusedNotebookId, notebookMap],
-  );
-
-  useEffect(() => {
-    if (focusedNotebookId && !notebookMap.has(focusedNotebookId)) {
-      setFocusedNotebookId(null);
-    }
-  }, [focusedNotebookId, notebookMap]);
-
   useEffect(() => {
     return () => {
       if (springExpandRef.current) {
@@ -407,35 +390,6 @@ const NotesWorkspaceTreeBody: React.FC<
       return next;
     });
   }, []);
-
-  // Respect user-managed expansion states on navigation; only exit Focus Branch if needed and scroll visible row into view
-  useEffect(() => {
-    if (!activeCanvasNoteId) return;
-    const activeNote = noteMap.get(activeCanvasNoteId);
-    if (!activeNote) return;
-
-    // If a focus branch is active, exit it automatically if active canvas note lives outside that branch
-    if (focusedNotebookId) {
-      const inBranch =
-        activeNote.notebookId === focusedNotebookId ||
-        (activeNote.notebookId
-          ? getNotebookAncestorChain(activeNote.notebookId, notebookMap).some(
-              (anc) => anc.id === focusedNotebookId,
-            )
-          : false);
-      if (!inBranch) {
-        setFocusedNotebookId(null);
-      }
-    }
-
-    const timer = window.setTimeout(() => {
-      activeNoteRowRef.current?.scrollIntoView({
-        block: "nearest",
-        behavior: "smooth",
-      });
-    }, 40);
-    return () => window.clearTimeout(timer);
-  }, [activeCanvasNoteId, noteMap, notebookMap, focusedNotebookId]);
 
   const unfiledNotes = useMemo(
     () =>
@@ -862,15 +816,6 @@ const NotesWorkspaceTreeBody: React.FC<
     // Double-clicking a notebook does not pin or create a tab
   }, []);
 
-  const handleFocusNotebookBranch = useCallback(
-    (nbId: string) => {
-      setExpandedKeysTrue([`nb:${nbId}`]);
-      setFocusedNotebookId(nbId);
-      callbacksRef.current.onSelectScope({ kind: "notebook", notebookId: nbId });
-    },
-    [setExpandedKeysTrue],
-  );
-
   const handleCreateNoteInNotebook = useCallback(
     (nbId: string) => {
       setExpandedKeysTrue([`nb:${nbId}`]);
@@ -937,7 +882,6 @@ const NotesWorkspaceTreeBody: React.FC<
           }
           canRename={Boolean(onRenameNote)}
           canUpdateIcon={Boolean(onUpdateNoteIcon)}
-          activeRowRef={isActiveOnCanvas ? activeNoteRowRef : undefined}
           onToggleExpand={toggleExpanded}
           onMouseEnterRow={scheduleHoverPeek}
           onClearHoverPeek={clearHoverPeek}
@@ -1039,7 +983,6 @@ const NotesWorkspaceTreeBody: React.FC<
           onStartRename={handleStartNotebookRename}
           onSelectNotebookClick={handleSelectNotebookClick}
           onSelectNotebookDoubleClick={handleSelectNotebookDoubleClick}
-          onFocusNotebookBranch={handleFocusNotebookBranch}
           onCreateNoteInNotebook={handleCreateNoteInNotebook}
           onOpenMobileActionMenu={handleOpenMobileNotebookMenu}
         />
@@ -1122,22 +1065,6 @@ const NotesWorkspaceTreeBody: React.FC<
     rootPagesByNotebook,
     rootNotebooks,
   ]);
-
-  const focusedChildNotebooks = useMemo(() => {
-    if (!focusedNotebook) return [];
-    const children = notebookChildrenMap.get(focusedNotebook.id) ?? [];
-    return visibleSearchNotebookIds
-      ? children.filter((nb) => visibleSearchNotebookIds.has(nb.id))
-      : children;
-  }, [focusedNotebook, notebookChildrenMap, visibleSearchNotebookIds]);
-
-  const focusedRootPages = useMemo(() => {
-    if (!focusedNotebook) return [];
-    const pages = rootPagesByNotebook.get(focusedNotebook.id) ?? [];
-    return visibleSearchNoteIds
-      ? pages.filter((n) => visibleSearchNoteIds.has(n.id))
-      : pages;
-  }, [focusedNotebook, rootPagesByNotebook, visibleSearchNoteIds]);
 
   const smartViewItems = useMemo(() => {
     const base = [
@@ -1257,127 +1184,6 @@ const NotesWorkspaceTreeBody: React.FC<
           isTab ? "px-3.5 py-3.5 space-y-4" : "px-2 py-2.5 space-y-3"
         }`}
       >
-        {focusedNotebook ? (
-          /* Focus Branch Mode: Scoped Notebook Root */
-          <div className="space-y-2.5">
-            <div
-              onDragOver={(e) => {
-                if (!e.dataTransfer.types.includes("application/x-kanso-note-id"))
-                  return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "move";
-                setDropHighlightKey("focus:root");
-              }}
-              onDragLeave={() => {
-                setDropHighlightKey((prev) =>
-                  prev === "focus:root" ? null : prev,
-                );
-              }}
-              onDrop={(e) => {
-                if (!e.dataTransfer.types.includes("application/x-kanso-note-id"))
-                  return;
-                const noteId =
-                  e.dataTransfer.getData("application/x-kanso-note-id") ||
-                  dragNoteIdRef.current;
-                clearDragLocal();
-                if (!noteId) return;
-                e.preventDefault();
-                onMoveNoteToNotebook(noteId, focusedNotebook.id, {
-                  clearParent: true,
-                });
-              }}
-              className={`rounded-lg border p-2 space-y-1.5 transition-colors ${
-                dropHighlightKey === "focus:root"
-                  ? "ring-1 ring-[var(--accent)]"
-                  : ""
-              }`}
-              style={{
-                backgroundColor:
-                  dropHighlightKey === "focus:root"
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface-subtle)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setFocusedNotebookId(null)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline cursor-pointer"
-                style={{ color: "var(--accent)" }}
-              >
-                <ArrowLeft className="w-3 h-3" />
-                <span>All Workspace</span>
-              </button>
-
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSelectScope({
-                      kind: "notebook",
-                      notebookId: focusedNotebook.id,
-                    })
-                  }
-                  className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
-                >
-                  <DynamicIcon
-                    name={focusedNotebook.icon || "BookOpen"}
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--accent)" }}
-                  />
-                  <span
-                    className="text-xs font-semibold truncate"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {focusedNotebook.name}
-                  </span>
-                </button>
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onCreateNote({
-                        notebookId: focusedNotebook.id,
-                        parentId: null,
-                      })
-                    }
-                    title={`New note in ${focusedNotebook.name}`}
-                    className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onCreateNotebook(focusedNotebook.id)}
-                    title={`New sub-notebook in ${focusedNotebook.name}`}
-                    className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] cursor-pointer"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    <FolderPlus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {focusedChildNotebooks.length === 0 &&
-            focusedRootPages.length === 0 ? (
-              <p
-                className="px-2 py-2 text-xs"
-                style={{ color: "var(--text-muted)" }}
-              >
-                No pages inside this notebook yet.
-              </p>
-            ) : (
-              <div className="space-y-0.5">
-                {focusedChildNotebooks.map((childNb) =>
-                  renderNotebookNode(childNb, 0),
-                )}
-                {focusedRootPages.map((n) => renderPageNode(n, 0))}
-              </div>
-            )}
-          </div>
-        ) : (
           <>
             {/* Compact 2x2 Smart Views Grid */}
             {smartViewItems.length > 0 && (
@@ -1462,7 +1268,7 @@ const NotesWorkspaceTreeBody: React.FC<
                         style={{
                           backgroundColor: isUnfiledHover
                             ? "var(--accent-soft)"
-                            : "transparent",
+                            : undefined,
                           color:
                             active || isUnfiledHover
                               ? "var(--accent)"
@@ -1673,7 +1479,6 @@ const NotesWorkspaceTreeBody: React.FC<
               </div>
             )}
           </>
-        )}
       </div>
 
       {/* Pinned Bottom Utility Footer (Archive) */}
@@ -1691,13 +1496,7 @@ const NotesWorkspaceTreeBody: React.FC<
               : "min-h-[28px] px-2 py-1 text-[12.5px]"
           }`}
           style={{
-            backgroundColor: isArchiveActive
-              ? "color-mix(in srgb, var(--accent) 12%, transparent)"
-              : "transparent",
             color: isArchiveActive ? "var(--accent)" : "var(--text-secondary)",
-            boxShadow: isArchiveActive
-              ? "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)"
-              : undefined,
           }}
         >
           <span className="flex items-center gap-2 min-w-0">
@@ -1706,7 +1505,7 @@ const NotesWorkspaceTreeBody: React.FC<
               className={isArchiveActive ? "font-semibold" : "font-medium"}
               style={{
                 color: isArchiveActive
-                  ? "var(--text-primary)"
+                  ? "var(--accent)"
                   : "var(--text-secondary)",
               }}
             >
@@ -1929,21 +1728,6 @@ const NotesWorkspaceTreeBody: React.FC<
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = rowContextMenu.notebook;
-                    setRowContextMenu(null);
-                    setExpandedKeysTrue([`nb:${target.id}`]);
-                    setFocusedNotebookId(target.id);
-                    onSelectScope({ kind: "notebook", notebookId: target.id });
-                  }}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  <Crosshair className="w-3.5 h-3.5 opacity-75" />
-                  <span>Focus Branch in Sidebar</span>
-                </button>
                 {onPinScopeTab && (
                   <button
                     type="button"
@@ -2075,7 +1859,7 @@ const NotesWorkspaceTreeBody: React.FC<
                     ? Math.min(
                         Math.max(12, mobileActionMenu.y),
                         window.innerHeight -
-                          (mobileActionMenu.kind === "notebook" ? 260 : 150),
+                          (mobileActionMenu.kind === "notebook" ? 225 : 150),
                       )
                     : mobileActionMenu.y,
                 backgroundColor: "var(--bg-elevated)",
@@ -2097,22 +1881,6 @@ const NotesWorkspaceTreeBody: React.FC<
 
               {mobileActionMenu.kind === "notebook" ? (
                 <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      const target = mobileActionMenu.notebook;
-                      setMobileActionMenu(null);
-                      setExpandedKeysTrue([`nb:${target.id}`]);
-                      setFocusedNotebookId(target.id);
-                      onSelectScope({ kind: "notebook", notebookId: target.id });
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Crosshair className="w-3.5 h-3.5 opacity-75" />
-                    <span>Focus</span>
-                  </button>
                   <button
                     type="button"
                     role="menuitem"

@@ -20,6 +20,19 @@ import { isVisibleOnTimeline } from "../../utils/date";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import type { NotesScope } from "./NotesLeftSidebar";
 
+export interface QuickSwitcherSearchHighlight {
+  query: string;
+  targetMatchIndex: number;
+  targetSnippetText?: string;
+  targetSnippetOrdinal?: number;
+}
+
+interface MatchingSnippetItem {
+  text: string;
+  matchIndex: number;
+  snippetOrdinal: number;
+}
+
 interface QuickSwitcherItem {
   id: string;
   kind: "smart" | "notebook" | "note";
@@ -33,7 +46,7 @@ interface QuickSwitcherItem {
     className?: string;
     style?: React.CSSProperties;
   }>;
-  matchingParagraphs?: string[];
+  matchingSnippets?: MatchingSnippetItem[];
   tags?: string[];
   score?: number;
 }
@@ -55,7 +68,11 @@ interface NotesQuickSwitcherModalProps {
   ) => void;
   onOpenNote: (
     noteId: string,
-    options?: { newTab?: boolean; preview?: boolean },
+    options?: {
+      newTab?: boolean;
+      preview?: boolean;
+      searchHighlight?: QuickSwitcherSearchHighlight;
+    },
   ) => void;
 }
 
@@ -143,6 +160,9 @@ export const NotesQuickSwitcherModal: React.FC<
 }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [expandedSnippetNoteIds, setExpandedSnippetNoteIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -162,6 +182,7 @@ export const NotesQuickSwitcherModal: React.FC<
     if (!open) return;
     setQuery("");
     setSelectedIndex(0);
+    setExpandedSnippetNoteIds(new Set());
     const id = window.setTimeout(() => inputRef.current?.focus(), 10);
     return () => window.clearTimeout(id);
   }, [open]);
@@ -321,19 +342,41 @@ export const NotesQuickSwitcherModal: React.FC<
       const bodyRec = noteBodiesMap.get(note.id);
       const html = bodyRec?.content || getEffectiveEntryContent(note);
       const paragraphs = extractParagraphsFromNote(html, note.contentPreview);
-      const matchingParagraphs = paragraphs.filter((p) =>
-        p.toLowerCase().includes(normalizedQuery),
-      );
+      const matchingSnippets: MatchingSnippetItem[] = [];
+      const seenSnippetCounts = new Map<string, number>();
+      let runningMatchIndex = 0;
 
-      if (titleMatch || subtitleMatch || tagMatch || matchingParagraphs.length > 0) {
+      for (const para of paragraphs) {
+        const lowerPara = para.toLowerCase();
+        let occCount = 0;
+        let searchCursor = 0;
+        while (searchCursor <= lowerPara.length - normalizedQuery.length) {
+          const hit = lowerPara.indexOf(normalizedQuery, searchCursor);
+          if (hit === -1) break;
+          occCount += 1;
+          searchCursor = hit + Math.max(1, normalizedQuery.length);
+        }
+        if (occCount > 0) {
+          const snippetOrdinal = seenSnippetCounts.get(lowerPara) ?? 0;
+          seenSnippetCounts.set(lowerPara, snippetOrdinal + 1);
+          matchingSnippets.push({
+            text: para,
+            matchIndex: runningMatchIndex,
+            snippetOrdinal,
+          });
+          runningMatchIndex += occCount;
+        }
+      }
+
+      if (titleMatch || subtitleMatch || tagMatch || matchingSnippets.length > 0) {
         const score =
           (titleMatch ? 100 : 0) +
-          (matchingParagraphs.length > 0 ? 40 + Math.min(matchingParagraphs.length, 10) : 0) +
+          (matchingSnippets.length > 0 ? 40 + Math.min(matchingSnippets.length, 10) : 0) +
           (tagMatch ? 20 : 0) +
           (subtitleMatch ? 10 : 0);
         matched.push({
           ...item,
-          matchingParagraphs,
+          matchingSnippets,
           score,
         });
       }
@@ -346,6 +389,7 @@ export const NotesQuickSwitcherModal: React.FC<
 
   useEffect(() => {
     setSelectedIndex(0);
+    setExpandedSnippetNoteIds(new Set());
   }, [query]);
 
   useEffect(() => {
@@ -358,10 +402,23 @@ export const NotesQuickSwitcherModal: React.FC<
 
   if (!open) return null;
 
-  const activateItem = (item: QuickSwitcherItem, newTab = false) => {
+  const activateItem = (
+    item: QuickSwitcherItem,
+    newTab = false,
+    snippet?: MatchingSnippetItem,
+  ) => {
     onClose();
     if (item.kind === "note" && item.noteId) {
-      onOpenNote(item.noteId, { newTab });
+      const searchHighlight: QuickSwitcherSearchHighlight | undefined =
+        rawQuery.length > 0
+          ? {
+              query: rawQuery,
+              targetMatchIndex: snippet ? snippet.matchIndex : 0,
+              targetSnippetText: snippet?.text,
+              targetSnippetOrdinal: snippet?.snippetOrdinal ?? 0,
+            }
+          : undefined;
+      onOpenNote(item.noteId, { newTab, searchHighlight });
     } else if (item.scope) {
       onSelectScope(item.scope);
     }
@@ -472,19 +529,25 @@ export const NotesQuickSwitcherModal: React.FC<
             filteredItems.map((item, idx) => {
               const isSelected = idx === selectedIndex;
               const SmartIcon = item.smartIcon;
-              const matches = item.matchingParagraphs || [];
-              const visibleMatches = matches.slice(0, 3);
-              const extraMatchesCount = Math.max(0, matches.length - 3);
+              const matches = item.matchingSnippets || [];
+              const isSnippetsExpanded = Boolean(
+                item.noteId && expandedSnippetNoteIds.has(item.noteId),
+              );
+              const visibleMatches = isSnippetsExpanded
+                ? matches
+                : matches.slice(0, 3);
+              const extraMatchesCount = isSnippetsExpanded
+                ? 0
+                : Math.max(0, matches.length - 3);
 
               if (hasActiveQuery && item.kind === "note") {
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
+                    role="group"
                     data-qs-idx={idx}
                     onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={(e) => activateItem(item, e.ctrlKey || e.metaKey)}
-                    className="w-full rounded-xl border p-2.5 text-left transition-colors cursor-pointer space-y-1.5"
+                    className="w-full rounded-xl border p-2.5 text-left transition-colors space-y-1.5"
                     style={{
                       backgroundColor: isSelected
                         ? "var(--accent-soft)"
@@ -494,7 +557,11 @@ export const NotesQuickSwitcherModal: React.FC<
                         : "var(--border-subtle)",
                     }}
                   >
-                    <div className="flex items-center justify-between gap-2.5">
+                    <button
+                      type="button"
+                      onClick={(e) => activateItem(item, e.ctrlKey || e.metaKey)}
+                      className="w-full flex items-center justify-between gap-2.5 text-left cursor-pointer"
+                    >
                       <div className="flex items-center gap-2 min-w-0">
                         <NotePageIcon
                           icon={item.noteIcon}
@@ -541,37 +608,56 @@ export const NotesQuickSwitcherModal: React.FC<
                           />
                         )}
                       </div>
-                    </div>
+                    </button>
 
                     {visibleMatches.length > 0 && (
                       <div className="space-y-1 pl-6">
-                        {visibleMatches.map((para, pIdx) => (
-                          <p
+                        {visibleMatches.map((snippet, pIdx) => (
+                          <button
                             key={pIdx}
-                            className="text-[11.5px] leading-relaxed rounded-md px-2 py-1 border-l-2 line-clamp-2"
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              activateItem(
+                                item,
+                                e.ctrlKey || e.metaKey,
+                                snippet,
+                              );
+                            }}
+                            title="Jump to this section in note"
+                            className="w-full text-left text-[11.5px] leading-relaxed rounded-md px-2 py-1 border border-transparent hover:border-[var(--accent)]/45 hover:bg-[var(--bg-surface-hover)] transition-colors line-clamp-2 cursor-pointer"
                             style={{
                               backgroundColor: "var(--bg-canvas)",
-                              borderColor: "var(--accent)",
                               color: "var(--text-secondary)",
                             }}
                           >
-                            {renderHighlightedText(para, rawQuery)}
-                          </p>
+                            {renderHighlightedText(snippet.text, rawQuery)}
+                          </button>
                         ))}
-                        {extraMatchesCount > 0 && (
-                          <div
-                            className="text-[10.5px] font-mono tabular-nums pl-1"
-                            style={{ color: "var(--text-muted)" }}
+                        {extraMatchesCount > 0 && item.noteId && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const idToExpand = item.noteId!;
+                              setExpandedSnippetNoteIds((prev) => {
+                                const next = new Set(prev);
+                                next.add(idToExpand);
+                                return next;
+                              });
+                            }}
+                            className="text-[10.5px] font-mono tabular-nums pl-1 hover:underline cursor-pointer"
+                            style={{ color: "var(--accent)" }}
                           >
                             +{extraMatchesCount} more matching{" "}
                             {extraMatchesCount === 1
                               ? "paragraph"
                               : "paragraphs"}
-                          </div>
+                          </button>
                         )}
                       </div>
                     )}
-                  </button>
+                  </div>
                 );
               }
 

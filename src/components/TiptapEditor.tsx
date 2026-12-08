@@ -106,6 +106,7 @@ import {
   WikiLinkNode,
   markPendingToggleHeadingFocus,
 } from './notes/NoteTiptapExtensions';
+import { SearchHighlightExtension } from './notes/searchHighlightExtension';
 import {
   KansoTable,
   KansoTableView,
@@ -1705,6 +1706,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       WikiLinkNode,
       AiAnnotationMark,
       TabIndentExtension,
+      SearchHighlightExtension,
     ],
     content: content || '',
     editorProps: {
