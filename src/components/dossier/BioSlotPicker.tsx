@@ -60,7 +60,6 @@ interface BioSlotPickerProps {
 export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
   open,
   target,
-  anchorRect,
   bio,
   alreadySlottedIds,
   onClose,
@@ -232,17 +231,6 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
     return bio.customSections;
   }, [bio.customSections, target]);
 
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onResize = () => setIsDesktop(window.innerWidth >= 768);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
   if (!open || !target) return null;
 
   const sectionLabel =
@@ -260,47 +248,11 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 ? "Skills"
                 : "Custom Bio Items";
 
-  const isSkillsModal = target.kind === "skills";
-  const useDesktopPopover = isDesktop && Boolean(anchorRect) && !isSkillsModal;
-  let popoverStyle: React.CSSProperties | undefined;
-  if (useDesktopPopover && anchorRect && typeof window !== "undefined") {
-    const popWidth = Math.min(440, window.innerWidth - 24);
-    const popMaxHeight = Math.min(480, window.innerHeight - 32);
-    const left = Math.max(
-      12,
-      Math.min(anchorRect.right - popWidth, window.innerWidth - popWidth - 12),
-    );
-    const spaceBelow = window.innerHeight - anchorRect.bottom - 16;
-    const spaceAbove = anchorRect.top - 16;
-    const openAbove = spaceBelow < 280 && spaceAbove > spaceBelow;
-    popoverStyle = {
-      position: "fixed",
-      left: `${Math.round(left)}px`,
-      width: `${Math.round(popWidth)}px`,
-      maxHeight: `${Math.round(
-        openAbove ? Math.min(popMaxHeight, spaceAbove) : Math.min(popMaxHeight, Math.max(260, spaceBelow)),
-      )}px`,
-      ...(openAbove
-        ? { bottom: `${Math.round(window.innerHeight - anchorRect.top + 6)}px` }
-        : { top: `${Math.round(anchorRect.bottom + 6)}px` }),
-      backgroundColor: "var(--bg-elevated)",
-      borderColor: "var(--border-strong)",
-      color: "var(--text-primary)",
-      boxShadow: "var(--shadow-popover)",
-    };
-  }
-
   return (
     <div
-      className={
-        useDesktopPopover
-          ? "fixed inset-0 z-50"
-          : "fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-6"
-      }
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-6"
       style={{
-        backgroundColor: useDesktopPopover
-          ? "transparent"
-          : "rgba(0, 0, 0, 0.42)",
+        backgroundColor: "rgba(0, 0, 0, 0.42)",
       }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -308,35 +260,25 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
     >
       <div
         ref={panelRef}
-        className={
-          useDesktopPopover
-            ? "rounded-xl border flex flex-col overflow-hidden"
-            : isSkillsModal
-              ? "w-full md:w-[min(900px,92vw)] h-[86vh] md:h-[min(82vh,760px)] rounded-t-2xl md:rounded-xl border flex flex-col overflow-hidden shadow-2xl"
-              : "w-full md:max-w-[500px] h-[80vh] md:h-auto md:max-h-[78vh] rounded-t-2xl md:rounded-xl border flex flex-col overflow-hidden shadow-xl"
-        }
-        style={
-          useDesktopPopover
-            ? popoverStyle
-            : {
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-strong)",
-                color: "var(--text-primary)",
-              }
-        }
+        className="w-full md:w-[min(900px,92vw)] h-[86vh] md:h-[min(82vh,760px)] rounded-t-2xl md:rounded-xl border flex flex-col overflow-hidden shadow-2xl"
+        style={{
+          backgroundColor: "var(--bg-surface)",
+          borderColor: "var(--border-strong)",
+          color: "var(--text-primary)",
+        }}
         role="dialog"
         aria-label={`Slot ${sectionLabel} from Bio`}
       >
         {/* Top Header */}
         <div
-          className={`${isSkillsModal ? "px-5 py-3" : "px-3.5 py-2.5"} border-b flex items-center justify-between gap-3 shrink-0`}
+          className="px-5 py-3 border-b flex items-center justify-between gap-3 shrink-0"
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-surface-subtle)",
           }}
         >
           <div className="min-w-0">
-            <h3 className={`${isSkillsModal ? "text-sm" : "text-xs"} font-semibold truncate`}>
+            <h3 className="text-sm font-semibold truncate">
               Slot from Bio · {sectionLabel}
             </h3>
           </div>
@@ -494,218 +436,236 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-5 space-y-3">
           {target.kind === "header" && (
             <>
-              {sortedHeaders.length === 0 && (
+              {sortedHeaders.length === 0 ? (
                 <EmptyPickerState label="No matching header profiles in Bio yet." />
-              )}
-              {sortedHeaders.map((h) => {
-                const isActive = alreadySlottedIds.has(h.id);
-                return (
-                  <button
-                    key={h.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectHeader?.(h);
-                      onClose();
-                    }}
-                    className="w-full text-left p-3 rounded-lg border transition-colors cursor-pointer flex items-start justify-between gap-3 hover:opacity-95"
-                    style={{
-                      backgroundColor: isActive ? "var(--bg-elevated)" : "var(--bg-canvas)",
-                      borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      {h.photoUrl && (
-                        <img
-                          src={h.photoUrl}
-                          alt={h.fullName || "Profile"}
-                          referrerPolicy="no-referrer"
-                          className="w-9 h-9 rounded-full object-cover shrink-0 border"
-                          style={{ borderColor: "var(--border-subtle)" }}
-                        />
-                      )}
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2 text-xs">
-                          {h.pinned && (
-                            <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {sortedHeaders.map((h) => {
+                    const isActive = alreadySlottedIds.has(h.id);
+                    return (
+                      <button
+                        key={h.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectHeader?.(h);
+                          onClose();
+                        }}
+                        className="w-full text-left p-3.5 rounded-lg border transition-colors cursor-pointer flex items-start justify-between gap-3 hover:opacity-95"
+                        style={{
+                          backgroundColor: isActive ? "var(--bg-elevated)" : "var(--bg-canvas)",
+                          borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
+                        }}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          {h.photoUrl && (
+                            <img
+                              src={h.photoUrl}
+                              alt={h.fullName || "Profile"}
+                              referrerPolicy="no-referrer"
+                              className="w-9 h-9 rounded-full object-cover shrink-0 border"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            />
                           )}
-                          <span className="font-semibold text-sm truncate" style={{ color: "var(--text-primary)" }}>
-                            {h.label || h.fullName || "Header Profile"}
-                          </span>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 text-xs">
+                              {h.pinned && (
+                                <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
+                              )}
+                              <span className="font-semibold text-sm truncate" style={{ color: "var(--text-primary)" }}>
+                                {h.label || h.fullName || "Header Profile"}
+                              </span>
+                            </div>
+                            <div className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
+                              {h.fullName} {h.headline ? `· ${h.headline}` : ""}
+                            </div>
+                            <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                              {[h.email, h.phone, h.location].filter(Boolean).join(" · ")}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
-                          {h.fullName} {h.headline ? `· ${h.headline}` : ""}
-                        </div>
-                        <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                          {[h.email, h.phone, h.location].filter(Boolean).join(" · ")}
-                        </div>
-                      </div>
-                    </div>
-                    <span
-                      className="text-xs font-medium shrink-0 mt-0.5 inline-flex items-center gap-1"
-                      style={{ color: isActive ? "var(--accent)" : "var(--text-muted)" }}
-                    >
-                      {isActive ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                      <span>{isActive ? "Active" : "Use"}</span>
-                    </span>
-                  </button>
-                );
-              })}
+                        <span
+                          className="text-xs font-medium shrink-0 mt-0.5 inline-flex items-center gap-1"
+                          style={{ color: isActive ? "var(--accent)" : "var(--text-muted)" }}
+                        >
+                          {isActive ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                          <span>{isActive ? "Active" : "Use"}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </>
           )}
 
           {target.kind === "summary" && (
             <>
-              {sortedSummaries.length === 0 && (
+              {sortedSummaries.length === 0 ? (
                 <EmptyPickerState label="No matching summaries in Bio yet." />
-              )}
-              {sortedSummaries.map((s) => {
-                const slotted = alreadySlottedIds.has(s.id);
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => onSlotSummary?.(s)}
-                    className="w-full text-left p-3 rounded-lg border transition-colors cursor-pointer space-y-1.5"
-                    style={{
-                      backgroundColor: slotted ? "var(--bg-elevated)" : "var(--bg-canvas)",
-                      borderColor: slotted ? "var(--accent)" : "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {s.pinned && (
-                          <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
-                        )}
-                        <span className="text-xs font-semibold truncate">{s.titleTag || "Summary"}</span>
-                        {s.targetRole && (
-                          <span className="text-xs truncate" style={{ color: "var(--text-muted)" }}>
-                            · {s.targetRole}
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className="text-xs font-medium shrink-0 inline-flex items-center gap-1"
-                        style={{ color: slotted ? "var(--accent)" : "var(--text-secondary)" }}
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {sortedSummaries.map((s) => {
+                    const slotted = alreadySlottedIds.has(s.id);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => onSlotSummary?.(s)}
+                        className="w-full text-left p-3.5 rounded-lg border transition-colors cursor-pointer space-y-1.5 flex flex-col justify-between"
+                        style={{
+                          backgroundColor: slotted ? "var(--bg-elevated)" : "var(--bg-canvas)",
+                          borderColor: slotted ? "var(--accent)" : "var(--border-subtle)",
+                        }}
                       >
-                        {slotted ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                        <span>{slotted ? "Slotted" : "Slot"}</span>
-                      </span>
-                    </div>
-                    <p className="text-xs line-clamp-3 leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                      {s.text}
-                    </p>
-                  </button>
-                );
-              })}
+                        <div className="space-y-1.5 w-full">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {s.pinned && (
+                                <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
+                              )}
+                              <span className="text-xs font-semibold truncate">{s.titleTag || "Summary"}</span>
+                              {s.targetRole && (
+                                <span className="text-xs truncate" style={{ color: "var(--text-muted)" }}>
+                                  · {s.targetRole}
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className="text-xs font-medium shrink-0 inline-flex items-center gap-1"
+                              style={{ color: slotted ? "var(--accent)" : "var(--text-secondary)" }}
+                            >
+                              {slotted ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                              <span>{slotted ? "Slotted" : "Slot"}</span>
+                            </span>
+                          </div>
+                          <p className="text-xs line-clamp-3 leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                            {s.text}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </>
           )}
 
           {(target.kind === "experience" || target.kind === "education") && (
             <>
-              {sortedTimeline.length === 0 && (
+              {sortedTimeline.length === 0 ? (
                 <EmptyPickerState label={`No matching ${target.kind} entries in Bio yet.`} />
-              )}
-              {sortedTimeline.map((entry) => {
-                const slotted = alreadySlottedIds.has(entry.id);
-                const dates = [entry.startDate, entry.current ? "Present" : entry.endDate]
-                  .filter(Boolean)
-                  .join(" – ");
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    onClick={() => onSlotTimeline?.(entry)}
-                    className="w-full text-left p-3 rounded-lg border transition-colors cursor-pointer space-y-1.5"
-                    style={{
-                      backgroundColor: slotted ? "var(--bg-elevated)" : "var(--bg-canvas)",
-                      borderColor: slotted ? "var(--accent)" : "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          {entry.pinned && (
-                            <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
-                          )}
-                          <span className="text-sm font-semibold truncate">{entry.title}</span>
-                        </div>
-                        <div className="text-xs truncate" style={{ color: "var(--text-muted)" }}>
-                          {[entry.organization, entry.location, dates].filter(Boolean).join(" · ")}
-                        </div>
-                      </div>
-                      <span
-                        className="text-xs font-medium shrink-0 inline-flex items-center gap-1"
-                        style={{ color: slotted ? "var(--accent)" : "var(--text-secondary)" }}
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {sortedTimeline.map((entry) => {
+                    const slotted = alreadySlottedIds.has(entry.id);
+                    const dates = [entry.startDate, entry.current ? "Present" : entry.endDate]
+                      .filter(Boolean)
+                      .join(" – ");
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => onSlotTimeline?.(entry)}
+                        className="w-full text-left p-3.5 rounded-lg border transition-colors cursor-pointer space-y-1.5 flex flex-col justify-between"
+                        style={{
+                          backgroundColor: slotted ? "var(--bg-elevated)" : "var(--bg-canvas)",
+                          borderColor: slotted ? "var(--accent)" : "var(--border-subtle)",
+                        }}
                       >
-                        {slotted ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                        <span>{slotted ? "Slotted" : "Slot"}</span>
-                      </span>
-                    </div>
-                    {entry.bullets.length > 0 && (
-                      <div className="text-[11px] truncate" style={{ color: "var(--text-secondary)" }}>
-                        {entry.bullets.length} {entry.bullets.length === 1 ? "bullet" : "bullets"} · {entry.bullets[0]?.text}
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
+                        <div className="space-y-1.5 w-full">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                {entry.pinned && (
+                                  <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
+                                )}
+                                <span className="text-sm font-semibold truncate">{entry.title}</span>
+                              </div>
+                              <div className="text-xs truncate" style={{ color: "var(--text-muted)" }}>
+                                {[entry.organization, entry.location, dates].filter(Boolean).join(" · ")}
+                              </div>
+                            </div>
+                            <span
+                              className="text-xs font-medium shrink-0 inline-flex items-center gap-1"
+                              style={{ color: slotted ? "var(--accent)" : "var(--text-secondary)" }}
+                            >
+                              {slotted ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                              <span>{slotted ? "Slotted" : "Slot"}</span>
+                            </span>
+                          </div>
+                          {entry.bullets.length > 0 && (
+                            <div className="text-[11px] truncate" style={{ color: "var(--text-secondary)" }}>
+                              {entry.bullets.length} {entry.bullets.length === 1 ? "bullet" : "bullets"} · {entry.bullets[0]?.text}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </>
           )}
 
           {target.kind === "projects" && (
             <>
-              {sortedProjects.length === 0 && (
+              {sortedProjects.length === 0 ? (
                 <EmptyPickerState label="No matching projects in Bio yet." />
-              )}
-              {sortedProjects.map((proj) => {
-                const slotted = alreadySlottedIds.has(proj.id);
-                return (
-                  <button
-                    key={proj.id}
-                    type="button"
-                    onClick={() => onSlotProject?.(proj)}
-                    className="w-full text-left p-3 rounded-lg border transition-colors cursor-pointer space-y-1"
-                    style={{
-                      backgroundColor: slotted ? "var(--bg-elevated)" : "var(--bg-canvas)",
-                      borderColor: slotted ? "var(--accent)" : "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {proj.pinned && (
-                          <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
-                        )}
-                        <span className="text-sm font-semibold truncate">{proj.name}</span>
-                        {proj.timeframe && (
-                          <span className="text-xs shrink-0" style={{ color: "var(--text-muted)" }}>
-                            · {proj.timeframe}
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className="text-xs font-medium shrink-0 inline-flex items-center gap-1"
-                        style={{ color: slotted ? "var(--accent)" : "var(--text-secondary)" }}
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {sortedProjects.map((proj) => {
+                    const slotted = alreadySlottedIds.has(proj.id);
+                    return (
+                      <button
+                        key={proj.id}
+                        type="button"
+                        onClick={() => onSlotProject?.(proj)}
+                        className="w-full text-left p-3.5 rounded-lg border transition-colors cursor-pointer space-y-1 flex flex-col justify-between"
+                        style={{
+                          backgroundColor: slotted ? "var(--bg-elevated)" : "var(--bg-canvas)",
+                          borderColor: slotted ? "var(--accent)" : "var(--border-subtle)",
+                        }}
                       >
-                        {slotted ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                        <span>{slotted ? "Slotted" : "Slot"}</span>
-                      </span>
-                    </div>
-                    {proj.techStack.length > 0 && (
-                      <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                        {proj.techStack.join(" · ")}
-                      </div>
-                    )}
-                    {proj.summary && (
-                      <p className="text-xs line-clamp-2" style={{ color: "var(--text-secondary)" }}>
-                        {proj.summary}
-                      </p>
-                    )}
-                  </button>
-                );
-              })}
+                        <div className="space-y-1 w-full">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {proj.pinned && (
+                                <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
+                              )}
+                              <span className="text-sm font-semibold truncate">{proj.name}</span>
+                              {proj.timeframe && (
+                                <span className="text-xs shrink-0" style={{ color: "var(--text-muted)" }}>
+                                  · {proj.timeframe}
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className="text-xs font-medium shrink-0 inline-flex items-center gap-1"
+                              style={{ color: slotted ? "var(--accent)" : "var(--text-secondary)" }}
+                            >
+                              {slotted ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                              <span>{slotted ? "Slotted" : "Slot"}</span>
+                            </span>
+                          </div>
+                          {proj.techStack.length > 0 && (
+                            <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                              {proj.techStack.join(" · ")}
+                            </div>
+                          )}
+                          {proj.summary && (
+                            <p className="text-xs line-clamp-2" style={{ color: "var(--text-secondary)" }}>
+                              {proj.summary}
+                            </p>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </>
           )}
 
@@ -1000,7 +960,7 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
           })()}
 
           {target.kind === "custom" && (
-            <>
+            <div className="space-y-4">
               {matchingCustomSections.length === 0 && (
                 <EmptyPickerState label="No matching custom Bio sections yet." />
               )}
@@ -1020,48 +980,50 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                     <div className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
                       {cs.title}
                     </div>
-                    {filtered.map((item) => {
-                      const slotted = alreadySlottedIds.has(item.id);
-                      const primaryTitle =
-                        cs.structure === "entries"
-                          ? (item as BioCustomEntryItem).title
-                          : cs.structure === "tags"
-                            ? (item as BioCustomTagItem).groupName
-                            : cs.structure === "prose"
-                              ? (item as BioCustomProseItem).heading
-                              : `${(item as BioCustomKvItem).label}: ${(item as BioCustomKvItem).value}`;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => onSlotCustom?.(cs, item)}
-                          className="w-full text-left p-3 rounded-lg border flex items-center justify-between gap-2 cursor-pointer"
-                          style={{
-                            backgroundColor: slotted ? "var(--bg-elevated)" : "var(--bg-canvas)",
-                            borderColor: slotted ? "var(--accent)" : "var(--border-subtle)",
-                          }}
-                        >
-                          <span className="text-xs font-medium truncate">{primaryTitle || "Untitled item"}</span>
-                          <span
-                            className="text-xs font-medium shrink-0 inline-flex items-center gap-1"
-                            style={{ color: slotted ? "var(--accent)" : "var(--text-secondary)" }}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {filtered.map((item) => {
+                        const slotted = alreadySlottedIds.has(item.id);
+                        const primaryTitle =
+                          cs.structure === "entries"
+                            ? (item as BioCustomEntryItem).title
+                            : cs.structure === "tags"
+                              ? (item as BioCustomTagItem).groupName
+                              : cs.structure === "prose"
+                                ? (item as BioCustomProseItem).heading
+                                : `${(item as BioCustomKvItem).label}: ${(item as BioCustomKvItem).value}`;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => onSlotCustom?.(cs, item)}
+                            className="w-full text-left p-3.5 rounded-lg border flex items-center justify-between gap-2 cursor-pointer"
+                            style={{
+                              backgroundColor: slotted ? "var(--bg-elevated)" : "var(--bg-canvas)",
+                              borderColor: slotted ? "var(--accent)" : "var(--border-subtle)",
+                            }}
                           >
-                            {slotted ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                            <span>{slotted ? "Slotted" : "Slot"}</span>
-                          </span>
-                        </button>
-                      );
-                    })}
+                            <span className="text-xs font-medium truncate">{primaryTitle || "Untitled item"}</span>
+                            <span
+                              className="text-xs font-medium shrink-0 inline-flex items-center gap-1"
+                              style={{ color: slotted ? "var(--accent)" : "var(--text-secondary)" }}
+                            >
+                              {slotted ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                              <span>{slotted ? "Slotted" : "Slot"}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })}
-            </>
+            </div>
           )}
         </div>
 
         {/* Footer */}
         <div
-          className="px-4 py-2.5 border-t flex items-center justify-end shrink-0"
+          className="px-5 py-3 border-t flex items-center justify-end shrink-0"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <button

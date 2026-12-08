@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpDown,
+  Check,
   ChevronDown,
   ChevronUp,
   Code2,
@@ -13,6 +14,7 @@ import {
   Link2,
   Mail,
   MapPin,
+  Pencil,
   Phone,
   Plus,
   Search,
@@ -346,6 +348,15 @@ export const BioView: React.FC<BioViewProps> = ({
   const [qaCustomTitle, setQaCustomTitle] = useState("");
   const [qaCustomStructure, setQaCustomStructure] =
     useState<BioCustomStructure>("entries");
+  const [activeCustomSectionId, setActiveCustomSectionId] = useState<string | null>(
+    () => bio.customSections[0]?.id ?? null,
+  );
+  const [editingCustomTabId, setEditingCustomTabId] = useState<string | null>(null);
+  const [editingCustomTabTitle, setEditingCustomTabTitle] = useState("");
+  const [addingCustomTab, setAddingCustomTab] = useState(false);
+  const [newCustomTabTitle, setNewCustomTabTitle] = useState("");
+  const [newCustomTabStructure, setNewCustomTabStructure] =
+    useState<BioCustomStructure>("entries");
 
   // Import/Export modal
   const [ioModalOpen, setIoModalOpen] = useState(false);
@@ -486,6 +497,19 @@ export const BioView: React.FC<BioViewProps> = ({
         ...bio,
         skillGroups: reorderByTarget(
           bio.skillGroups,
+          dragItem.id,
+          target.targetId,
+          target.position,
+        ),
+      });
+    } else if (
+      dragItem.containerId === "custom-sections" &&
+      target.containerId === "custom-sections"
+    ) {
+      updateBioAndPropagate({
+        ...bio,
+        customSections: reorderByTarget(
+          bio.customSections,
           dragItem.id,
           target.targetId,
           target.position,
@@ -693,6 +717,22 @@ export const BioView: React.FC<BioViewProps> = ({
         ),
     );
   }, [bio.customSections, q]);
+
+  const activeCustomSection = useMemo(() => {
+    if (visibleCustomSections.length === 0) return null;
+    return (
+      visibleCustomSections.find((cs) => cs.id === activeCustomSectionId) ??
+      visibleCustomSections[0]
+    );
+  }, [visibleCustomSections, activeCustomSectionId]);
+
+  useEffect(() => {
+    dnd.setContainerAxis("custom-sections", "grid");
+    dnd.setContainerOrder(
+      "custom-sections",
+      visibleCustomSections.map((cs) => cs.id),
+    );
+  }, [dnd, visibleCustomSections]);
 
   // Pill-button strip in exact requested order:
   // Headers, Summaries, Experience, Projects, Education, Skills, Custom
@@ -3481,17 +3521,17 @@ export const BioView: React.FC<BioViewProps> = ({
           })()}
 
           {/* ================================================================
-              7. CUSTOM SECTIONS (Single Custom pill showing all custom sections)
+              7. CUSTOM SECTIONS (Horizontal tab strip per custom section)
               ================================================================ */}
           {activeTab === "custom" && (
-            <section className="space-y-5">
+            <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-semibold tracking-tight">
                     Custom Sections
                   </h2>
                   <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                    Create custom sections formatted as Entries, Tag Groups, Prose, or Key-Value Pairs
+                    Create and switch between custom sections formatted as Entries, Tag Groups, Prose, or Key-Value Pairs
                   </p>
                 </div>
                 <form
@@ -3512,6 +3552,7 @@ export const BioView: React.FC<BioViewProps> = ({
                       ...bio,
                       customSections: [...bio.customSections, created],
                     });
+                    setActiveCustomSectionId(created.id);
                     setQaCustomTitle("");
                     onToast("Created custom Bio section", "success");
                   }}
@@ -3540,7 +3581,7 @@ export const BioView: React.FC<BioViewProps> = ({
                   </select>
                   <button
                     type="submit"
-                    className="min-h-[32px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                    className="min-h-[32px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor: "var(--accent)",
                       color: "var(--accent-fg)",
@@ -3552,37 +3593,321 @@ export const BioView: React.FC<BioViewProps> = ({
                 </form>
               </div>
 
-              {visibleCustomSections.length === 0 ? (
+              {/* Horizontal Custom Section Tabs Strip (drag-to-reorder, inline rename & delete) */}
+              <div
+                ref={(el) => dnd.registerContainerRef("custom-sections", el)}
+                className="flex items-center gap-1.5 overflow-x-auto pb-1"
+              >
+                {visibleCustomSections.map((cs) => {
+                  const isSelected = activeCustomSection?.id === cs.id;
+                  const isEditingThis = editingCustomTabId === cs.id;
+                  const itemCount =
+                    cs.structure === "entries"
+                      ? cs.entries.length
+                      : cs.structure === "tags"
+                        ? cs.tags.length
+                        : cs.structure === "prose"
+                          ? cs.prose.length
+                          : cs.kv.length;
+                  const csDragMeta: DossierDragItemMeta = {
+                    id: cs.id,
+                    containerId: "custom-sections",
+                    kind: "custom-section",
+                    label: cs.title || "Custom Section",
+                  };
+                  const isDraggingCs = dnd.activeDrag?.item.id === cs.id;
+                  const csInsertPos = dnd.getItemInsertionPosition(
+                    "custom-sections",
+                    cs.id,
+                  );
+
+                  const commitTabRename = () => {
+                    const trimmed = editingCustomTabTitle.trim();
+                    if (trimmed && trimmed !== cs.title) {
+                      updateBioAndPropagate({
+                        ...bio,
+                        customSections: bio.customSections.map((x) =>
+                          x.id === cs.id
+                            ? {
+                                ...x,
+                                title: trimmed,
+                                updatedAt: new Date().toISOString(),
+                              }
+                            : x,
+                        ),
+                      });
+                    }
+                    setEditingCustomTabId(null);
+                    setEditingCustomTabTitle("");
+                  };
+
+                  const deleteThisCustomSection = () => {
+                    const remaining = bio.customSections.filter(
+                      (x) => x.id !== cs.id,
+                    );
+                    updateBioAndPropagate({
+                      ...bio,
+                      customSections: remaining,
+                    });
+                    if (activeCustomSection?.id === cs.id) {
+                      setActiveCustomSectionId(remaining[0]?.id ?? null);
+                    }
+                    onToast(
+                      `Deleted "${cs.title || "Custom Section"}"`,
+                      "neutral",
+                    );
+                  };
+
+                  return (
+                    <div
+                      key={cs.id}
+                      ref={(el) =>
+                        dnd.registerItemRef("custom-sections", cs.id, el)
+                      }
+                      {...dnd.getCardTouchProps(csDragMeta)}
+                      className="group relative h-8 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border inline-flex items-center transition-colors"
+                      style={{
+                        backgroundColor: isSelected
+                          ? "var(--accent)"
+                          : "var(--bg-surface)",
+                        borderColor: isDraggingCs || isSelected
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: isSelected
+                          ? "var(--accent-fg)"
+                          : "var(--text-secondary)",
+                        opacity: isDraggingCs ? 0.5 : 1,
+                      }}
+                    >
+                      <DossierInsertionLine
+                        position={csInsertPos}
+                        orientation="vertical"
+                      />
+                      <span
+                        {...dnd.getGripProps(csDragMeta)}
+                        title="Drag to reorder custom section"
+                        className="pl-2 pr-1 h-full inline-flex items-center cursor-grab active:cursor-grabbing opacity-60 hover:opacity-100"
+                      >
+                        <GripVertical className="w-3 h-3 shrink-0" />
+                      </span>
+
+                      {isEditingThis ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            commitTabRename();
+                          }}
+                          className="inline-flex items-center gap-1 pr-1.5"
+                        >
+                          <input
+                            type="text"
+                            value={editingCustomTabTitle}
+                            onChange={(e) =>
+                              setEditingCustomTabTitle(e.target.value)
+                            }
+                            onBlur={commitTabRename}
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") {
+                                setEditingCustomTabId(null);
+                                setEditingCustomTabTitle("");
+                              }
+                            }}
+                            autoFocus
+                            className="w-28 h-6 px-1.5 rounded text-xs font-medium focus:outline-none"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              color: "var(--text-primary)",
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            onMouseDown={(e) => e.preventDefault()}
+                            className="p-0.5 rounded cursor-pointer opacity-90 hover:opacity-100"
+                            title="Save name"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setActiveCustomSectionId(cs.id)}
+                            onDoubleClick={() => {
+                              setActiveCustomSectionId(cs.id);
+                              setEditingCustomTabId(cs.id);
+                              setEditingCustomTabTitle(cs.title);
+                            }}
+                            className="h-full pl-0.5 pr-2 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <span>{cs.title || "Untitled Section"}</span>
+                            <span className="text-[11px] tabular-nums opacity-70">
+                              {itemCount}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveCustomSectionId(cs.id);
+                              setEditingCustomTabId(cs.id);
+                              setEditingCustomTabTitle(cs.title);
+                            }}
+                            className={`p-1 h-full inline-flex items-center cursor-pointer transition-opacity ${
+                              isSelected
+                                ? "opacity-75 hover:opacity-100"
+                                : "opacity-0 group-hover:opacity-75 hover:!opacity-100"
+                            }`}
+                            title={`Rename ${cs.title || "section"}`}
+                            aria-label={`Rename ${cs.title || "section"}`}
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteThisCustomSection();
+                            }}
+                            className={`pr-2 pl-0.5 h-full inline-flex items-center cursor-pointer transition-opacity ${
+                              isSelected
+                                ? "opacity-75 hover:opacity-100"
+                                : "opacity-0 group-hover:opacity-75 hover:!opacity-100"
+                            }`}
+                            title={`Delete ${cs.title || "section"}`}
+                            aria-label={`Delete ${cs.title || "section"}`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {addingCustomTab ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newCustomTabTitle.trim()) {
+                        setAddingCustomTab(false);
+                        return;
+                      }
+                      const created: BioCustomSection = {
+                        id: dossierUid("csec"),
+                        title: newCustomTabTitle.trim(),
+                        structure: newCustomTabStructure,
+                        entries: [],
+                        tags: [],
+                        prose: [],
+                        kv: [],
+                        updatedAt: new Date().toISOString(),
+                      };
+                      updateBioAndPropagate({
+                        ...bio,
+                        customSections: [...bio.customSections, created],
+                      });
+                      setActiveCustomSectionId(created.id);
+                      setNewCustomTabTitle("");
+                      setAddingCustomTab(false);
+                      onToast("Created custom Bio section", "success");
+                    }}
+                    className="inline-flex items-center gap-1 shrink-0"
+                  >
+                    <input
+                      type="text"
+                      value={newCustomTabTitle}
+                      onChange={(e) => setNewCustomTabTitle(e.target.value)}
+                      placeholder="Section title..."
+                      autoFocus
+                      className="w-32 px-2 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    />
+                    <select
+                      value={newCustomTabStructure}
+                      onChange={(e) =>
+                        setNewCustomTabStructure(
+                          e.target.value as BioCustomStructure,
+                        )
+                      }
+                      className="px-2 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none cursor-pointer"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <option value="entries">Entries</option>
+                      <option value="tags">Tags</option>
+                      <option value="prose">Prose</option>
+                      <option value="kv">Key-Value</option>
+                    </select>
+                    <button
+                      type="submit"
+                      className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingCustomTab(false);
+                        setNewCustomTabTitle("");
+                      }}
+                      className="p-1 cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewCustomTabTitle("");
+                      setAddingCustomTab(true);
+                    }}
+                    className="min-h-[32px] px-2.5 rounded-lg border border-dashed text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Section</span>
+                  </button>
+                )}
+              </div>
+
+              {!activeCustomSection ? (
                 <EmptyTabState label="No custom sections created yet." />
               ) : (
-                <div className="space-y-4">
-                  {visibleCustomSections.map((cs) => (
-                    <CustomBioSectionBlock
-                      key={cs.id}
-                      section={cs}
-                      resumes={resumes}
-                      pinnedOnly={pinnedOnly}
-                      onOpenResume={onOpenResume}
-                      onUpdateSection={(nextSec, changedBioId) => {
-                        const nextBio: DossierBio = {
-                          ...bio,
-                          customSections: bio.customSections.map((x) =>
-                            x.id === cs.id ? nextSec : x,
-                          ),
-                        };
-                        updateBioAndPropagate(nextBio, changedBioId);
-                      }}
-                      onDeleteSection={() => {
-                        updateBioAndPropagate({
-                          ...bio,
-                          customSections: bio.customSections.filter(
-                            (x) => x.id !== cs.id,
-                          ),
-                        });
-                      }}
-                    />
-                  ))}
-                </div>
+                <CustomBioSectionBlock
+                  key={activeCustomSection.id}
+                  section={activeCustomSection}
+                  resumes={resumes}
+                  pinnedOnly={pinnedOnly}
+                  onOpenResume={onOpenResume}
+                  onUpdateSection={(nextSec, changedBioId) => {
+                    const nextBio: DossierBio = {
+                      ...bio,
+                      customSections: bio.customSections.map((x) =>
+                        x.id === activeCustomSection.id ? nextSec : x,
+                      ),
+                    };
+                    updateBioAndPropagate(nextBio, changedBioId);
+                  }}
+                  onDeleteSection={() => {
+                    const remaining = bio.customSections.filter(
+                      (x) => x.id !== activeCustomSection.id,
+                    );
+                    updateBioAndPropagate({
+                      ...bio,
+                      customSections: remaining,
+                    });
+                    setActiveCustomSectionId(remaining[0]?.id ?? null);
+                  }}
+                />
               )}
             </section>
           )}
