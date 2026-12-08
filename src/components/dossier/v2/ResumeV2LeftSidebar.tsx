@@ -33,11 +33,13 @@ import { dossierUid } from "../../../lib/dossierUtils";
 import type { BioSlotAnchorRect, BioSlotTarget } from "../BioSlotPicker";
 import { useDossierDnd } from "../useDossierDnd";
 import { DossierDragFloatingPill, DossierInsertionLine } from "../DossierUi";
+import { HeaderPhotoControl } from "../HeaderPhotoControl";
 
 interface ResumeV2LeftSidebarProps {
   resume: DossierResume;
   focusedSectionId?: string | null;
   onPatchHeader: (patch: Partial<DossierResume["header"]>) => void;
+  onToast?: (msg: string, tone?: "success" | "error" | "neutral") => void;
   onOpenSlotPicker: (
     target: BioSlotTarget,
     sectionId: string | null,
@@ -153,6 +155,7 @@ export const ResumeV2LeftSidebar: React.FC<ResumeV2LeftSidebarProps> = ({
   onToggleItemHidden,
   onDuplicateItem,
   onDeleteItem,
+  onToast,
 }) => {
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [editingTitleSecId, setEditingTitleSecId] = useState<string | null>(
@@ -361,6 +364,18 @@ export const ResumeV2LeftSidebar: React.FC<ResumeV2LeftSidebarProps> = ({
 
           {!collapsedIds.has("__basics__") && (
             <div className="p-3 space-y-2.5">
+              <HeaderPhotoControl
+                mode="resume"
+                compact
+                photoUrl={resume.header.photoUrl}
+                showPhoto={resume.header.showPhoto}
+                photoShape={resume.header.photoShape}
+                photoSize={resume.header.photoSize}
+                photoPosition={resume.header.photoPosition}
+                onChange={onPatchHeader}
+                onToast={onToast}
+              />
+
               <div className="space-y-1">
                 <label
                   className="block text-[11px] font-medium"

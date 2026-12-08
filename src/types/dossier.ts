@@ -13,6 +13,10 @@ export interface BioBullet {
   text: string;
 }
 
+export type ResumePhotoShape = "circle" | "rounded" | "square";
+export type ResumePhotoSize = "sm" | "md" | "lg";
+export type ResumePhotoPosition = "auto" | "left" | "right";
+
 export interface BioHeaderProfile {
   id: string;
   label: string;
@@ -22,6 +26,7 @@ export interface BioHeaderProfile {
   phone: string;
   location: string;
   website: string;
+  photoUrl?: string;
   links: BioLink[];
   pinned?: boolean;
   updatedAt: string;
@@ -280,6 +285,11 @@ export interface ResumeHeaderData {
   phone: string;
   location: string;
   website: string;
+  photoUrl?: string;
+  showPhoto?: boolean;
+  photoShape?: ResumePhotoShape;
+  photoSize?: ResumePhotoSize;
+  photoPosition?: ResumePhotoPosition;
   links: BioLink[];
 }
 

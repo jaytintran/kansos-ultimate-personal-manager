@@ -14,7 +14,10 @@ import type {
 import {
   getOrderedVisibleSkillGroups,
   getPaperDimensionsPx,
+  getPhotoBorderRadius,
+  getPhotoDimensionsPx,
   isTwoColumnTemplate,
+  resolveEffectivePhotoPosition,
   RESUME_FONT_PAIRINGS,
   TEMPLATE_META_MAP,
 } from "../../lib/dossierUtils";
@@ -395,6 +398,68 @@ function buildHeaderNode(
     );
   };
 
+  const hasPhoto = Boolean(header.photoUrl?.trim()) && header.showPhoto !== false;
+  const defaultPhotoSide: "left" | "right" =
+    isMonogram ||
+    align === "split" ||
+    display.templateId === "canva-timeline-rail" ||
+    display.templateId === "deedy-two-col" ||
+    display.templateId === "swiss-grid"
+      ? "left"
+      : "right";
+  const effectivePhotoPos = resolveEffectivePhotoPosition(
+    header.photoPosition,
+    defaultPhotoSide,
+  );
+  const photoSizePx = getPhotoDimensionsPx(header.photoSize);
+  const photoRadius = getPhotoBorderRadius(header.photoShape);
+
+  const photoNode = hasPhoto ? (
+    <img
+      src={header.photoUrl}
+      alt={header.fullName || "Profile photo"}
+      referrerPolicy="no-referrer"
+      onError={(e) => {
+        e.currentTarget.style.display = "none";
+      }}
+      style={{
+        width: `${photoSizePx}px`,
+        height: `${photoSizePx}px`,
+        borderRadius: photoRadius,
+        objectFit: "cover",
+        flexShrink: 0,
+        border: isBanner
+          ? "2px solid rgba(255,255,255,0.45)"
+          : `1px solid ${ink.rule}`,
+        backgroundColor: isBanner ? "rgba(255,255,255,0.12)" : "#f8fafc",
+      }}
+    />
+  ) : null;
+
+  const monogramBox =
+    isMonogram && !hasPhoto ? (
+      <div
+        style={{
+          width: align === "split" ? "38px" : "40px",
+          height: align === "split" ? "38px" : "40px",
+          borderRadius: "8px",
+          backgroundColor: isBanner
+            ? "rgba(255,255,255,0.18)"
+            : display.accentColor,
+          color: "#ffffff",
+          fontFamily: headingFont,
+          fontWeight: 700,
+          fontSize: align === "split" ? "1.1em" : "1.15em",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          flexShrink: 0,
+        }}
+      >
+        {getInitials(header.fullName)}
+      </div>
+    ) : null;
+
   return (
     <header
       onClick={
@@ -426,30 +491,10 @@ function buildHeaderNode(
       }}
     >
       {align === "split" ? (
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            {isMonogram && (
-              <div
-                style={{
-                  width: "38px",
-                  height: "38px",
-                  borderRadius: "8px",
-                  backgroundColor: isBanner
-                    ? "rgba(255,255,255,0.18)"
-                    : display.accentColor,
-                  color: "#ffffff",
-                  fontFamily: headingFont,
-                  fontWeight: 700,
-                  fontSize: "1.1em",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                {getInitials(header.fullName)}
-              </div>
-            )}
+            {effectivePhotoPos === "left" && photoNode}
+            {monogramBox}
             <div className="min-w-0">
               <h1
                 style={{
@@ -477,52 +522,40 @@ function buildHeaderNode(
               )}
             </div>
           </div>
-          {contactParts.length > 0 && (
-            <div
-              className="text-right shrink-0"
-              style={{
-                fontSize: "0.84em",
-                lineHeight: 1.42,
-                color: contactTextColor,
-              }}
-            >
-              {contactParts.map((part, idx) => (
-                <div key={idx} className="flex items-center justify-end gap-1.5">
-                  <span>{part.text}</span>
-                  {contactLayout !== "separator-dots" &&
-                    renderContactMiniSvg(part.icon, iconColor)}
+          {(contactParts.length > 0 || (effectivePhotoPos === "right" && photoNode)) && (
+            <div className="flex items-center justify-end gap-3 shrink-0">
+              {contactParts.length > 0 && (
+                <div
+                  className="text-right shrink-0"
+                  style={{
+                    fontSize: "0.84em",
+                    lineHeight: 1.42,
+                    color: contactTextColor,
+                  }}
+                >
+                  {contactParts.map((part, idx) => (
+                    <div key={idx} className="flex items-center justify-end gap-1.5">
+                      <span>{part.text}</span>
+                      {contactLayout !== "separator-dots" &&
+                        renderContactMiniSvg(part.icon, iconColor)}
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
+              {effectivePhotoPos === "right" && photoNode}
             </div>
           )}
         </div>
-      ) : (
+      ) : align === "center" ? (
         <div
-          className={isMonogram && align !== "center" ? "flex items-center gap-3.5" : undefined}
-          style={{ textAlign: align === "center" ? "center" : "left" }}
+          className={hasPhoto ? "flex items-center justify-between gap-4" : undefined}
+          style={{
+            flexDirection:
+              hasPhoto && effectivePhotoPos === "right" ? "row-reverse" : "row",
+            textAlign: "center",
+          }}
         >
-          {isMonogram && align !== "center" && (
-            <div
-              style={{
-                width: "40px",
-                height: "40px",
-                borderRadius: "8px",
-                backgroundColor: isBanner
-                  ? "rgba(255,255,255,0.18)"
-                  : display.accentColor,
-                color: "#ffffff",
-                fontFamily: headingFont,
-                fontWeight: 700,
-                fontSize: "1.15em",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              {getInitials(header.fullName)}
-            </div>
-          )}
+          {photoNode}
           <div className="min-w-0 flex-1">
             <h1
               style={{
@@ -548,8 +581,50 @@ function buildHeaderNode(
                 {header.headline}
               </div>
             )}
-            {renderContacts(align === "center" ? "center" : "flex-start")}
+            {renderContacts("center")}
           </div>
+          {hasPhoto && (
+            <div
+              aria-hidden="true"
+              style={{ width: `${photoSizePx}px`, flexShrink: 0 }}
+            />
+          )}
+        </div>
+      ) : (
+        <div
+          className={hasPhoto || isMonogram ? "flex items-center justify-between gap-4" : undefined}
+          style={{ textAlign: "left" }}
+        >
+          {effectivePhotoPos === "left" && photoNode}
+          {monogramBox}
+          <div className="min-w-0 flex-1">
+            <h1
+              style={{
+                fontFamily: headingFont,
+                fontSize: isCompact ? "1.65em" : "2.05em",
+                fontWeight: 700,
+                lineHeight: 1.12,
+                letterSpacing: "-0.015em",
+                color: isBanner ? "#ffffff" : ink.primary,
+              }}
+            >
+              {header.fullName || "Your Name"}
+            </h1>
+            {header.headline && (
+              <div
+                style={{
+                  fontSize: "1.02em",
+                  fontWeight: 500,
+                  marginTop: "2px",
+                  color: isBanner ? "rgba(255,255,255,0.88)" : display.accentColor,
+                }}
+              >
+                {header.headline}
+              </div>
+            )}
+            {renderContacts("flex-start")}
+          </div>
+          {effectivePhotoPos === "right" && photoNode}
         </div>
       )}
     </header>

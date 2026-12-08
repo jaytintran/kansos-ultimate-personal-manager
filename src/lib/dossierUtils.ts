@@ -24,6 +24,9 @@ import type {
   ResumeFormatConfig,
   ResumeHeaderData,
   ResumeMarginPreset,
+  ResumePhotoPosition,
+  ResumePhotoShape,
+  ResumePhotoSize,
   ResumeProjectItem,
   ResumeSection,
   ResumeSectionKind,
@@ -887,6 +890,26 @@ export function normalizeDossierResume(raw: unknown): DossierResume {
       phone: input.header?.phone ?? "",
       location: input.header?.location ?? "",
       website: input.header?.website ?? "",
+      photoUrl: typeof input.header?.photoUrl === "string" ? input.header.photoUrl : undefined,
+      showPhoto: typeof input.header?.showPhoto === "boolean" ? input.header.showPhoto : undefined,
+      photoShape:
+        input.header?.photoShape === "circle" ||
+        input.header?.photoShape === "rounded" ||
+        input.header?.photoShape === "square"
+          ? input.header.photoShape
+          : undefined,
+      photoSize:
+        input.header?.photoSize === "sm" ||
+        input.header?.photoSize === "md" ||
+        input.header?.photoSize === "lg"
+          ? input.header.photoSize
+          : undefined,
+      photoPosition:
+        input.header?.photoPosition === "auto" ||
+        input.header?.photoPosition === "left" ||
+        input.header?.photoPosition === "right"
+          ? input.header.photoPosition
+          : undefined,
       links: Array.isArray(input.header?.links) ? input.header!.links : [],
     },
     sections,
@@ -951,7 +974,92 @@ export function sortTimelineEntriesChronologically(entries: BioTimelineEntry[]):
 // Bio <-> Resume Slotting & 2-Way Sync Helpers
 // ============================================================================
 
-export function slotHeaderFromBio(bioHeader: BioHeaderProfile, linkWithBio = false): ResumeHeaderData {
+export function getPhotoDimensionsPx(size?: ResumePhotoSize): number {
+  if (size === "sm") return 48;
+  if (size === "lg") return 82;
+  return 64;
+}
+
+export function getPhotoBorderRadius(shape?: ResumePhotoShape): string {
+  if (shape === "square") return "3px";
+  if (shape === "rounded") return "10px";
+  return "9999px";
+}
+
+export function resolveEffectivePhotoPosition(
+  position: ResumePhotoPosition | undefined,
+  templateDefault: "left" | "right",
+): "left" | "right" {
+  if (position === "left" || position === "right") return position;
+  return templateDefault;
+}
+
+export async function compressProfileImageFile(
+  file: File,
+  maxDim = 360,
+  quality = 0.84,
+): Promise<string> {
+  if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name)) {
+    throw new Error("Please select an image file (PNG, JPG, WebP, or GIF).");
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not decode the selected image."));
+      el.src = objectUrl;
+    });
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) {
+      throw new Error("Selected image has invalid dimensions.");
+    }
+    const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+    const targetW = Math.max(1, Math.round(srcW * scale));
+    const targetH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Canvas image compression is unavailable in this browser.");
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    let dataUrl = canvas.toDataURL("image/webp", quality);
+    if (!dataUrl.startsWith("data:image/webp")) {
+      // Fallback to white-backed JPEG if WebP encoding isn't supported
+      const fallbackCanvas = document.createElement("canvas");
+      fallbackCanvas.width = targetW;
+      fallbackCanvas.height = targetH;
+      const fctx = fallbackCanvas.getContext("2d");
+      if (fctx) {
+        fctx.fillStyle = "#ffffff";
+        fctx.fillRect(0, 0, targetW, targetH);
+        fctx.drawImage(img, 0, 0, targetW, targetH);
+        dataUrl = fallbackCanvas.toDataURL("image/jpeg", quality);
+      } else {
+        dataUrl = canvas.toDataURL("image/jpeg", quality);
+      }
+    }
+    if (dataUrl.length > 180_000) {
+      dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export function slotHeaderFromBio(
+  bioHeader: BioHeaderProfile,
+  linkWithBio = false,
+  preserve?: Partial<ResumeHeaderData>,
+): ResumeHeaderData {
   return {
     bioHeaderId: bioHeader.id,
     linkWithBio,
@@ -961,6 +1069,16 @@ export function slotHeaderFromBio(bioHeader: BioHeaderProfile, linkWithBio = fal
     phone: bioHeader.phone,
     location: bioHeader.location,
     website: bioHeader.website,
+    photoUrl: bioHeader.photoUrl,
+    showPhoto:
+      preserve?.showPhoto !== undefined
+        ? preserve.showPhoto
+        : bioHeader.photoUrl
+          ? true
+          : undefined,
+    photoShape: preserve?.photoShape,
+    photoSize: preserve?.photoSize,
+    photoPosition: preserve?.photoPosition,
     links: cloneDossierSafe(bioHeader.links),
   };
 }
@@ -1123,7 +1241,7 @@ export function propagateBioHeaderToResumes(
     }
     return {
       ...res,
-      header: slotHeaderFromBio(bioHeader, true),
+      header: slotHeaderFromBio(bioHeader, true, res.header),
       updatedAt: now,
     };
   });

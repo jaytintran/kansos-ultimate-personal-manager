@@ -16,6 +16,9 @@ import {
   ensureResumeV2Metadata,
   getOrderedVisibleSkillGroups,
   getPaperDimensionsPx,
+  getPhotoBorderRadius,
+  getPhotoDimensionsPx,
+  resolveEffectivePhotoPosition,
 } from "../../../lib/dossierUtils";
 import {
   ensureGoogleFontLoaded,
@@ -250,87 +253,135 @@ const ArtboardHeader: React.FC<{
           marginBottom: "14px",
         };
 
+  const hasPhoto = Boolean(header.photoUrl?.trim()) && header.showPhoto !== false;
+  const defaultPhotoSide: "left" | "right" =
+    v2.template === "azurill" ? "left" : "right";
+  const effectivePhotoPos = resolveEffectivePhotoPosition(
+    header.photoPosition,
+    defaultPhotoSide,
+  );
+  const photoSizePx = getPhotoDimensionsPx(header.photoSize);
+  const photoRadius = getPhotoBorderRadius(header.photoShape);
+
   return (
     <header className="resume-v2-header" style={wrapperStyle}>
-      <h1
-        style={{
-          fontSize: "1.85em",
-          fontWeight: 700,
-          lineHeight: 1.15,
-          letterSpacing: "-0.02em",
-          color: isBanner ? "#ffffff" : "var(--text)",
-          margin: 0,
-        }}
-      >
-        {header.fullName || "Your Name"}
-      </h1>
-      {header.headline && (
-        <div
-          style={{
-            fontSize: "1.05em",
-            fontWeight: 500,
-            marginTop: "3px",
-            color: isBanner ? "rgba(255,255,255,0.9)" : "var(--primary)",
-          }}
-        >
-          {header.headline}
-        </div>
-      )}
-
       <div
-        className="flex flex-wrap items-center gap-x-3 gap-y-1"
-        style={{
-          marginTop: "7px",
-          fontSize: "0.86em",
-          color: isBanner ? "rgba(255,255,255,0.88)" : hexToRgba(v2.theme.text, 0.78),
-        }}
+        className={hasPhoto ? "flex items-center justify-between gap-4" : undefined}
+        style={
+          hasPhoto
+            ? {
+                flexDirection:
+                  effectivePhotoPos === "left" ? "row" : "row-reverse",
+              }
+            : undefined
+        }
       >
-        {header.email && (
-          <a
-            href={`mailto:${header.email}`}
-            className="inline-flex items-center gap-1"
+        {hasPhoto && (
+          <img
+            src={header.photoUrl}
+            alt={header.fullName || "Profile photo"}
+            referrerPolicy="no-referrer"
+            onError={(e) => {
+              e.currentTarget.style.display = "none";
+            }}
             style={{
-              color: "inherit",
-              textDecoration: underlineLinks ? "underline" : "none",
+              width: `${photoSizePx}px`,
+              height: `${photoSizePx}px`,
+              borderRadius: photoRadius,
+              objectFit: "cover",
+              flexShrink: 0,
+              border: isBanner
+                ? "2px solid rgba(255,255,255,0.45)"
+                : `1px solid ${hexToRgba(v2.theme.text, 0.16)}`,
+              backgroundColor: isBanner ? "rgba(255,255,255,0.12)" : "#f8fafc",
+            }}
+          />
+        )}
+
+        <div className="min-w-0 flex-1">
+          <h1
+            style={{
+              fontSize: "1.85em",
+              fontWeight: 700,
+              lineHeight: 1.15,
+              letterSpacing: "-0.02em",
+              color: isBanner ? "#ffffff" : "var(--text)",
+              margin: 0,
             }}
           >
-            {!hideIcons && <Mail className="w-3 h-3 shrink-0" />}
-            <span>{header.email}</span>
-          </a>
-        )}
-        {header.phone && (
-          <span className="inline-flex items-center gap-1 tabular-nums">
-            {!hideIcons && <Phone className="w-3 h-3 shrink-0" />}
-            <span>{header.phone}</span>
-          </span>
-        )}
-        {header.location && (
-          <span className="inline-flex items-center gap-1">
-            {!hideIcons && <MapPin className="w-3 h-3 shrink-0" />}
-            <span>{header.location}</span>
-          </span>
-        )}
-        {linkItems.map((lnk, idx) => (
-          <a
-            key={`${lnk.url}-${idx}`}
-            href={lnk.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1"
+            {header.fullName || "Your Name"}
+          </h1>
+          {header.headline && (
+            <div
+              style={{
+                fontSize: "1.05em",
+                fontWeight: 500,
+                marginTop: "3px",
+                color: isBanner ? "rgba(255,255,255,0.9)" : "var(--primary)",
+              }}
+            >
+              {header.headline}
+            </div>
+          )}
+
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-1"
             style={{
-              color: isBanner ? "#ffffff" : "var(--primary)",
-              textDecoration: underlineLinks ? "underline" : "none",
+              marginTop: "7px",
+              fontSize: "0.86em",
+              color: isBanner
+                ? "rgba(255,255,255,0.88)"
+                : hexToRgba(v2.theme.text, 0.78),
             }}
           >
-            {!hideIcons &&
-              (idx === 0 && header.website ? (
-                <Globe className="w-3 h-3 shrink-0" />
-              ) : (
-                <Link2 className="w-3 h-3 shrink-0" />
-              ))}
-            <span>{lnk.label}</span>
-          </a>
-        ))}
+            {header.email && (
+              <a
+                href={`mailto:${header.email}`}
+                className="inline-flex items-center gap-1"
+                style={{
+                  color: "inherit",
+                  textDecoration: underlineLinks ? "underline" : "none",
+                }}
+              >
+                {!hideIcons && <Mail className="w-3 h-3 shrink-0" />}
+                <span>{header.email}</span>
+              </a>
+            )}
+            {header.phone && (
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                {!hideIcons && <Phone className="w-3 h-3 shrink-0" />}
+                <span>{header.phone}</span>
+              </span>
+            )}
+            {header.location && (
+              <span className="inline-flex items-center gap-1">
+                {!hideIcons && <MapPin className="w-3 h-3 shrink-0" />}
+                <span>{header.location}</span>
+              </span>
+            )}
+            {linkItems.map((lnk, idx) => (
+              <a
+                key={`${lnk.url}-${idx}`}
+                href={lnk.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1"
+                style={{
+                  color: isBanner ? "#ffffff" : "var(--primary)",
+                  textDecoration: underlineLinks ? "underline" : "none",
+                }}
+              >
+                {!hideIcons &&
+                  (idx === 0 && header.website ? (
+                    <Globe className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <Link2 className="w-3 h-3 shrink-0" />
+                  ))}
+                <span>{lnk.label}</span>
+              </a>
+            ))}
+          </div>
+        </div>
       </div>
     </header>
   );

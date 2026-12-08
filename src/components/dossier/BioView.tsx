@@ -67,6 +67,7 @@ import {
 } from "./DossierUi";
 import { getCustomFieldLabels } from "../../lib/dossierCustomPresets";
 import { CustomItemEditor } from "./CustomItemEditor";
+import { HeaderPhotoControl } from "./HeaderPhotoControl";
 
 type BioSubTabId =
   | "headers"
@@ -1706,6 +1707,13 @@ export const BioView: React.FC<BioViewProps> = ({
 
                         {/* Clean Identity Preview + Seamless Inline Editing */}
                         <div className="px-4 pt-3.5 pb-3 space-y-3">
+                          <HeaderPhotoControl
+                            mode="bio"
+                            photoUrl={hdr.photoUrl}
+                            onChange={(patch) => patchHeader(patch)}
+                            onToast={onToast}
+                          />
+
                           <div className="space-y-0.5">
                             <input
                               type="text"

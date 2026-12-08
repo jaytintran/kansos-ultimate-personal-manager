@@ -117,6 +117,7 @@ import { ResumeSkillsEditor } from "./ResumeSkillsEditor";
 import { AddSectionPopover } from "./AddSectionPopover";
 import { CustomSectionControls } from "./CustomSectionControls";
 import { CustomItemEditor } from "./CustomItemEditor";
+import { HeaderPhotoControl } from "./HeaderPhotoControl";
 import {
   ResumePanZoomViewport,
   type ResumePanZoomHandle,
@@ -839,6 +840,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
           phone: nextHeader.phone,
           location: nextHeader.location,
           website: nextHeader.website,
+          photoUrl: nextHeader.photoUrl,
           links: cloneDossierSafe(nextHeader.links),
           updatedAt: now,
         };
@@ -880,6 +882,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
         phone: resume.header.phone,
         location: resume.header.location,
         website: resume.header.website,
+        photoUrl: resume.header.photoUrl,
         links: cloneDossierSafe(resume.header.links),
         updatedAt: now,
       };
@@ -1436,6 +1439,17 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
         }}
       >
         <div className="px-4 pt-4 pb-3 space-y-3">
+          <HeaderPhotoControl
+            mode="resume"
+            photoUrl={resume.header.photoUrl}
+            showPhoto={resume.header.showPhoto}
+            photoShape={resume.header.photoShape}
+            photoSize={resume.header.photoSize}
+            photoPosition={resume.header.photoPosition}
+            onChange={(patch) => updateHeaderData((h) => ({ ...h, ...patch }))}
+            onToast={onToast}
+          />
+
           <div className="space-y-0.5">
             <input
               type="text"
@@ -3968,7 +3982,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
           setSlotPickerAnchorRect(null);
         }}
         onSelectHeader={(hdr: BioHeaderProfile) => {
-          updateHeaderData(() => slotHeaderFromBio(hdr, false));
+          updateHeaderData((prev) => slotHeaderFromBio(hdr, false, prev));
           onToast("Header slotted from Bio", "success");
         }}
         onSlotSummary={(sum: BioSummaryItem) => {

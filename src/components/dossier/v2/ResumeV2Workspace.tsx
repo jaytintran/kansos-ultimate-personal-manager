@@ -297,6 +297,7 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
                 phone: merged.phone,
                 location: merged.location,
                 website: merged.website,
+                photoUrl: merged.photoUrl,
                 links: cloneDossierSafe(merged.links),
                 updatedAt: new Date().toISOString(),
               }
@@ -826,6 +827,7 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
             resume={resume}
             focusedSectionId={focusedSectionId}
             onPatchHeader={handlePatchHeader}
+            onToast={onToast}
             onOpenSlotPicker={(target, secId, anchor) => {
               setSlotPickerTarget(target);
               setSlotPickerSectionId(secId);
@@ -975,6 +977,7 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
               resume={resume}
               focusedSectionId={focusedSectionId}
               onPatchHeader={handlePatchHeader}
+              onToast={onToast}
               onOpenSlotPicker={(target, secId, anchor) => {
                 setSlotPickerTarget(target);
                 setSlotPickerSectionId(secId);
@@ -1158,7 +1161,7 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
         onSelectHeader={(hdr: BioHeaderProfile) => {
           commitResumeMutation((prev) => ({
             ...prev,
-            header: slotHeaderFromBio(hdr, true),
+            header: slotHeaderFromBio(hdr, true, prev.header),
           }));
           onToast(`Slotted header "${hdr.label}"`, "success");
         }}

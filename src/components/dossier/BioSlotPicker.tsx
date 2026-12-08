@@ -519,20 +519,31 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                       borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
                     }}
                   >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2 text-xs">
-                        {h.pinned && (
-                          <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
-                        )}
-                        <span className="font-semibold text-sm truncate" style={{ color: "var(--text-primary)" }}>
-                          {h.label || h.fullName || "Header Profile"}
-                        </span>
-                      </div>
-                      <div className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
-                        {h.fullName} {h.headline ? `· ${h.headline}` : ""}
-                      </div>
-                      <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
-                        {[h.email, h.phone, h.location].filter(Boolean).join(" · ")}
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {h.photoUrl && (
+                        <img
+                          src={h.photoUrl}
+                          alt={h.fullName || "Profile"}
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-full object-cover shrink-0 border"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        />
+                      )}
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 text-xs">
+                          {h.pinned && (
+                            <Star className="w-3 h-3 fill-current shrink-0" style={{ color: "var(--accent)" }} />
+                          )}
+                          <span className="font-semibold text-sm truncate" style={{ color: "var(--text-primary)" }}>
+                            {h.label || h.fullName || "Header Profile"}
+                          </span>
+                        </div>
+                        <div className="text-xs truncate" style={{ color: "var(--text-secondary)" }}>
+                          {h.fullName} {h.headline ? `· ${h.headline}` : ""}
+                        </div>
+                        <div className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                          {[h.email, h.phone, h.location].filter(Boolean).join(" · ")}
+                        </div>
                       </div>
                     </div>
                     <span
