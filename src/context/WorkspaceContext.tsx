@@ -783,6 +783,7 @@ function normalizeStreamerWorkspace(params: {
       return {
         ...p,
         name: (p.name || "Untitled Playlist").trim() || "Untitled Playlist",
+        icon: typeof p.icon === "string" && p.icon.trim() ? p.icon.trim() : undefined,
         folderId: resolvedFolderId,
         layoutMode: localLayout ? localLayout.layoutMode : p.layoutMode || "auto",
         customRows: localLayout
@@ -1873,6 +1874,7 @@ interface WorkspaceContextValue {
       Pick<
         StreamPreset,
         | "name"
+        | "icon"
         | "category"
         | "folderId"
         | "pinned"
@@ -8494,6 +8496,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         Pick<
           StreamPreset,
           | "name"
+          | "icon"
           | "category"
           | "folderId"
           | "pinned"

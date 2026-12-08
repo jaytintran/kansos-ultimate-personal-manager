@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { StreamPreset } from "../../types";
+import { DynamicIcon } from "../IconLibrary";
 import {
   ActiveStreamSlotDrag,
   isStreamSlotDragEvent,
@@ -560,7 +561,17 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                         : "var(--text-secondary)",
                     }}
                   >
-                    {preset.pinned ? (
+                    {preset.icon ? (
+                      <DynamicIcon
+                        name={preset.icon}
+                        className="w-3 h-3 shrink-0"
+                        style={{
+                          color: isActive || preset.pinned
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
+                      />
+                    ) : preset.pinned ? (
                       <Pin
                         className="w-3 h-3 shrink-0"
                         style={{
@@ -571,6 +582,12 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                       />
                     ) : (
                       <ListMusic className="w-3 h-3 shrink-0" />
+                    )}
+                    {preset.icon && preset.pinned && (
+                      <Pin
+                        className="w-2.5 h-2.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
                     )}
                     <span className="truncate">{preset.name}</span>
                     {playingCount > 0 && (
@@ -961,7 +978,17 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                       })${playingCount > 0 ? ` · ${playingCount} playing` : ""}`}
                       className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
                     >
-                      {preset.pinned ? (
+                      {preset.icon ? (
+                        <DynamicIcon
+                          name={preset.icon}
+                          className="w-3 h-3 shrink-0"
+                          style={{
+                            color: isActive || preset.pinned
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                          }}
+                        />
+                      ) : preset.pinned ? (
                         <Pin
                           className="w-3 h-3 shrink-0"
                           style={{ color: "var(--accent)" }}
@@ -973,6 +1000,12 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                               ? "text-[var(--accent)]"
                               : "text-[var(--text-muted)]"
                           }`}
+                        />
+                      )}
+                      {preset.icon && preset.pinned && (
+                        <Pin
+                          className="w-2.5 h-2.5 shrink-0"
+                          style={{ color: "var(--accent)" }}
                         />
                       )}
                       <span className="truncate">{preset.name}</span>

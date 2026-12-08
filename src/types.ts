@@ -434,6 +434,7 @@ export interface StreamItem {
 export interface StreamPreset {
   id: string;
   name: string;
+  icon?: string;
   category?: string;
   folderId?: string | null;
   layoutMode: StreamLayoutMode;
