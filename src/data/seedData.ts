@@ -158,6 +158,7 @@ export function createEmptyWorkspace(): KansoWorkspace {
     languageDailyStats: [],
     languageActiveId: null,
     dossierBio: { ...DEFAULT_DOSSIER_BIO },
+    dossierFolders: [],
     dossierResumes: [],
     settings: {
       theme: 'paper',

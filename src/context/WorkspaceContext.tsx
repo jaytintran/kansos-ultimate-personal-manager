@@ -70,6 +70,7 @@ import {
   R2WorkspaceManifest,
   R2WorkspaceSyncConfig,
   DossierBio,
+  DossierFolder,
   DossierResume,
   ScratchpadCard,
   StackSlot,
@@ -143,6 +144,7 @@ import {
   DEFAULT_RESUME_FORMAT,
   dossierUid,
   normalizeDossierBio,
+  normalizeDossierFolder,
   normalizeDossierResume,
 } from "../lib/dossierUtils";
 import { applyWorkspaceFonts, normalizeFontSettings } from "../lib/fonts";
@@ -436,6 +438,7 @@ function hasSyncableWorkspaceChanged(
     prev.languageDailyStats !== next.languageDailyStats ||
     prev.languageActiveId !== next.languageActiveId ||
     prev.dossierBio !== next.dossierBio ||
+    prev.dossierFolders !== next.dossierFolders ||
     prev.dossierResumes !== next.dossierResumes ||
     prev.libraryFolderOrder !== next.libraryFolderOrder ||
     prev.libraryCategoryOrder !== next.libraryCategoryOrder ||
@@ -1046,6 +1049,7 @@ function normalizeParsedWorkspace(
   const hasLanguagesField = Array.isArray(parsed.languages);
   const hasDossierField =
     Array.isArray(parsed.dossierResumes) ||
+    Array.isArray(parsed.dossierFolders) ||
     Boolean(parsed.dossierBio && typeof parsed.dossierBio === "object");
   const parsedFolderOrder = sanitizeLibraryFolderOrderMap(
     parsed.libraryFolderOrder,
@@ -1215,6 +1219,11 @@ function normalizeParsedWorkspace(
     dossierBio: hasDossierField
       ? normalizeDossierBio(parsed.dossierBio)
       : normalizeDossierBio(seed.dossierBio ?? DEFAULT_DOSSIER_BIO),
+    dossierFolders: hasDossierField
+      ? (Array.isArray(parsed.dossierFolders) ? parsed.dossierFolders : []).map(
+          normalizeDossierFolder,
+        )
+      : (seed.dossierFolders ?? []).map(normalizeDossierFolder),
     dossierResumes: hasDossierField
       ? (Array.isArray(parsed.dossierResumes) ? parsed.dossierResumes : []).map(
           normalizeDossierResume,
@@ -2002,6 +2011,15 @@ interface WorkspaceContextValue {
   ) => void;
   duplicateDossierResume: (id: string, newTitle?: string) => DossierResume | null;
   deleteDossierResume: (id: string) => void;
+  addDossierFolder: (name: string, icon?: string) => DossierFolder;
+  updateDossierFolder: (id: string, patch: Partial<DossierFolder>) => void;
+  deleteDossierFolder: (id: string) => void;
+  reorderDossierFolders: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+  ) => void;
+  moveDossierResumeToFolder: (resumeId: string, folderId: string | null) => void;
 
   updateSettings: (patch: Partial<WorkspaceSettings>) => void;
   updateGistConfig: (patch: Partial<GistSyncConfig>) => void;
@@ -10211,6 +10229,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const now = new Date().toISOString();
       const record: DossierResume = normalizeDossierResume({
         id: dossierUid("res"),
+        folderId: draft?.folderId ?? null,
         title: draft?.title?.trim() || "Untitled Resume",
         targetRole: draft?.targetRole?.trim() || "",
         tags: draft?.tags ?? [],
@@ -10296,6 +10315,96 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       mutateWorkspace((prev) => ({
         ...prev,
         dossierResumes: (prev.dossierResumes ?? []).filter((r) => r.id !== id),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const addDossierFolder = useCallback(
+    (name: string, icon = "Folder"): DossierFolder => {
+      const now = new Date().toISOString();
+      const trimmed = name.trim() || "Untitled Folder";
+      const created: DossierFolder = normalizeDossierFolder({
+        id: dossierUid("dfld"),
+        name: trimmed,
+        icon,
+        createdAt: now,
+        updatedAt: now,
+      });
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierFolders: [...(prev.dossierFolders ?? []), created],
+      }));
+      pushToast(`Folder "${trimmed}" created`, "success");
+      return created;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const updateDossierFolder = useCallback(
+    (id: string, patch: Partial<DossierFolder>) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierFolders: (prev.dossierFolders ?? []).map((f) =>
+          f.id === id ? { ...f, ...patch, id: f.id, updatedAt: now } : f,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const deleteDossierFolder = useCallback(
+    (id: string) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierFolders: (prev.dossierFolders ?? []).filter((f) => f.id !== id),
+        dossierResumes: (prev.dossierResumes ?? []).map((r) =>
+          r.folderId === id ? { ...r, folderId: null, updatedAt: now } : r,
+        ),
+      }));
+      pushToast("Folder deleted (resumes preserved)", "neutral");
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const reorderDossierFolders = useCallback(
+    (draggedId: string, targetId: string, position: "before" | "after") => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      mutateWorkspace((prev) => {
+        const current = prev.dossierFolders ?? [];
+        const dragged = current.find((f) => f.id === draggedId);
+        if (!dragged || !current.some((f) => f.id === targetId)) return prev;
+        const remaining = current.filter((f) => f.id !== draggedId);
+        const targetIdx = remaining.findIndex((f) => f.id === targetId);
+        if (targetIdx === -1) return prev;
+        const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+        const nextFolders = [
+          ...remaining.slice(0, insertIdx),
+          dragged,
+          ...remaining.slice(insertIdx),
+        ];
+        if (nextFolders.every((f, idx) => f.id === current[idx]?.id)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          dossierFolders: nextFolders,
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const moveDossierResumeToFolder = useCallback(
+    (resumeId: string, folderId: string | null) => {
+      const now = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        dossierResumes: (prev.dossierResumes ?? []).map((r) =>
+          r.id === resumeId ? { ...r, folderId, updatedAt: now } : r,
+        ),
       }));
     },
     [mutateWorkspace],
@@ -10740,6 +10849,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           dossierBio: cleanNext.dossierBio
             ? normalizeDossierBio(cleanNext.dossierBio)
             : normalizeDossierBio(DEFAULT_DOSSIER_BIO),
+          dossierFolders: Array.isArray(cleanNext.dossierFolders)
+            ? cleanNext.dossierFolders.map(normalizeDossierFolder)
+            : [],
           dossierResumes: Array.isArray(cleanNext.dossierResumes)
             ? cleanNext.dossierResumes.map(normalizeDossierResume)
             : [],
@@ -11817,6 +11929,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateDossierResume,
       duplicateDossierResume,
       deleteDossierResume,
+      addDossierFolder,
+      updateDossierFolder,
+      deleteDossierFolder,
+      reorderDossierFolders,
+      moveDossierResumeToFolder,
       updateSettings,
       updateGistConfig,
       replaceWorkspace,
@@ -12035,6 +12152,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateDossierResume,
       duplicateDossierResume,
       deleteDossierResume,
+      addDossierFolder,
+      updateDossierFolder,
+      deleteDossierFolder,
+      reorderDossierFolders,
+      moveDossierResumeToFolder,
       updateSettings,
       updateGistConfig,
       replaceWorkspace,

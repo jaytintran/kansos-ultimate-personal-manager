@@ -709,12 +709,14 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
         measureJsonBytes(workspace.languageDailyStats),
       dossierCount:
         (workspace.dossierResumes?.length ?? 0) +
+        (workspace.dossierFolders?.length ?? 0) +
         (workspace.dossierBio?.headers?.length ?? 0) +
         (workspace.dossierBio?.summaries?.length ?? 0) +
         (workspace.dossierBio?.timelineEntries?.length ?? 0) +
         (workspace.dossierBio?.projects?.length ?? 0),
       dossierBytes:
         measureJsonBytes(workspace.dossierResumes) +
+        measureJsonBytes(workspace.dossierFolders) +
         measureJsonBytes(workspace.dossierBio),
     };
   }, [isStorageTabActive, workspace]);
@@ -5500,6 +5502,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                   "Cleared Dossier Bio & Resumes",
                   (prev) => ({
                     ...prev,
+                    dossierFolders: [],
                     dossierResumes: [],
                     dossierBio: {
                       headers: [],

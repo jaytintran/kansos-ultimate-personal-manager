@@ -583,6 +583,7 @@ export interface WorkspaceSectionsDataMap {
   };
   dossier?: {
     dossierBio?: KansoWorkspace["dossierBio"];
+    dossierFolders?: NonNullable<KansoWorkspace["dossierFolders"]>;
     dossierResumes?: NonNullable<KansoWorkspace["dossierResumes"]>;
   };
 }
@@ -716,6 +717,7 @@ export function buildWorkspaceSectionsData(params: {
     },
     dossier: {
       dossierBio: workspace.dossierBio,
+      dossierFolders: workspace.dossierFolders ?? [],
       dossierResumes: workspace.dossierResumes ?? [],
     },
   };
@@ -825,6 +827,7 @@ export function assembleWorkspaceFromSections(
     languageDailyStats: sections.languages?.languageDailyStats ?? [],
     languageActiveId: sections.languages?.languageActiveId ?? null,
     dossierBio: sections.dossier?.dossierBio,
+    dossierFolders: sections.dossier?.dossierFolders ?? [],
     dossierResumes: sections.dossier?.dossierResumes ?? [],
     books: [],
     libraryFolders: [],

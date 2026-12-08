@@ -61,6 +61,8 @@ import {
   DossierDragFloatingPill,
   DossierInsertionLine,
 } from "./DossierUi";
+import { getCustomFieldLabels } from "../../lib/dossierCustomPresets";
+import { CustomItemEditor } from "./CustomItemEditor";
 
 type BioSubTabId =
   | "headers"
@@ -3414,9 +3416,11 @@ const CustomBioSectionBlock: React.FC<{
   const [f2, setF2] = useState("");
   const [f3, setF3] = useState("");
 
+  const fields = getCustomFieldLabels(undefined, section.title);
+
   const addQuickItem = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!f1.trim() && !f2.trim()) return;
+    if (!f1.trim() && !f2.trim() && !f3.trim()) return;
     const now = new Date().toISOString();
     const copy = cloneDossierSafe(section);
     copy.updatedAt = now;
@@ -3464,9 +3468,56 @@ const CustomBioSectionBlock: React.FC<{
     setF3("");
   };
 
+  const renderCardHeader = (
+    itemId: string,
+    titleLabel: string,
+    pinned: boolean | undefined,
+    onTogglePin: () => void,
+    onDelete: () => void,
+  ) => (
+    <div
+      className="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b"
+      style={{ borderColor: "var(--border-subtle)" }}
+    >
+      <span
+        className="text-xs font-semibold truncate"
+        style={{ color: "var(--text-primary)" }}
+      >
+        {titleLabel || "New Entry"}
+      </span>
+      <div className="flex items-center gap-1 shrink-0">
+        <UsageBadgePopover
+          bioId={itemId}
+          resumes={resumes}
+          onOpenResume={onOpenResume}
+        />
+        <button
+          type="button"
+          onClick={onTogglePin}
+          className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+          style={{
+            color: pinned ? "var(--accent)" : "var(--text-muted)",
+          }}
+          title={pinned ? "Unpin entry" : "Pin entry"}
+        >
+          <Star className={`w-3.5 h-3.5 ${pinned ? "fill-current" : ""}`} />
+        </button>
+        <button
+          type="button"
+          onClick={onDelete}
+          className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+          style={{ color: "var(--text-muted)" }}
+          title="Delete entry"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div
-      className="p-4 rounded-xl border space-y-3"
+      className="p-4 rounded-xl border space-y-4"
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: "var(--border-subtle)",
@@ -3480,25 +3531,25 @@ const CustomBioSectionBlock: React.FC<{
             onChange={(e) =>
               onUpdateSection({ ...section, title: e.target.value })
             }
-            className="text-sm font-semibold bg-transparent focus:outline-none min-w-0 flex-1"
+            className="text-sm font-semibold bg-transparent focus:outline-none min-w-0 flex-1 rounded-md px-2 -mx-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
           />
           <span
             className="text-xs shrink-0"
             style={{ color: "var(--text-muted)" }}
           >
             {section.structure === "entries"
-              ? "Entries"
+              ? "Timeline Entries"
               : section.structure === "tags"
-                ? "Tag Groups"
+                ? "Tag Chips"
                 : section.structure === "prose"
-                  ? "Prose"
-                  : "Key-Value"}
+                  ? "Freeform Note"
+                  : "Key-Value Pairs"}
           </span>
         </div>
         <button
           type="button"
           onClick={onDeleteSection}
-          className="p-1.5 rounded cursor-pointer"
+          className="h-7 w-7 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
           style={{ color: "var(--text-muted)" }}
           title="Delete custom section"
         >
@@ -3506,64 +3557,118 @@ const CustomBioSectionBlock: React.FC<{
         </button>
       </div>
 
-      <form onSubmit={addQuickItem} className="flex flex-wrap gap-2">
-        <input
-          type="text"
-          value={f1}
-          onChange={(e) => setF1(e.target.value)}
-          placeholder={
-            section.structure === "entries"
-              ? "Title"
-              : section.structure === "tags"
-                ? "Group name"
-                : section.structure === "prose"
-                  ? "Heading (optional)"
-                  : "Label (e.g. AWS Certified)"
-          }
-          className="flex-1 min-w-[130px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-          style={{ borderColor: "var(--border-subtle)" }}
-        />
-        <input
-          type="text"
-          value={f2}
-          onChange={(e) => setF2(e.target.value)}
-          placeholder={
-            section.structure === "entries"
-              ? "Subtitle"
-              : section.structure === "tags"
-                ? "Comma-separated tags"
-                : section.structure === "prose"
-                  ? "Paragraph text"
-                  : "Value (e.g. Solutions Architect)"
-          }
-          className="flex-1 min-w-[150px] px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-          style={{ borderColor: "var(--border-subtle)" }}
-        />
+      {/* Guided Labeled Quick-Add Card */}
+      <form
+        onSubmit={addQuickItem}
+        className="rounded-lg border p-3 space-y-2.5"
+        style={{
+          backgroundColor: "var(--bg-canvas)",
+          borderColor: "var(--border-subtle)",
+        }}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <label
+              className="block text-[11px] font-medium"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {section.structure === "entries"
+                ? fields.primaryLabel
+                : section.structure === "tags"
+                  ? "Group Name"
+                  : section.structure === "prose"
+                    ? "Heading (optional)"
+                    : "Label"}
+            </label>
+            <input
+              type="text"
+              value={f1}
+              onChange={(e) => setF1(e.target.value)}
+              placeholder={fields.quickAddPrimaryPlaceholder}
+              className="w-full h-9 px-3 rounded-lg border text-xs focus:outline-none focus:border-[var(--accent)]"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              className="block text-[11px] font-medium"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {section.structure === "entries"
+                ? fields.secondaryLabel
+                : section.structure === "tags"
+                  ? "Tags (comma-separated)"
+                  : section.structure === "prose"
+                    ? "Body Text"
+                    : "Value"}
+            </label>
+            <input
+              type="text"
+              value={f2}
+              onChange={(e) => setF2(e.target.value)}
+              placeholder={
+                section.structure === "tags"
+                  ? "e.g. Figma, Linear, Notion"
+                  : fields.quickAddSecondaryPlaceholder || "Value or context..."
+              }
+              className="w-full h-9 px-3 rounded-lg border text-xs focus:outline-none focus:border-[var(--accent)]"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            />
+          </div>
+        </div>
+
         {(section.structure === "entries" || section.structure === "kv") && (
-          <input
-            type="text"
-            value={f3}
-            onChange={(e) => setF3(e.target.value)}
-            placeholder={
-              section.structure === "entries" ? "Dates" : "Detail (optional)"
-            }
-            className="w-32 px-2.5 py-1.5 rounded border text-xs bg-transparent focus:outline-none"
-            style={{ borderColor: "var(--border-subtle)" }}
-          />
+          <div className="space-y-1">
+            <label
+              className="block text-[11px] font-medium"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {section.structure === "entries"
+                ? fields.tertiaryLabel
+                : "Detail (optional)"}
+            </label>
+            <input
+              type="text"
+              value={f3}
+              onChange={(e) => setF3(e.target.value)}
+              placeholder={
+                section.structure === "entries"
+                  ? fields.tertiaryPlaceholder
+                  : "Extra detail..."
+              }
+              className="w-full h-9 px-3 rounded-lg border text-xs focus:outline-none focus:border-[var(--accent)]"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            />
+          </div>
         )}
-        <button
-          type="submit"
-          className="min-h-[32px] px-3 rounded-lg text-xs font-medium cursor-pointer"
-          style={{
-            backgroundColor: "var(--accent)",
-            color: "var(--accent-fg)",
-          }}
-        >
-          Add
-        </button>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            className="h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Entry</span>
+          </button>
+        </div>
       </form>
 
-      <div className="space-y-2">
+      {/* Spacious Guided Labeled Item Cards */}
+      <div className="space-y-3">
         {section.structure === "entries" &&
           section.entries
             .filter((e) => !pinnedOnly || e.pinned)
@@ -3584,131 +3689,47 @@ const CustomBioSectionBlock: React.FC<{
               return (
                 <div
                   key={e.id}
-                  className="p-2.5 rounded-lg border space-y-2"
+                  className="p-3.5 rounded-xl border"
                   style={{
-                    backgroundColor: "var(--bg-canvas)",
+                    backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex flex-wrap gap-1.5 flex-1">
-                      <input
-                        type="text"
-                        value={e.title}
-                        onChange={(ev) => patchItem({ title: ev.target.value })}
-                        placeholder="Title"
-                        className="px-2 py-1 rounded border text-xs font-medium bg-transparent focus:outline-none flex-1 min-w-[120px]"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={e.subtitle}
-                        onChange={(ev) =>
-                          patchItem({ subtitle: ev.target.value })
-                        }
-                        placeholder="Subtitle"
-                        className="px-2 py-1 rounded border text-xs bg-transparent focus:outline-none flex-1 min-w-[120px]"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <input
-                        type="text"
-                        value={e.dates}
-                        onChange={(ev) => patchItem({ dates: ev.target.value })}
-                        placeholder="Dates"
-                        className="px-2 py-1 rounded border text-xs bg-transparent focus:outline-none w-28"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <UsageBadgePopover
-                        bioId={e.id}
-                        resumes={resumes}
-                        onOpenResume={onOpenResume}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => patchItem({ pinned: !e.pinned })}
-                        className="p-1 cursor-pointer"
-                        style={{
-                          color: e.pinned
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                        }}
-                      >
-                        <Star
-                          className={`w-3.5 h-3.5 ${e.pinned ? "fill-current" : ""}`}
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateSection({
-                            ...section,
-                            entries: section.entries.filter(
-                              (x) => x.id !== e.id,
-                            ),
-                          })
-                        }
-                        className="p-1 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  {e.bullets.map((b) => (
-                    <div key={b.id} className="flex items-center gap-1.5 pl-2">
-                      <span
-                        className="text-xs"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        •
-                      </span>
-                      <input
-                        type="text"
-                        value={b.text}
-                        onChange={(ev) =>
-                          patchItem({
-                            bullets: e.bullets.map((x) =>
-                              x.id === b.id
-                                ? { ...x, text: ev.target.value }
-                                : x,
-                            ),
-                          })
-                        }
-                        className="flex-1 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          patchItem({
-                            bullets: e.bullets.filter((x) => x.id !== b.id),
-                          })
-                        }
-                        className="p-1 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      patchItem({
-                        bullets: [
-                          ...e.bullets,
-                          { id: dossierUid("cb"), text: "" },
-                        ],
-                      })
-                    }
-                    className="text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                    style={{ color: "var(--accent)" }}
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add bullet</span>
-                  </button>
+                  {renderCardHeader(
+                    e.id,
+                    e.title || e.subtitle || "Timeline Entry",
+                    e.pinned,
+                    () => patchItem({ pinned: !e.pinned }),
+                    () =>
+                      onUpdateSection({
+                        ...section,
+                        entries: section.entries.filter((x) => x.id !== e.id),
+                      }),
+                  )}
+                  <CustomItemEditor
+                    value={{
+                      structure: "entries",
+                      title: e.title,
+                      subtitle: e.subtitle,
+                      dates: e.dates,
+                      bullets: e.bullets.map((b) => ({ id: b.id, text: b.text })),
+                    }}
+                    fields={fields}
+                    onChange={(patch) => {
+                      const nextPatch: Partial<BioCustomEntryItem> = {};
+                      if (patch.title !== undefined) nextPatch.title = patch.title;
+                      if (patch.subtitle !== undefined)
+                        nextPatch.subtitle = patch.subtitle;
+                      if (patch.dates !== undefined) nextPatch.dates = patch.dates;
+                      if (patch.bullets !== undefined) {
+                        nextPatch.bullets = patch.bullets.map((b) => ({
+                          id: b.id,
+                          text: b.text,
+                        }));
+                      }
+                      patchItem(nextPatch);
+                    }}
+                  />
                 </div>
               );
             })}
@@ -3733,97 +3754,45 @@ const CustomBioSectionBlock: React.FC<{
               return (
                 <div
                   key={t.id}
-                  className="p-2.5 rounded-lg border space-y-2"
+                  className="p-3.5 rounded-xl border"
                   style={{
-                    backgroundColor: "var(--bg-canvas)",
+                    backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <input
-                      type="text"
-                      value={t.groupName}
-                      onChange={(ev) =>
-                        patchItem({ groupName: ev.target.value })
+                  {renderCardHeader(
+                    t.id,
+                    t.groupName || "Tag Group",
+                    t.pinned,
+                    () => patchItem({ pinned: !t.pinned }),
+                    () =>
+                      onUpdateSection({
+                        ...section,
+                        tags: section.tags.filter((x) => x.id !== t.id),
+                      }),
+                  )}
+                  <CustomItemEditor
+                    value={{
+                      structure: "tags",
+                      groupName: t.groupName,
+                      tagNames: t.items.map((x) => x.name),
+                    }}
+                    fields={fields}
+                    onChange={(patch) => {
+                      const nextPatch: Partial<BioCustomTagItem> = {};
+                      if (patch.groupName !== undefined)
+                        nextPatch.groupName = patch.groupName;
+                      if (patch.tagNames !== undefined) {
+                        nextPatch.items = patch.tagNames.map((name) => {
+                          const existing = t.items.find(
+                            (prev) => prev.name === name,
+                          );
+                          return existing ?? { id: dossierUid("tag"), name };
+                        });
                       }
-                      className="text-xs font-semibold bg-transparent focus:outline-none flex-1"
-                    />
-                    <div className="flex items-center gap-1">
-                      <UsageBadgePopover
-                        bioId={t.id}
-                        resumes={resumes}
-                        onOpenResume={onOpenResume}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => patchItem({ pinned: !t.pinned })}
-                        className="p-1 cursor-pointer"
-                        style={{
-                          color: t.pinned
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                        }}
-                      >
-                        <Star
-                          className={`w-3.5 h-3.5 ${t.pinned ? "fill-current" : ""}`}
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateSection({
-                            ...section,
-                            tags: section.tags.filter((x) => x.id !== t.id),
-                          })
-                        }
-                        className="p-1 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {t.items.map((tok) => (
-                      <button
-                        key={tok.id}
-                        type="button"
-                        onClick={() =>
-                          patchItem({
-                            items: t.items.filter((x) => x.id !== tok.id),
-                          })
-                        }
-                        className="px-2 py-0.5 rounded border text-xs inline-flex items-center gap-1 cursor-pointer"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <span>{tok.name}</span>
-                        <X className="w-2.5 h-2.5" />
-                      </button>
-                    ))}
-                    <input
-                      type="text"
-                      placeholder="+ Tag + Enter"
-                      className="px-2 py-0.5 rounded border text-xs bg-transparent focus:outline-none w-28"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === ",") {
-                          e.preventDefault();
-                          const val = e.currentTarget.value
-                            .trim()
-                            .replace(/,$/, "");
-                          if (val) {
-                            patchItem({
-                              items: [
-                                ...t.items,
-                                { id: dossierUid("tag"), name: val },
-                              ],
-                            });
-                          }
-                          e.currentTarget.value = "";
-                        }
-                      }}
-                    />
-                  </div>
+                      patchItem(nextPatch);
+                    }}
+                  />
                 </div>
               );
             })}
@@ -3848,61 +3817,37 @@ const CustomBioSectionBlock: React.FC<{
               return (
                 <div
                   key={p.id}
-                  className="p-2.5 rounded-lg border space-y-1.5"
+                  className="p-3.5 rounded-xl border"
                   style={{
-                    backgroundColor: "var(--bg-canvas)",
+                    backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <input
-                      type="text"
-                      value={p.heading}
-                      onChange={(ev) => patchItem({ heading: ev.target.value })}
-                      placeholder="Heading"
-                      className="text-xs font-semibold bg-transparent focus:outline-none flex-1"
-                    />
-                    <div className="flex items-center gap-1">
-                      <UsageBadgePopover
-                        bioId={p.id}
-                        resumes={resumes}
-                        onOpenResume={onOpenResume}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => patchItem({ pinned: !p.pinned })}
-                        className="p-1 cursor-pointer"
-                        style={{
-                          color: p.pinned
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                        }}
-                      >
-                        <Star
-                          className={`w-3.5 h-3.5 ${p.pinned ? "fill-current" : ""}`}
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateSection({
-                            ...section,
-                            prose: section.prose.filter((x) => x.id !== p.id),
-                          })
-                        }
-                        className="p-1 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                  <AutoResizeTextarea
-                    value={p.body}
-                    onChange={(body) => patchItem({ body })}
-                    placeholder="Write prose content..."
-                    className="px-2 py-1.5 rounded border text-xs"
-                    style={{ borderColor: "var(--border-subtle)" }}
+                  {renderCardHeader(
+                    p.id,
+                    p.heading || "Freeform Note",
+                    p.pinned,
+                    () => patchItem({ pinned: !p.pinned }),
+                    () =>
+                      onUpdateSection({
+                        ...section,
+                        prose: section.prose.filter((x) => x.id !== p.id),
+                      }),
+                  )}
+                  <CustomItemEditor
+                    value={{
+                      structure: "prose",
+                      heading: p.heading,
+                      body: p.body,
+                    }}
+                    fields={fields}
+                    onChange={(patch) => {
+                      const nextPatch: Partial<BioCustomProseItem> = {};
+                      if (patch.heading !== undefined)
+                        nextPatch.heading = patch.heading;
+                      if (patch.body !== undefined) nextPatch.body = patch.body;
+                      patchItem(nextPatch);
+                    }}
                   />
                 </div>
               );
@@ -3928,68 +3873,39 @@ const CustomBioSectionBlock: React.FC<{
               return (
                 <div
                   key={k.id}
-                  className="p-2.5 rounded-lg border flex flex-wrap items-center gap-2"
+                  className="p-3.5 rounded-xl border"
                   style={{
-                    backgroundColor: "var(--bg-canvas)",
+                    backgroundColor: "var(--bg-surface-subtle)",
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  <input
-                    type="text"
-                    value={k.label}
-                    onChange={(ev) => patchItem({ label: ev.target.value })}
-                    placeholder="Label"
-                    className="w-36 px-2 py-1 rounded border text-xs font-medium bg-transparent focus:outline-none"
-                    style={{ borderColor: "var(--border-subtle)" }}
+                  {renderCardHeader(
+                    k.id,
+                    k.label || "Key-Value Entry",
+                    k.pinned,
+                    () => patchItem({ pinned: !k.pinned }),
+                    () =>
+                      onUpdateSection({
+                        ...section,
+                        kv: section.kv.filter((x) => x.id !== k.id),
+                      }),
+                  )}
+                  <CustomItemEditor
+                    value={{
+                      structure: "kv",
+                      label: k.label,
+                      value: k.value,
+                      detail: k.detail,
+                    }}
+                    fields={fields}
+                    onChange={(patch) => {
+                      const nextPatch: Partial<BioCustomKvItem> = {};
+                      if (patch.label !== undefined) nextPatch.label = patch.label;
+                      if (patch.value !== undefined) nextPatch.value = patch.value;
+                      if (patch.detail !== undefined) nextPatch.detail = patch.detail;
+                      patchItem(nextPatch);
+                    }}
                   />
-                  <input
-                    type="text"
-                    value={k.value}
-                    onChange={(ev) => patchItem({ value: ev.target.value })}
-                    placeholder="Value"
-                    className="flex-1 min-w-[140px] px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  />
-                  <input
-                    type="text"
-                    value={k.detail ?? ""}
-                    onChange={(ev) => patchItem({ detail: ev.target.value })}
-                    placeholder="Detail"
-                    className="w-36 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  />
-                  <div className="flex items-center gap-1 ml-auto">
-                    <UsageBadgePopover
-                      bioId={k.id}
-                      resumes={resumes}
-                      onOpenResume={onOpenResume}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => patchItem({ pinned: !k.pinned })}
-                      className="p-1 cursor-pointer"
-                      style={{
-                        color: k.pinned ? "var(--accent)" : "var(--text-muted)",
-                      }}
-                    >
-                      <Star
-                        className={`w-3.5 h-3.5 ${k.pinned ? "fill-current" : ""}`}
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateSection({
-                          ...section,
-                          kv: section.kv.filter((x) => x.id !== k.id),
-                        })
-                      }
-                      className="p-1 cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
                 </div>
               );
             })}

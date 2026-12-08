@@ -1,4 +1,4 @@
-export type DossierSubView = "bio" | "resume";
+export type DossierSubView = "bio" | "resume" | "resume-v2";
 
 export type BioCustomStructure = "entries" | "tags" | "prose" | "kv";
 
@@ -164,6 +164,7 @@ export interface ResumeSummaryItem {
   titleTag: string;
   targetRole: string;
   text: string;
+  richHtml?: string;
   hidden?: boolean;
   pageBreakBefore?: boolean;
 }
@@ -179,6 +180,7 @@ export interface ResumeExperienceItem {
   endDate: string;
   current?: boolean;
   summary?: string;
+  richHtml?: string;
   bullets: ResumeBulletItem[];
   hidden?: boolean;
   pageBreakBefore?: boolean;
@@ -192,6 +194,7 @@ export interface ResumeProjectItem {
   roleOrContext: string;
   timeframe: string;
   summary: string;
+  richHtml?: string;
   links: BioLink[];
   techStack: string[];
   bullets: ResumeBulletItem[];
@@ -227,6 +230,7 @@ export interface ResumeCustomItem {
   // prose
   heading?: string;
   body?: string;
+  richHtml?: string;
   // kv
   label?: string;
   value?: string;
@@ -249,6 +253,7 @@ export interface ResumeSection {
   title: string;
   icon?: string;
   column: "main" | "side";
+  columns?: 1 | 2 | 3 | 4;
   hidden: boolean;
   pageBreakBefore?: boolean;
   bioCustomSectionId?: string;
@@ -323,7 +328,7 @@ export interface ResumeSkillsSectionConfig {
   separator?: ResumeSkillSeparator;
   showCategoryHeadings?: boolean;
   showProficiency?: boolean;
-  columns?: 2 | 3;
+  columns?: 1 | 2 | 3 | 4;
   categoryStyle?: ResumeSkillCategoryStyle;
   chipStyle?: ResumeSkillChipStyle;
   categoryOrder?: string[];
@@ -351,7 +356,7 @@ export type ResumeCustomDisplayLayout =
 
 export interface ResumeCustomSectionConfig {
   layout?: ResumeCustomDisplayLayout;
-  columns?: 1 | 2;
+  columns?: 1 | 2 | 3 | 4;
   separator?: ResumeSkillSeparator;
   showDates?: boolean;
   showSubtitles?: boolean;
@@ -410,8 +415,44 @@ export interface ResumeJobApplication {
   status: ResumeJobStatus;
 }
 
+export type ResumeV2TemplateId = "onyx" | "azurill" | "bronzor" | "glalie";
+
+export interface ResumeV2ThemeConfig {
+  primary: string;
+  text: string;
+  background: string;
+}
+
+export interface ResumeV2TypographyConfig {
+  fontFamily: string;
+  fontSizePt: number;
+  lineHeight: number;
+  hideIcons: boolean;
+  underlineLinks: boolean;
+}
+
+export interface ResumeV2Metadata {
+  template: ResumeV2TemplateId;
+  /** layout[pageIndex][colIndex] => ordered section IDs (col 0 = main, col 1 = side) */
+  layout: string[][][];
+  pageFormat: ResumePaperSize;
+  theme: ResumeV2ThemeConfig;
+  typography: ResumeV2TypographyConfig;
+  marginMm: number;
+  customCss: string;
+}
+
+export interface DossierFolder {
+  id: string;
+  name: string;
+  icon: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface DossierResume {
   id: string;
+  folderId?: string | null;
   title: string;
   targetRole: string;
   tags: string[];
@@ -420,6 +461,7 @@ export interface DossierResume {
   display: ResumeDisplayConfig;
   format: ResumeFormatConfig;
   jobs: ResumeJobApplication[];
+  v2?: ResumeV2Metadata;
   createdAt: string;
   updatedAt: string;
   lastExportedAt?: string;

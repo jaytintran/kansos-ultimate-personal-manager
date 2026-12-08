@@ -2243,6 +2243,7 @@ export function mergeR2WorkspaceForPullThenPush(
     dossierBio: normalizeDossierBio(
       remote.dossierBio ?? localWorkspace.dossierBio ?? DEFAULT_DOSSIER_BIO,
     ),
+    dossierFolders: mergeArrayByIdNewer(remote.dossierFolders, localWorkspace.dossierFolders),
     dossierResumes: mergeArrayByIdNewer(remote.dossierResumes, localWorkspace.dossierResumes),
   };
 

@@ -18,6 +18,7 @@ import {
   RESUME_FONT_PAIRINGS,
   TEMPLATE_META_MAP,
 } from "../../lib/dossierUtils";
+import { ResumeV2Artboard } from "./v2/ResumeV2Templates";
 
 export type ResumeFocusTarget =
   | { kind: "header" }
@@ -961,7 +962,7 @@ function buildCustomContentNode(
 ): React.ReactNode {
   const cfg = sec.customConfig ?? {};
   const layout = cfg.layout ?? "list";
-  const cols = cfg.columns ?? 1;
+  const cols = sec.columns ?? cfg.columns ?? 1;
   const showDates = cfg.showDates ?? true;
   const showSubtitles = cfg.showSubtitles ?? true;
   const showBullets = cfg.showBullets ?? true;
@@ -1711,13 +1712,13 @@ export const ResumePaperCanvas: React.FC<ResumePaperCanvasProps> = ({
       }
 
       const customLayout = sec.customConfig?.layout ?? "list";
-      const customCols = sec.customConfig?.columns ?? 1;
+      const customCols = sec.columns ?? sec.customConfig?.columns ?? 1;
       if (
         sec.kind === "custom" &&
         (customLayout === "grid" ||
           customLayout === "chips" ||
           customLayout === "table" ||
-          customCols === 2)
+          customCols >= 2)
       ) {
         const key = `sec_${sec.id}_custom`;
         const blk: MeasuredBlock = {
@@ -2106,10 +2107,16 @@ export { paginateBlocks };
  */
 export const ResumePrintPortal: React.FC<{
   resume: DossierResume | null;
+  variant?: "v1" | "v2";
   onAfterPrint: () => void;
-}> = ({ resume, onAfterPrint }) => {
+}> = ({ resume, variant = "v1", onAfterPrint }) => {
   const [totalPages, setTotalPages] = useState(1);
   const triggeredRef = useRef(false);
+
+  const paperSize =
+    variant === "v2"
+      ? resume?.v2?.pageFormat ?? resume?.format.paperSize ?? "letter"
+      : resume?.format.paperSize ?? "letter";
 
   useEffect(() => {
     if (!resume) {
@@ -2117,11 +2124,12 @@ export const ResumePrintPortal: React.FC<{
       return;
     }
     document.body.classList.add("kanso-printing-dossier");
+    const delay = variant === "v2" ? 220 : 120;
     const timer = window.setTimeout(() => {
       if (triggeredRef.current) return;
       triggeredRef.current = true;
       window.print();
-    }, 120);
+    }, delay);
 
     const handleAfter = () => {
       document.body.classList.remove("kanso-printing-dossier");
@@ -2133,23 +2141,28 @@ export const ResumePrintPortal: React.FC<{
       window.removeEventListener("afterprint", handleAfter);
       document.body.classList.remove("kanso-printing-dossier");
     };
-  }, [resume, onAfterPrint]);
+  }, [resume, variant, onAfterPrint]);
 
   if (!resume || typeof document === "undefined") return null;
 
   return createPortal(
     <div className="kanso-dossier-print-root hidden print:block">
-      {Array.from({ length: totalPages }, (_, i) => (
-        <div key={i} className="kanso-dossier-print-sheet">
-          <ResumePaperCanvas
-            resume={resume}
-            currentPage={i + 1}
-            fixedScale={1}
-            interactive={false}
-            onPageCountChange={i === 0 ? setTotalPages : undefined}
-          />
-        </div>
-      ))}
+      <style>{`@media print { @page { size: ${paperSize}; margin: 0; } }`}</style>
+      {variant === "v2" ? (
+        <ResumeV2Artboard resume={resume} isPrint={true} spreadMode="vertical" />
+      ) : (
+        Array.from({ length: totalPages }, (_, i) => (
+          <div key={i} className="kanso-dossier-print-sheet">
+            <ResumePaperCanvas
+              resume={resume}
+              currentPage={i + 1}
+              fixedScale={1}
+              interactive={false}
+              onPageCountChange={i === 0 ? setTotalPages : undefined}
+            />
+          </div>
+        ))
+      )}
     </div>,
     document.body,
   );

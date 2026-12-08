@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Briefcase, FileText, UserCheck } from "lucide-react";
+import { Briefcase, FileText, Layers, UserCheck } from "lucide-react";
 import { useWorkspace } from "../context/WorkspaceContext";
 import type { DossierResume, DossierSubView } from "../types/dossier";
 import { DEFAULT_DOSSIER_BIO } from "../lib/dossierUtils";
@@ -8,6 +8,7 @@ import { ResumeOverview } from "../components/dossier/ResumeOverview";
 import { ResumeCreateModal } from "../components/dossier/ResumeCreateModal";
 import { ResumeCockpit } from "../components/dossier/ResumeCockpit";
 import { ResumePrintPortal } from "../components/dossier/ResumePaperCanvas";
+import { ResumeV2Workspace } from "../components/dossier/v2/ResumeV2Workspace";
 
 export const DossierView: React.FC = () => {
   const {
@@ -18,16 +19,26 @@ export const DossierView: React.FC = () => {
     updateDossierResume,
     duplicateDossierResume,
     deleteDossierResume,
+    addDossierFolder,
+    updateDossierFolder,
+    deleteDossierFolder,
+    reorderDossierFolders,
+    moveDossierResumeToFolder,
     pushToast,
   } = useWorkspace();
 
   const bio = workspace.dossierBio ?? DEFAULT_DOSSIER_BIO;
+  const folders = workspace.dossierFolders ?? [];
   const resumes = workspace.dossierResumes ?? [];
 
   const [subView, setSubView] = useState<DossierSubView>("bio");
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [activeResumeId, setActiveResumeId] = useState<string | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [printingResume, setPrintingResume] = useState<DossierResume | null>(null);
+  const [printingState, setPrintingState] = useState<{
+    resume: DossierResume;
+    variant: "v1" | "v2";
+  } | null>(null);
 
   const activeResume = useMemo(
     () =>
@@ -37,8 +48,8 @@ export const DossierView: React.FC = () => {
     [resumes, activeResumeId],
   );
 
-  const handleOpenResume = (id: string) => {
-    setSubView("resume");
+  const handleOpenResume = (id: string, targetView: "resume" | "resume-v2" = "resume") => {
+    setSubView(targetView);
     setActiveResumeId(id);
   };
 
@@ -58,10 +69,13 @@ export const DossierView: React.FC = () => {
     pushToast("Resume deleted", "neutral");
   };
 
-  const handleExportPdf = (res: DossierResume) => {
+  const handleExportPdf = (res: DossierResume, variant: "v1" | "v2" = "v1") => {
     updateDossierResume(res.id, { lastExportedAt: new Date().toISOString() });
-    setPrintingResume(res);
+    setPrintingState({ resume: res, variant });
   };
+
+  const isFocusedEditor =
+    (subView === "resume" || subView === "resume-v2") && Boolean(activeResume);
 
   return (
     <div
@@ -71,8 +85,8 @@ export const DossierView: React.FC = () => {
         color: "var(--text-primary)",
       }}
     >
-      {/* Top Dossier Header with (Bio | Resume) Segmented Control — hidden inside focused Resume Editor */}
-      {!(subView === "resume" && activeResume) && (
+      {/* Top Dossier Header with (Bio | Resume | Resume V2) Segmented Control — hidden inside focused Resume Editors */}
+      {!isFocusedEditor && (
         <header
           className="px-4 sm:px-6 lg:px-8 h-13 border-b flex items-center justify-between gap-3 shrink-0"
           style={{
@@ -137,7 +151,10 @@ export const DossierView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setSubView("resume")}
+                onClick={() => {
+                  setSubView("resume");
+                  setActiveResumeId(null);
+                }}
                 className="h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 style={{
                   backgroundColor:
@@ -161,13 +178,38 @@ export const DossierView: React.FC = () => {
                         : "var(--text-muted)",
                   }}
                 />
-                <span>Resume</span>
-                <span
-                  className="tabular-nums text-[11px]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {resumes.length}
-                </span>
+                <span>Resume V1</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSubView("resume-v2");
+                  setActiveResumeId(null);
+                }}
+                className="h-7 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor:
+                    subView === "resume-v2" ? "var(--bg-surface)" : "transparent",
+                  color:
+                    subView === "resume-v2"
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  boxShadow:
+                    subView === "resume-v2"
+                      ? "0 1px 2px rgba(0, 0, 0, 0.06)"
+                      : "none",
+                }}
+              >
+                <Layers
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{
+                    color:
+                      subView === "resume-v2"
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                  }}
+                />
+                <span>Resume V2</span>
               </button>
             </nav>
           </div>
@@ -178,7 +220,9 @@ export const DossierView: React.FC = () => {
           >
             {subView === "bio"
               ? "Master career biography & reusable blocks"
-              : "Tailored resumes & job hunt tracking"}
+              : subView === "resume-v2"
+                ? "Studio V2 multi-page designer & layout builder"
+                : "Tailored resumes & job hunt tracking"}
           </div>
         </header>
       )}
@@ -195,9 +239,41 @@ export const DossierView: React.FC = () => {
               updateDossierBio(() => nextBio);
             }
           }}
-          onOpenResume={handleOpenResume}
+          onOpenResume={(id) => handleOpenResume(id, "resume")}
           onToast={(text, tone) => pushToast(text, tone)}
         />
+      ) : subView === "resume-v2" ? (
+        activeResume ? (
+          <ResumeV2Workspace
+            resume={activeResume}
+            bio={bio}
+            allResumes={resumes}
+            onBack={() => setActiveResumeId(null)}
+            onUpdateResume={updateDossierResume}
+            onUpdateDossierState={updateDossierState}
+            onDuplicateResume={handleDuplicateResume}
+            onExportPdf={(res) => handleExportPdf(res, "v2")}
+            onToast={(text, tone) => pushToast(text, tone)}
+          />
+        ) : (
+          <ResumeOverview
+            resumes={resumes}
+            folders={folders}
+            activeFolderId={activeFolderId}
+            variant="v2"
+            onSelectFolder={setActiveFolderId}
+            onCreateFolder={addDossierFolder}
+            onUpdateFolder={updateDossierFolder}
+            onDeleteFolder={deleteDossierFolder}
+            onReorderFolders={reorderDossierFolders}
+            onMoveResumeToFolder={moveDossierResumeToFolder}
+            onOpenResume={(id) => handleOpenResume(id, "resume-v2")}
+            onCreateNew={() => setCreateModalOpen(true)}
+            onDuplicateResume={handleDuplicateResume}
+            onExportPdf={(res) => handleExportPdf(res, "v2")}
+            onDeleteResume={handleDeleteResume}
+          />
+        )
       ) : activeResume ? (
         <ResumeCockpit
           resume={activeResume}
@@ -207,16 +283,25 @@ export const DossierView: React.FC = () => {
           onUpdateResume={updateDossierResume}
           onUpdateDossierState={updateDossierState}
           onDuplicateResume={handleDuplicateResume}
-          onExportPdf={handleExportPdf}
+          onExportPdf={(res) => handleExportPdf(res, "v1")}
           onToast={(text, tone) => pushToast(text, tone)}
         />
       ) : (
         <ResumeOverview
           resumes={resumes}
-          onOpenResume={handleOpenResume}
+          folders={folders}
+          activeFolderId={activeFolderId}
+          variant="v1"
+          onSelectFolder={setActiveFolderId}
+          onCreateFolder={addDossierFolder}
+          onUpdateFolder={updateDossierFolder}
+          onDeleteFolder={deleteDossierFolder}
+          onReorderFolders={reorderDossierFolders}
+          onMoveResumeToFolder={moveDossierResumeToFolder}
+          onOpenResume={(id) => handleOpenResume(id, "resume")}
           onCreateNew={() => setCreateModalOpen(true)}
           onDuplicateResume={handleDuplicateResume}
-          onExportPdf={handleExportPdf}
+          onExportPdf={(res) => handleExportPdf(res, "v1")}
           onDeleteResume={handleDeleteResume}
         />
       )}
@@ -227,8 +312,11 @@ export const DossierView: React.FC = () => {
         bio={bio}
         onClose={() => setCreateModalOpen(false)}
         onCreate={(draft) => {
-          const created = addDossierResume(draft);
-          setSubView("resume");
+          const created = addDossierResume({
+            ...draft,
+            folderId: activeFolderId ?? draft.folderId ?? null,
+          });
+          setSubView(subView === "resume-v2" ? "resume-v2" : "resume");
           setActiveResumeId(created.id);
           pushToast(`Created "${created.title}"`, "success");
         }}
@@ -236,8 +324,9 @@ export const DossierView: React.FC = () => {
 
       {/* Isolated Vector PDF Print Portal */}
       <ResumePrintPortal
-        resume={printingResume}
-        onAfterPrint={() => setPrintingResume(null)}
+        resume={printingState?.resume ?? null}
+        variant={printingState?.variant ?? "v1"}
+        onAfterPrint={() => setPrintingState(null)}
       />
     </div>
   );

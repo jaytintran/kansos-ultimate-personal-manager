@@ -13,6 +13,7 @@ import type {
   BioTimelineEntryKind,
   BioTimelineTrack,
   DossierBio,
+  DossierFolder,
   DossierResume,
   ResumeBulletItem,
   ResumeCustomItem,
@@ -28,6 +29,8 @@ import type {
   ResumeSkillItem,
   ResumeSummaryItem,
   ResumeTemplateId,
+  ResumeV2Metadata,
+  ResumeV2TemplateId,
 } from "../types/dossier";
 
 export function dossierUid(prefix = "dos"): string {
@@ -639,11 +642,221 @@ export function normalizeDossierBio(raw: unknown): DossierBio {
   };
 }
 
+export function normalizeResumeV2Layout(
+  rawLayout: unknown,
+  sections: ResumeSection[],
+): string[][][] {
+  const validIds = new Set(sections.map((s) => s.id));
+  const seen = new Set<string>();
+  const pages: string[][][] = [];
+
+  if (Array.isArray(rawLayout) && rawLayout.length > 0) {
+    for (const rawPage of rawLayout) {
+      if (!Array.isArray(rawPage)) continue;
+      const mainCol = Array.isArray(rawPage[0])
+        ? rawPage[0].filter((id): id is string => {
+            if (typeof id !== "string" || !validIds.has(id) || seen.has(id)) {
+              return false;
+            }
+            seen.add(id);
+            return true;
+          })
+        : [];
+      const sideCol = Array.isArray(rawPage[1])
+        ? rawPage[1].filter((id): id is string => {
+            if (typeof id !== "string" || !validIds.has(id) || seen.has(id)) {
+              return false;
+            }
+            seen.add(id);
+            return true;
+          })
+        : [];
+      pages.push([mainCol, sideCol]);
+    }
+  }
+
+  if (pages.length === 0) {
+    const mainInit = sections
+      .filter((s) => s.column !== "side")
+      .map((s) => s.id);
+    const sideInit = sections
+      .filter((s) => s.column === "side")
+      .map((s) => s.id);
+    return [[mainInit, sideInit]];
+  }
+
+  // Append any newly added sections not yet in layout
+  for (const sec of sections) {
+    if (!seen.has(sec.id)) {
+      const colIdx = sec.column === "side" ? 1 : 0;
+      pages[0][colIdx].push(sec.id);
+      seen.add(sec.id);
+    }
+  }
+
+  return pages;
+}
+
+export function buildDefaultV2Metadata(
+  resume: Pick<DossierResume, "sections" | "display" | "format">,
+): ResumeV2Metadata {
+  const pairing = RESUME_FONT_PAIRINGS.find(
+    (p) => p.id === resume.display.fontPairing,
+  );
+  const twoCol = isTwoColumnTemplate(resume.display.templateId);
+  const template: ResumeV2TemplateId = twoCol ? "azurill" : "onyx";
+  const fontFamily = pairing
+    ? pairing.bodyFont.split(",")[0].replace(/['"]/g, "").trim() || "Inter"
+    : "Inter";
+  return {
+    template,
+    layout: normalizeResumeV2Layout(undefined, resume.sections),
+    pageFormat: resume.format.paperSize ?? "letter",
+    theme: {
+      primary: resume.display.accentColor || "#1e3a8a",
+      text:
+        resume.display.inkTone === "pure-black"
+          ? "#0a0a0a"
+          : resume.display.inkTone === "slate"
+            ? "#0f172a"
+            : "#18181b",
+      background: "#ffffff",
+    },
+    typography: {
+      fontFamily,
+      fontSizePt: Math.min(14, Math.max(10, resume.display.baseFontSizePt || 10.5)),
+      lineHeight: resume.display.lineHeight || 1.4,
+      hideIcons: false,
+      underlineLinks: false,
+    },
+    marginMm: resume.format.marginLeftMm || 15,
+    customCss: "",
+  };
+}
+
+export function normalizeResumeV2Metadata(
+  rawV2: unknown,
+  resume: Pick<DossierResume, "sections" | "display" | "format">,
+): ResumeV2Metadata {
+  const base = buildDefaultV2Metadata(resume);
+  if (!rawV2 || typeof rawV2 !== "object") return base;
+  const input = rawV2 as Partial<ResumeV2Metadata>;
+  const validTemplates: ResumeV2TemplateId[] = [
+    "onyx",
+    "azurill",
+    "bronzor",
+    "glalie",
+  ];
+  const template = validTemplates.includes(input.template as ResumeV2TemplateId)
+    ? (input.template as ResumeV2TemplateId)
+    : base.template;
+
+  return {
+    template,
+    layout: normalizeResumeV2Layout(input.layout, resume.sections),
+    pageFormat:
+      input.pageFormat === "a4" || input.pageFormat === "letter"
+        ? input.pageFormat
+        : base.pageFormat,
+    theme: {
+      primary:
+        typeof input.theme?.primary === "string" && input.theme.primary
+          ? input.theme.primary
+          : base.theme.primary,
+      text:
+        typeof input.theme?.text === "string" && input.theme.text
+          ? input.theme.text
+          : base.theme.text,
+      background:
+        typeof input.theme?.background === "string" && input.theme.background
+          ? input.theme.background
+          : base.theme.background,
+    },
+    typography: {
+      fontFamily:
+        typeof input.typography?.fontFamily === "string" &&
+        input.typography.fontFamily
+          ? input.typography.fontFamily
+          : base.typography.fontFamily,
+      fontSizePt:
+        typeof input.typography?.fontSizePt === "number" &&
+        Number.isFinite(input.typography.fontSizePt)
+          ? Math.min(14, Math.max(10, input.typography.fontSizePt))
+          : base.typography.fontSizePt,
+      lineHeight:
+        typeof input.typography?.lineHeight === "number" &&
+        Number.isFinite(input.typography.lineHeight)
+          ? Math.min(2, Math.max(1.1, input.typography.lineHeight))
+          : base.typography.lineHeight,
+      hideIcons: Boolean(input.typography?.hideIcons),
+      underlineLinks: Boolean(input.typography?.underlineLinks),
+    },
+    marginMm:
+      typeof input.marginMm === "number" && Number.isFinite(input.marginMm)
+        ? Math.min(32, Math.max(6, input.marginMm))
+        : base.marginMm,
+    customCss: typeof input.customCss === "string" ? input.customCss : "",
+  };
+}
+
+export function ensureResumeV2Metadata(resume: DossierResume): ResumeV2Metadata {
+  return normalizeResumeV2Metadata(resume.v2, resume);
+}
+
+export function syncSectionColumnsFromLayout(
+  sections: ResumeSection[],
+  layout: string[][][],
+): ResumeSection[] {
+  const colById = new Map<string, "main" | "side">();
+  for (const page of layout) {
+    for (const id of page[0] ?? []) colById.set(id, "main");
+    for (const id of page[1] ?? []) colById.set(id, "side");
+  }
+  return sections.map((sec) => {
+    const col = colById.get(sec.id);
+    return col && col !== sec.column ? { ...sec, column: col } : sec;
+  });
+}
+
+export function normalizeDossierFolder(raw: unknown): DossierFolder {
+  const input = (raw && typeof raw === "object" ? raw : {}) as Partial<DossierFolder>;
+  const now = new Date().toISOString();
+  return {
+    id: typeof input.id === "string" && input.id ? input.id : dossierUid("dfld"),
+    name:
+      typeof input.name === "string" && input.name.trim()
+        ? input.name.trim()
+        : "Untitled Folder",
+    icon:
+      typeof input.icon === "string" && input.icon.trim()
+        ? input.icon.trim()
+        : "Folder",
+    createdAt: typeof input.createdAt === "string" ? input.createdAt : now,
+    updatedAt: typeof input.updatedAt === "string" ? input.updatedAt : now,
+  };
+}
+
 export function normalizeDossierResume(raw: unknown): DossierResume {
   const input = (raw && typeof raw === "object" ? raw : {}) as Partial<DossierResume>;
   const now = new Date().toISOString();
+  const sections = Array.isArray(input.sections)
+    ? input.sections
+    : createEmptyResumeSections();
+  const display: ResumeDisplayConfig = {
+    ...DEFAULT_RESUME_DISPLAY,
+    ...(input.display || {}),
+  };
+  const format: ResumeFormatConfig = {
+    ...DEFAULT_RESUME_FORMAT,
+    ...(input.format || {}),
+  };
+
   return {
     id: typeof input.id === "string" && input.id ? input.id : dossierUid("res"),
+    folderId:
+      typeof input.folderId === "string" && input.folderId.trim()
+        ? input.folderId.trim()
+        : null,
     title: typeof input.title === "string" && input.title.trim() ? input.title : "Untitled Resume",
     targetRole: typeof input.targetRole === "string" ? input.targetRole : "",
     tags: Array.isArray(input.tags) ? input.tags.filter((t) => typeof t === "string") : [],
@@ -658,16 +871,13 @@ export function normalizeDossierResume(raw: unknown): DossierResume {
       website: input.header?.website ?? "",
       links: Array.isArray(input.header?.links) ? input.header!.links : [],
     },
-    sections: Array.isArray(input.sections) ? input.sections : createEmptyResumeSections(),
-    display: {
-      ...DEFAULT_RESUME_DISPLAY,
-      ...(input.display || {}),
-    },
-    format: {
-      ...DEFAULT_RESUME_FORMAT,
-      ...(input.format || {}),
-    },
+    sections,
+    display,
+    format,
     jobs: Array.isArray(input.jobs) ? input.jobs : [],
+    v2: input.v2
+      ? normalizeResumeV2Metadata(input.v2, { sections, display, format })
+      : undefined,
     createdAt: typeof input.createdAt === "string" ? input.createdAt : now,
     updatedAt: typeof input.updatedAt === "string" ? input.updatedAt : now,
     lastExportedAt: input.lastExportedAt,
@@ -962,6 +1172,8 @@ export function propagateBioItemToResumes(
             titleTag: summaryMatch.titleTag,
             targetRole: summaryMatch.targetRole,
             text: summaryMatch.text,
+            richHtml:
+              summaryMatch.text === prev.text ? prev.richHtml : undefined,
           };
         }
         if ((sec.kind === "experience" || sec.kind === "education") && timelineMatch) {
@@ -975,6 +1187,10 @@ export function propagateBioItemToResumes(
             endDate: timelineMatch.endDate,
             current: timelineMatch.current,
             summary: timelineMatch.summary,
+            richHtml:
+              (timelineMatch.summary ?? "") === (prev.summary ?? "")
+                ? prev.richHtml
+                : undefined,
             bullets: timelineMatch.bullets.map((b, idx) => ({
               id: prev.bullets[idx]?.id ?? dossierUid("rb"),
               text: b.text,
@@ -990,6 +1206,8 @@ export function propagateBioItemToResumes(
             roleOrContext: projectMatch.roleOrContext,
             timeframe: projectMatch.timeframe,
             summary: projectMatch.summary,
+            richHtml:
+              projectMatch.summary === prev.summary ? prev.richHtml : undefined,
             links: cloneDossierSafe(projectMatch.links),
             techStack: [...projectMatch.techStack],
             bullets: projectMatch.bullets.map((b, idx) => ({

@@ -45,6 +45,8 @@ import {
   User,
   Wrench,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import type {
   BioCustomSection,
@@ -114,6 +116,11 @@ import { ResumeDisplayTab } from "./ResumeDisplayTab";
 import { ResumeSkillsEditor } from "./ResumeSkillsEditor";
 import { AddSectionPopover } from "./AddSectionPopover";
 import { CustomSectionControls } from "./CustomSectionControls";
+import { CustomItemEditor } from "./CustomItemEditor";
+import {
+  ResumePanZoomViewport,
+  type ResumePanZoomHandle,
+} from "./ResumePanZoomViewport";
 import {
   useDossierDnd,
   type DossierDragItemMeta,
@@ -273,8 +280,45 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pageCount, setPageCount] = useState(1);
-  const [zoomMode, setZoomMode] = useState<ResumeZoomMode>("fit");
+  const [zoomMode, setZoomMode] = useState<ResumeZoomMode | null>("fit");
+  const [liveScale, setLiveScale] = useState(1);
   const [showGuides, setShowGuides] = useState(false);
+  const desktopPanZoomRef = useRef<ResumePanZoomHandle | null>(null);
+  const mobilePanZoomRef = useRef<ResumePanZoomHandle | null>(null);
+
+  const handleSelectZoomPreset = useCallback((mode: ResumeZoomMode) => {
+    setZoomMode(mode);
+    if (mode === "fit") {
+      desktopPanZoomRef.current?.fitToScreen();
+      mobilePanZoomRef.current?.fitToScreen();
+    } else {
+      const targetScale = parseFloat(mode);
+      desktopPanZoomRef.current?.setScale(targetScale);
+      mobilePanZoomRef.current?.setScale(targetScale);
+    }
+  }, []);
+
+  const handleStepZoom = useCallback((dir: "in" | "out") => {
+    setZoomMode(null);
+    if (dir === "in") {
+      desktopPanZoomRef.current?.zoomIn();
+      mobilePanZoomRef.current?.zoomIn();
+    } else {
+      desktopPanZoomRef.current?.zoomOut();
+      mobilePanZoomRef.current?.zoomOut();
+    }
+  }, []);
+
+  const handleCanvasScaleChange = useCallback((scale: number) => {
+    setLiveScale(scale);
+    setZoomMode((prev) => {
+      if (prev === "fit") return "fit";
+      if (Math.abs(scale - 0.75) < 0.02) return "0.75";
+      if (Math.abs(scale - 1) < 0.02) return "1";
+      if (Math.abs(scale - 1.25) < 0.02) return "1.25";
+      return null;
+    });
+  }, []);
 
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [focusSectionId, setFocusSectionId] = useState<string | null>(null);
@@ -1985,168 +2029,42 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
       );
     }
 
-    // Custom item with preset-tailored labels & placeholders
+    // Custom item with preset-tailored labels & guided labeled cards
     const c = item as ResumeCustomItem;
     const customFields = getCustomFieldLabels(
       sectionMeta?.customPresetId,
       sectionMeta?.title,
     );
-    if (c.structure === "entries") {
-      return (
-        <div className="space-y-2">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-            <input
-              type="text"
-              value={c.title ?? ""}
-              onChange={(ev) =>
-                commit((p) => ({ ...p, title: ev.target.value }))
-              }
-              placeholder={customFields.primaryPlaceholder}
-              className="text-xs font-semibold bg-transparent focus:outline-none rounded-md px-2 -mx-1 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-            />
-            <input
-              type="text"
-              value={c.subtitle ?? ""}
-              onChange={(ev) =>
-                commit((p) => ({ ...p, subtitle: ev.target.value }))
-              }
-              placeholder={customFields.secondaryPlaceholder}
-              className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-              style={{ color: "var(--text-secondary)" }}
-            />
-            <input
-              type="text"
-              value={c.dates ?? ""}
-              onChange={(ev) =>
-                commit((p) => ({ ...p, dates: ev.target.value }))
-              }
-              placeholder={customFields.tertiaryPlaceholder}
-              className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)] tabular-nums"
-              style={{ color: "var(--text-muted)" }}
-            />
-          </div>
-          {renderEditableBullets(
-            c.id,
-            c.bullets ?? [],
-            (bullets) => commit((p) => ({ ...p, bullets })),
-            customFields.bulletPlaceholder,
-          )}
-        </div>
-      );
-    }
-
-    if (c.structure === "tags") {
-      return (
-        <div className="space-y-2">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input
-              type="text"
-              value={c.groupName ?? ""}
-              onChange={(ev) =>
-                commit((p) => ({ ...p, groupName: ev.target.value }))
-              }
-              placeholder={customFields.primaryPlaceholder}
-              className="text-xs font-medium bg-transparent focus:outline-none rounded-md px-2 -mx-1 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-            />
-            <input
-              type="text"
-              placeholder="+ Add tag / item (Enter or comma)"
-              className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 border"
-              style={{ borderColor: "var(--border-subtle)" }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === ",") {
-                  e.preventDefault();
-                  const val = e.currentTarget.value.trim().replace(/,$/, "");
-                  if (val) {
-                    const existing = c.tagNames ?? [];
-                    if (!existing.includes(val)) {
-                      commit((p) => ({
-                        ...p,
-                        tagNames: [...((p as ResumeCustomItem).tagNames ?? []), val],
-                      }));
-                    }
-                  }
-                  e.currentTarget.value = "";
-                }
-              }}
-            />
-          </div>
-          {(c.tagNames ?? []).length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {(c.tagNames ?? []).map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() =>
-                    commit((p) => ({
-                      ...p,
-                      tagNames: ((p as ResumeCustomItem).tagNames ?? []).filter(
-                        (t) => t !== tag,
-                      ),
-                    }))
-                  }
-                  className="px-2 py-0.5 rounded-md border text-[11px] inline-flex items-center gap-1 cursor-pointer hover:opacity-80"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <span>{tag}</span>
-                  <X className="w-2.5 h-2.5 opacity-60" />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    if (c.structure === "prose") {
-      return (
-        <div className="space-y-1.5">
-          <input
-            type="text"
-            value={c.heading ?? ""}
-            onChange={(ev) =>
-              commit((p) => ({ ...p, heading: ev.target.value }))
-            }
-            placeholder={customFields.primaryPlaceholder}
-            className="w-full text-xs font-semibold bg-transparent focus:outline-none rounded-md px-2 -mx-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-          />
-          <AutoResizeTextarea
-            value={c.body ?? ""}
-            onChange={(body) => commit((p) => ({ ...p, body }))}
-            placeholder={customFields.secondaryPlaceholder}
-            className="text-xs leading-relaxed rounded-md px-2 -mx-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-          />
-        </div>
-      );
-    }
-
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <input
-          type="text"
-          value={c.label ?? ""}
-          onChange={(ev) => commit((p) => ({ ...p, label: ev.target.value }))}
-          placeholder={customFields.primaryPlaceholder}
-          className="text-xs font-medium bg-transparent focus:outline-none rounded-md px-2 -mx-1 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-        />
-        <input
-          type="text"
-          value={c.value ?? ""}
-          onChange={(ev) => commit((p) => ({ ...p, value: ev.target.value }))}
-          placeholder={customFields.secondaryPlaceholder}
-          className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-        />
-        <input
-          type="text"
-          value={c.detail ?? ""}
-          onChange={(ev) => commit((p) => ({ ...p, detail: ev.target.value }))}
-          placeholder={customFields.tertiaryPlaceholder || "Detail (optional)"}
-          className="text-xs bg-transparent focus:outline-none rounded-md px-2 py-1 hover:bg-[var(--bg-canvas)] focus:bg-[var(--bg-canvas)]"
-        />
-      </div>
+      <CustomItemEditor
+        value={{
+          structure: c.structure,
+          title: c.title,
+          subtitle: c.subtitle,
+          dates: c.dates,
+          bullets: c.bullets,
+          groupName: c.groupName,
+          tagNames: c.tagNames,
+          heading: c.heading,
+          body: c.body,
+          label: c.label,
+          value: c.value,
+          detail: c.detail,
+        }}
+        fields={customFields}
+        onChange={(patch) => commit((p) => ({ ...p, ...patch }))}
+        renderBulletsOverride={
+          c.structure === "entries"
+            ? () =>
+                renderEditableBullets(
+                  c.id,
+                  c.bullets ?? [],
+                  (bullets) => commit((p) => ({ ...p, bullets })),
+                  customFields.bulletPlaceholder,
+                )
+            : undefined
+        }
+      />
     );
   };
 
@@ -3506,7 +3424,43 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
       </div>
 
       {/* Zoom + Guides */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <div
+          className="inline-flex items-center rounded-lg border p-0.5"
+          style={{
+            backgroundColor: "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => handleStepZoom("out")}
+            className="h-6 w-6 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+            style={{ color: "var(--text-secondary)" }}
+            title="Zoom out"
+            aria-label="Zoom out"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <span
+            className="px-1.5 text-[11px] font-medium tabular-nums select-none"
+            style={{ color: "var(--text-muted)" }}
+            title="Scroll wheel, pinch, Space+drag or middle-click to pan"
+          >
+            {Math.round(liveScale * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => handleStepZoom("in")}
+            className="h-6 w-6 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+            style={{ color: "var(--text-secondary)" }}
+            title="Zoom in"
+            aria-label="Zoom in"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
         <div
           className="inline-flex rounded-lg border p-0.5"
           style={{
@@ -3525,8 +3479,8 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             <button
               key={mode}
               type="button"
-              onClick={() => setZoomMode(mode)}
-              className="px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
+              onClick={() => handleSelectZoomPreset(mode)}
+              className="px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
               style={{
                 backgroundColor:
                   zoomMode === mode ? "var(--accent)" : "transparent",
@@ -3544,7 +3498,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
         <button
           type="button"
           onClick={() => setShowGuides((v) => !v)}
-          className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+          className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
           style={{
             backgroundColor: showGuides ? "var(--accent)" : "var(--bg-canvas)",
             borderColor: showGuides
@@ -3754,17 +3708,22 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
           )}
         </section>
 
-        {/* Right Pane: Live Paged Preview */}
+        {/* Right Pane: Live Paged Preview with Interactive Pan & Zoom */}
         <section
           className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden"
           style={{ backgroundColor: "var(--bg-surface-subtle)" }}
         >
           {renderPreviewToolbar()}
-          <div className="flex-1 min-h-0 overflow-auto p-6 flex justify-center items-start">
+          <ResumePanZoomViewport
+            ref={desktopPanZoomRef}
+            fitOnInit={true}
+            paddingClassName="p-8"
+            onScaleChange={handleCanvasScaleChange}
+          >
             <ResumePaperCanvas
               resume={resume}
               currentPage={currentPage}
-              zoomMode={zoomMode}
+              fixedScale={1}
               showGuides={showGuides}
               interactive={true}
               activeFocusSectionId={focusSectionId}
@@ -3772,7 +3731,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
               onPageCountChange={setPageCount}
               onFocusBlock={handleFocusBlock}
             />
-          </div>
+          </ResumePanZoomViewport>
         </section>
       </div>
 
@@ -3906,11 +3865,16 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             style={{ backgroundColor: "var(--bg-surface-subtle)" }}
           >
             {renderPreviewToolbar()}
-            <div className="flex-1 min-h-0 overflow-auto p-3 flex justify-center items-start">
+            <ResumePanZoomViewport
+              ref={mobilePanZoomRef}
+              fitOnInit={true}
+              paddingClassName="p-4"
+              onScaleChange={handleCanvasScaleChange}
+            >
               <ResumePaperCanvas
                 resume={resume}
                 currentPage={currentPage}
-                zoomMode={zoomMode}
+                fixedScale={1}
                 showGuides={showGuides}
                 interactive={true}
                 activeFocusSectionId={focusSectionId}
@@ -3918,7 +3882,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
                 onPageCountChange={setPageCount}
                 onFocusBlock={handleFocusBlock}
               />
-            </div>
+            </ResumePanZoomViewport>
           </div>
         )}
 

@@ -433,70 +433,103 @@ export const AddSectionPopover: React.FC<AddSectionPopoverProps> = ({
                 onCreateBlankCustom(finalTitle, customStructure);
                 onClose();
               }}
-              className="rounded-lg border p-3 space-y-2.5"
+              className="rounded-lg border p-3.5 space-y-3"
               style={{
                 backgroundColor: "var(--bg-canvas)",
                 borderColor: "var(--border-subtle)",
               }}
             >
-              <div className="text-xs font-semibold">
-                Blank Custom Section
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold">
+                  Blank Custom Section
+                </div>
+                <span
+                  className="text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  4 flexible structures
+                </span>
               </div>
-              <input
-                type="text"
-                value={customTitle}
-                onChange={(e) => setCustomTitle(e.target.value)}
-                placeholder="Section heading (e.g. Community, Grants, Gear)..."
-                className="w-full h-8 px-2.5 rounded-md border text-xs bg-transparent focus:outline-none"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              />
 
-              <div className="grid grid-cols-2 gap-1.5">
-                {BLANK_CUSTOM_STRUCTURES.map((st) => {
-                  const active = customStructure === st.structure;
-                  return (
-                    <button
-                      key={st.structure}
-                      type="button"
-                      onClick={() => setCustomStructure(st.structure)}
-                      className="text-left p-2 rounded-md border cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: active
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: active
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                      }}
-                    >
-                      <div
-                        className="text-xs font-semibold"
+              <div className="space-y-1">
+                <label
+                  className="block text-[11px] font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Section Heading
+                </label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder="e.g. Certifications, Languages, Grants, Hobbies..."
+                  className="w-full h-9 px-3 rounded-lg border text-xs bg-transparent focus:outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div
+                  className="text-[11px] font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Choose Entry Layout
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {BLANK_CUSTOM_STRUCTURES.map((st) => {
+                    const active = customStructure === st.structure;
+                    return (
+                      <button
+                        key={st.structure}
+                        type="button"
+                        onClick={() => setCustomStructure(st.structure)}
+                        className="text-left p-2.5 rounded-lg border cursor-pointer transition-colors"
                         style={{
-                          color: active
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "var(--bg-surface)",
+                          borderColor: active
                             ? "var(--accent)"
-                            : "var(--text-primary)",
+                            : "var(--border-subtle)",
                         }}
                       >
-                        {st.label}
-                      </div>
-                      <div
-                        className="text-[10px] mt-0.5 leading-snug"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {st.hint}
-                      </div>
-                    </button>
-                  );
-                })}
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className="text-xs font-semibold"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            {st.label}
+                          </span>
+                          <span
+                            className="text-[10px] tabular-nums"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {st.example}
+                          </span>
+                        </div>
+                        <div
+                          className="text-[11px] mt-1 leading-snug"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {st.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex justify-end pt-1">
                 <button
                   type="submit"
-                  className="h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  className="h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                   style={{
                     backgroundColor: "var(--accent)",
                     color: "var(--accent-fg)",

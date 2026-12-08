@@ -830,6 +830,7 @@ import type {
   BioTimelineEntryKind,
   BioTimelineTrack,
   DossierBio,
+  DossierFolder,
   DossierOverviewGroupBy,
   DossierOverviewMode,
   DossierOverviewSortBy,
@@ -917,6 +918,7 @@ export type {
   BioTimelineEntryKind,
   BioTimelineTrack,
   DossierBio,
+  DossierFolder,
   DossierOverviewGroupBy,
   DossierOverviewMode,
   DossierOverviewSortBy,
@@ -998,6 +1000,7 @@ export interface KansoWorkspace {
   languageDailyStats?: LanguageDailyStat[];
   languageActiveId?: string | null;
   dossierBio?: DossierBio;
+  dossierFolders?: DossierFolder[];
   dossierResumes?: DossierResume[];
   settings: WorkspaceSettings;
   viewPreferences?: Record<string, string>;
