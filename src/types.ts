@@ -466,6 +466,7 @@ export interface StreamerState {
   spotlightStreamId: string | null;
   activePresetId: string | null;
   openPresetIds?: string[];
+  previewPresetId?: string | null;
   activeTabKey?: string | null;
   scratchTabOpen?: boolean;
   playlistCategoriesMigrated?: boolean;

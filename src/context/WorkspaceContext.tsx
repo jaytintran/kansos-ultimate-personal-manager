@@ -828,6 +828,7 @@ function normalizeStreamerWorkspace(params: {
   const presetIdSet = new Set(presets.map((p) => p.id));
 
   let openPresetIds: string[];
+  let previewPresetId: string | null = null;
   let scratchTabOpen: boolean;
   let activeTabKey: string | null;
 
@@ -837,6 +838,7 @@ function normalizeStreamerWorkspace(params: {
       presetIdSet,
     );
     openPresetIds = reconciled.openPresetIds;
+    previewPresetId = reconciled.previewPresetId;
     scratchTabOpen = reconciled.scratchTabOpen;
     activeTabKey = reconciled.activeTabKey;
   } else {
@@ -857,6 +859,12 @@ function normalizeStreamerWorkspace(params: {
     } else {
       openPresetIds = [];
     }
+
+    previewPresetId =
+      typeof rawState?.previewPresetId === "string" &&
+      openPresetIds.includes(rawState.previewPresetId)
+        ? rawState.previewPresetId
+        : null;
 
     if (typeof rawState?.scratchTabOpen === "boolean") {
       scratchTabOpen = rawState.scratchTabOpen;
@@ -930,6 +938,7 @@ function normalizeStreamerWorkspace(params: {
           ? preserveSidebarOpen
           : loadStreamerLocalSidebarOpen(merged.sidebarOpen ?? true),
       openPresetIds,
+      previewPresetId,
       activeTabKey,
       activePresetId,
       scratchTabOpen,
@@ -1317,6 +1326,7 @@ function loadInitialWorkspaceState(): {
     seeded.streamerState = {
       ...seeded.streamerState,
       openPresetIds: reconciled.openPresetIds,
+      previewPresetId: reconciled.previewPresetId,
       scratchTabOpen: reconciled.scratchTabOpen,
       activeTabKey: reconciled.activeTabKey,
       activePresetId:
@@ -1329,6 +1339,7 @@ function loadInitialWorkspaceState(): {
     seeded.streamerState = {
       ...seeded.streamerState,
       openPresetIds: [],
+      previewPresetId: null,
       scratchTabOpen: false,
       activeTabKey: null,
       activePresetId: null,
@@ -1841,7 +1852,11 @@ interface WorkspaceContextValue {
     >,
     targetTabKey?: string | null,
   ) => void;
-  openStreamPlaylistTab: (presetId: string) => void;
+  openStreamPlaylistTab: (
+    presetId: string,
+    options?: { preview?: boolean },
+  ) => void;
+  promoteStreamPreviewTab: (presetId?: string) => void;
   openScratchMixTab: () => void;
   closeStreamTab: (tabKey: string) => void;
   closeOtherStreamTabs: (keepTabKey: string) => void;
@@ -7957,18 +7972,90 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const openStreamPlaylistTab = useCallback(
-    (presetId: string) => {
+    (presetId: string, options?: { preview?: boolean }) => {
       mutateLocalWorkspace((prev) => {
         if (!prev.streamPresets.some((p) => p.id === presetId)) return prev;
         const currentOpen = prev.streamerState.openPresetIds ?? [];
-        const nextOpen = currentOpen.includes(presetId)
-          ? currentOpen
-          : [...currentOpen, presetId];
+        const currentPreview = prev.streamerState.previewPresetId ?? null;
+        const currentActive = prev.streamerState.activeTabKey ?? null;
+        const isPreviewRequest =
+          Boolean(options?.preview) && !isMobileStreamerDevice();
+
+        let nextOpen: string[];
+        let nextPreview: string | null;
+
+        if (isPreviewRequest) {
+          if (currentOpen.includes(presetId)) {
+            // Already open (permanent or already the active preview tab): just focus it
+            nextOpen = currentOpen;
+            nextPreview = currentPreview;
+          } else if (currentActive && currentActive === currentPreview) {
+            // Replace the active preview tab in place
+            const oldIdx = currentOpen.indexOf(currentPreview);
+            nextOpen = currentOpen.filter((id) => id !== currentPreview);
+            const insertIdx =
+              oldIdx >= 0 ? Math.min(oldIdx, nextOpen.length) : nextOpen.length;
+            nextOpen.splice(insertIdx, 0, presetId);
+            nextPreview = presetId;
+          } else {
+            // Remove any old preview tab elsewhere and insert immediately after the active tab
+            nextOpen = currentPreview
+              ? currentOpen.filter((id) => id !== currentPreview)
+              : [...currentOpen];
+            let insertIdx = nextOpen.length;
+            if (currentActive === "scratch") {
+              insertIdx = 0;
+            } else if (currentActive) {
+              const activeIdx = nextOpen.indexOf(currentActive);
+              if (activeIdx !== -1) insertIdx = activeIdx + 1;
+            }
+            nextOpen.splice(insertIdx, 0, presetId);
+            nextPreview = presetId;
+          }
+        } else {
+          if (currentOpen.includes(presetId)) {
+            nextOpen = currentOpen;
+            nextPreview = currentPreview === presetId ? null : currentPreview;
+          } else {
+            nextOpen = [...currentOpen];
+            let insertIdx = nextOpen.length;
+            if (currentActive === "scratch") {
+              insertIdx = 0;
+            } else if (currentActive) {
+              const activeIdx = nextOpen.indexOf(currentActive);
+              if (activeIdx !== -1) insertIdx = activeIdx + 1;
+            }
+            nextOpen.splice(insertIdx, 0, presetId);
+            nextPreview = currentPreview;
+          }
+        }
+
         const nextStreamerState: StreamerState = {
           ...prev.streamerState,
           openPresetIds: nextOpen,
+          previewPresetId: nextPreview,
           activeTabKey: presetId,
           activePresetId: presetId,
+        };
+        saveStreamerLocalTabsFromState(nextStreamerState, false);
+        return {
+          ...prev,
+          streamerState: nextStreamerState,
+        };
+      });
+    },
+    [mutateLocalWorkspace],
+  );
+
+  const promoteStreamPreviewTab = useCallback(
+    (presetId?: string) => {
+      mutateLocalWorkspace((prev) => {
+        const currentPreview = prev.streamerState.previewPresetId ?? null;
+        if (!currentPreview) return prev;
+        if (presetId && currentPreview !== presetId) return prev;
+        const nextStreamerState: StreamerState = {
+          ...prev.streamerState,
+          previewPresetId: null,
         };
         saveStreamerLocalTabsFromState(nextStreamerState, false);
         return {
@@ -8000,6 +8087,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (tabKey: string) => {
       mutateLocalWorkspace((prev) => {
         const currentOpen = prev.streamerState.openPresetIds ?? [];
+        const currentPreview = prev.streamerState.previewPresetId ?? null;
         const currentScratch = Boolean(prev.streamerState.scratchTabOpen);
         const currentActive = prev.streamerState.activeTabKey ?? null;
 
@@ -8025,6 +8113,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const closedIdx = currentOpen.indexOf(tabKey);
         if (closedIdx === -1) return prev;
         const nextOpen = currentOpen.filter((id) => id !== tabKey);
+        const nextPreview = currentPreview === tabKey ? null : currentPreview;
         let nextActive = currentActive;
         if (currentActive === tabKey) {
           nextActive =
@@ -8035,6 +8124,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const nextStreamerState: StreamerState = {
           ...prev.streamerState,
           openPresetIds: nextOpen,
+          previewPresetId: nextPreview,
           activeTabKey: nextActive,
           activePresetId:
             nextActive && nextActive !== "scratch" ? nextActive : null,
@@ -8056,6 +8146,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           const nextStreamerState: StreamerState = {
             ...prev.streamerState,
             openPresetIds: [],
+            previewPresetId: null,
             scratchTabOpen: true,
             activeTabKey: "scratch",
             activePresetId: null,
@@ -8067,9 +8158,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         }
         if (!prev.streamPresets.some((p) => p.id === keepTabKey)) return prev;
+        const currentPreview = prev.streamerState.previewPresetId ?? null;
         const nextStreamerState: StreamerState = {
           ...prev.streamerState,
           openPresetIds: [keepTabKey],
+          previewPresetId: currentPreview === keepTabKey ? keepTabKey : null,
           scratchTabOpen: false,
           activeTabKey: keepTabKey,
           activePresetId: keepTabKey,
@@ -8089,6 +8182,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const nextStreamerState: StreamerState = {
         ...prev.streamerState,
         openPresetIds: [],
+        previewPresetId: null,
         scratchTabOpen: false,
         activeTabKey: null,
         activePresetId: null,
@@ -8683,6 +8777,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const currentOpen = prev.streamerState.openPresetIds ?? [];
         const closedIdx = currentOpen.indexOf(presetId);
         const nextOpen = currentOpen.filter((id) => id !== presetId);
+        const nextPreview =
+          prev.streamerState.previewPresetId === presetId
+            ? null
+            : prev.streamerState.previewPresetId ?? null;
         let nextActiveTab = prev.streamerState.activeTabKey ?? null;
         if (nextActiveTab === presetId) {
           nextActiveTab =
@@ -8693,6 +8791,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const nextStreamerState: StreamerState = {
           ...prev.streamerState,
           openPresetIds: nextOpen,
+          previewPresetId: nextPreview,
           activeTabKey: nextActiveTab,
           activePresetId:
             nextActiveTab && nextActiveTab !== "scratch"
@@ -10719,6 +10818,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         });
         const resolvedLocalTabs: StreamerLocalTabsState = {
           openPresetIds: syncedStreamer.streamerState.openPresetIds ?? [],
+          previewPresetId: syncedStreamer.streamerState.previewPresetId ?? null,
           scratchTabOpen: Boolean(syncedStreamer.streamerState.scratchTabOpen),
           activeTabKey: syncedStreamer.streamerState.activeTabKey ?? null,
         };
@@ -11937,6 +12037,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStreamerState,
       updateActiveTabSettings,
       openStreamPlaylistTab,
+      promoteStreamPreviewTab,
       openScratchMixTab,
       closeStreamTab,
       closeOtherStreamTabs,
@@ -12160,6 +12261,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       updateStreamerState,
       updateActiveTabSettings,
       openStreamPlaylistTab,
+      promoteStreamPreviewTab,
       openScratchMixTab,
       closeStreamTab,
       closeOtherStreamTabs,

@@ -55,7 +55,10 @@ interface NotesConnectionMapProps {
   mode: ConnectionMapMode;
   onModeChange: (mode: ConnectionMapMode) => void;
   onFocusNote: (noteId: string) => void;
-  onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
+  onOpenNote: (
+    noteId: string,
+    options?: { newTab?: boolean; preview?: boolean },
+  ) => void;
   onUpdateNoteContent: (noteId: string, nextHtml: string, targetTitle: string) => void;
   aiChats?: AiChatRecord[];
   onToggleAiChatLink?: (chatId: string, noteId: string) => void;
@@ -337,7 +340,12 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
         <button
           type="button"
           onClick={() => onFocusNote(note.id)}
-          onDoubleClick={(e) => onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey })}
+          onDoubleClick={(e) =>
+            onOpenNote(note.id, {
+              newTab: e.ctrlKey || e.metaKey,
+              preview: false,
+            })
+          }
           className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
           title="Click to inspect connections · Double-click to open"
         >
@@ -1100,7 +1108,10 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      onOpenNote(node.id, { newTab: e.ctrlKey || e.metaKey });
+                      onOpenNote(node.id, {
+                        newTab: e.ctrlKey || e.metaKey,
+                        preview: false,
+                      });
                     }}
                   >
                     {isCenter && (

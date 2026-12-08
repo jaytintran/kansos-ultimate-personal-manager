@@ -100,11 +100,15 @@ interface NotesTabStripProps {
   pinnedScopeKeys: string[];
   notebookMap: Map<string, NoteNotebook>;
   openNotes: Entry[];
-  activeTabKey: string | null; // null = Notes Browser; "nb:<id>" / "sv:<kind>" = pinned scope tab; "<noteId>" = note tab
+  activeTabKey: string | null; // null = Notes Browser; "nb:<id>" / "sv:<kind>" = scope tab; "<noteId>" = note tab
+  previewTabKey?: string | null;
+  previewNote?: Entry | null;
+  previewAnchorKey?: string | null;
   splitNoteId?: string | null;
   isWorkspaceActive?: boolean;
   onSelectWorkspace?: () => void;
   onSelectTab: (tabKey: string) => void;
+  onPromotePreviewTab?: (tabKey: string) => void;
   onCloseTab: (tabKey: string) => void;
   onCloseOtherNoteTabs: (keepNoteId: string) => void;
   onCloseAllTabs: () => void;
@@ -118,6 +122,20 @@ interface NotesTabStripProps {
   onDropNoteToNotebook?: (noteId: string, notebookId: string | null) => void;
 }
 
+type OrderedTabItem =
+  | {
+      kind: "scope";
+      tabKey: string;
+      scope: PinnedScopeItem;
+      isPreview: boolean;
+    }
+  | {
+      kind: "note";
+      tabKey: string;
+      note: Entry;
+      isPreview: boolean;
+    };
+
 const TAB_DRAG_MIME = "application/x-kanso-note-tab-id";
 
 export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
@@ -125,10 +143,14 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
   notebookMap,
   openNotes,
   activeTabKey,
+  previewTabKey = null,
+  previewNote = null,
+  previewAnchorKey = null,
   splitNoteId = null,
   isWorkspaceActive = false,
   onSelectWorkspace,
   onSelectTab,
+  onPromotePreviewTab,
   onCloseTab,
   onCloseOtherNoteTabs,
   onCloseAllTabs,
@@ -166,8 +188,85 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
     return items;
   }, [pinnedScopeKeys, notebookMap]);
 
-  const hasAnyTabs = pinnedScopes.length > 0 || openNotes.length > 0;
-  const totalTabCount = pinnedScopes.length + openNotes.length;
+  const orderedTabs: OrderedTabItem[] = React.useMemo(() => {
+    const scopeTabs: OrderedTabItem[] = pinnedScopes.map((scopeItem) => ({
+      kind: "scope",
+      tabKey: scopeItem.tabKey,
+      scope: scopeItem,
+      isPreview: false,
+    }));
+    const noteTabs: OrderedTabItem[] = openNotes.map((note) => ({
+      kind: "note",
+      tabKey: note.id,
+      note,
+      isPreview: false,
+    }));
+
+    const permanentItems: OrderedTabItem[] = [...scopeTabs, ...noteTabs];
+
+    let previewItem: OrderedTabItem | null = null;
+    if (previewTabKey) {
+      const alreadyPermanent = permanentItems.some(
+        (it) => it.tabKey === previewTabKey,
+      );
+      if (!alreadyPermanent) {
+        const nbId = parseNotebookTabKey(previewTabKey);
+        if (nbId) {
+          const nb = notebookMap.get(nbId);
+          if (nb) {
+            previewItem = {
+              kind: "scope",
+              tabKey: previewTabKey,
+              scope: {
+                tabKey: previewTabKey,
+                kind: "notebook",
+                label: nb.name,
+                notebook: nb,
+              },
+              isPreview: true,
+            };
+          }
+        } else {
+          const svKind = parseSmartViewTabKey(previewTabKey);
+          if (svKind) {
+            previewItem = {
+              kind: "scope",
+              tabKey: previewTabKey,
+              scope: {
+                tabKey: previewTabKey,
+                kind: "smart",
+                label: SMART_VIEW_META[svKind].label,
+                smartKind: svKind,
+              },
+              isPreview: true,
+            };
+          } else if (previewNote && previewNote.id === previewTabKey) {
+            previewItem = {
+              kind: "note",
+              tabKey: previewNote.id,
+              note: previewNote,
+              isPreview: true,
+            };
+          }
+        }
+      }
+    }
+
+    if (!previewItem) return permanentItems;
+
+    const anchorIdx = previewAnchorKey
+      ? permanentItems.findIndex((it) => it.tabKey === previewAnchorKey)
+      : -1;
+    const insertIdx = anchorIdx >= 0 ? anchorIdx + 1 : scopeTabs.length;
+    return [
+      ...permanentItems.slice(0, insertIdx),
+      previewItem,
+      ...permanentItems.slice(insertIdx),
+    ];
+  }, [pinnedScopes, openNotes, previewTabKey, previewNote, previewAnchorKey, notebookMap]);
+
+  const hasAnyTabs = orderedTabs.length > 0;
+  const totalTabCount = orderedTabs.length;
 
   const activeDragTabIdRef = useRef<string | null>(null);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -227,7 +326,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
       ro?.disconnect();
       window.removeEventListener("resize", scheduleUpdate);
     };
-  }, [updateScrollState, pinnedScopes.length, openNotes.length]);
+  }, [updateScrollState, totalTabCount]);
 
   const scrollTabsBy = (delta: number) => {
     const el = scrollerRef.current;
@@ -376,283 +475,334 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
               </button>
             )}
 
-            {/* Pinned Smart View & Notebook Tabs */}
-            {pinnedScopes.map((item) => {
-              const isActive = !isWorkspaceActive && activeTabKey === item.tabKey;
-              const SmartIcon =
-                item.kind === "smart" && item.smartKind
-                  ? SMART_VIEW_META[item.smartKind].icon
-                  : null;
-              const nbIconName =
-                item.kind === "notebook"
-                  ? resolveNotebookIconName(item.notebook?.icon)
-                  : null;
+            {/* Ordered Scope & Note Tabs (including shared Preview Tab) */}
+            {orderedTabs.map((entry, idx) => {
+              const showScopeNoteDivider =
+                idx > 0 &&
+                orderedTabs[idx - 1].kind === "scope" &&
+                entry.kind === "note";
 
-              const isNoteDropHover = noteDropTabKey === item.tabKey;
-              const canAcceptNoteDrop =
-                Boolean(onDropNoteToNotebook) &&
-                ((item.kind === "notebook" && Boolean(item.notebook)) ||
-                  (item.kind === "smart" && item.smartKind === "unfiled"));
+              if (entry.kind === "scope") {
+                const item = entry.scope;
+                const isPreview = entry.isPreview;
+                const isActive = !isWorkspaceActive && activeTabKey === item.tabKey;
+                const SmartIcon =
+                  item.kind === "smart" && item.smartKind
+                    ? SMART_VIEW_META[item.smartKind].icon
+                    : null;
+                const nbIconName =
+                  item.kind === "notebook"
+                    ? resolveNotebookIconName(item.notebook?.icon)
+                    : null;
 
-              return (
-                <div
-                  key={item.tabKey}
-                  ref={(el) => {
-                    if (el) tabRefs.current.set(item.tabKey, el);
-                    else tabRefs.current.delete(item.tabKey);
-                  }}
-                  role="tab"
-                  aria-selected={isActive}
-                  onDragOver={(e) => {
-                    if (!canAcceptNoteDrop) return;
-                    if (
-                      !e.dataTransfer.types.includes(
-                        "application/x-kanso-note-id",
-                      )
-                    ) {
-                      return;
-                    }
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    setNoteDropTabKey(item.tabKey);
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setNoteDropTabKey((prev) =>
-                        prev === item.tabKey ? null : prev,
-                      );
-                    }
-                  }}
-                  onDrop={(e) => {
-                    if (!canAcceptNoteDrop) return;
-                    if (
-                      !e.dataTransfer.types.includes(
-                        "application/x-kanso-note-id",
-                      )
-                    ) {
-                      return;
-                    }
-                    const noteId = e.dataTransfer.getData(
-                      "application/x-kanso-note-id",
-                    );
-                    clearDragState();
-                    if (!noteId) return;
-                    e.preventDefault();
-                    if (item.kind === "notebook" && item.notebook) {
-                      onDropNoteToNotebook?.(noteId, item.notebook.id);
-                    } else if (
-                      item.kind === "smart" &&
-                      item.smartKind === "unfiled"
-                    ) {
-                      onDropNoteToNotebook?.(noteId, null);
-                    }
-                  }}
-                  onContextMenu={(e) =>
-                    openContextMenuAt(e, {
-                      kind: "scope",
-                      tabKey: item.tabKey,
-                      label: item.label,
-                    })
-                  }
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      onCloseTab(item.tabKey);
-                    }
-                  }}
-                  className={`relative group h-9 lg:h-8 max-w-[180px] min-w-[100px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
-                    isNoteDropHover
-                      ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)] ring-1 ring-inset ring-[var(--accent)] font-medium"
-                      : isActive
-                        ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
-                        : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab(item.tabKey)}
-                    title={`Pinned ${item.kind === "smart" ? "view" : "notebook"}: ${item.label}`}
-                    className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
-                  >
-                    <Pin
-                      className="w-2.5 h-2.5 shrink-0"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    {SmartIcon ? (
-                      <SmartIcon
-                        className={`w-3 h-3 shrink-0 ${
-                          isActive ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
-                        }`}
-                      />
-                    ) : (
-                      <DynamicIcon
-                        name={nbIconName || "BookOpen"}
-                        className={`w-3 h-3 shrink-0 ${
-                          isActive ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
-                        }`}
-                      />
+                const isNoteDropHover = noteDropTabKey === item.tabKey;
+                const canAcceptNoteDrop =
+                  Boolean(onDropNoteToNotebook) &&
+                  ((item.kind === "notebook" && Boolean(item.notebook)) ||
+                    (item.kind === "smart" && item.smartKind === "unfiled"));
+
+                return (
+                  <React.Fragment key={item.tabKey}>
+                    {showScopeNoteDivider && (
+                      <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
                     )}
-                    <span className="truncate">{item.label}</span>
-                  </button>
+                    <div
+                      ref={(el) => {
+                        if (el) tabRefs.current.set(item.tabKey, el);
+                        else tabRefs.current.delete(item.tabKey);
+                      }}
+                      role="tab"
+                      aria-selected={isActive}
+                      onDragOver={(e) => {
+                        if (!canAcceptNoteDrop) return;
+                        if (
+                          !e.dataTransfer.types.includes(
+                            "application/x-kanso-note-id",
+                          )
+                        ) {
+                          return;
+                        }
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        setNoteDropTabKey(item.tabKey);
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                          setNoteDropTabKey((prev) =>
+                            prev === item.tabKey ? null : prev,
+                          );
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!canAcceptNoteDrop) return;
+                        if (
+                          !e.dataTransfer.types.includes(
+                            "application/x-kanso-note-id",
+                          )
+                        ) {
+                          return;
+                        }
+                        const noteId = e.dataTransfer.getData(
+                          "application/x-kanso-note-id",
+                        );
+                        clearDragState();
+                        if (!noteId) return;
+                        e.preventDefault();
+                        if (item.kind === "notebook" && item.notebook) {
+                          onDropNoteToNotebook?.(noteId, item.notebook.id);
+                        } else if (
+                          item.kind === "smart" &&
+                          item.smartKind === "unfiled"
+                        ) {
+                          onDropNoteToNotebook?.(noteId, null);
+                        }
+                      }}
+                      onContextMenu={(e) =>
+                        openContextMenuAt(e, {
+                          kind: "scope",
+                          tabKey: item.tabKey,
+                          label: item.label,
+                        })
+                      }
+                      onMouseDown={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          onCloseTab(item.tabKey);
+                        }
+                      }}
+                      className={`relative group h-9 lg:h-8 max-w-[180px] min-w-[100px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
+                        isNoteDropHover
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)] ring-1 ring-inset ring-[var(--accent)] font-medium"
+                          : isActive
+                            ? `bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
+                                isPreview ? "font-normal" : "font-medium"
+                              } border-[var(--border-subtle)] -mb-px`
+                            : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectTab(item.tabKey);
+                          if (isPreview) onPromotePreviewTab?.(item.tabKey);
+                        }}
+                        onDoubleClick={() => {
+                          if (isPreview) onPromotePreviewTab?.(item.tabKey);
+                        }}
+                        title={
+                          isPreview
+                            ? `Preview: ${item.label} (Click to keep open)`
+                            : `Pinned ${item.kind === "smart" ? "view" : "notebook"}: ${item.label}`
+                        }
+                        className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
+                      >
+                        {!isPreview && (
+                          <Pin
+                            className="w-2.5 h-2.5 shrink-0"
+                            style={{ color: "var(--accent)" }}
+                          />
+                        )}
+                        {SmartIcon ? (
+                          <SmartIcon
+                            className={`w-3 h-3 shrink-0 ${
+                              isActive ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+                            }`}
+                          />
+                        ) : (
+                          <DynamicIcon
+                            name={nbIconName || "BookOpen"}
+                            className={`w-3 h-3 shrink-0 ${
+                              isActive ? "text-[var(--accent)]" : "text-[var(--text-muted)]"
+                            }`}
+                          />
+                        )}
+                        <span
+                          className={`truncate ${isPreview ? "italic font-normal" : ""}`}
+                        >
+                          {item.label}
+                        </span>
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(item.tabKey);
-                    }}
-                    aria-label={`Unpin ${item.label}`}
-                    className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
-                      isActive
-                        ? "opacity-85 hover:opacity-100"
-                        : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
-                    }`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCloseTab(item.tabKey);
+                        }}
+                        aria-label={isPreview ? `Close ${item.label}` : `Unpin ${item.label}`}
+                        className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
+                          isActive
+                            ? "opacity-85 hover:opacity-100"
+                            : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </React.Fragment>
+                );
+              }
 
-            {pinnedScopes.length > 0 && openNotes.length > 0 && (
-              <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
-            )}
-
-            {/* Open Note Tabs (draggable horizontally) */}
-            {openNotes.map((note) => {
+              const note = entry.note;
+              const isPreview = entry.isPreview;
               const isActive = !isWorkspaceActive && activeTabKey === note.id;
-              const isSplit = !isWorkspaceActive && splitNoteId === note.id;
+              const isSplit = !isWorkspaceActive && !isPreview && splitNoteId === note.id;
               const isBeingDragged = draggingTabId === note.id;
-              const isTarget = dropTarget?.tabId === note.id;
+              const isTarget = !isPreview && dropTarget?.tabId === note.id;
               const label = note.title?.trim() || "Untitled Note";
 
               return (
-                <div
-                  key={note.id}
-                  ref={(el) => {
-                    if (el) tabRefs.current.set(note.id, el);
-                    else tabRefs.current.delete(note.id);
-                  }}
-                  role="tab"
-                  aria-selected={isActive}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData(TAB_DRAG_MIME, note.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    activeDragTabIdRef.current = note.id;
-                    setDraggingTabId(note.id);
-                  }}
-                  onDragEnd={clearDragState}
-                  onDragOver={(e) => {
-                    if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
-                    if (activeDragTabIdRef.current === note.id) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" =
-                      e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                    setDropTarget((prev) =>
-                      prev?.tabId === note.id && prev.position === position
-                        ? prev
-                        : { tabId: note.id, position },
-                    );
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setDropTarget((prev) =>
-                        prev?.tabId === note.id ? null : prev,
-                      );
-                    }
-                  }}
-                  onDrop={(e) => {
-                    if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
-                    const draggedId =
-                      e.dataTransfer.getData(TAB_DRAG_MIME) ||
-                      activeDragTabIdRef.current;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" =
-                      e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                    clearDragState();
-                    if (!draggedId || draggedId === note.id) return;
-                    e.preventDefault();
-                    onReorderNoteTabs(draggedId, note.id, position);
-                  }}
-                  onContextMenu={(e) =>
-                    openContextMenuAt(e, { kind: "note", noteId: note.id })
-                  }
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      onCloseTab(note.id);
-                    }
-                  }}
-                  className={`relative group h-9 lg:h-8 max-w-[200px] sm:max-w-[220px] min-w-[116px] sm:min-w-[120px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
-                    isBeingDragged ? "opacity-45" : ""
-                  } ${
-                    isActive
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
-                      : isSplit
-                        ? "bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
-                        : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
-                  }`}
-                >
-                  {isTarget && (
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)] z-20 ${
-                        dropTarget.position === "before" ? "left-0" : "right-0"
-                      }`}
-                    />
+                <React.Fragment key={note.id}>
+                  {showScopeNoteDivider && (
+                    <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
                   )}
-
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab(note.id)}
-                    title={isSplit ? `${label} (Split Pane)` : label}
-                    className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
+                  <div
+                    ref={(el) => {
+                      if (el) tabRefs.current.set(note.id, el);
+                      else tabRefs.current.delete(note.id);
+                    }}
+                    role="tab"
+                    aria-selected={isActive}
+                    draggable={!isPreview}
+                    onDragStart={(e) => {
+                      if (isPreview) return;
+                      e.dataTransfer.setData(TAB_DRAG_MIME, note.id);
+                      e.dataTransfer.effectAllowed = "move";
+                      activeDragTabIdRef.current = note.id;
+                      setDraggingTabId(note.id);
+                    }}
+                    onDragEnd={clearDragState}
+                    onDragOver={(e) => {
+                      if (isPreview) return;
+                      if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
+                      if (activeDragTabIdRef.current === note.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const position: "before" | "after" =
+                        e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+                      setDropTarget((prev) =>
+                        prev?.tabId === note.id && prev.position === position
+                          ? prev
+                          : { tabId: note.id, position },
+                      );
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setDropTarget((prev) =>
+                          prev?.tabId === note.id ? null : prev,
+                        );
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (isPreview) return;
+                      if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
+                      const draggedId =
+                        e.dataTransfer.getData(TAB_DRAG_MIME) ||
+                        activeDragTabIdRef.current;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const position: "before" | "after" =
+                        e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+                      clearDragState();
+                      if (!draggedId || draggedId === note.id) return;
+                      e.preventDefault();
+                      onReorderNoteTabs(draggedId, note.id, position);
+                    }}
+                    onContextMenu={(e) =>
+                      openContextMenuAt(e, { kind: "note", noteId: note.id })
+                    }
+                    onMouseDown={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        onCloseTab(note.id);
+                      }
+                    }}
+                    className={`relative group h-9 lg:h-8 max-w-[200px] sm:max-w-[220px] min-w-[116px] sm:min-w-[120px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
+                      isBeingDragged ? "opacity-45" : ""
+                    } ${
+                      isActive
+                        ? `bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
+                            isPreview ? "font-normal" : "font-medium"
+                          } border-[var(--border-subtle)] -mb-px`
+                        : isSplit
+                          ? "bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
+                          : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                    }`}
                   >
-                    {isSplit ? (
-                      <Columns2 className="w-3 h-3 shrink-0 text-[var(--accent)]" />
-                    ) : note.icon ? (
-                      <NotePageIcon
-                        icon={note.icon}
-                        className={`w-3 h-3 shrink-0 ${
-                          isActive
-                            ? "text-[var(--accent)]"
-                            : "text-[var(--text-muted)]"
-                        }`}
-                      />
-                    ) : note.pinned ? (
-                      <Pin className="w-3 h-3 shrink-0 text-[var(--accent)]" />
-                    ) : (
-                      <NotePageIcon
-                        icon={null}
-                        className={`w-3 h-3 shrink-0 ${
-                          isActive
-                            ? "text-[var(--accent)]"
-                            : "text-[var(--text-muted)]"
+                    {isTarget && (
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)] z-20 ${
+                          dropTarget.position === "before" ? "left-0" : "right-0"
                         }`}
                       />
                     )}
-                    <span className="truncate">{label}</span>
-                  </button>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(note.id);
-                    }}
-                    aria-label={`Close ${label}`}
-                    className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
-                      isActive || isSplit
-                        ? "opacity-85 hover:opacity-100"
-                        : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
-                    }`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectTab(note.id);
+                        if (isPreview) onPromotePreviewTab?.(note.id);
+                      }}
+                      onDoubleClick={() => {
+                        if (isPreview) onPromotePreviewTab?.(note.id);
+                      }}
+                      title={
+                        isPreview
+                          ? `Preview: ${label} (Click to keep open)`
+                          : isSplit
+                            ? `${label} (Split Pane)`
+                            : label
+                      }
+                      className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
+                    >
+                      {isSplit ? (
+                        <Columns2 className="w-3 h-3 shrink-0 text-[var(--accent)]" />
+                      ) : note.icon ? (
+                        <NotePageIcon
+                          icon={note.icon}
+                          className={`w-3 h-3 shrink-0 ${
+                            isActive
+                              ? "text-[var(--accent)]"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        />
+                      ) : note.pinned ? (
+                        <Pin className="w-3 h-3 shrink-0 text-[var(--accent)]" />
+                      ) : (
+                        <NotePageIcon
+                          icon={null}
+                          className={`w-3 h-3 shrink-0 ${
+                            isActive
+                              ? "text-[var(--accent)]"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        />
+                      )}
+                      <span
+                        className={`truncate ${isPreview ? "italic font-normal" : ""}`}
+                      >
+                        {label}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(note.id);
+                      }}
+                      aria-label={`Close ${label}`}
+                      className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
+                        isActive || isSplit
+                          ? "opacity-85 hover:opacity-100"
+                          : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
+                      }`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </React.Fragment>
               );
             })}
 
@@ -734,54 +884,84 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                       )}
                     </div>
 
-                    {pinnedScopes.map((item) => {
-                      const isActive =
-                        !isWorkspaceActive && activeTabKey === item.tabKey;
-                      return (
-                        <div
-                          key={item.tabKey}
-                          className="group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
-                          style={{
-                            backgroundColor: isActive
-                              ? "var(--accent-soft)"
-                              : "transparent",
-                          }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTabsMenuOpen(false);
-                              onSelectTab(item.tabKey);
-                            }}
-                            className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+                    {orderedTabs.map((entry) => {
+                      if (entry.kind === "scope") {
+                        const item = entry.scope;
+                        const isPreview = entry.isPreview;
+                        const isActive =
+                          !isWorkspaceActive && activeTabKey === item.tabKey;
+                        const SmartIcon =
+                          item.kind === "smart" && item.smartKind
+                            ? SMART_VIEW_META[item.smartKind].icon
+                            : null;
+                        const nbIconName =
+                          item.kind === "notebook"
+                            ? resolveNotebookIconName(item.notebook?.icon)
+                            : null;
+                        return (
+                          <div
+                            key={item.tabKey}
+                            className="group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
                             style={{
-                              color: isActive
-                                ? "var(--accent)"
-                                : "var(--text-primary)",
+                              backgroundColor: isActive
+                                ? "var(--accent-soft)"
+                                : "transparent",
                             }}
                           >
-                            <Pin className="w-3 h-3 shrink-0 opacity-75" />
-                            <span className="truncate font-medium">
-                              {item.label}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onCloseTab(item.tabKey)}
-                            aria-label={`Unpin ${item.label}`}
-                            className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      );
-                    })}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTabsMenuOpen(false);
+                                onSelectTab(item.tabKey);
+                                if (isPreview) onPromotePreviewTab?.(item.tabKey);
+                              }}
+                              className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+                              style={{
+                                color: isActive
+                                  ? "var(--accent)"
+                                  : "var(--text-primary)",
+                              }}
+                            >
+                              {!isPreview ? (
+                                <Pin className="w-3 h-3 shrink-0 opacity-75" />
+                              ) : SmartIcon ? (
+                                <SmartIcon className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                              ) : (
+                                <DynamicIcon
+                                  name={nbIconName || "BookOpen"}
+                                  className="w-3.5 h-3.5 shrink-0 opacity-80"
+                                />
+                              )}
+                              <span
+                                className={`truncate ${
+                                  isPreview ? "italic font-normal" : "font-medium"
+                                }`}
+                              >
+                                {item.label}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onCloseTab(item.tabKey)}
+                              aria-label={
+                                isPreview
+                                  ? `Close ${item.label}`
+                                  : `Unpin ${item.label}`
+                              }
+                              className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      }
 
-                    {openNotes.map((note) => {
+                      const note = entry.note;
+                      const isPreview = entry.isPreview;
                       const isActive =
                         !isWorkspaceActive && activeTabKey === note.id;
                       const isSplit =
-                        !isWorkspaceActive && splitNoteId === note.id;
+                        !isWorkspaceActive && !isPreview && splitNoteId === note.id;
                       const label = note.title?.trim() || "Untitled Note";
                       return (
                         <div
@@ -798,6 +978,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                             onClick={() => {
                               setTabsMenuOpen(false);
                               onSelectTab(note.id);
+                              if (isPreview) onPromotePreviewTab?.(note.id);
                             }}
                             className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
                             style={{
@@ -810,7 +991,13 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                               icon={note.icon}
                               className="w-3.5 h-3.5 shrink-0 opacity-80"
                             />
-                            <span className="truncate">{label}</span>
+                            <span
+                              className={`truncate ${
+                                isPreview ? "italic font-normal" : ""
+                              }`}
+                            >
+                              {label}
+                            </span>
                             {isSplit && (
                               <span
                                 className="text-[10px] font-mono shrink-0"
@@ -856,8 +1043,26 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
         >
           {contextMenu.kind === "note" ? (
             <>
+              {previewTabKey === contextMenu.noteId && onPromotePreviewTab && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetId = contextMenu.noteId;
+                    setContextMenu(null);
+                    onPromotePreviewTab(targetId);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <Pin className="w-3.5 h-3.5 opacity-75" />
+                  <span>Keep Tab Open</span>
+                </button>
+              )}
+
               {onToggleSplitNote &&
                 openNotes.length >= 2 &&
+                previewTabKey !== contextMenu.noteId &&
                 activeTabKey !== contextMenu.noteId && (
                   <button
                     type="button"
@@ -923,19 +1128,51 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
             </>
           ) : (
             <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const targetKey = contextMenu.tabKey;
-                  setContextMenu(null);
-                  onCloseTab(targetKey);
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <span>Unpin "{contextMenu.label}" Tab</span>
-              </button>
+              {previewTabKey === contextMenu.tabKey && onPromotePreviewTab ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const targetKey = contextMenu.tabKey;
+                      setContextMenu(null);
+                      onPromotePreviewTab(targetKey);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Pin className="w-3.5 h-3.5 opacity-75" />
+                    <span>Keep Tab Open</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const targetKey = contextMenu.tabKey;
+                      setContextMenu(null);
+                      onCloseTab(targetKey);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <span>Close Tab</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetKey = contextMenu.tabKey;
+                    setContextMenu(null);
+                    onCloseTab(targetKey);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <span>Unpin "{contextMenu.label}" Tab</span>
+                </button>
+              )}
 
               {openNotes.length > 0 && (
                 <button

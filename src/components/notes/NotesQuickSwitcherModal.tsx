@@ -49,8 +49,14 @@ interface NotesQuickSwitcherModalProps {
   listNotesCount: number;
   unfiledCount: number;
   notebooks: NoteNotebook[];
-  onSelectScope: (scope: NotesScope) => void;
-  onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
+  onSelectScope: (
+    scope: NotesScope,
+    options?: { preview?: boolean; newTab?: boolean },
+  ) => void;
+  onOpenNote: (
+    noteId: string,
+    options?: { newTab?: boolean; preview?: boolean },
+  ) => void;
 }
 
 function decodeHtmlEntities(input: string): string {

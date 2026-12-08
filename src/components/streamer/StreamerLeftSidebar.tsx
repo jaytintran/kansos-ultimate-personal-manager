@@ -75,11 +75,15 @@ interface StreamerLeftSidebarProps {
   presets: StreamPreset[];
   playlistFolders: StreamPlaylistFolder[];
   openPresetIds: string[];
+  previewPresetId?: string | null;
   scratchTabOpen: boolean;
   activeTabKey: string | null;
   activeStreamIdSet: Set<string>;
   playingCountByTab: Record<string, number>;
-  onOpenPlaylistTab: (presetId: string) => void;
+  onOpenPlaylistTab: (
+    presetId: string,
+    options?: { preview?: boolean },
+  ) => void;
   onOpenScratchMixTab: () => void;
   onCreatePlaylistTab: (folderId?: string | null) => void;
   onLayerPreset: (presetId: string) => void;
@@ -372,7 +376,7 @@ const SidebarVaultRow = React.memo<SidebarVaultRowProps>(
             type="button"
             data-streamer-sidebar-menu-trigger="true"
             onClick={(e) => onOpenMenu(e, stream.id)}
-            className="h-6 w-6 rounded flex items-center justify-center shrink-0 opacity-75 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
+            className="h-6 w-6 rounded flex lg:hidden items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             title="Stream actions"
             aria-label={`Actions for ${displayTitle}`}
@@ -803,9 +807,14 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     setOpenMenu({ ...payload, x, y });
   };
 
-  const handleOpenPlaylist = (presetId: string) => {
+  const handleOpenPlaylist = (
+    presetId: string,
+    options?: { preview?: boolean },
+  ) => {
     setInfoPreview(null);
-    onOpenPlaylistTab(presetId);
+    onOpenPlaylistTab(presetId, {
+      preview: options?.preview ?? !isMobileDrawer,
+    });
     if (isMobileDrawer) {
       onCloseMobile();
     }
@@ -1127,23 +1136,33 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           <div
             role="button"
             tabIndex={0}
-            onClick={() => handleOpenPlaylist(preset.id)}
+            onClick={(e) =>
+              handleOpenPlaylist(preset.id, {
+                preview: !(e.ctrlKey || e.metaKey) && !isMobileDrawer,
+              })
+            }
             onDoubleClick={(e) => {
               e.stopPropagation();
-              setRenamingPresetId(preset.id);
-              setRenamePresetDraft(preset.name);
+              handleOpenPlaylist(preset.id, { preview: false });
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                handleOpenPlaylist(preset.id);
+                handleOpenPlaylist(preset.id, {
+                  preview: !(e.ctrlKey || e.metaKey) && !isMobileDrawer,
+                });
+              } else if (e.key === "F2") {
+                e.preventDefault();
+                e.stopPropagation();
+                setRenamingPresetId(preset.id);
+                setRenamePresetDraft(preset.name);
               }
             }}
             className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer outline-none focus-visible:underline"
             title={
               isOpenTab
-                ? `Switch to "${preset.name}" tab · Double-click to rename`
-                : `Open "${preset.name}" as tab · Double-click to rename`
+                ? `Switch to "${preset.name}" tab · Double-click to keep open`
+                : `Preview "${preset.name}" · Double-click to open permanently`
             }
           >
             <span
@@ -1194,11 +1213,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               }
               title="Playlist options"
               aria-label={`Options for ${preset.name}`}
-              className={`h-5 w-5 rounded items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer ${
-                isMenuOpenHere
-                  ? "inline-flex"
-                  : "inline-flex lg:hidden lg:group-hover:inline-flex lg:group-focus-within:inline-flex"
-              }`}
+              className="h-5 w-5 rounded inline-flex lg:hidden items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
               style={{
                 color: isMenuOpenHere ? "var(--accent)" : "var(--text-muted)",
               }}
@@ -1255,15 +1270,11 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           backgroundColor:
             dropMode === "inside" || isPlaylistDrop
               ? "var(--accent-soft)"
-              : depth === 0
-                ? "var(--bg-surface-subtle)"
-                : "var(--bg-surface)",
+              : "transparent",
           borderColor:
             dropMode === "inside" || isPlaylistDrop
               ? "var(--accent)"
-              : depth === 0
-                ? "var(--border-subtle)"
-                : "transparent",
+              : "var(--border-subtle)",
         }}
       >
         <div
@@ -1524,11 +1535,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                 }
                 title="Folder options"
                 aria-label={`Folder options for ${folder.name}`}
-                className={`h-5 w-5 rounded items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer ${
-                  isMenuOpenHere
-                    ? "inline-flex"
-                    : "inline-flex lg:hidden lg:group-hover:inline-flex lg:group-focus-within:inline-flex"
-                }`}
+                className="h-5 w-5 rounded inline-flex lg:hidden items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
                 style={{
                   color: isMenuOpenHere ? "var(--accent)" : "var(--text-muted)",
                 }}
@@ -2224,7 +2231,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                       style={{
                         backgroundColor: isFocusedDrop
                           ? "var(--accent-soft)"
-                          : "var(--bg-surface-subtle)",
+                          : "transparent",
                         borderColor: isFocusedDrop
                           ? "var(--accent)"
                           : "var(--border-subtle)",
@@ -3419,7 +3426,7 @@ export const StreamerLeftSidebar: React.FC<StreamerLeftSidebarProps> = (
                         <button
                           type="button"
                           onClick={() => {
-                            onOpenPlaylistTab(preset.id);
+                            onOpenPlaylistTab(preset.id, { preview: false });
                             onCloseMobile();
                           }}
                           className="inline-flex items-center gap-1.5 min-w-0 cursor-pointer"

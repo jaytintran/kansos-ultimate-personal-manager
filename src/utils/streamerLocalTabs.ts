@@ -6,12 +6,14 @@ export const STREAMER_LOCAL_TABS_EVENT = "kanso:streamer-local-tabs-changed";
 
 export interface StreamerLocalTabsState {
   openPresetIds: string[];
+  previewPresetId: string | null;
   scratchTabOpen: boolean;
   activeTabKey: string | null;
 }
 
 export const EMPTY_STREAMER_LOCAL_TABS: StreamerLocalTabsState = {
   openPresetIds: [],
+  previewPresetId: null,
   scratchTabOpen: false,
   activeTabKey: null,
 };
@@ -40,6 +42,10 @@ export function sanitizeStreamerLocalTabs(
       }
     }
   }
+  const previewPresetId =
+    typeof raw.previewPresetId === "string" && seen.has(raw.previewPresetId)
+      ? raw.previewPresetId
+      : null;
   const scratchTabOpen = Boolean(raw.scratchTabOpen);
   let activeTabKey: string | null = null;
   if (raw.activeTabKey === "scratch") {
@@ -54,6 +60,7 @@ export function sanitizeStreamerLocalTabs(
   }
   return {
     openPresetIds,
+    previewPresetId,
     scratchTabOpen,
     activeTabKey,
   };
@@ -71,6 +78,10 @@ export function reconcileStreamerLocalTabs(
       openPresetIds.push(id);
     }
   }
+  const previewPresetId =
+    typeof tabs.previewPresetId === "string" && seen.has(tabs.previewPresetId)
+      ? tabs.previewPresetId
+      : null;
   const scratchTabOpen = Boolean(tabs.scratchTabOpen);
   let activeTabKey: string | null;
   if (tabs.activeTabKey === "scratch") {
@@ -85,6 +96,7 @@ export function reconcileStreamerLocalTabs(
   }
   return {
     openPresetIds,
+    previewPresetId,
     scratchTabOpen,
     activeTabKey,
   };
@@ -124,12 +136,16 @@ export function saveStreamerLocalTabs(
 }
 
 export function saveStreamerLocalTabsFromState(
-  state: Pick<StreamerState, "openPresetIds" | "scratchTabOpen" | "activeTabKey">,
+  state: Pick<
+    StreamerState,
+    "openPresetIds" | "previewPresetId" | "scratchTabOpen" | "activeTabKey"
+  >,
   notify = true,
 ): StreamerLocalTabsState {
   return saveStreamerLocalTabs(
     {
       openPresetIds: state.openPresetIds ?? [],
+      previewPresetId: state.previewPresetId ?? null,
       scratchTabOpen: Boolean(state.scratchTabOpen),
       activeTabKey: state.activeTabKey ?? null,
     },
@@ -143,6 +159,7 @@ export function areStreamerLocalTabsEqual(
 ): boolean {
   if (a.scratchTabOpen !== b.scratchTabOpen) return false;
   if (a.activeTabKey !== b.activeTabKey) return false;
+  if (a.previewPresetId !== b.previewPresetId) return false;
   if (a.openPresetIds.length !== b.openPresetIds.length) return false;
   for (let i = 0; i < a.openPresetIds.length; i++) {
     if (a.openPresetIds[i] !== b.openPresetIds[i]) return false;
@@ -167,6 +184,10 @@ export function seedStreamerLocalTabs(
       openPresetIds: Array.isArray(streamerState.openPresetIds)
         ? streamerState.openPresetIds
         : [],
+      previewPresetId:
+        typeof streamerState.previewPresetId === "string"
+          ? streamerState.previewPresetId
+          : null,
       scratchTabOpen: Boolean(streamerState.scratchTabOpen),
       activeTabKey: streamerState.activeTabKey ?? null,
     },

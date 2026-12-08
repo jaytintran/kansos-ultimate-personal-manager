@@ -29,6 +29,7 @@ export const STREAMER_TAB_DRAG_MIME = "application/x-kanso-stream-tab-id";
 interface StreamerTabStripProps {
   presets: StreamPreset[];
   openPresetIds: string[];
+  previewPresetId?: string | null;
   scratchTabOpen: boolean;
   activeTabKey: string | null;
   scratchSlotsCount: number;
@@ -46,6 +47,7 @@ interface StreamerTabStripProps {
   ) => void;
   onDropVaultStreamToTab?: (streamId: string, targetTabKey: string) => void;
   onSelectTab: (tabKey: string) => void;
+  onPromotePreviewTab?: (presetId: string) => void;
   onCloseTab: (tabKey: string) => void;
   onCloseOtherTabs: (keepTabKey: string) => void;
   onCloseAllTabs: () => void;
@@ -65,6 +67,7 @@ interface StreamerTabStripProps {
 export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
   presets,
   openPresetIds,
+  previewPresetId = null,
   scratchTabOpen,
   activeTabKey,
   scratchSlotsCount,
@@ -75,6 +78,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
   onDropStreamSlotToTab,
   onDropVaultStreamToTab,
   onSelectTab,
+  onPromotePreviewTab,
   onCloseTab,
   onCloseOtherTabs,
   onCloseAllTabs,
@@ -398,7 +402,13 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
               ) : (
                 <ListMusic className="w-3.5 h-3.5 shrink-0 opacity-80" />
               )}
-              <span className="truncate">{preset.name}</span>
+              <span
+                className={`truncate ${
+                  previewPresetId === preset.id ? "italic font-normal" : ""
+                }`}
+              >
+                {preset.name}
+              </span>
               {playingCount > 0 && (
                 <span
                   className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -589,7 +599,13 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                         style={{ color: "var(--accent)" }}
                       />
                     )}
-                    <span className="truncate">{preset.name}</span>
+                    <span
+                      className={`truncate ${
+                        previewPresetId === preset.id ? "italic font-normal" : ""
+                      }`}
+                    >
+                      {preset.name}
+                    </span>
                     {playingCount > 0 && (
                       <span
                         className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
@@ -784,6 +800,7 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
             {/* Open Playlist Tabs (horizontally draggable) */}
             {openPresets.map((preset) => {
               const isActive = activeTabKey === preset.id;
+              const isPreview = previewPresetId === preset.id;
               const isBeingDragged = draggingTabId === preset.id;
               const isTarget = dropTarget?.tabId === preset.id;
               const isSlotDropTarget =
@@ -968,14 +985,25 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onSelectTab(preset.id)}
+                      onClick={() => {
+                        onSelectTab(preset.id);
+                        if (isPreview) {
+                          onPromotePreviewTab?.(preset.id);
+                        }
+                      }}
                       onDoubleClick={() => {
+                        if (isPreview) {
+                          onPromotePreviewTab?.(preset.id);
+                          return;
+                        }
                         setRenamingPresetId(preset.id);
                         setRenameDraft(preset.name);
                       }}
                       title={`${preset.name} (${trackCount} ${
                         trackCount === 1 ? "track" : "tracks"
-                      })${playingCount > 0 ? ` · ${playingCount} playing` : ""}`}
+                      })${playingCount > 0 ? ` · ${playingCount} playing` : ""}${
+                        isPreview ? " · Preview tab (click to keep open)" : ""
+                      }`}
                       className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
                     >
                       {preset.icon ? (
@@ -1008,7 +1036,13 @@ export const StreamerTabStrip: React.FC<StreamerTabStripProps> = ({
                           style={{ color: "var(--accent)" }}
                         />
                       )}
-                      <span className="truncate">{preset.name}</span>
+                      <span
+                        className={`truncate ${
+                          isPreview ? "italic font-normal" : ""
+                        }`}
+                      >
+                        {preset.name}
+                      </span>
                       {playingCount > 0 && (
                         <span
                           className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"

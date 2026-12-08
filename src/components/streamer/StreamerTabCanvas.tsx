@@ -129,6 +129,7 @@ interface StreamerTabCanvasProps {
     drag: ActiveStreamSlotDrag,
     targetTabKey: string,
   ) => void;
+  onCanvasInteract?: () => void;
 }
 
 function resolveGridColumns(
@@ -211,7 +212,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   onSlotDragEnd,
   onTouchSlotDragMove,
   onTouchDropSlotToTab,
+  onCanvasInteract,
 }) => {
+  const onCanvasInteractRef = useRef(onCanvasInteract);
+  onCanvasInteractRef.current = onCanvasInteract;
   const masterSliderRef = useRef<HTMLDivElement | null>(null);
   const activeMasterPointerIdRef = useRef<number | null>(null);
   const pendingMasterTouchRef = useRef<{
@@ -328,6 +332,23 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       setPlayerStates({});
     }
   }, [playerMode]);
+
+  // Detect clicks inside native YouTube iframes on the visible tab (iframes steal window focus)
+  useEffect(() => {
+    if (!isVisible) return;
+    const handleWindowBlur = () => {
+      window.setTimeout(() => {
+        const active = document.activeElement;
+        if (!active || active.tagName !== "IFRAME") return;
+        const iframes = Object.values(iframeRefs.current);
+        if (iframes.some((el) => el === active)) {
+          onCanvasInteractRef.current?.();
+        }
+      }, 0);
+    };
+    window.addEventListener("blur", handleWindowBlur);
+    return () => window.removeEventListener("blur", handleWindowBlur);
+  }, [isVisible]);
 
   const markIntentionalPause = useCallback(() => {
     intentionalPauseUntilRef.current = Date.now() + 2000;
@@ -1360,6 +1381,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   // Reset finite loop count to 0 and restart
   const handleResetSlotLoop = useCallback(
     (slot: StackSlot) => {
+      onCanvasInteractRef.current?.();
       allPausedRef.current = false;
       setAllPaused(false);
 
@@ -1388,6 +1410,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   // Restart single slot from 0:00 without resetting finite loop counter
   const handleRestartSlotFromStart = useCallback(
     (slot: StackSlot) => {
+      onCanvasInteractRef.current?.();
       allPausedRef.current = false;
       setAllPaused(false);
       setLoopDoneMap((prev) =>
@@ -1411,6 +1434,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   // Per-card Play/Pause toggle
   const handleToggleCardPlayPause = useCallback(
     (slot: StackSlot) => {
+      onCanvasInteractRef.current?.();
       const st = playerStatesRef.current[slot.slotId];
       const currentlyPlaying = st === 1 || st === 3;
       if (currentlyPlaying) {
@@ -1443,6 +1467,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleSeekSlot = useCallback(
     (slot: StackSlot, targetSeconds: number) => {
+      onCanvasInteractRef.current?.();
       const safeSeconds = Math.max(0, targetSeconds);
       setLoopDoneMap((prev) =>
         prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
@@ -1463,6 +1488,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleToggleCardMute = useCallback(
     (slot: StackSlot) => {
+      onCanvasInteractRef.current?.();
       if (viewMuted) {
         setViewMuted(false);
         onUpdateAllSlots((sl) => ({
@@ -1478,6 +1504,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleChangeCardVolume = useCallback(
     (slot: StackSlot, nextVol: number) => {
+      onCanvasInteractRef.current?.();
       const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
       if (viewMuted && clamped > 0) {
         setViewMuted(false);
@@ -1492,6 +1519,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleSoloSlotToggle = useCallback(
     (slot: StackSlot) => {
+      onCanvasInteractRef.current?.();
       if (activeSlots.length <= 1) return;
       const alreadySoloed =
         !viewMuted &&
@@ -1546,6 +1574,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleChangePlaybackRate = useCallback(
     (slot: StackSlot, nextRate: number) => {
+      onCanvasInteractRef.current?.();
       onUpdateSlot(slot.slotId, { playbackRate: nextRate });
       const iframe = iframeRefs.current[slot.slotId] || null;
       if (iframe) {
@@ -1562,6 +1591,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       seconds: number,
       durationSeconds: number,
     ) => {
+      onCanvasInteractRef.current?.();
       const safeSec = Math.max(0, Math.floor(seconds));
       lastSavedResumeRef.current[slot.slotId] = { atMs: Date.now(), sec: safeSec };
       onUpdateStream?.(stream.id, {
@@ -1580,6 +1610,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleSetLoopMode = useCallback(
     (slot: StackSlot, nextMode: "infinite" | "count") => {
+      onCanvasInteractRef.current?.();
       if (slot.loopMode !== nextMode) {
         onUpdateSlot(slot.slotId, { loopMode: nextMode });
       }
@@ -1598,6 +1629,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleChangeLoopCount = useCallback(
     (slot: StackSlot, nextCount: number) => {
+      onCanvasInteractRef.current?.();
       const safeCount = Math.max(1, Math.min(999, Math.round(nextCount)));
       onUpdateSlot(slot.slotId, {
         loopMode: "count",
@@ -1665,6 +1697,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       const toIndex =
         position === "before" ? adjustedTarget : adjustedTarget + 1;
       if (fromIndex !== toIndex) {
+        onCanvasInteractRef.current?.();
         onReorderSlots(fromIndex, toIndex);
       }
     },
@@ -1734,6 +1767,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     e.preventDefault();
     const raw = emptyQuickUrl.trim();
     if (!raw || !onQuickAddUrl) return;
+    onCanvasInteractRef.current?.();
     setEmptyQuickBusy(true);
     try {
       const ok = await onQuickAddUrl(raw);
@@ -1764,6 +1798,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         if (!streamId) return;
         e.preventDefault();
         e.stopPropagation();
+        onCanvasInteractRef.current?.();
         onStackStreamToTab(streamId);
       }}
       className={
@@ -1983,7 +2018,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => onStackStreamToTab(item.id)}
+                      onClick={() => {
+                        onCanvasInteractRef.current?.();
+                        onStackStreamToTab(item.id);
+                      }}
                       className="group rounded-xl border p-2 flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         backgroundColor: "var(--bg-surface)",
@@ -2517,7 +2555,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                   handleChangeLoopCount(slot, count)
                 }
                 onResetLoop={() => handleResetSlotLoop(slot)}
-                onRemove={() => onRemoveSlot(slot.slotId)}
+                onRemove={() => {
+                  onCanvasInteractRef.current?.();
+                  onRemoveSlot(slot.slotId);
+                }}
                 canSolo={canSoloSlot}
                 isSoloed={isSlotSoloed}
                 onSoloToggle={() => handleSoloSlotToggle(slot)}
@@ -2587,12 +2628,21 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               onSetPlaybackRate={(rate) =>
                 handleChangePlaybackRate(targetSlot, rate)
               }
-              onEditDetails={() => onQuickEditStream(targetStream.id)}
-              onToggleFavorite={() => onToggleFavoriteStream(targetStream.id)}
+              onEditDetails={() => {
+                onCanvasInteractRef.current?.();
+                onQuickEditStream(targetStream.id);
+              }}
+              onToggleFavorite={() => {
+                onCanvasInteractRef.current?.();
+                onToggleFavoriteStream(targetStream.id);
+              }}
               onCopyUrl={() => {
                 void handleCopyStreamUrl(targetStream);
               }}
-              onRemoveFromTab={() => onRemoveSlot(targetSlot.slotId)}
+              onRemoveFromTab={() => {
+                onCanvasInteractRef.current?.();
+                onRemoveSlot(targetSlot.slotId);
+              }}
             />
           );
         })()}

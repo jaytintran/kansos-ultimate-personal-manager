@@ -32,7 +32,10 @@ interface TimelineNotesCanvasProps {
   onToggleSortDir: () => void;
   notebookMap: Map<string, NoteNotebook>;
   timeFormat: "12h" | "24h";
-  onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
+  onOpenNote: (
+    noteId: string,
+    options?: { newTab?: boolean; preview?: boolean },
+  ) => void;
   onUpdateNoteTags: (noteId: string, tags: string[]) => void;
   onOpenContextMenu: (note: Entry, e: React.MouseEvent) => void;
   onCreateTimelineNote: () => void;
@@ -372,11 +375,16 @@ export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
                         <div
                           role="button"
                           tabIndex={0}
+                          data-no-preview-promote="true"
                           onClick={(e) =>
                             onOpenNote(note.id, {
                               newTab: e.ctrlKey || e.metaKey,
                             })
                           }
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onOpenNote(note.id, { preview: false });
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();

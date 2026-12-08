@@ -71,8 +71,16 @@ export interface NotesWorkspaceTreeProps {
   pinnedScopeKeys?: string[];
   /** Note IDs open/pinned in the horizontal tab strip */
   openTabIds?: string[];
-  onSelectScope: (scope: NotesScope) => void;
-  onOpenNote: (noteId: string, options?: { newTab?: boolean }) => void;
+  /** Currently previewed tab key (noteId, nb:<id>, or sv:<kind>) */
+  previewTabKey?: string | null;
+  onSelectScope: (
+    scope: NotesScope,
+    options?: { preview?: boolean; newTab?: boolean },
+  ) => void;
+  onOpenNote: (
+    noteId: string,
+    options?: { newTab?: boolean; preview?: boolean },
+  ) => void;
   onOpenQuickSwitcher?: () => void;
   onPinScopeTab?: (tabKey: string) => void;
   onCreateNote: (options: {
@@ -188,6 +196,7 @@ const NotesWorkspaceTreeBody: React.FC<
   activeCanvasNoteId,
   pinnedScopeKeys = [],
   openTabIds = [],
+  previewTabKey = null,
   onSelectScope,
   onOpenNote,
   onOpenQuickSwitcher,
@@ -800,31 +809,52 @@ const NotesWorkspaceTreeBody: React.FC<
                 tabIndex={0}
                 onClick={(e) => {
                   clearHoverPeek();
-                  onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey });
+                  const newTab = e.ctrlKey || e.metaKey;
+                  onOpenNote(note.id, {
+                    newTab,
+                    preview: !isTab && !newTab,
+                  });
                 }}
                 onDoubleClick={(e) => {
-                  if (!onRenameNote) return;
+                  if (isTab) return;
                   e.stopPropagation();
                   clearHoverPeek();
-                  setRenamingNoteId(note.id);
-                  setRenamingNoteTitle(note.title || "");
+                  onOpenNote(note.id, { preview: false });
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     clearHoverPeek();
-                    onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey });
+                    const newTab = e.ctrlKey || e.metaKey;
+                    onOpenNote(note.id, {
+                      newTab,
+                      preview: !isTab && !newTab,
+                    });
+                  } else if (e.key === "F2" && onRenameNote) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    clearHoverPeek();
+                    setRenamingNoteId(note.id);
+                    setRenamingNoteTitle(note.title || "");
                   }
                 }}
                 className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
                 title={
-                  onRenameNote
-                    ? `${note.title || "Untitled Note"} · Double-click to rename`
-                    : note.title || "Untitled Note"
+                  isTab
+                    ? note.title || "Untitled Note"
+                    : onRenameNote
+                      ? `${note.title || "Untitled Note"} · Double-click to keep tab open · F2 or Right-click to rename`
+                      : `${note.title || "Untitled Note"} · Double-click to keep tab open`
                 }
               >
                 <span
-                  className={`truncate ${isSelected ? "font-semibold" : "font-normal"}`}
+                  className={`truncate ${
+                    previewTabKey === note.id && !isPinnedTab
+                      ? "italic font-normal"
+                      : isSelected
+                        ? "font-semibold"
+                        : "font-normal"
+                  }`}
                   style={{
                     color: isSelected
                       ? "var(--text-primary)"
@@ -1198,14 +1228,19 @@ const NotesWorkspaceTreeBody: React.FC<
                     e.preventDefault();
                     onPinScopeTab?.(makeNotebookTabKey(nb.id));
                   } else {
-                    onSelectScope({ kind: "notebook", notebookId: nb.id });
+                    onSelectScope(
+                      { kind: "notebook", notebookId: nb.id },
+                      { preview: !isTab },
+                    );
                   }
                 }}
                 onDoubleClick={(e) => {
-                  if (!onRenameNotebook) return;
+                  if (isTab) return;
                   e.stopPropagation();
-                  setRenamingNotebookId(nb.id);
-                  setRenamingNotebookTitle(nb.name);
+                  onSelectScope(
+                    { kind: "notebook", notebookId: nb.id },
+                    { preview: false },
+                  );
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -1213,19 +1248,35 @@ const NotesWorkspaceTreeBody: React.FC<
                     if (e.ctrlKey || e.metaKey) {
                       onPinScopeTab?.(makeNotebookTabKey(nb.id));
                     } else {
-                      onSelectScope({ kind: "notebook", notebookId: nb.id });
+                      onSelectScope(
+                        { kind: "notebook", notebookId: nb.id },
+                        { preview: !isTab },
+                      );
                     }
+                  } else if (e.key === "F2" && onRenameNotebook) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setRenamingNotebookId(nb.id);
+                    setRenamingNotebookTitle(nb.name);
                   }
                 }}
                 className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
                 title={
-                  onRenameNotebook
-                    ? `${nb.name} · Double-click to rename`
-                    : nb.name
+                  isTab
+                    ? nb.name
+                    : onRenameNotebook
+                      ? `${nb.name} · Double-click to keep tab open · F2 or Right-click to rename`
+                      : `${nb.name} · Double-click to keep tab open`
                 }
               >
                 <span
-                  className={`truncate ${active ? "font-semibold" : "font-medium"}`}
+                  className={`truncate ${
+                    previewTabKey === makeNotebookTabKey(nb.id) && !isPinnedTab
+                      ? "italic font-normal"
+                      : active
+                        ? "font-semibold"
+                        : "font-medium"
+                  }`}
                   style={{
                     color: active ? "var(--text-primary)" : "var(--text-secondary)",
                   }}
@@ -1244,7 +1295,10 @@ const NotesWorkspaceTreeBody: React.FC<
                     e.stopPropagation();
                     setExpandedKeysTrue([`nb:${nb.id}`]);
                     setFocusedNotebookId(nb.id);
-                    onSelectScope({ kind: "notebook", notebookId: nb.id });
+                    onSelectScope(
+                      { kind: "notebook", notebookId: nb.id },
+                      { preview: true },
+                    );
                   }}
                   title={`Focus ${nb.name} as sidebar root`}
                   aria-label={`Focus ${nb.name} in sidebar`}
@@ -1684,8 +1738,19 @@ const NotesWorkspaceTreeBody: React.FC<
                             e.preventDefault();
                             onPinScopeTab?.(makeSmartViewTabKey(item.kind));
                           } else {
-                            onSelectScope({ kind: item.kind });
+                            onSelectScope(
+                              { kind: item.kind },
+                              { preview: !isTab },
+                            );
                           }
+                        }}
+                        onDoubleClick={(e) => {
+                          if (isTab) return;
+                          e.stopPropagation();
+                          onSelectScope(
+                            { kind: item.kind },
+                            { preview: false },
+                          );
                         }}
                         onContextMenu={(e) => {
                           e.preventDefault();
@@ -1756,7 +1821,12 @@ const NotesWorkspaceTreeBody: React.FC<
                           <Icon className="w-3.5 h-3.5 shrink-0" />
                           <span
                             className={`truncate ${
-                              active ? "font-semibold" : "font-medium"
+                              previewTabKey === makeSmartViewTabKey(item.kind) &&
+                              !isSmartPinned
+                                ? "italic font-normal"
+                                : active
+                                  ? "font-semibold"
+                                  : "font-medium"
                             }`}
                           >
                             {item.label}
@@ -1980,8 +2050,16 @@ const NotesWorkspaceTreeBody: React.FC<
                   e.preventDefault();
                   onPinScopeTab?.(makeSmartViewTabKey("archive"));
                 } else {
-                  onSelectScope({ kind: "archive" });
+                  onSelectScope(
+                    { kind: "archive" },
+                    { preview: !isTab },
+                  );
                 }
+              }}
+              onDoubleClick={(e) => {
+                if (isTab) return;
+                e.stopPropagation();
+                onSelectScope({ kind: "archive" }, { preview: false });
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -1994,7 +2072,7 @@ const NotesWorkspaceTreeBody: React.FC<
                   y: e.clientY,
                 });
               }}
-              title="Archive · Ctrl+Click to pin tab"
+              title="Archive · Double-click to keep tab open · Ctrl+Click to pin tab"
               className={`w-full flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] rounded-lg ${
                 isTab
                   ? "px-2.5 py-2 text-[13px]"
@@ -2015,7 +2093,14 @@ const NotesWorkspaceTreeBody: React.FC<
               <span className="flex items-center gap-2 min-w-0">
                 <Archive className="w-3.5 h-3.5 shrink-0" />
                 <span
-                  className={isArchiveSelected ? "font-semibold" : "font-medium"}
+                  className={
+                    previewTabKey === makeSmartViewTabKey("archive") &&
+                    !isArchivePinned
+                      ? "italic font-normal"
+                      : isArchiveSelected
+                        ? "font-semibold"
+                        : "font-medium"
+                  }
                   style={{
                     color: isArchiveSelected
                       ? "var(--text-primary)"

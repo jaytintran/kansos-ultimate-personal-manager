@@ -166,6 +166,7 @@ export const StreamerView = forwardRef<
     updateStreamerState,
     updateActiveTabSettings,
     openStreamPlaylistTab,
+    promoteStreamPreviewTab,
     openScratchMixTab,
     closeStreamTab,
     closeOtherStreamTabs,
@@ -202,8 +203,18 @@ export const StreamerView = forwardRef<
     [streamerState.masterVolume, localAudioPrefs],
   );
   const openPresetIds = streamerState.openPresetIds ?? [];
+  const previewPresetId = streamerState.previewPresetId ?? null;
   const scratchTabOpen = Boolean(streamerState.scratchTabOpen);
   const activeTabKey = streamerState.activeTabKey ?? null;
+
+  const promoteIfPreview = useCallback(
+    (targetKey: string | null | undefined) => {
+      if (targetKey && previewPresetId && targetKey === previewPresetId) {
+        promoteStreamPreviewTab(targetKey);
+      }
+    },
+    [previewPresetId, promoteStreamPreviewTab],
+  );
 
   const isAndroidApp = isAndroidCapacitor();
   const [powerPrefs, updatePowerPrefs] = useAndroidPowerPrefs();
@@ -353,6 +364,10 @@ export const StreamerView = forwardRef<
       targetTabKey: string,
       mode: "move" | "copy",
     ) => {
+      promoteIfPreview(targetTabKey);
+      if (mode === "move") {
+        promoteIfPreview(drag.sourceTabKey);
+      }
       transferStreamSlotBetweenTabs({
         sourceTabKey: drag.sourceTabKey,
         slotId: drag.slotId,
@@ -361,7 +376,7 @@ export const StreamerView = forwardRef<
       });
       handleSlotDragEnd();
     },
-    [transferStreamSlotBetweenTabs, handleSlotDragEnd],
+    [promoteIfPreview, transferStreamSlotBetweenTabs, handleSlotDragEnd],
   );
 
   const handleTouchSlotDragMove = useCallback(
@@ -1155,16 +1170,26 @@ export const StreamerView = forwardRef<
         addedCount++;
       }
 
-      if (parsedItems.length > 1 && addedCount > 0) {
-        pushToast(
-          `Added ${addedCount} YouTube ${addedCount === 1 ? "stream" : "streams"} to Vault & active tab`,
-          "success",
-        );
+      if (addedCount > 0) {
+        promoteIfPreview(targetTab);
+        if (parsedItems.length > 1) {
+          pushToast(
+            `Added ${addedCount} YouTube ${addedCount === 1 ? "stream" : "streams"} to Vault & active tab`,
+            "success",
+          );
+        }
       }
 
       return addedCount > 0;
     },
-    [streams, activeTabKey, addStreamSlot, addStream, pushToast],
+    [
+      streams,
+      activeTabKey,
+      addStreamSlot,
+      addStream,
+      promoteIfPreview,
+      pushToast,
+    ],
   );
 
   const handleToggleSidebar = useCallback(() => {
@@ -1181,6 +1206,7 @@ export const StreamerView = forwardRef<
 
   const handleSidebarStackStream = useCallback(
     (streamId: string) => {
+      promoteIfPreview(activeTabKey);
       const stream = streamById.get(streamId);
       const alreadyIn = activeTabStreamIdSet.has(streamId);
       addStreamSlot(streamId, undefined, activeTabKey);
@@ -1193,13 +1219,21 @@ export const StreamerView = forwardRef<
         );
       }
     },
-    [streamById, activeTabStreamIdSet, activeTabKey, addStreamSlot, pushToast],
+    [
+      promoteIfPreview,
+      streamById,
+      activeTabStreamIdSet,
+      activeTabKey,
+      addStreamSlot,
+      pushToast,
+    ],
   );
 
   const handleDropVaultStreamToTab = useCallback(
     (streamId: string, targetTabKey: string) => {
       const stream = streamById.get(streamId);
       if (!stream) return;
+      promoteIfPreview(targetTabKey);
       addStreamSlot(streamId, undefined, targetTabKey);
       const targetLabel =
         targetTabKey === "scratch"
@@ -1210,7 +1244,7 @@ export const StreamerView = forwardRef<
         "success",
       );
     },
-    [streamById, presetById, addStreamSlot, pushToast],
+    [promoteIfPreview, streamById, presetById, addStreamSlot, pushToast],
   );
 
   const handleVaultLoadStreams = useCallback(
@@ -1344,45 +1378,54 @@ export const StreamerView = forwardRef<
           masterVolume={masterVolume}
           sleepRemainingSeconds={sleepRemainingSeconds}
           viewMode={activeTabDescriptor?.viewMode || "grid"}
-          onChangeViewMode={(mode) =>
-            updateActiveTabSettings({ viewMode: mode }, activeTabKey)
-          }
+          onChangeViewMode={(mode) => {
+            promoteIfPreview(activeTabKey);
+            updateActiveTabSettings({ viewMode: mode }, activeTabKey);
+          }}
           playerMode={activeTabDescriptor?.playerMode || "clean"}
-          onChangePlayerMode={(mode) =>
-            updateActiveTabSettings({ playerMode: mode }, activeTabKey)
-          }
+          onChangePlayerMode={(mode) => {
+            promoteIfPreview(activeTabKey);
+            updateActiveTabSettings({ playerMode: mode }, activeTabKey);
+          }}
           layoutMode={activeTabDescriptor?.layoutMode || "auto"}
-          onChangeLayoutMode={(mode) =>
-            updateActiveTabSettings({ layoutMode: mode }, activeTabKey)
-          }
+          onChangeLayoutMode={(mode) => {
+            promoteIfPreview(activeTabKey);
+            updateActiveTabSettings({ layoutMode: mode }, activeTabKey);
+          }}
           sizingMode={activeTabDescriptor?.sizingMode || "fit"}
-          onChangeSizingMode={(mode) =>
-            updateActiveTabSettings({ sizingMode: mode }, activeTabKey)
-          }
+          onChangeSizingMode={(mode) => {
+            promoteIfPreview(activeTabKey);
+            updateActiveTabSettings({ sizingMode: mode }, activeTabKey);
+          }}
           sidebarOpen={isLargeViewport ? desktopSidebarOpen : mobileSidebarOpen}
           onToggleSidebar={handleToggleSidebar}
           onTogglePlayPauseAll={() => {
+            promoteIfPreview(activeTabKey);
             if (activeTabKey && tabControllersRef.current[activeTabKey]) {
               bannerDismissedRef.current = false;
               tabControllersRef.current[activeTabKey].togglePauseAll(false);
             }
           }}
           onToggleMuteAll={() => {
+            promoteIfPreview(activeTabKey);
             if (activeTabKey && tabControllersRef.current[activeTabKey]) {
               tabControllersRef.current[activeTabKey].toggleMuteAll(false);
             }
           }}
           onSyncAll={() => {
+            promoteIfPreview(activeTabKey);
             if (activeTabKey && tabControllersRef.current[activeTabKey]) {
               tabControllersRef.current[activeTabKey].syncAll();
             }
           }}
-          onChangeMasterVolume={(vol) =>
+          onChangeMasterVolume={(vol) => {
+            promoteIfPreview(activeTabKey);
             updateStreamerState({
               masterVolume: Math.max(0, Math.min(100, vol)),
-            })
-          }
+            });
+          }}
           onQuietLayer={() => {
+            promoteIfPreview(activeTabKey);
             updateAllStreamSlots(
               (sl) => ({ ...sl, volume: 20, muted: false }),
               activeTabKey,
@@ -1390,18 +1433,28 @@ export const StreamerView = forwardRef<
             pushToast("Quiet Layer set (20% bed)", "success");
           }}
           onBalanceAll={() => {
+            promoteIfPreview(activeTabKey);
             updateAllStreamSlots(
               (sl) => ({ ...sl, volume: 50, muted: false }),
               activeTabKey,
             );
             pushToast("Balanced all layers to 50%", "success");
           }}
-          onStartSleepTimer={handleStartSleepTimer}
+          onStartSleepTimer={(mins) => {
+            promoteIfPreview(activeTabKey);
+            handleStartSleepTimer(mins);
+          }}
           onCancelSleepTimer={handleCancelSleepTimer}
           playlistFolders={streamPlaylistFolders}
           defaultFolderId={activePreset?.folderId ?? null}
-          onSaveStack={(name, folderId) => saveStreamPreset(name, folderId)}
-          onClearStack={() => clearStreamSlots(activeTabKey)}
+          onSaveStack={(name, folderId) => {
+            promoteIfPreview(activeTabKey);
+            return saveStreamPreset(name, folderId);
+          }}
+          onClearStack={() => {
+            promoteIfPreview(activeTabKey);
+            clearStreamSlots(activeTabKey);
+          }}
           lowPowerActive={effectiveLowPower}
           autoLowPowerActive={autoLowPowerActive}
           onToggleLowPower={() =>
@@ -1425,12 +1478,13 @@ export const StreamerView = forwardRef<
             presets={streamPresets}
             playlistFolders={streamPlaylistFolders}
             openPresetIds={openPresetIds}
+            previewPresetId={previewPresetId}
             scratchTabOpen={scratchTabOpen}
             activeTabKey={activeTabKey}
             activeStreamIdSet={activeTabStreamIdSet}
             playingCountByTab={playingCountByTab}
-            onOpenPlaylistTab={(presetId) => {
-              openStreamPlaylistTab(presetId);
+            onOpenPlaylistTab={(presetId, options) => {
+              openStreamPlaylistTab(presetId, options);
             }}
             onOpenScratchMixTab={() => {
               openScratchMixTab();
@@ -1439,6 +1493,7 @@ export const StreamerView = forwardRef<
               createNewStreamPlaylistTab({ folderId: folderId ?? null });
             }}
             onLayerPreset={(presetId) => {
+              promoteIfPreview(activeTabKey);
               loadStreamPreset(presetId, "append");
             }}
             onCloseTab={closeStreamTab}
@@ -1479,6 +1534,7 @@ export const StreamerView = forwardRef<
             <StreamerTabStrip
               presets={streamPresets}
               openPresetIds={openPresetIds}
+              previewPresetId={previewPresetId}
               scratchTabOpen={scratchTabOpen}
               activeTabKey={activeTabKey}
               scratchSlotsCount={(streamerState.activeSlots ?? []).length}
@@ -1490,8 +1546,9 @@ export const StreamerView = forwardRef<
               onDropVaultStreamToTab={handleDropVaultStreamToTab}
               onSelectTab={(tabKey) => {
                 if (tabKey === "scratch") openScratchMixTab();
-                else openStreamPlaylistTab(tabKey);
+                else openStreamPlaylistTab(tabKey, { preview: false });
               }}
+              onPromotePreviewTab={promoteStreamPreviewTab}
               onCloseTab={closeStreamTab}
               onCloseOtherTabs={closeOtherStreamTabs}
               onCloseAllTabs={closeAllStreamTabs}
@@ -1544,6 +1601,7 @@ export const StreamerView = forwardRef<
                 }
                 onQuickAddUrl={handleQuickAddUrl}
                 onStackStreamToTab={(streamId) => {
+                  promoteIfPreview(tab.tabKey);
                   addStreamSlot(streamId, undefined, tab.tabKey);
                   const target = streamById.get(streamId);
                   if (target) {
@@ -1578,12 +1636,14 @@ export const StreamerView = forwardRef<
                     "success",
                   );
                 }}
-                onChangeMasterVolume={(vol) =>
+                onChangeMasterVolume={(vol) => {
+                  promoteIfPreview(tab.tabKey);
                   updateStreamerState({
                     masterVolume: Math.max(0, Math.min(100, vol)),
-                  })
-                }
+                  });
+                }}
                 onQuietLayer={() => {
+                  promoteIfPreview(tab.tabKey);
                   updateAllStreamSlots(
                     (sl) => ({ ...sl, volume: 20, muted: false }),
                     tab.tabKey,
@@ -1591,6 +1651,7 @@ export const StreamerView = forwardRef<
                   pushToast("Quiet Layer set (20% bed)", "success");
                 }}
                 onBalanceAll={() => {
+                  promoteIfPreview(tab.tabKey);
                   updateAllStreamSlots(
                     (sl) => ({ ...sl, volume: 50, muted: false }),
                     tab.tabKey,
@@ -1603,6 +1664,7 @@ export const StreamerView = forwardRef<
                 onTouchDropSlotToTab={(drag, targetTabKey) =>
                   handleDropStreamSlotToTab(drag, targetTabKey, "move")
                 }
+                onCanvasInteract={() => promoteIfPreview(tab.tabKey)}
               />
             ))}
 

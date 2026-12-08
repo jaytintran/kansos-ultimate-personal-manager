@@ -189,11 +189,15 @@ interface NoteTabEditorProps {
   onExpandDesktopSidebar: () => void;
   onToggleDesktopConnections: () => void;
   onOpenMobileConnections: () => void;
-  onOpenNoteTab: (noteId: string, options?: { newTab?: boolean }) => void;
+  onOpenNoteTab: (
+    noteId: string,
+    options?: { newTab?: boolean; preview?: boolean },
+  ) => void;
   onJumpToBrowserScope: (
     scope: NotesScope,
-    options?: { newTab?: boolean },
+    options?: { newTab?: boolean; preview?: boolean },
   ) => void;
+  onCanvasInteract?: () => void;
   onCreateNoteTab: (options?: {
     notebookId?: string | null;
     parentId?: string | null;
@@ -247,6 +251,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onOpenMobileConnections,
   onOpenNoteTab,
   onJumpToBrowserScope,
+  onCanvasInteract,
   onCreateNoteTab,
   onOpenTimestamps,
   onJumpToBookLocation,
@@ -260,6 +265,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const { workspace, updateEntry, addNotePage, pushToast } = useWorkspace();
   const { content: resolvedContent, isLoading: isBodyLoading } =
     useEntryContent(note);
+  const onCanvasInteractRef = useRef(onCanvasInteract);
+  onCanvasInteractRef.current = onCanvasInteract;
 
   const [title, setTitle] = useState(() => note.title ?? "");
   const [icon, setIcon] = useState<string>(() => note.icon ?? "");
@@ -323,6 +330,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const handleBodyChange = useCallback(
     (nextHtml: string) => {
       if (nextHtml === bodyDraftRef.current) return;
+      onCanvasInteractRef.current?.();
       markSaving();
       setBodyDraft(nextHtml);
     },
@@ -637,6 +645,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       return;
     }
 
+    onCanvasInteractRef.current?.();
     markSaving();
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
@@ -1174,7 +1183,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const handleNavigateToNote = (
     targetId: string,
     linkTitle?: string,
-    options?: { newTab?: boolean },
+    options?: { newTab?: boolean; preview?: boolean },
   ) => {
     const found =
       noteMap.get(targetId) ??
@@ -1814,6 +1823,17 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         <div
           ref={canvasScrollRef}
           data-reader-font={displayPrefs.fontFamily}
+          onPointerDown={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (
+              target?.closest(
+                '[data-no-preview-promote="true"], span[data-wiki-link]',
+              )
+            ) {
+              return;
+            }
+            onCanvasInteractRef.current?.();
+          }}
           style={
             {
               "--kanso-table-breakout": `${tableBreakoutPx}px`,
@@ -2447,11 +2467,18 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                           key={child.id}
                           role="button"
                           tabIndex={0}
+                          data-no-preview-promote="true"
                           onClick={(e) =>
                             handleNavigateToNote(child.id, undefined, {
                               newTab: e.ctrlKey || e.metaKey,
                             })
                           }
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            handleNavigateToNote(child.id, undefined, {
+                              preview: false,
+                            });
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
@@ -2591,11 +2618,18 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     <button
                       key={`note:${srcNote.id}`}
                       type="button"
+                      data-no-preview-promote="true"
                       onClick={(e) =>
                         handleNavigateToNote(srcNote.id, undefined, {
                           newTab: e.ctrlKey || e.metaKey,
                         })
                       }
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        handleNavigateToNote(srcNote.id, undefined, {
+                          preview: false,
+                        });
+                      }}
                       className="group w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         backgroundColor: "var(--bg-surface)",
@@ -2644,6 +2678,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     <button
                       key={item.id}
                       type="button"
+                      data-no-preview-promote="true"
                       onClick={() => onJumpToCrossViewBacklink?.(item)}
                       className="group w-full flex items-start justify-between gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
