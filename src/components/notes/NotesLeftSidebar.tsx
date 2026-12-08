@@ -11,6 +11,7 @@ import {
   ExternalLink,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   LayoutTemplate,
   Library,
   ListChecks,
@@ -43,6 +44,7 @@ export const MAX_NOTES_SIDEBAR_WIDTH = 380;
 
 export type NotesScope =
   | { kind: "all" }
+  | { kind: "notebooks" }
   | { kind: "timeline" }
   | { kind: "book_notes" }
   | { kind: "list_notes" }
@@ -1072,6 +1074,11 @@ const NotesWorkspaceTreeBody: React.FC<
         kind: "all" as const,
         label: "All Notes",
         icon: BookOpen,
+      },
+      {
+        kind: "notebooks" as const,
+        label: "Notebooks",
+        icon: FolderTree,
       },
       {
         kind: "timeline" as const,

@@ -342,7 +342,7 @@ const ListsWorkspaceTreeBody: React.FC<
               y: e.clientY,
             });
           }}
-          className={`group relative flex items-center gap-1.5 pr-2 rounded-lg hover:bg-[var(--bg-surface-hover)] ${
+          className={`group relative flex items-center gap-1.5 pr-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
             isTab ? "py-1.5 text-[13px]" : "py-1 text-xs"
           } ${isBeingDragged ? "opacity-45" : ""} ${
             isItemDropHover || dropPos === "inside"
@@ -354,9 +354,7 @@ const ListsWorkspaceTreeBody: React.FC<
             backgroundColor:
               isItemDropHover || dropPos === "inside"
                 ? "var(--accent-soft)"
-                : active
-                  ? `${accentHex}16`
-                  : undefined,
+                : undefined,
             boxShadow:
               dropPos === "before"
                 ? "inset 0 2px 0 var(--accent)"
@@ -449,9 +447,9 @@ const ListsWorkspaceTreeBody: React.FC<
             {renamingListId === list.id ? (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className={`relative flex-1 min-w-0 grid items-center ${
+                className={`relative flex-1 min-w-0 grid items-center font-medium ${
                   isTab ? "text-[13px]" : "text-xs"
-                } ${active ? "font-semibold" : "font-medium"}`}
+                }`}
               >
                 <span
                   aria-hidden="true"
@@ -479,9 +477,9 @@ const ListsWorkspaceTreeBody: React.FC<
                   }}
                   placeholder="Untitled"
                   aria-label="List title"
-                  className={`absolute inset-0 w-full h-full appearance-none bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0 ${
+                  className={`absolute inset-0 w-full h-full appearance-none bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0 font-medium ${
                     isTab ? "text-[13px]" : "text-xs"
-                  } ${active ? "font-semibold" : "font-medium"}`}
+                  }`}
                   style={{ color: "var(--text-primary)" }}
                 />
               </div>
@@ -522,9 +520,9 @@ const ListsWorkspaceTreeBody: React.FC<
                 }
               >
                 <span
-                  className={`truncate ${active ? "font-semibold" : "font-medium"}`}
+                  className="truncate font-medium"
                   style={{
-                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   {list.title}
@@ -578,7 +576,7 @@ const ListsWorkspaceTreeBody: React.FC<
             <span
               className="font-mono tabular-nums text-[11px] min-w-[20px] text-right"
               style={{
-                color: active ? accentHex : "var(--text-muted)",
+                color: "var(--text-muted)",
               }}
             >
               {totalCount}
@@ -745,7 +743,7 @@ const ListsWorkspaceTreeBody: React.FC<
                       style={{
                         backgroundColor: isItemDropHover
                           ? "var(--accent-soft)"
-                          : "transparent",
+                          : undefined,
                         color:
                           active || isItemDropHover
                             ? "var(--accent)"

@@ -5,6 +5,7 @@ import {
   CalendarDays,
   CornerDownLeft,
   FolderOpen,
+  FolderTree,
   Library,
   ListChecks,
   Search,
@@ -208,6 +209,14 @@ export const NotesQuickSwitcherModal: React.FC<
         subtitle: `${resolvedAllCount} notes`,
         scope: { kind: "all" },
         smartIcon: BookOpen,
+      },
+      {
+        id: "smart:notebooks",
+        kind: "smart",
+        title: "Notebooks",
+        subtitle: `${notebooks.length} ${notebooks.length === 1 ? "notebook" : "notebooks"}`,
+        scope: { kind: "notebooks" },
+        smartIcon: FolderTree,
       },
       {
         id: "smart:timeline",

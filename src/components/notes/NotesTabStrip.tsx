@@ -23,6 +23,7 @@ export const SMART_VIEW_TAB_PREFIX = "sv:";
 
 export type SmartViewKind =
   | "all"
+  | "notebooks"
   | "timeline"
   | "book_notes"
   | "list_notes"
@@ -48,6 +49,7 @@ export function parseSmartViewTabKey(tabKey: string | null): SmartViewKind | nul
   const kind = tabKey.slice(SMART_VIEW_TAB_PREFIX.length);
   if (
     kind === "all" ||
+    kind === "notebooks" ||
     kind === "timeline" ||
     kind === "book_notes" ||
     kind === "list_notes" ||
@@ -68,6 +70,7 @@ const SMART_VIEW_META: Record<
   { label: string; icon: React.ComponentType<{ className?: string }> }
 > = {
   all: { label: "All Notes", icon: BookOpen },
+  notebooks: { label: "Notebooks", icon: FolderTree },
   timeline: { label: "Timeline", icon: CalendarDays },
   book_notes: { label: "Book Notes", icon: Library },
   list_notes: { label: "From Lists", icon: ListChecks },

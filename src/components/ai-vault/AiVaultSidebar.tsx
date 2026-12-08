@@ -368,14 +368,10 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               e.stopPropagation();
               onOpenContextMenu({ kind: "ai_chat_folder", folder }, e);
             }}
-            className="group flex items-center gap-1 rounded-lg pr-1.5 py-1.5 transition-colors cursor-pointer"
+            className="group flex items-center gap-1 rounded-lg pr-1.5 py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{
               paddingLeft: `${depth * 14 + 6}px`,
-              backgroundColor: isDropInside
-                ? "var(--accent-soft)"
-                : active
-                  ? "var(--accent-soft)"
-                  : "transparent",
+              backgroundColor: isDropInside ? "var(--accent-soft)" : undefined,
               outline: isDropInside ? "1px solid var(--accent)" : undefined,
               opacity: draggingFolderId === folder.id ? 0.5 : 1,
             }}
@@ -413,12 +409,14 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                 icon={folder.icon}
                 fallback="Folder"
                 className="w-3.5 h-3.5 shrink-0"
-                style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+                style={{
+                  color: isDropInside ? "var(--accent)" : "var(--text-muted)",
+                }}
               />
               <span
                 className="text-xs font-medium truncate"
                 style={{
-                  color: active ? "var(--accent)" : "var(--text-primary)",
+                  color: isDropInside ? "var(--accent)" : "var(--text-primary)",
                 }}
               >
                 {folder.name}
@@ -427,7 +425,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
 
             <span
               className="text-[11px] font-mono tabular-nums shrink-0"
-              style={{ color: active ? "var(--accent)" : "var(--text-muted)" }}
+              style={{
+                color: isDropInside ? "var(--accent)" : "var(--text-muted)",
+              }}
             >
               {count}
             </span>
@@ -588,7 +588,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                 }
                 className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
-                  backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                  backgroundColor: active ? "var(--accent-soft)" : undefined,
                   color: active ? "var(--accent)" : "var(--text-primary)",
                 }}
               >
@@ -695,8 +695,6 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     platform: m.platform,
                     modelName: m.modelName,
                   };
-                  const active =
-                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   const dot = AI_PLATFORM_META[m.platform].dotColor;
                   return (
                     <button
@@ -707,10 +705,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       onDoubleClick={(e) => handleScopeDoubleClick(e, s, isMobile)}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
-                        backgroundColor: active
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                        color: "var(--text-secondary)",
                       }}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -725,7 +720,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       <span
                         className="text-[11px] font-mono tabular-nums"
                         style={{
-                          color: active ? "var(--accent)" : "var(--text-muted)",
+                          color: "var(--text-muted)",
                         }}
                       >
                         {m.count}
@@ -775,8 +770,6 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <div className="space-y-0.5">
                 {topicGroups.map((t) => {
                   const s: AiVaultScope = { kind: "topic", topic: t.topic };
-                  const active =
-                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   return (
                     <button
                       key={t.topic}
@@ -798,10 +791,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       }}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
-                        backgroundColor: active
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                        color: "var(--text-secondary)",
                       }}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -811,7 +801,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       <span
                         className="text-[11px] font-mono tabular-nums"
                         style={{
-                          color: active ? "var(--accent)" : "var(--text-muted)",
+                          color: "var(--text-muted)",
                         }}
                       >
                         {t.count}
@@ -861,8 +851,6 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <div className="space-y-0.5">
                 {tagGroups.map((t) => {
                   const s: AiVaultScope = { kind: "tag", tag: t.tag };
-                  const active =
-                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   return (
                     <button
                       key={t.tag}
@@ -880,10 +868,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       }}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
-                        backgroundColor: active
-                          ? "var(--accent-soft)"
-                          : "transparent",
-                        color: active ? "var(--accent)" : "var(--text-secondary)",
+                        color: "var(--text-secondary)",
                       }}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -893,7 +878,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       <span
                         className="text-[11px] font-mono tabular-nums"
                         style={{
-                          color: active ? "var(--accent)" : "var(--text-muted)",
+                          color: "var(--text-muted)",
                         }}
                       >
                         {t.count}

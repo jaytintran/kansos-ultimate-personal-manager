@@ -23,6 +23,7 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   GripVertical,
   LayoutGrid,
   LayoutTemplate,
@@ -73,6 +74,7 @@ import {
   parseNotebookTabKey,
 } from "../components/notes/NotesTabStrip";
 import { NotesQuickSwitcherModal } from "../components/notes/NotesQuickSwitcherModal";
+import { NotebooksSmartCanvas } from "../components/notes/NotebooksSmartCanvas";
 import type { NoteSearchHighlightRequest } from "../components/notes/searchHighlightExtension";
 import { TimelineNotesCanvas } from "../components/notes/TimelineNotesCanvas";
 import { NoteGridCard } from "../components/notes/NoteGridCard";
@@ -1310,6 +1312,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [allNotes, notebookMap, notebookCounts.counts, notebookChildrenMap, notebooks]);
 
   const notesInScope = useMemo(() => {
+    if (effectiveScope.kind === "notebooks") return [];
     if (effectiveScope.kind === "archive") return archivedNotes;
     if (effectiveScope.kind === "all") return nonTimelineNotes;
     if (effectiveScope.kind === "timeline") return timelineNotes;
@@ -3745,17 +3748,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const scopeTitle = activeNotebook
     ? activeNotebook.name
-    : effectiveScope.kind === "timeline"
-      ? "Timeline Notes"
-      : effectiveScope.kind === "book_notes"
-        ? "Book Notes"
-        : effectiveScope.kind === "list_notes"
-          ? "From Lists"
-          : effectiveScope.kind === "unfiled"
-            ? "Unfiled Notes"
-            : effectiveScope.kind === "archive"
-              ? "Archived Notes"
-              : "All Notes";
+    : effectiveScope.kind === "notebooks"
+      ? "Notebooks"
+      : effectiveScope.kind === "timeline"
+        ? "Timeline Notes"
+        : effectiveScope.kind === "book_notes"
+          ? "Book Notes"
+          : effectiveScope.kind === "list_notes"
+            ? "From Lists"
+            : effectiveScope.kind === "unfiled"
+              ? "Unfiled Notes"
+              : effectiveScope.kind === "archive"
+                ? "Archived Notes"
+                : "All Notes";
 
   return (
     <div className="h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden">
@@ -4232,17 +4237,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <>
                     {(() => {
                       const SmartHeaderIcon =
-                        effectiveScope.kind === "timeline"
-                          ? CalendarDays
-                          : effectiveScope.kind === "book_notes"
-                            ? Library
-                            : effectiveScope.kind === "list_notes"
-                              ? ListChecks
-                              : effectiveScope.kind === "unfiled"
-                                ? FolderOpen
-                                : effectiveScope.kind === "archive"
-                                  ? Archive
-                                  : BookOpen;
+                        effectiveScope.kind === "notebooks"
+                          ? FolderTree
+                          : effectiveScope.kind === "timeline"
+                            ? CalendarDays
+                            : effectiveScope.kind === "book_notes"
+                              ? Library
+                              : effectiveScope.kind === "list_notes"
+                                ? ListChecks
+                                : effectiveScope.kind === "unfiled"
+                                  ? FolderOpen
+                                  : effectiveScope.kind === "archive"
+                                    ? Archive
+                                    : BookOpen;
                       return (
                         <span
                           aria-hidden="true"
@@ -4403,15 +4410,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 )}
               </div>
 
-              {effectiveScope.kind !== "archive" && (
+              {effectiveScope.kind === "notebooks" ? (
                 <button
                   type="button"
                   onClick={() =>
-                    handleCreateNoteDirect({
-                      notebookId: activeNotebook ? activeNotebook.id : null,
-                      parentId: drilledParentNote ? drilledParentNote.id : null,
-                      syncToTimeline:
-                        effectiveScope.kind === "timeline" ? true : undefined,
+                    setNotebookModal({
+                      mode: "create",
+                      name: "",
+                      icon: "BookOpen",
+                      parentId: null,
                     })
                   }
                   className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
@@ -4420,9 +4427,31 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     color: "var(--accent-fg)",
                   }}
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{drilledParentNote ? "Sub-page" : "New Note"}</span>
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>New Notebook</span>
                 </button>
+              ) : (
+                effectiveScope.kind !== "archive" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCreateNoteDirect({
+                        notebookId: activeNotebook ? activeNotebook.id : null,
+                        parentId: drilledParentNote ? drilledParentNote.id : null,
+                        syncToTimeline:
+                          effectiveScope.kind === "timeline" ? true : undefined,
+                      })
+                    }
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{drilledParentNote ? "Sub-page" : "New Note"}</span>
+                  </button>
+                )
               )}
             </div>
           </header>
@@ -4462,6 +4491,38 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </span>
               <span className="font-mono tabular-nums text-[11px] opacity-75">
                 {nonTimelineNotes.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectScope({ kind: "notebooks" })}
+              className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
+              style={{
+                borderColor:
+                  effectiveScope.kind === "notebooks" ? "var(--accent)" : "transparent",
+                color:
+                  effectiveScope.kind === "notebooks"
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+                backgroundColor:
+                  effectiveScope.kind === "notebooks" ? "var(--accent-soft)" : "transparent",
+              }}
+            >
+              <FolderTree
+                className="w-3.5 h-3.5 shrink-0"
+                style={{
+                  color:
+                    effectiveScope.kind === "notebooks"
+                      ? "var(--accent)"
+                      : "var(--text-muted)",
+                }}
+              />
+              <span className={effectiveScope.kind === "notebooks" ? "font-semibold" : ""}>
+                Notebooks
+              </span>
+              <span className="font-mono tabular-nums text-[11px] opacity-75">
+                {notebooks.length}
               </span>
             </button>
 
@@ -4993,50 +5054,52 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 )}
 
                 {/* Grid / Table View Mode Toggle inside Breadcrumb Row (Desktop) */}
-                <div
-                  role="group"
-                  aria-label="View layout"
-                  className="hidden md:inline-flex items-center h-6 p-0.5 rounded-md border shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-canvas)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("grid")}
-                    title="Grid view"
-                    aria-label="Grid view"
-                    aria-pressed={viewMode === "grid"}
-                    className="h-5 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                {effectiveScope.kind !== "notebooks" && (
+                  <div
+                    role="group"
+                    aria-label="View layout"
+                    className="hidden md:inline-flex items-center h-6 p-0.5 rounded-md border shrink-0"
                     style={{
-                      backgroundColor:
-                        viewMode === "grid" ? "var(--accent-soft)" : "transparent",
-                      color:
-                        viewMode === "grid" ? "var(--accent)" : "var(--text-muted)",
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
                     }}
                   >
-                    <LayoutGrid className="w-3 h-3" />
-                    <span>Grid</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode("list")}
-                    title="Table view"
-                    aria-label="Table view"
-                    aria-pressed={viewMode === "list"}
-                    className="h-5 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor:
-                        viewMode === "list" ? "var(--accent-soft)" : "transparent",
-                      color:
-                        viewMode === "list" ? "var(--accent)" : "var(--text-muted)",
-                    }}
-                  >
-                    <Table2 className="w-3 h-3" />
-                    <span>Table</span>
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("grid")}
+                      title="Grid view"
+                      aria-label="Grid view"
+                      aria-pressed={viewMode === "grid"}
+                      className="h-5 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor:
+                          viewMode === "grid" ? "var(--accent-soft)" : "transparent",
+                        color:
+                          viewMode === "grid" ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    >
+                      <LayoutGrid className="w-3 h-3" />
+                      <span>Grid</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("list")}
+                      title="Table view"
+                      aria-label="Table view"
+                      aria-pressed={viewMode === "list"}
+                      className="h-5 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor:
+                          viewMode === "list" ? "var(--accent-soft)" : "transparent",
+                        color:
+                          viewMode === "list" ? "var(--accent)" : "var(--text-muted)",
+                      }}
+                    >
+                      <Table2 className="w-3 h-3" />
+                      <span>Table</span>
+                    </button>
+                  </div>
+                )}
 
                 {/* Notebook Actions Menu (Sub-nb, Edit, Delete) */}
                 {activeNotebook && (
@@ -5134,6 +5197,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           )}
 
           {/* Streamlined Toolbar: Search + Display/Filter Popover + Grid/Table Switcher (when no breadcrumb row) */}
+          {effectiveScope.kind !== "notebooks" && (
           <div className="flex items-center gap-2">
             <div
               className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border flex-1 min-w-[140px]"
@@ -5781,6 +5845,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </div>
             )}
           </div>
+          )}
           </div>
 
           {/* Scrollable Notes Content */}
@@ -6696,6 +6761,39 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </section>
               );
             };
+
+            if (effectiveScope.kind === "notebooks") {
+              return (
+                <NotebooksSmartCanvas
+                  notebooks={notebooks}
+                  notebookMap={notebookMap}
+                  notebookChildrenMap={notebookChildrenMap}
+                  directNoteCounts={notebookCounts.counts}
+                  notebookStatsMap={notebookStatsMap}
+                  onOpenNotebook={(notebookId) =>
+                    handleSelectScope({ kind: "notebook", notebookId })
+                  }
+                  onCreateNotebook={(parentId) =>
+                    setNotebookModal({
+                      mode: "create",
+                      name: "",
+                      icon: "BookOpen",
+                      parentId,
+                    })
+                  }
+                  onEditNotebook={(nb) =>
+                    setNotebookModal({
+                      mode: "edit",
+                      notebook: nb,
+                      name: nb.name,
+                      icon: resolveNotebookIconName(nb.icon),
+                      parentId: nb.parentId ?? null,
+                    })
+                  }
+                  onDeleteNotebook={handleDeleteNotebook}
+                />
+              );
+            }
 
             if (effectiveScope.kind === "timeline") {
               return (
