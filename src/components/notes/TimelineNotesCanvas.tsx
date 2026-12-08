@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -10,17 +10,18 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import type { Entry, NoteNotebook } from "../../types";
+import type { Entry, NoteBodyRecord, NoteNotebook } from "../../types";
 import {
   formatCompactDayHeading,
   formatTime,
   getEffectiveSortIso,
   getEffectiveSortMs,
   getEntryDayKey,
-  stripHtmlToText,
 } from "../../utils/date";
-import { getEffectiveEntryContent } from "../../lib/bodyStore";
+import { getNoteEffectiveMeta } from "../../lib/notePreviewCache";
 import { NotePageIcon } from "../IconLibrary";
+
+const TIMELINE_BATCH_SIZE = 48;
 
 interface TimelineNotesCanvasProps {
   notes: Entry[];
@@ -31,6 +32,8 @@ interface TimelineNotesCanvasProps {
   sortDir: "asc" | "desc";
   onToggleSortDir: () => void;
   notebookMap: Map<string, NoteNotebook>;
+  noteBodiesMap?: Map<string, NoteBodyRecord>;
+  scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   timeFormat: "12h" | "24h";
   onOpenNote: (
     noteId: string,
@@ -41,6 +44,352 @@ interface TimelineNotesCanvasProps {
   onCreateTimelineNote: () => void;
 }
 
+interface TimelineNoteItemProps {
+  note: Entry;
+  timeLabel: string;
+  notebookName: string | null;
+  previewText: string;
+  selectedTag: string;
+  isTagPopoverOpen: boolean;
+  newTagInput: string;
+  allWorkspaceTags: string[];
+  popoverRef: React.RefObject<HTMLDivElement | null>;
+  tagInputRef: React.RefObject<HTMLInputElement | null>;
+  onOpenNote: (
+    noteId: string,
+    options?: { newTab?: boolean; preview?: boolean },
+  ) => void;
+  onOpenContextMenu: (note: Entry, e: React.MouseEvent) => void;
+  onToggleTagPopover: (noteId: string) => void;
+  onCloseTagPopover: () => void;
+  onNewTagInputChange: (val: string) => void;
+  onAddTag: (note: Entry, rawTag: string) => void;
+  onToggleTagOnNote: (note: Entry, tag: string) => void;
+  onRemoveTagFromNote: (note: Entry, tag: string) => void;
+  onSelectTag: (tag: string) => void;
+  normalizeTag: (raw: string) => string;
+}
+
+const TimelineNoteItem = React.memo<TimelineNoteItemProps>(
+  ({
+    note,
+    timeLabel,
+    notebookName,
+    previewText,
+    selectedTag,
+    isTagPopoverOpen,
+    newTagInput,
+    allWorkspaceTags,
+    popoverRef,
+    tagInputRef,
+    onOpenNote,
+    onOpenContextMenu,
+    onToggleTagPopover,
+    onCloseTagPopover,
+    onNewTagInputChange,
+    onAddTag,
+    onToggleTagOnNote,
+    onRemoveTagFromNote,
+    onSelectTag,
+    normalizeTag,
+  }) => {
+    return (
+      <div
+        className="relative flex items-start gap-2.5 sm:gap-3"
+        style={{
+          contentVisibility: isTagPopoverOpen ? "visible" : "auto",
+          containIntrinsicSize: "auto 96px",
+        }}
+      >
+        {/* Spine Node */}
+        <div className="relative z-10 shrink-0 pt-3">
+          <span
+            className="w-5 h-5 rounded-full flex items-center justify-center border"
+            style={{
+              backgroundColor: "var(--bg-canvas)",
+              borderColor: "var(--border-strong)",
+            }}
+          >
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ backgroundColor: "var(--accent)" }}
+            />
+          </span>
+        </div>
+
+        {/* Note Card */}
+        <div
+          role="button"
+          tabIndex={0}
+          data-no-preview-promote="true"
+          onClick={(e) =>
+            onOpenNote(note.id, {
+              newTab: e.ctrlKey || e.metaKey,
+            })
+          }
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onOpenNote(note.id, { preview: false });
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onOpenNote(note.id, {
+                newTab: e.ctrlKey || e.metaKey,
+              });
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onOpenContextMenu(note, e);
+          }}
+          className="group relative flex-1 min-w-0 rounded-xl border px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)] cursor-pointer text-left"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: isTagPopoverOpen
+              ? "var(--accent)"
+              : "var(--border-subtle)",
+          }}
+        >
+          {/* Row Header */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <NotePageIcon
+                icon={note.icon}
+                className="w-4 h-4 shrink-0"
+                style={{
+                  color: note.icon ? "var(--accent)" : "var(--text-muted)",
+                }}
+              />
+              <h3
+                className="text-sm font-semibold truncate group-hover:text-[var(--accent)] transition-colors"
+                style={{ color: "var(--text-primary)" }}
+              >
+                {note.title || "Untitled Note"}
+              </h3>
+              <span
+                className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Clock className="w-3 h-3 opacity-75" />
+                <span>{timeLabel}</span>
+              </span>
+            </div>
+
+            {/* Row Header Quick Tag Popover Button + More */}
+            <div className="relative flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleTagPopover(note.id);
+                }}
+                aria-expanded={isTagPopoverOpen}
+                aria-label="Add or manage tags"
+                title="Add or manage tags"
+                className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{
+                  backgroundColor: isTagPopoverOpen
+                    ? "var(--accent-soft)"
+                    : "var(--bg-canvas)",
+                  borderColor: isTagPopoverOpen
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: isTagPopoverOpen
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                <Tag className="w-3 h-3" />
+                <span className="hidden sm:inline">Tag</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenContextMenu(note, e);
+                }}
+                aria-label="More actions"
+                title="More actions"
+                className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <MoreVertical className="w-3.5 h-3.5" />
+              </button>
+
+              {isTagPopoverOpen && (
+                <div
+                  ref={popoverRef}
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border p-2.5 space-y-2.5 z-40"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-strong)",
+                    boxShadow: "var(--shadow-popover)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Add Tag
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onCloseTagPopover}
+                      className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      onAddTag(note, newTagInput);
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      ref={tagInputRef}
+                      type="text"
+                      value={newTagInput}
+                      onChange={(e) => onNewTagInputChange(e.target.value)}
+                      placeholder="Type tag name..."
+                      className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!normalizeTag(newTagInput)}
+                      className="h-7 px-2 rounded-lg text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      Add
+                    </button>
+                  </form>
+
+                  {allWorkspaceTags.length > 0 && (
+                    <div className="space-y-1">
+                      <span
+                        className="text-[10.5px] font-medium block"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Existing tags
+                      </span>
+                      <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                        {allWorkspaceTags.map((tag) => {
+                          const active = (note.tags || []).some(
+                            (t) => t.toLowerCase() === tag.toLowerCase(),
+                          );
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => onToggleTagOnNote(note, tag)}
+                              className="h-6 px-2 rounded-md border text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? "var(--accent-soft)"
+                                  : "var(--bg-surface)",
+                                borderColor: active
+                                  ? "var(--accent)"
+                                  : "var(--border-subtle)",
+                                color: active
+                                  ? "var(--accent)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              {active && <Check className="w-2.5 h-2.5" />}
+                              <span>#{tag}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Preview */}
+          {previewText && (
+            <p
+              className="mt-1.5 text-xs leading-relaxed line-clamp-2"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {previewText}
+            </p>
+          )}
+
+          {/* Bottom Chips: Notebook + Tags */}
+          {(notebookName || (note.tags || []).length > 0) && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {notebookName && (
+                <span
+                  className="px-2 py-0.5 rounded-md border text-[11px] font-medium"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {notebookName}
+                </span>
+              )}
+              {(note.tags || []).map((tag) => (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium"
+                  style={{
+                    backgroundColor: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectTag(selectedTag === tag ? "all" : tag);
+                    }}
+                    className="cursor-pointer hover:opacity-80"
+                    title={`Filter by #${tag}`}
+                  >
+                    #{tag}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveTagFromNote(note, tag);
+                    }}
+                    aria-label={`Remove tag ${tag}`}
+                    title={`Remove #${tag}`}
+                    className="hover:opacity-70 cursor-pointer"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  },
+);
+
 export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
   notes,
   allTimelineNotes,
@@ -50,6 +399,8 @@ export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
   sortDir,
   onToggleSortDir,
   notebookMap,
+  noteBodiesMap,
+  scrollContainerRef,
   timeFormat,
   onOpenNote,
   onUpdateNoteTags,
@@ -58,8 +409,14 @@ export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
 }) => {
   const [tagPopoverNoteId, setTagPopoverNoteId] = useState<string | null>(null);
   const [newTagInput, setNewTagInput] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState<number>(TIMELINE_BATCH_SIZE);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const tagInputRef = useRef<HTMLInputElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleLimit(TIMELINE_BATCH_SIZE);
+  }, [selectedTag, sortDir, notes.length]);
 
   useEffect(() => {
     if (!tagPopoverNoteId) return;
@@ -126,39 +483,126 @@ export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
       }));
   }, [notes, sortDir]);
 
-  const normalizeTag = (raw: string) => raw.trim().replace(/^#+/, "");
+  const { visibleDayGroups, hasMore } = useMemo(() => {
+    let remaining = visibleLimit;
+    let totalCount = 0;
+    let shownCount = 0;
+    const out: Array<{
+      dayKey: string;
+      heading: string;
+      totalInDay: number;
+      notes: Entry[];
+    }> = [];
 
-  const handleAddTagToNote = (note: Entry, rawTag: string) => {
-    const clean = normalizeTag(rawTag);
-    if (!clean) return;
-    const current = note.tags || [];
-    if (current.some((t) => t.toLowerCase() === clean.toLowerCase())) {
-      setNewTagInput("");
-      return;
+    for (const group of dayGroups) {
+      totalCount += group.notes.length;
+      if (remaining <= 0) continue;
+      const slice = group.notes.slice(0, remaining);
+      remaining -= slice.length;
+      shownCount += slice.length;
+      out.push({
+        dayKey: group.dayKey,
+        heading: group.heading,
+        totalInDay: group.notes.length,
+        notes: slice,
+      });
     }
-    onUpdateNoteTags(note.id, [...current, clean]);
-    setNewTagInput("");
-  };
 
-  const handleToggleTagOnNote = (note: Entry, tag: string) => {
-    const current = note.tags || [];
-    const exists = current.some((t) => t.toLowerCase() === tag.toLowerCase());
-    if (exists) {
+    return {
+      visibleDayGroups: out,
+      hasMore: totalCount > shownCount,
+    };
+  }, [dayGroups, visibleLimit]);
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const sentinel = loadMoreSentinelRef.current;
+    const rootEl = scrollContainerRef?.current ?? null;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleLimit((prev) =>
+            prev >= notes.length ? prev : prev + TIMELINE_BATCH_SIZE,
+          );
+        }
+      },
+      { root: rootEl, rootMargin: "420px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, notes.length, visibleLimit, scrollContainerRef]);
+
+  useEffect(() => {
+    if (!hasMore) return;
+    const rootEl = scrollContainerRef?.current;
+    if (!rootEl) return;
+    const onScroll = () => {
+      if (rootEl.scrollHeight - rootEl.scrollTop - rootEl.clientHeight < 480) {
+        setVisibleLimit((prev) =>
+          prev >= notes.length ? prev : prev + TIMELINE_BATCH_SIZE,
+        );
+      }
+    };
+    rootEl.addEventListener("scroll", onScroll, { passive: true });
+    return () => rootEl.removeEventListener("scroll", onScroll);
+  }, [hasMore, notes.length, scrollContainerRef]);
+
+  const normalizeTag = useCallback(
+    (raw: string) => raw.trim().replace(/^#+/, ""),
+    [],
+  );
+
+  const handleToggleTagPopover = useCallback((noteId: string) => {
+    setNewTagInput("");
+    setTagPopoverNoteId((prev) => (prev === noteId ? null : noteId));
+  }, []);
+
+  const handleCloseTagPopover = useCallback(() => {
+    setTagPopoverNoteId(null);
+    setNewTagInput("");
+  }, []);
+
+  const handleAddTagToNote = useCallback(
+    (note: Entry, rawTag: string) => {
+      const clean = normalizeTag(rawTag);
+      if (!clean) return;
+      const current = note.tags || [];
+      if (current.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+        setNewTagInput("");
+        return;
+      }
+      onUpdateNoteTags(note.id, [...current, clean]);
+      setNewTagInput("");
+    },
+    [normalizeTag, onUpdateNoteTags],
+  );
+
+  const handleToggleTagOnNote = useCallback(
+    (note: Entry, tag: string) => {
+      const current = note.tags || [];
+      const exists = current.some((t) => t.toLowerCase() === tag.toLowerCase());
+      if (exists) {
+        onUpdateNoteTags(
+          note.id,
+          current.filter((t) => t.toLowerCase() !== tag.toLowerCase()),
+        );
+      } else {
+        onUpdateNoteTags(note.id, [...current, tag]);
+      }
+    },
+    [onUpdateNoteTags],
+  );
+
+  const handleRemoveTagFromNote = useCallback(
+    (note: Entry, tag: string) => {
       onUpdateNoteTags(
         note.id,
-        current.filter((t) => t.toLowerCase() !== tag.toLowerCase()),
+        (note.tags || []).filter((t) => t !== tag),
       );
-    } else {
-      onUpdateNoteTags(note.id, [...current, tag]);
-    }
-  };
-
-  const handleRemoveTagFromNote = (note: Entry, tag: string) => {
-    onUpdateNoteTags(
-      note.id,
-      (note.tags || []).filter((t) => t !== tag),
-    );
-  };
+    },
+    [onUpdateNoteTags],
+  );
 
   return (
     <div className="space-y-5">
@@ -295,8 +739,15 @@ export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
         </div>
       ) : (
         <div className="space-y-6">
-          {dayGroups.map((group) => (
-            <section key={group.dayKey} className="space-y-2.5">
+          {visibleDayGroups.map((group) => (
+            <section
+              key={group.dayKey}
+              className="space-y-2.5"
+              style={{
+                contentVisibility: "auto",
+                containIntrinsicSize: "auto 220px",
+              }}
+            >
               {/* Day Header */}
               <div className="flex items-center gap-2.5">
                 <span
@@ -321,8 +772,8 @@ export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
                   className="text-[11px] font-mono tabular-nums shrink-0"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {group.notes.length}{" "}
-                  {group.notes.length === 1 ? "note" : "notes"}
+                  {group.totalInDay}{" "}
+                  {group.totalInDay === 1 ? "note" : "notes"}
                 </span>
               </div>
 
@@ -343,327 +794,50 @@ export const TimelineNotesCanvas: React.FC<TimelineNotesCanvasProps> = ({
                     const nb = note.notebookId
                       ? notebookMap.get(note.notebookId)
                       : null;
-                    const cachedHtml = getEffectiveEntryContent(note);
-                    const previewText =
-                      stripHtmlToText(cachedHtml) ||
-                      note.contentPreview?.trim() ||
-                      "";
+                    const { previewText } = getNoteEffectiveMeta(
+                      note,
+                      noteBodiesMap,
+                    );
                     const isTagPopoverOpen = tagPopoverNoteId === note.id;
 
                     return (
-                      <div
+                      <TimelineNoteItem
                         key={note.id}
-                        className="relative flex items-start gap-2.5 sm:gap-3"
-                      >
-                        {/* Spine Node */}
-                        <div className="relative z-10 shrink-0 pt-3">
-                          <span
-                            className="w-5 h-5 rounded-full flex items-center justify-center border"
-                            style={{
-                              backgroundColor: "var(--bg-canvas)",
-                              borderColor: "var(--border-strong)",
-                            }}
-                          >
-                            <span
-                              className="w-2 h-2 rounded-full"
-                              style={{ backgroundColor: "var(--accent)" }}
-                            />
-                          </span>
-                        </div>
-
-                        {/* Note Card */}
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          data-no-preview-promote="true"
-                          onClick={(e) =>
-                            onOpenNote(note.id, {
-                              newTab: e.ctrlKey || e.metaKey,
-                            })
-                          }
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            onOpenNote(note.id, { preview: false });
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              onOpenNote(note.id, {
-                                newTab: e.ctrlKey || e.metaKey,
-                              });
-                            }
-                          }}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            onOpenContextMenu(note, e);
-                          }}
-                          className="group relative flex-1 min-w-0 rounded-xl border px-3.5 py-2.5 transition-colors hover:border-[var(--border-strong)] cursor-pointer text-left"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: isTagPopoverOpen
-                              ? "var(--accent)"
-                              : "var(--border-subtle)",
-                          }}
-                        >
-                          {/* Row Header */}
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0 flex-1">
-                              <NotePageIcon
-                                icon={note.icon}
-                                className="w-4 h-4 shrink-0"
-                                style={{
-                                  color: note.icon
-                                    ? "var(--accent)"
-                                    : "var(--text-muted)",
-                                }}
-                              />
-                              <h3
-                                className="text-sm font-semibold truncate group-hover:text-[var(--accent)] transition-colors"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                {note.title || "Untitled Note"}
-                              </h3>
-                              <span
-                                className="inline-flex items-center gap-1 text-[11px] font-mono tabular-nums shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                <Clock className="w-3 h-3 opacity-75" />
-                                <span>{timeLabel}</span>
-                              </span>
-                            </div>
-
-                            {/* Row Header Quick Tag Popover Button + More */}
-                            <div className="relative flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setNewTagInput("");
-                                  setTagPopoverNoteId((prev) =>
-                                    prev === note.id ? null : note.id,
-                                  );
-                                }}
-                                aria-expanded={isTagPopoverOpen}
-                                aria-label="Add or manage tags"
-                                title="Add or manage tags"
-                                className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                style={{
-                                  backgroundColor: isTagPopoverOpen
-                                    ? "var(--accent-soft)"
-                                    : "var(--bg-canvas)",
-                                  borderColor: isTagPopoverOpen
-                                    ? "var(--accent)"
-                                    : "var(--border-subtle)",
-                                  color: isTagPopoverOpen
-                                    ? "var(--accent)"
-                                    : "var(--text-secondary)",
-                                }}
-                              >
-                                <Tag className="w-3 h-3" />
-                                <span className="hidden sm:inline">Tag</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onOpenContextMenu(note, e);
-                                }}
-                                aria-label="More actions"
-                                title="More actions"
-                                className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                <MoreVertical className="w-3.5 h-3.5" />
-                              </button>
-
-                              {isTagPopoverOpen && (
-                                <div
-                                  ref={popoverRef}
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border p-2.5 space-y-2.5 z-40"
-                                  style={{
-                                    backgroundColor: "var(--bg-elevated)",
-                                    borderColor: "var(--border-strong)",
-                                    boxShadow: "var(--shadow-popover)",
-                                  }}
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span
-                                      className="text-[11px] font-semibold uppercase tracking-[0.06em]"
-                                      style={{ color: "var(--text-muted)" }}
-                                    >
-                                      Add Tag
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setTagPopoverNoteId(null);
-                                        setNewTagInput("");
-                                      }}
-                                      className="h-5 w-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                                      style={{ color: "var(--text-muted)" }}
-                                    >
-                                      <X className="w-3 h-3" />
-                                    </button>
-                                  </div>
-
-                                  <form
-                                    onSubmit={(e) => {
-                                      e.preventDefault();
-                                      handleAddTagToNote(note, newTagInput);
-                                    }}
-                                    className="flex items-center gap-1.5"
-                                  >
-                                    <input
-                                      ref={tagInputRef}
-                                      type="text"
-                                      value={newTagInput}
-                                      onChange={(e) =>
-                                        setNewTagInput(e.target.value)
-                                      }
-                                      placeholder="Type tag name..."
-                                      className="flex-1 min-w-0 h-7 px-2 rounded-lg border text-xs outline-none"
-                                      style={{
-                                        backgroundColor: "var(--bg-surface)",
-                                        borderColor: "var(--border-subtle)",
-                                        color: "var(--text-primary)",
-                                      }}
-                                    />
-                                    <button
-                                      type="submit"
-                                      disabled={!normalizeTag(newTagInput)}
-                                      className="h-7 px-2 rounded-lg text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
-                                      style={{
-                                        backgroundColor: "var(--accent)",
-                                        color: "var(--accent-fg)",
-                                      }}
-                                    >
-                                      Add
-                                    </button>
-                                  </form>
-
-                                  {allWorkspaceTags.length > 0 && (
-                                    <div className="space-y-1">
-                                      <span
-                                        className="text-[10.5px] font-medium block"
-                                        style={{ color: "var(--text-muted)" }}
-                                      >
-                                        Existing tags
-                                      </span>
-                                      <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
-                                        {allWorkspaceTags.map((tag) => {
-                                          const active = (note.tags || []).some(
-                                            (t) =>
-                                              t.toLowerCase() ===
-                                              tag.toLowerCase(),
-                                          );
-                                          return (
-                                            <button
-                                              key={tag}
-                                              type="button"
-                                              onClick={() =>
-                                                handleToggleTagOnNote(note, tag)
-                                              }
-                                              className="h-6 px-2 rounded-md border text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                                              style={{
-                                                backgroundColor: active
-                                                  ? "var(--accent-soft)"
-                                                  : "var(--bg-surface)",
-                                                borderColor: active
-                                                  ? "var(--accent)"
-                                                  : "var(--border-subtle)",
-                                                color: active
-                                                  ? "var(--accent)"
-                                                  : "var(--text-secondary)",
-                                              }}
-                                            >
-                                              {active && (
-                                                <Check className="w-2.5 h-2.5" />
-                                              )}
-                                              <span>#{tag}</span>
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Preview */}
-                          {previewText && (
-                            <p
-                              className="mt-1.5 text-xs leading-relaxed line-clamp-2"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {previewText}
-                            </p>
-                          )}
-
-                          {/* Bottom Chips: Notebook + Tags */}
-                          {(nb || (note.tags || []).length > 0) && (
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                              {nb && (
-                                <span
-                                  className="px-2 py-0.5 rounded-md border text-[11px] font-medium"
-                                  style={{
-                                    backgroundColor: "var(--bg-surface-subtle)",
-                                    borderColor: "var(--border-subtle)",
-                                    color: "var(--text-secondary)",
-                                  }}
-                                >
-                                  {nb.name}
-                                </span>
-                              )}
-                              {(note.tags || []).map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium"
-                                  style={{
-                                    backgroundColor: "var(--accent-soft)",
-                                    color: "var(--accent)",
-                                  }}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onSelectTag(
-                                        selectedTag === tag ? "all" : tag,
-                                      );
-                                    }}
-                                    className="cursor-pointer hover:opacity-80"
-                                    title={`Filter by #${tag}`}
-                                  >
-                                    #{tag}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleRemoveTagFromNote(note, tag);
-                                    }}
-                                    aria-label={`Remove tag ${tag}`}
-                                    title={`Remove #${tag}`}
-                                    className="hover:opacity-70 cursor-pointer"
-                                  >
-                                    <X className="w-2.5 h-2.5" />
-                                  </button>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                        note={note}
+                        timeLabel={timeLabel}
+                        notebookName={nb?.name ?? null}
+                        previewText={previewText}
+                        selectedTag={selectedTag}
+                        isTagPopoverOpen={isTagPopoverOpen}
+                        newTagInput={isTagPopoverOpen ? newTagInput : ""}
+                        allWorkspaceTags={allWorkspaceTags}
+                        popoverRef={popoverRef}
+                        tagInputRef={tagInputRef}
+                        onOpenNote={onOpenNote}
+                        onOpenContextMenu={onOpenContextMenu}
+                        onToggleTagPopover={handleToggleTagPopover}
+                        onCloseTagPopover={handleCloseTagPopover}
+                        onNewTagInputChange={setNewTagInput}
+                        onAddTag={handleAddTagToNote}
+                        onToggleTagOnNote={handleToggleTagOnNote}
+                        onRemoveTagFromNote={handleRemoveTagFromNote}
+                        onSelectTag={onSelectTag}
+                        normalizeTag={normalizeTag}
+                      />
                     );
                   })}
                 </div>
               </div>
             </section>
           ))}
+
+          {hasMore && (
+            <div
+              ref={loadMoreSentinelRef}
+              className="h-4 w-full"
+              aria-hidden="true"
+            />
+          )}
         </div>
       )}
     </div>

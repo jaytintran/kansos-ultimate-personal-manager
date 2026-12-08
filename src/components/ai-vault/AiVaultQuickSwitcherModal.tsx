@@ -41,7 +41,10 @@ interface AiVaultQuickSwitcherModalProps {
   folders: AiChatFolder[];
   onSelectScope: (scope: AiVaultScope) => void;
   onPinScopeTab?: (scope: AiVaultScope) => void;
-  onOpenChatTab: (chatId: string, options?: { activate?: boolean }) => void;
+  onOpenChatTab: (
+    chatId: string,
+    options?: { activate?: boolean; preview?: boolean },
+  ) => void;
 }
 
 export const AiVaultQuickSwitcherModal: React.FC<
@@ -253,7 +256,10 @@ export const AiVaultQuickSwitcherModal: React.FC<
 
   const activateItem = (item: QuickSwitcherItem, modKey: boolean) => {
     if (item.kind === "chat" && item.chatId) {
-      onOpenChatTab(item.chatId, { activate: !modKey });
+      onOpenChatTab(item.chatId, {
+        activate: !modKey,
+        preview: !modKey,
+      });
       onClose();
       return;
     }

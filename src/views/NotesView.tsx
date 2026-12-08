@@ -23,7 +23,6 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
-  GitBranch,
   GripVertical,
   LayoutGrid,
   LayoutTemplate,
@@ -38,7 +37,6 @@ import {
   Pencil,
   Pin,
   Plus,
-  RotateCcw,
   Search,
   SlidersHorizontal,
   StickyNote,
@@ -79,14 +77,21 @@ import {
 } from "../components/notes/NotesTabStrip";
 import { NotesQuickSwitcherModal } from "../components/notes/NotesQuickSwitcherModal";
 import { TimelineNotesCanvas } from "../components/notes/TimelineNotesCanvas";
+import { NoteGridCard } from "../components/notes/NoteGridCard";
+import {
+  NoteListRow,
+  type NoteRowBookColInfo,
+  type NoteRowListColInfo,
+  type TableSecondColMode,
+} from "../components/notes/NoteListRow";
 import { NoteTabEditor } from "../components/notes/NoteTabEditor";
 import { NoteTemplateModal } from "../components/notes/NoteTemplateModal";
 import type { TimestampFieldFocus } from "../components/TimestampsModal";
-import { RichContent } from "../components/RichContent";
 import type { NoteTemplateDef } from "../utils/noteTemplates";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   buildNotebookChildrenMap,
+  extractAllNoteEdges,
   getNoteAncestorChain,
   getNoteDescendantIds,
   getNotebookAncestorChain,
@@ -105,7 +110,6 @@ import {
   NoteNotebook,
 } from "../types";
 import {
-  countWordsFromHtml,
   formatCompactDayHeading,
   isVisibleOnTimeline,
   toLocalDateKey,
@@ -113,11 +117,14 @@ import {
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 import {
-  getEffectiveEntryContent,
   useContactBodiesSearchCache,
   useListItemBodiesSearchCache,
   useNoteBodiesSearchCache,
 } from "../lib/bodyStore";
+import {
+  getCachedNoteWordCount,
+  getNoteEffectiveMeta,
+} from "../lib/notePreviewCache";
 import type { CrossViewBacklink } from "../lib/crossViewBacklinks";
 
 type NoteSort =
@@ -561,6 +568,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
     Record<string, boolean>
   >({});
   const [visibleLimit, setVisibleLimit] = useState<number>(NOTES_BATCH_SIZE);
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [notebookLinkedFilter, setNotebookLinkedFilter] = useState<
     "all" | "books" | "lists"
   >("all");
@@ -1520,14 +1529,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           return (aCreated - bCreated) * dirMul || a.id.localeCompare(b.id);
         }
         if (sortBy === "words") {
-          const aWords =
-            typeof a.wordCount === "number"
-              ? a.wordCount
-              : countWordsFromHtml(getEffectiveEntryContent(a));
-          const bWords =
-            typeof b.wordCount === "number"
-              ? b.wordCount
-              : countWordsFromHtml(getEffectiveEntryContent(b));
+          const aWords = getCachedNoteWordCount(a, noteBodiesMap);
+          const bWords = getCachedNoteWordCount(b, noteBodiesMap);
           return (aWords - bWords) * dirMul || bUpdated - aUpdated;
         }
         if (sortBy === "context") {
@@ -2964,6 +2967,511 @@ export const NotesView: React.FC<NotesViewProps> = ({
     notebookBookNotes,
     notebookListNotes,
   ]);
+
+  const expandedTotalNotesCount = useMemo(() => {
+    if (effectiveScope.kind === "list_notes") {
+      return groupedListNotes.reduce(
+        (sum, group) =>
+          collapsedGroups[`list:${group.key}`] ? sum : sum + group.notes.length,
+        0,
+      );
+    }
+    if (effectiveScope.kind === "book_notes") {
+      return groupedBookNotes.reduce(
+        (sum, group) =>
+          collapsedGroups[`book:${group.key}`] ? sum : sum + group.notes.length,
+        0,
+      );
+    }
+    let total = noteSections.reduce((sum, sec) => {
+      const isCollapsed = Boolean(sec.label) && Boolean(collapsedGroups[sec.key]);
+      return isCollapsed ? sum : sum + sec.notes.length;
+    }, 0);
+    if (isNotebookSplitMode) {
+      if (
+        notebookLinkedFilter !== "lists" &&
+        !collapsedGroups["nb:book-notes"]
+      ) {
+        total += notebookBookNotes.length;
+      }
+      if (
+        notebookLinkedFilter !== "books" &&
+        !collapsedGroups["nb:list-notes"]
+      ) {
+        total += notebookListNotes.length;
+      }
+    }
+    return total;
+  }, [
+    effectiveScope.kind,
+    groupedListNotes,
+    groupedBookNotes,
+    noteSections,
+    collapsedGroups,
+    isNotebookSplitMode,
+    notebookLinkedFilter,
+    notebookBookNotes.length,
+    notebookListNotes.length,
+  ]);
+
+  const hasMoreVisibleNotes = visibleLimit < expandedTotalNotesCount;
+  const expandedTotalNotesCountRef = useRef(expandedTotalNotesCount);
+  expandedTotalNotesCountRef.current = expandedTotalNotesCount;
+  const hasMoreVisibleNotesRef = useRef(hasMoreVisibleNotes);
+  hasMoreVisibleNotesRef.current = hasMoreVisibleNotes;
+
+  useEffect(() => {
+    if (!hasMoreVisibleNotes || activeTabNote || isWorkspaceTab) return;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const root = mainScrollRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleLimit((prev) =>
+            prev < expandedTotalNotesCountRef.current
+              ? prev + NOTES_BATCH_SIZE
+              : prev,
+          );
+        }
+      },
+      { root, rootMargin: "420px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    hasMoreVisibleNotes,
+    expandedTotalNotesCount,
+    activeTabNote,
+    isWorkspaceTab,
+  ]);
+
+  const handleMainScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    if (!hasMoreVisibleNotesRef.current) return;
+    const el = e.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 520) {
+      setVisibleLimit((prev) =>
+        prev < expandedTotalNotesCountRef.current
+          ? prev + NOTES_BATCH_SIZE
+          : prev,
+      );
+    }
+  }, []);
+
+  const noteLinkMetaMap = useMemo(() => {
+    const wikiNeighbors = new Map<string, Set<string>>();
+    const wikiEdges = extractAllNoteEdges(allNotes, {
+      wikilink: true,
+      hierarchy: false,
+      tag: false,
+    });
+    for (const edge of wikiEdges) {
+      let srcSet = wikiNeighbors.get(edge.source);
+      if (!srcSet) {
+        srcSet = new Set();
+        wikiNeighbors.set(edge.source, srcSet);
+      }
+      srcSet.add(edge.target);
+
+      let tgtSet = wikiNeighbors.get(edge.target);
+      if (!tgtSet) {
+        tgtSet = new Set();
+        wikiNeighbors.set(edge.target, tgtSet);
+      }
+      tgtSet.add(edge.source);
+    }
+
+    const result = new Map<
+      string,
+      {
+        totalLinksCount: number;
+        linkSummaryTooltip?: string;
+        bookColInfo: NoteRowBookColInfo | null;
+        listColInfo: NoteRowListColInfo | null;
+      }
+    >();
+
+    const allWithArchived = [...allNotes, ...archivedNotes];
+    for (const note of allWithArchived) {
+      const wikiCount = wikiNeighbors.get(note.id)?.size ?? 0;
+      const bookCount = note.bookLink ? 1 : 0;
+      const listLinks = note.listItemLinks || [];
+      const listCount = listLinks.length;
+      const totalLinksCount = wikiCount + bookCount + listCount;
+
+      const summaryParts: string[] = [];
+      if (wikiCount > 0) {
+        summaryParts.push(
+          `${wikiCount} ${wikiCount === 1 ? "note link" : "note links"}`,
+        );
+      }
+      if (bookCount > 0) {
+        summaryParts.push("1 book link");
+      }
+      if (listCount > 0) {
+        summaryParts.push(
+          `${listCount} ${listCount === 1 ? "list link" : "list links"}`,
+        );
+      }
+
+      let bookColInfo: NoteRowBookColInfo | null = null;
+      if (note.bookLink) {
+        const liveBook = note.bookLink.bookId
+          ? bookById.get(note.bookLink.bookId) ?? null
+          : null;
+        bookColInfo = {
+          bookTitle:
+            liveBook?.title || note.bookLink.bookTitle || "Untitled Book",
+          locationLabel: note.bookLink.locationLabel || "",
+          canJump: Boolean(liveBook),
+          jumpPayload: liveBook
+            ? {
+                bookId: liveBook.id,
+                bookTitle: liveBook.title,
+                bookAuthor: liveBook.author,
+                bookFormat: liveBook.format,
+                unitIndex: note.bookLink.unitIndex,
+                scrollRatio: note.bookLink.scrollRatio,
+                locationLabel: note.bookLink.locationLabel,
+              }
+            : undefined,
+        };
+      }
+
+      let listColInfo: NoteRowListColInfo | null = null;
+      if (listLinks.length > 0) {
+        const firstLink = listLinks[0];
+        const liveItem = firstLink.listItemId
+          ? listItemById.get(firstLink.listItemId) ?? null
+          : null;
+        const liveList = liveItem
+          ? listById.get(liveItem.listId) ?? null
+          : firstLink.listId
+            ? listById.get(firstLink.listId) ?? null
+            : null;
+        listColInfo = {
+          itemTitle:
+            liveItem?.title || firstLink.itemTitle || "Untitled Item",
+          listTitle: liveList?.title || firstLink.listTitle,
+          extraCount: Math.max(0, listLinks.length - 1),
+          jumpItemId: liveItem?.id,
+        };
+      }
+
+      result.set(note.id, {
+        totalLinksCount,
+        linkSummaryTooltip:
+          summaryParts.length > 0 ? summaryParts.join(" · ") : undefined,
+        bookColInfo,
+        listColInfo,
+      });
+    }
+
+    return result;
+  }, [allNotes, archivedNotes, bookById, listItemById, listById]);
+
+  // Stable refs for memoized NoteGridCard & NoteListRow callbacks
+  const anyNoteByIdRef = useRef(anyNoteById);
+  anyNoteByIdRef.current = anyNoteById;
+  const selectionModeRef = useRef(selectionMode);
+  selectionModeRef.current = selectionMode;
+  const isSingleColumnGridRef = useRef(isSingleColumnGrid);
+  isSingleColumnGridRef.current = isSingleColumnGrid;
+  const handleReorderNotesRef = useRef(handleReorderNotes);
+  handleReorderNotesRef.current = handleReorderNotes;
+  const handleOpenNoteByIdRef = useRef(handleOpenNoteById);
+  handleOpenNoteByIdRef.current = handleOpenNoteById;
+  const handleSelectScopeRef = useRef(handleSelectScope);
+  handleSelectScopeRef.current = handleSelectScope;
+  const handleMoveNoteToNotebookRef = useRef(handleMoveNoteToNotebook);
+  handleMoveNoteToNotebookRef.current = handleMoveNoteToNotebook;
+  const resolveTouchDropRef = useRef(resolveTouchDrop);
+  resolveTouchDropRef.current = resolveTouchDrop;
+
+  const gripTouchDragRef = useRef<{
+    noteId: string;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+
+  const handleRegisterNoteEl = useCallback(
+    (noteId: string, el: HTMLElement | null) => {
+      if (el) {
+        noteElRefs.current.set(noteId, el);
+      } else {
+        noteElRefs.current.delete(noteId);
+      }
+    },
+    [],
+  );
+
+  const handleItemDragStart = useCallback(
+    (noteId: string, e: React.DragEvent) => {
+      const note = anyNoteByIdRef.current.get(noteId);
+      if (note?.archived) return;
+      activeDragNoteIdRef.current = noteId;
+      setDraggingNoteId(noteId);
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", noteId);
+    },
+    [],
+  );
+
+  const handleGridCardDragOver = useCallback(
+    (noteId: string, e: React.DragEvent<HTMLElement>) => {
+      const draggedId = activeDragNoteIdRef.current;
+      if (!draggedId || draggedId === noteId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      const rect = e.currentTarget.getBoundingClientRect();
+      const singleCol = isSingleColumnGridRef.current();
+      const position: "before" | "after" = singleCol
+        ? e.clientY < rect.top + rect.height / 2
+          ? "before"
+          : "after"
+        : e.clientX < rect.left + rect.width / 2
+          ? "before"
+          : "after";
+      setNoteDropTarget((prev) =>
+        prev?.noteId === noteId && prev.position === position
+          ? prev
+          : { noteId, position },
+      );
+    },
+    [],
+  );
+
+  const handleListRowDragOver = useCallback(
+    (noteId: string, e: React.DragEvent<HTMLDivElement>) => {
+      const draggedId = activeDragNoteIdRef.current;
+      if (!draggedId || draggedId === noteId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      const rect = e.currentTarget.getBoundingClientRect();
+      const position: "before" | "after" =
+        e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+      setNoteDropTarget((prev) =>
+        prev?.noteId === noteId && prev.position === position
+          ? prev
+          : { noteId, position },
+      );
+    },
+    [],
+  );
+
+  const handleItemDragLeave = useCallback(
+    (noteId: string, e: React.DragEvent<HTMLElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+        setNoteDropTarget((prev) => (prev?.noteId === noteId ? null : prev));
+      }
+    },
+    [],
+  );
+
+  const handleGridCardDrop = useCallback(
+    (noteId: string, e: React.DragEvent<HTMLElement>) => {
+      e.preventDefault();
+      const draggedId =
+        activeDragNoteIdRef.current || e.dataTransfer.getData("text/plain");
+      if (!draggedId || draggedId === noteId) {
+        clearAllDragStates();
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const singleCol = isSingleColumnGridRef.current();
+      const position: "before" | "after" = singleCol
+        ? e.clientY < rect.top + rect.height / 2
+          ? "before"
+          : "after"
+        : e.clientX < rect.left + rect.width / 2
+          ? "before"
+          : "after";
+      handleReorderNotesRef.current(draggedId, noteId, position);
+      clearAllDragStates();
+    },
+    [clearAllDragStates],
+  );
+
+  const handleListRowDrop = useCallback(
+    (noteId: string, e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const draggedId =
+        activeDragNoteIdRef.current || e.dataTransfer.getData("text/plain");
+      if (!draggedId || draggedId === noteId) {
+        clearAllDragStates();
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const position: "before" | "after" =
+        e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+      handleReorderNotesRef.current(draggedId, noteId, position);
+      clearAllDragStates();
+    },
+    [clearAllDragStates],
+  );
+
+  const handleItemClick = useCallback(
+    (noteId: string, e: React.MouseEvent) => {
+      if (selectionModeRef.current || e.shiftKey) {
+        e.preventDefault();
+        toggleNoteSelection(noteId);
+        return;
+      }
+      handleOpenNoteByIdRef.current(noteId, {
+        newTab: e.ctrlKey || e.metaKey,
+      });
+    },
+    [toggleNoteSelection],
+  );
+
+  const handleItemDoubleClick = useCallback(
+    (noteId: string, e: React.MouseEvent) => {
+      if (selectionModeRef.current || e.shiftKey) return;
+      e.stopPropagation();
+      handleOpenNoteByIdRef.current(noteId, { preview: false });
+    },
+    [],
+  );
+
+  const handleItemContextMenu = useCallback(
+    (note: Entry, e: React.MouseEvent) => {
+      e.preventDefault();
+      setFocusedNoteId(note.id);
+      onOpenContextMenu({ kind: "entry", entry: note }, e);
+    },
+    [onOpenContextMenu],
+  );
+
+  const handleToggleItemIconPicker = useCallback(
+    (noteId: string, anchorKey: string) => {
+      setIconPickerTarget((prev) =>
+        prev?.noteId === noteId && prev.anchorKey === anchorKey
+          ? null
+          : { noteId, anchorKey },
+      );
+    },
+    [],
+  );
+
+  const handleCloseItemIconPicker = useCallback(() => {
+    setIconPickerTarget(null);
+  }, []);
+
+  const handleDrillParentNote = useCallback((noteId: string) => {
+    setDrilledParentId(noteId);
+  }, []);
+
+  const handleRestoreArchivedNote = useCallback(
+    (noteId: string) => {
+      archiveNotePage(noteId, false, "promote");
+    },
+    [archiveNotePage],
+  );
+
+  const handleDeleteArchivedNote = useCallback(
+    (noteId: string) => {
+      deleteNotePage(noteId, "promote");
+    },
+    [deleteNotePage],
+  );
+
+  const handleGripPointerDown = useCallback(
+    (noteId: string, e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.stopPropagation();
+      gripTouchDragRef.current = {
+        noteId,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+      };
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture unsupported
+      }
+    },
+    [],
+  );
+
+  const handleGripPointerMove = useCallback(
+    (noteId: string, e: React.PointerEvent<HTMLDivElement>) => {
+      const state = gripTouchDragRef.current;
+      if (!state || state.noteId !== noteId || state.pointerId !== e.pointerId) {
+        return;
+      }
+      const dx = e.clientX - state.startX;
+      const dy = e.clientY - state.startY;
+      if (!state.active) {
+        if (Math.hypot(dx, dy) < 6) return;
+        state.active = true;
+        activeDragNoteIdRef.current = noteId;
+        setDraggingNoteId(noteId);
+      }
+      const resolved = resolveTouchDropRef.current(
+        e.clientX,
+        e.clientY,
+        noteId,
+      );
+      setNoteDropTarget(resolved.noteTarget);
+      setNoteFileDropTargetId(resolved.notebookTargetId);
+    },
+    [],
+  );
+
+  const handleGripPointerUp = useCallback(
+    (noteId: string, e: React.PointerEvent<HTMLDivElement>) => {
+      const state = gripTouchDragRef.current;
+      if (!state || state.noteId !== noteId || state.pointerId !== e.pointerId) {
+        return;
+      }
+      const wasActive = state.active;
+      gripTouchDragRef.current = null;
+      if (wasActive) {
+        const resolved = resolveTouchDropRef.current(
+          e.clientX,
+          e.clientY,
+          noteId,
+        );
+        if (resolved.notebookTargetId) {
+          handleMoveNoteToNotebookRef.current(
+            noteId,
+            resolved.notebookTargetId,
+            { clearParent: true },
+          );
+        } else if (resolved.noteTarget) {
+          handleReorderNotesRef.current(
+            noteId,
+            resolved.noteTarget.noteId,
+            resolved.noteTarget.position,
+          );
+        }
+      }
+      clearAllDragStates();
+    },
+    [clearAllDragStates],
+  );
+
+  const handleSelectNotebookFromRow = useCallback(
+    (notebookId: string, preview: boolean) => {
+      handleSelectScopeRef.current({ kind: "notebook", notebookId }, { preview });
+    },
+    [],
+  );
+
+  const handleToggleTagFromRow = useCallback((tag: string) => {
+    setSelectedTag((prev) => (prev === tag ? "all" : tag));
+  }, []);
+
+  const handleTogglePinFromRow = useCallback(
+    (noteId: string, pinned: boolean) => {
+      updateEntry(noteId, { pinned });
+    },
+    [updateEntry],
+  );
 
   // Reset keyboard focus row & progressive batch limit when view criteria change
   useEffect(() => {
@@ -5291,489 +5799,83 @@ export const NotesView: React.FC<NotesViewProps> = ({
           </div>
 
           {/* Scrollable Notes Content */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-4 pb-20 space-y-4">
+          <div
+            ref={mainScrollRef}
+            onScroll={handleMainScroll}
+            className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 pt-4 pb-20 space-y-4"
+          >
           {(() => {
+            const singleCol = isSingleColumnGrid();
+            const showContextName = effectiveScope.kind === "all";
+            const focusedRowNoteId =
+              viewMode === "list" && focusedRowIndex >= 0
+                ? orderedListNoteIds[focusedRowIndex] ?? null
+                : null;
+            const bulkSelectedSize = selectedNoteIds.size;
+
             const renderGridCard = (
               note: Entry,
               _compactBookLocationOnly = false,
               listGroupContext?: { itemId?: string; quote?: string },
               anchorPrefix = "grid",
             ) => {
-              const iconAnchorKey = `${anchorPrefix}:${note.id}${listGroupContext?.itemId ? `:${listGroupContext.itemId}` : ""}`;
-              const cachedHtml = getEffectiveEntryContent(note);
-              const words =
-                typeof note.wordCount === "number"
-                  ? note.wordCount
-                  : countWordsFromHtml(cachedHtml);
-              const updatedDay = formatCompactDayHeading(
-                toLocalDateKey(note.updatedAt || note.createdAt),
-              );
+              const anchorKey = `${anchorPrefix}:${note.id}${listGroupContext?.itemId ? `:${listGroupContext.itemId}` : ""}`;
+              const meta = getNoteEffectiveMeta(note, noteBodiesMap);
               const noteNotebook = note.notebookId
                 ? notebookMap.get(note.notebookId)
                 : null;
               const parentNote = note.parentId ? noteById.get(note.parentId) : null;
-              const subCount = directChildCounts.get(note.id) || 0;
-              const isBeingDragged = draggingNoteId === note.id;
-              const isDropTarget = noteDropTarget?.noteId === note.id;
-              const singleCol = isSingleColumnGrid();
-              const link = note.bookLink ?? null;
-              const liveLinkedBook =
-                link?.bookId ? bookById.get(link.bookId) ?? null : null;
-              const itemLinks = note.listItemLinks || [];
-              const totalLinksCount = (link ? 1 : 0) + itemLinks.length;
-              const linkSummaryTooltip =
-                totalLinksCount > 0
-                  ? [
-                      ...(link
-                        ? [
-                            liveLinkedBook
-                              ? `${liveLinkedBook.title} · ${link.locationLabel}`
-                              : `${link.bookTitle} · ${link.locationLabel}`,
-                          ]
-                        : []),
-                      ...itemLinks.map((itemLink) => {
-                        const liveItem = itemLink.listItemId
-                          ? listItemById.get(itemLink.listItemId) ?? null
-                          : null;
-                        return (
-                          liveItem?.title ||
-                          itemLink.itemTitle ||
-                          "Untitled Item"
-                        );
-                      }),
-                    ].join("\n")
-                  : undefined;
-
+              const linkMeta = noteLinkMetaMap.get(note.id);
               const isSelected = selectedNoteIds.has(note.id);
-              const showCheckbox = selectionMode || isSelected;
-
-              const footerItems: React.ReactNode[] = [];
-              if (visibleProps.updated) {
-                footerItems.push(<span key="updated">{updatedDay}</span>);
-              }
-              if (visibleProps.words) {
-                footerItems.push(<span key="words">{words}w</span>);
-              }
-              if (
-                visibleProps.context &&
-                effectiveScope.kind === "all" &&
-                noteNotebook
-              ) {
-                footerItems.push(<span key="ctx">{noteNotebook.name}</span>);
-              }
-              if (visibleProps.tags && note.tags.length > 0) {
-                footerItems.push(
-                  <span key="tags">
-                    {note.tags.map((t) => `#${t}`).join(" ")}
-                  </span>,
-                );
-              }
-              const hasQuote = Boolean(listGroupContext?.quote);
-              const hasBodySection =
-                visibleProps.preview || hasQuote || footerItems.length > 0;
-              const hasRightHeaderBadges =
-                (subCount > 0 && !note.archived) ||
-                totalLinksCount > 0 ||
-                note.archived;
 
               return (
-                <article
+                <NoteGridCard
                   key={note.id}
-                  data-no-preview-promote="true"
-                  ref={(el) => {
-                    if (el) noteElRefs.current.set(note.id, el);
-                    else noteElRefs.current.delete(note.id);
-                  }}
-                  draggable={!note.archived}
-                  onDragStart={(e) => {
-                    if (note.archived) return;
-                    e.dataTransfer.setData("application/x-kanso-note-id", note.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    activeDragNoteIdRef.current = note.id;
-                    setDraggingNoteId(note.id);
-                  }}
-                  onDragEnd={clearAllDragStates}
-                  onDragOver={(e) => {
-                    if (note.archived) return;
-                    if (
-                      !e.dataTransfer.types.includes("application/x-kanso-note-id")
-                    ) {
-                      return;
-                    }
-                    if (activeDragNoteIdRef.current === note.id) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" = singleCol
-                      ? e.clientY < rect.top + rect.height / 2
-                        ? "before"
-                        : "after"
-                      : e.clientX < rect.left + rect.width / 2
-                        ? "before"
-                        : "after";
-                    setNoteDropTarget((prev) =>
-                      prev?.noteId === note.id && prev.position === position
-                        ? prev
-                        : { noteId: note.id, position },
-                    );
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setNoteDropTarget((prev) =>
-                        prev?.noteId === note.id ? null : prev,
-                      );
-                    }
-                  }}
-                  onDrop={(e) => {
-                    if (note.archived) return;
-                    if (
-                      !e.dataTransfer.types.includes("application/x-kanso-note-id")
-                    ) {
-                      return;
-                    }
-                    const draggedId =
-                      e.dataTransfer.getData("application/x-kanso-note-id") ||
-                      activeDragNoteIdRef.current;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" = singleCol
-                      ? e.clientY < rect.top + rect.height / 2
-                        ? "before"
-                        : "after"
-                      : e.clientX < rect.left + rect.width / 2
-                        ? "before"
-                        : "after";
-                    clearAllDragStates();
-                    if (!draggedId || draggedId === note.id) return;
-                    e.preventDefault();
-                    handleReorderNotes(draggedId, note.id, position);
-                  }}
-                  onClick={(e) => {
-                    if (draggingNoteId) return;
-                    if (e.shiftKey || selectionMode) {
-                      e.preventDefault();
-                      toggleNoteSelection(note.id);
-                      return;
-                    }
-                    handleOpenNoteById(note.id, {
-                      newTab: e.ctrlKey || e.metaKey,
-                    });
-                  }}
-                  onDoubleClick={(e) => {
-                    if (draggingNoteId || e.shiftKey || selectionMode) return;
-                    e.stopPropagation();
-                    handleOpenNoteById(note.id, { preview: false });
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setFocusedNoteId(note.id);
-                    onOpenContextMenu({ kind: "entry", entry: note }, e);
-                  }}
-                  className={`group relative rounded-xl border flex flex-col cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] ${
-                    visibleProps.preview ? "min-h-[164px]" : ""
-                  } ${
-                    !note.archived ? "cursor-grab active:cursor-grabbing" : ""
-                  } ${isBeingDragged ? "opacity-45 scale-[0.98]" : ""} ${
-                    isSelected
-                      ? "ring-1 ring-[var(--accent)]/70 ring-offset-1 ring-offset-[var(--bg-canvas)]"
-                      : ""
-                  }`}
-                  style={{
-                    backgroundColor: isSelected
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: isSelected
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                  }}
-                >
-                  {isDropTarget && (
-                    <div
-                      aria-hidden="true"
-                      className={
-                        singleCol
-                          ? `pointer-events-none absolute inset-x-2 h-[3px] rounded-full bg-[var(--accent)] z-20 ${
-                              noteDropTarget.position === "before"
-                                ? "-top-1.5"
-                                : "-bottom-1.5"
-                            }`
-                          : `pointer-events-none absolute top-1 bottom-1 w-[3px] rounded-full bg-[var(--accent)] z-20 ${
-                              noteDropTarget.position === "before"
-                                ? "-left-1.5"
-                                : "-right-1.5"
-                            }`
-                      }
-                    />
-                  )}
-
-                  {/* Top Card Header Bar: Page Icon + Note Title + Badges/Archive Actions */}
-                  <div
-                    className={`${
-                      hasBodySection
-                        ? "rounded-t-[11px] border-b"
-                        : "rounded-[11px]"
-                    } px-3 py-2 flex items-start justify-between gap-2 shrink-0`}
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      borderColor: "var(--border-subtle)",
-                    }}
-                  >
-                    <div className="flex items-start gap-1.5 min-w-0 flex-1">
-                      {showCheckbox && !note.archived && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleNoteSelection(note.id);
-                          }}
-                          aria-label={isSelected ? "Deselect note" : "Select note"}
-                          className="w-5 h-5 mt-0.5 rounded border flex items-center justify-center mr-0.5 shrink-0 cursor-pointer"
-                          style={{
-                            backgroundColor: isSelected
-                              ? "var(--accent)"
-                              : "var(--bg-surface)",
-                            borderColor: isSelected
-                              ? "var(--accent)"
-                              : "var(--border-strong)",
-                            color: "var(--accent-fg)",
-                          }}
-                        >
-                          {isSelected && <Check className="w-3 h-3" />}
-                        </button>
-                      )}
-
-                      {visibleProps.icon && (
-                        <div
-                          className="relative shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setIconPickerTarget((prev) =>
-                                prev?.noteId === note.id &&
-                                prev.anchorKey === iconAnchorKey
-                                  ? null
-                                  : { noteId: note.id, anchorKey: iconAnchorKey },
-                              );
-                            }}
-                            title={
-                              isBulkIconTarget(note.id)
-                                ? `Change icon for ${selectedNoteIds.size} selected notes`
-                                : note.icon
-                                  ? "Change page icon"
-                                  : "Add page icon"
-                            }
-                            aria-label={
-                              note.icon ? "Change page icon" : "Add page icon"
-                            }
-                            aria-expanded={
-                              iconPickerTarget?.noteId === note.id &&
-                              iconPickerTarget.anchorKey === iconAnchorKey
-                            }
-                            className={`w-6 h-6 -ml-1 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                              iconPickerTarget?.noteId === note.id &&
-                              iconPickerTarget.anchorKey === iconAnchorKey
-                                ? "bg-[var(--bg-surface-hover)]"
-                                : ""
-                            }`}
-                            style={{
-                              color: note.icon
-                                ? "var(--accent)"
-                                : "var(--text-muted)",
-                            }}
-                          >
-                            <NotePageIcon icon={note.icon} className="w-3.5 h-3.5" />
-                          </button>
-
-                          <IconPickerPopover
-                            open={
-                              iconPickerTarget?.noteId === note.id &&
-                              iconPickerTarget.anchorKey === iconAnchorKey
-                            }
-                            onClose={() => setIconPickerTarget(null)}
-                            value={note.icon}
-                            onChange={(nextIcon) =>
-                              handleApplyNoteIcon(note.id, nextIcon)
-                            }
-                            onClear={() => handleApplyNoteIcon(note.id, "")}
-                            allowClear
-                            clearLabel="Default"
-                            title={
-                              isBulkIconTarget(note.id)
-                                ? `Page Icon (${selectedNoteIds.size} selected)`
-                                : "Page Icon"
-                            }
-                            align="left"
-                          />
-                        </div>
-                      )}
-
-                      <div className="min-w-0 flex-1 pt-[2px]">
-                        {visibleProps.wrapTitle ? (
-                          <h2
-                            className="text-sm font-medium leading-snug break-words"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            {note.title || "Untitled Note"}
-                          </h2>
-                        ) : (
-                          <TruncatedNoteTitle
-                            as="h2"
-                            title={note.title || "Untitled Note"}
-                            className="text-sm font-medium leading-snug min-w-0"
-                            style={{ color: "var(--text-primary)" }}
-                          />
-                        )}
-                        {hasActiveSearchOrTag && parentNote && (
-                          <div
-                            className="text-[11px] truncate mt-0.5"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            in {parentNote.title || "Untitled Note"}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {hasRightHeaderBadges && (
-                      <div className="flex items-center gap-0.5 shrink-0 -mr-1">
-                        {subCount > 0 && !note.archived && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSearch("");
-                              setSelectedTag("all");
-                              setDrilledParentId(note.id);
-                            }}
-                            className="h-6 px-1 inline-flex items-center gap-1 rounded-md text-[11px] font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] cursor-pointer shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                            title={`${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"} (click to open)`}
-                            aria-label={`Open ${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"}`}
-                          >
-                            <span>{subCount}</span>
-                            <GitBranch className="w-3 h-3" />
-                          </button>
-                        )}
-                        {totalLinksCount > 0 && (
-                          <span
-                            className="inline-flex items-center gap-1 px-1 h-6 text-[11px] font-mono tabular-nums shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                            title={linkSummaryTooltip}
-                            aria-label={`${totalLinksCount} ${totalLinksCount === 1 ? "link" : "links"}`}
-                          >
-                            <span>{totalLinksCount}</span>
-                            <Link2 className="w-3 h-3" />
-                          </span>
-                        )}
-                        {note.archived && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                archiveNotePage(note.id, false, "promote");
-                                pushToast("Note restored", "success");
-                              }}
-                              title="Restore note"
-                              aria-label="Restore note"
-                              className="h-6 px-1.5 flex items-center gap-1 rounded-md text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              style={{ color: "var(--accent)" }}
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              <span>Restore</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                deleteNotePage(note.id, "promote");
-                                pushToast("Note permanently deleted");
-                              }}
-                              title="Delete permanently"
-                              aria-label="Delete permanently"
-                              className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                              style={{ color: "var(--danger)" }}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {hasBodySection && (
-                    <div
-                      className={`${
-                        visibleProps.preview
-                          ? "p-3 pt-2.5 flex-1 flex flex-col justify-between gap-2.5"
-                          : "px-3 py-2 flex flex-col gap-1.5"
-                      } min-w-0`}
-                    >
-                      {visibleProps.preview && (
-                        <div className="min-w-0">
-                          {cachedHtml ? (
-                            <RichContent
-                              html={cachedHtml}
-                              className="line-clamp-6 text-xs"
-                            />
-                          ) : note.contentPreview ? (
-                            <p
-                              className="line-clamp-6 text-xs leading-relaxed"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {note.contentPreview}
-                            </p>
-                          ) : (
-                            <p
-                              className="text-xs italic"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              Empty note...
-                            </p>
-                          )}
-                        </div>
-                      )}
-
-                      {(hasQuote || footerItems.length > 0) && (
-                        <div className="space-y-1.5 min-w-0">
-                          {hasQuote && (
-                            <blockquote
-                              className="border-l-2 pl-2 text-[11px] italic line-clamp-2"
-                              style={{
-                                borderColor: "var(--accent)",
-                                color: "var(--text-secondary)",
-                              }}
-                            >
-                              “{listGroupContext?.quote}”
-                            </blockquote>
-                          )}
-
-                          {footerItems.length > 0 && (
-                            <div
-                              className={`${
-                                visibleProps.preview ? "pt-2 border-t " : ""
-                              }text-[11px] font-mono tabular-nums truncate`}
-                              style={{
-                                borderColor: "var(--border-subtle)",
-                                color: "var(--text-muted)",
-                              }}
-                            >
-                              {footerItems.map((item, idx) => (
-                                <React.Fragment key={idx}>
-                                  {idx > 0 && <span> · </span>}
-                                  {item}
-                                </React.Fragment>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </article>
+                  note={note}
+                  anchorKey={anchorKey}
+                  cachedHtml={meta.html}
+                  wordCount={meta.wordCount}
+                  updatedDay={meta.updatedDay}
+                  notebookName={noteNotebook?.name ?? null}
+                  parentTitle={parentNote ? parentNote.title || "Untitled Note" : null}
+                  subCount={directChildCounts.get(note.id) || 0}
+                  totalLinksCount={linkMeta?.totalLinksCount ?? 0}
+                  linkSummaryTooltip={linkMeta?.linkSummaryTooltip}
+                  showContextName={showContextName}
+                  showParentSubtitle={hasActiveSearchOrTag}
+                  quote={listGroupContext?.quote}
+                  visibleProps={visibleProps}
+                  isSelected={isSelected}
+                  showCheckbox={selectionMode || isSelected}
+                  isBeingDragged={draggingNoteId === note.id}
+                  dropPosition={
+                    noteDropTarget?.noteId === note.id
+                      ? noteDropTarget.position
+                      : null
+                  }
+                  singleCol={singleCol}
+                  isIconPickerOpen={
+                    iconPickerTarget?.noteId === note.id &&
+                    iconPickerTarget.anchorKey === anchorKey
+                  }
+                  bulkIconCount={isSelected && bulkSelectedSize > 1 ? bulkSelectedSize : 0}
+                  onRegisterRef={handleRegisterNoteEl}
+                  onDragStartNote={handleItemDragStart}
+                  onDragEndNote={clearAllDragStates}
+                  onDragOverNote={handleGridCardDragOver}
+                  onDragLeaveNote={handleItemDragLeave}
+                  onDropNote={handleGridCardDrop}
+                  onClickNote={handleItemClick}
+                  onDoubleClickNote={handleItemDoubleClick}
+                  onContextMenuNote={handleItemContextMenu}
+                  onToggleSelect={toggleNoteSelection}
+                  onToggleIconPicker={handleToggleItemIconPicker}
+                  onCloseIconPicker={handleCloseItemIconPicker}
+                  onApplyNoteIcon={handleApplyNoteIcon}
+                  onDrillParent={handleDrillParentNote}
+                  onRestoreNote={handleRestoreArchivedNote}
+                  onDeleteNotePermanently={handleDeleteArchivedNote}
+                />
               );
             };
 
@@ -6167,11 +6269,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
               );
             };
 
-            type TableSecondColMode =
-              | "notebook"
-              | "book_location"
-              | "book_title_page"
-              | "list_item_list";
+            const showRowParentSubtitle =
+              hasActiveSearchOrTag ||
+              (effectiveScope.kind === "notebook" && notebookIncludeNested);
 
             const renderListRow = (
               note: Entry,
@@ -6179,706 +6279,86 @@ export const NotesView: React.FC<NotesViewProps> = ({
               listGroupContext?: { itemId?: string; quote?: string },
               anchorPrefix = "table",
             ) => {
-              const iconAnchorKey = `${anchorPrefix}:${note.id}${listGroupContext?.itemId ? `:${listGroupContext.itemId}` : ""}`;
+              const anchorKey = `${anchorPrefix}:${note.id}${listGroupContext?.itemId ? `:${listGroupContext.itemId}` : ""}`;
               const secondColMode: TableSecondColMode =
                 typeof secondCol === "string"
                   ? secondCol
                   : secondCol
                     ? "book_location"
                     : "notebook";
-              const cachedHtml = getEffectiveEntryContent(note);
-              const words =
-                typeof note.wordCount === "number"
-                  ? note.wordCount
-                  : countWordsFromHtml(cachedHtml);
-              const updatedDay = formatCompactDayHeading(
-                toLocalDateKey(note.updatedAt || note.createdAt),
-              );
+              const meta = getNoteEffectiveMeta(note, noteBodiesMap);
               const noteNotebook = note.notebookId
                 ? notebookMap.get(note.notebookId)
                 : null;
               const parentNote = note.parentId
                 ? noteById.get(note.parentId)
                 : null;
-              const subCount = directChildCounts.get(note.id) || 0;
-              const isBeingDragged = draggingNoteId === note.id;
-              const isDropTarget = noteDropTarget?.noteId === note.id;
+              const linkMeta = noteLinkMetaMap.get(note.id);
               const isSelected = selectedNoteIds.has(note.id);
-              const showCheckbox = selectionMode || isSelected;
-              const isKeyboardFocused =
-                viewMode === "list" &&
-                focusedRowIndex >= 0 &&
-                orderedListNoteIds[focusedRowIndex] === note.id;
 
               return (
-                <div
+                <NoteListRow
                   key={note.id}
-                  data-no-preview-promote="true"
-                  ref={(el) => {
-                    if (el) noteElRefs.current.set(note.id, el);
-                    else noteElRefs.current.delete(note.id);
-                  }}
-                  draggable={!note.archived}
-                  onDragStart={(e) => {
-                    if (note.archived) return;
-                    e.dataTransfer.setData("application/x-kanso-note-id", note.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    activeDragNoteIdRef.current = note.id;
-                    setDraggingNoteId(note.id);
-                  }}
-                  onDragEnd={clearAllDragStates}
-                  onDragOver={(e) => {
-                    if (note.archived) return;
-                    if (
-                      !e.dataTransfer.types.includes("application/x-kanso-note-id")
-                    ) {
-                      return;
-                    }
-                    if (activeDragNoteIdRef.current === note.id) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" =
-                      e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-                    setNoteDropTarget((prev) =>
-                      prev?.noteId === note.id && prev.position === position
-                        ? prev
-                        : { noteId: note.id, position },
-                    );
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setNoteDropTarget((prev) =>
-                        prev?.noteId === note.id ? null : prev,
-                      );
-                    }
-                  }}
-                  onDrop={(e) => {
-                    if (note.archived) return;
-                    if (
-                      !e.dataTransfer.types.includes("application/x-kanso-note-id")
-                    ) {
-                      return;
-                    }
-                    const draggedId =
-                      e.dataTransfer.getData("application/x-kanso-note-id") ||
-                      activeDragNoteIdRef.current;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" =
-                      e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-                    clearAllDragStates();
-                    if (!draggedId || draggedId === note.id) return;
-                    e.preventDefault();
-                    handleReorderNotes(draggedId, note.id, position);
-                  }}
-                  onClick={(e) => {
-                    if (draggingNoteId) return;
-                    if (e.shiftKey || selectionMode) {
-                      e.preventDefault();
-                      toggleNoteSelection(note.id);
-                      return;
-                    }
-                    handleOpenNoteById(note.id, {
-                      newTab: e.ctrlKey || e.metaKey,
-                    });
-                  }}
-                  onDoubleClick={(e) => {
-                    if (draggingNoteId || e.shiftKey || selectionMode) return;
-                    e.stopPropagation();
-                    handleOpenNoteById(note.id, { preview: false });
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setFocusedNoteId(note.id);
-                    onOpenContextMenu({ kind: "entry", entry: note }, e);
-                  }}
-                  style={{
-                    backgroundColor:
-                      isSelected || isKeyboardFocused
-                        ? "var(--accent-soft)"
-                        : undefined,
-                    ...(isDropTarget
-                      ? {
-                          boxShadow:
-                            noteDropTarget.position === "before"
-                              ? "inset 0 2px 0 var(--accent)"
-                              : "inset 0 -2px 0 var(--accent)",
-                        }
-                      : undefined),
-                  }}
-                  className={`group min-h-[38px] px-3 py-1.5 flex ${
-                    visibleProps.wrapTitle ? "items-start" : "items-center"
-                  } gap-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
-                    !note.archived ? "cursor-grab active:cursor-grabbing" : ""
-                  } ${isBeingDragged ? "opacity-45 bg-[var(--accent-soft)]" : ""} ${
-                    isKeyboardFocused
-                      ? "ring-1 ring-inset ring-[var(--accent)]/60"
-                      : ""
-                  }`}
-                >
-                  {/* Column 1: Page Title + Context + Sub-pages */}
-                  <div
-                    className={`flex ${
-                      visibleProps.wrapTitle ? "items-start" : "items-center"
-                    } gap-2 min-w-0 flex-1`}
-                  >
-                    {showCheckbox && !note.archived && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleNoteSelection(note.id);
-                        }}
-                        aria-label={isSelected ? "Deselect note" : "Select note"}
-                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
-                          visibleProps.wrapTitle ? "mt-1" : ""
-                        }`}
-                        style={{
-                          backgroundColor: isSelected
-                            ? "var(--accent)"
-                            : "var(--bg-surface)",
-                          borderColor: isSelected
-                            ? "var(--accent)"
-                            : "var(--border-strong)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        {isSelected && <Check className="w-2.5 h-2.5" />}
-                      </button>
-                    )}
-
-                    {!note.archived && (
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`Reorder ${note.title || "Untitled Note"}`}
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) => {
-                          if (e.pointerType === "mouse") return;
-                          e.stopPropagation();
-                          e.currentTarget.setPointerCapture(e.pointerId);
-                          activeDragNoteIdRef.current = note.id;
-                          setDraggingNoteId(note.id);
-                          setNoteDropTarget(null);
-                          setNoteFileDropTargetId(null);
-                        }}
-                        onPointerMove={(e) => {
-                          if (
-                            e.pointerType === "mouse" ||
-                            draggingNoteId !== note.id
-                          ) {
-                            return;
-                          }
-                          const resolved = resolveTouchDrop(
-                            e.clientX,
-                            e.clientY,
-                            note.id,
-                          );
-                          setNoteDropTarget(resolved.noteTarget);
-                          setNoteFileDropTargetId(resolved.notebookTargetId);
-                        }}
-                        onPointerUp={(e) => {
-                          if (e.pointerType === "mouse") return;
-                          e.stopPropagation();
-                          if (draggingNoteId === note.id) {
-                            const resolved = resolveTouchDrop(
-                              e.clientX,
-                              e.clientY,
-                              note.id,
-                            );
-                            const nbTarget =
-                              resolved.notebookTargetId ?? noteFileDropTargetId;
-                            const rowTarget = resolved.noteTarget ?? noteDropTarget;
-                            clearAllDragStates();
-                            if (nbTarget) {
-                              handleMoveNoteToNotebook(
-                                note.id,
-                                nbTarget === "__unfiled__" ? null : nbTarget,
-                                { clearParent: true },
-                              );
-                            } else if (rowTarget && rowTarget.noteId !== note.id) {
-                              handleReorderNotes(
-                                note.id,
-                                rowTarget.noteId,
-                                rowTarget.position,
-                              );
-                            }
-                          } else {
-                            clearAllDragStates();
-                          }
-                        }}
-                        onPointerCancel={clearAllDragStates}
-                        className="touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
-                      >
-                        <GripVertical className="w-3.5 h-3.5" />
-                      </div>
-                    )}
-
-                    {visibleProps.icon && (
-                      <div
-                        className="relative shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIconPickerTarget((prev) =>
-                              prev?.noteId === note.id &&
-                              prev.anchorKey === iconAnchorKey
-                                ? null
-                                : { noteId: note.id, anchorKey: iconAnchorKey },
-                            );
-                          }}
-                          title={
-                            isBulkIconTarget(note.id)
-                              ? `Change icon for ${selectedNoteIds.size} selected notes`
-                              : note.icon
-                                ? "Change page icon"
-                                : "Add page icon"
-                          }
-                          aria-label={
-                            note.icon ? "Change page icon" : "Add page icon"
-                          }
-                          aria-expanded={
-                            iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.anchorKey === iconAnchorKey
-                          }
-                          className={`w-6 h-6 -ml-1 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                            iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.anchorKey === iconAnchorKey
-                              ? "bg-[var(--bg-surface-hover)]"
-                              : ""
-                          }`}
-                          style={{
-                            color: note.icon
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
-                          }}
-                        >
-                          <NotePageIcon icon={note.icon} className="w-3.5 h-3.5" />
-                        </button>
-
-                        <IconPickerPopover
-                          open={
-                            iconPickerTarget?.noteId === note.id &&
-                            iconPickerTarget.anchorKey === iconAnchorKey
-                          }
-                          onClose={() => setIconPickerTarget(null)}
-                          value={note.icon}
-                          onChange={(nextIcon) =>
-                            handleApplyNoteIcon(note.id, nextIcon)
-                          }
-                          onClear={() => handleApplyNoteIcon(note.id, "")}
-                          allowClear
-                          clearLabel="Default"
-                          title={
-                            isBulkIconTarget(note.id)
-                              ? `Page Icon (${selectedNoteIds.size} selected)`
-                              : "Page Icon"
-                          }
-                          align="left"
-                        />
-                      </div>
-                    )}
-
-                    <div
-                      className={`flex ${
-                        visibleProps.wrapTitle
-                          ? "flex-wrap gap-x-2 gap-y-0.5 pt-[3px]"
-                          : "gap-2"
-                      } items-baseline min-w-0 flex-1`}
-                    >
-                      {visibleProps.wrapTitle ? (
-                        <span
-                          className="text-[13px] font-medium leading-snug break-words"
-                          style={{ color: "var(--text-primary)" }}
-                        >
-                          {note.title || "Untitled Note"}
-                        </span>
-                      ) : (
-                        <TruncatedNoteTitle
-                          as="span"
-                          title={note.title || "Untitled Note"}
-                          className="text-[13px] font-medium leading-snug"
-                          style={{ color: "var(--text-primary)" }}
-                        />
-                      )}
-                      {parentNote &&
-                        (hasActiveSearchOrTag ||
-                          (effectiveScope.kind === "notebook" &&
-                            notebookIncludeNested)) && (
-                          <span
-                            className="hidden sm:inline text-[11px] truncate max-w-[140px] shrink-0"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            in {parentNote.title || "Untitled Note"}
-                          </span>
-                        )}
-                      {listGroupContext?.quote && (
-                        <span
-                          className="hidden xl:inline text-[11px] italic truncate max-w-[200px] shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          “{listGroupContext.quote}”
-                        </span>
-                      )}
-                    </div>
-
-                    {subCount > 0 && !note.archived && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSearch("");
-                          setSelectedTag("all");
-                          setDrilledParentId(note.id);
-                        }}
-                        className={`h-5 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-mono tabular-nums transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--accent)] cursor-pointer shrink-0 ${
-                          visibleProps.wrapTitle ? "mt-0.5" : ""
-                        }`}
-                        style={{ color: "var(--text-muted)" }}
-                        title={`${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"} (click to open)`}
-                        aria-label={`Open ${subCount} ${subCount === 1 ? "sub-page" : "sub-pages"}`}
-                      >
-                        <span>{subCount}</span>
-                        <GitBranch className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Column 2: Notebook / Book Location / Book+Page / List Item+List */}
-                  {visibleProps.context && (
-                  <div
-                    className={`hidden md:flex items-center w-[184px] shrink-0 min-w-0 ${
-                      visibleProps.wrapTitle ? "min-h-6" : ""
-                    }`}
-                  >
-                    {secondColMode === "book_title_page" && note.bookLink ? (
-                      (() => {
-                        const bLink = note.bookLink;
-                        const liveB = bLink.bookId
-                          ? bookById.get(bLink.bookId) ?? null
-                          : null;
-                        const bTitle = liveB?.title || bLink.bookTitle;
-                        const targetUnit =
-                          liveB?.currentLocation?.unitIndex ??
-                          bLink.unitIndex ??
-                          0;
-                        return onJumpToBookLocation && liveB ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onJumpToBookLocation({
-                                bookId: liveB.id,
-                                bookTitle: liveB.title,
-                                bookAuthor: liveB.author,
-                                bookFormat: liveB.format,
-                                unitIndex: targetUnit,
-                                scrollRatio: bLink.scrollRatio ?? 0,
-                                locationLabel: bLink.locationLabel,
-                              });
-                            }}
-                            className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs hover:text-[var(--accent)] transition-colors cursor-pointer text-left"
-                            style={{ color: "var(--text-secondary)" }}
-                            title={`${bTitle}${bLink.locationLabel ? ` · ${bLink.locationLabel}` : ""}`}
-                          >
-                            <BookOpen
-                              className="w-3 h-3 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                            <span className="truncate">{bTitle}</span>
-                            {bLink.locationLabel && (
-                              <span
-                                className="text-[11px] font-mono shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                · {bLink.locationLabel}
-                              </span>
-                            )}
-                          </button>
-                        ) : (
-                          <span
-                            className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            <BookOpen
-                              className="w-3 h-3 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                            <span className="truncate">{bTitle}</span>
-                            {bLink.locationLabel && (
-                              <span
-                                className="text-[11px] font-mono shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                · {bLink.locationLabel}
-                              </span>
-                            )}
-                          </span>
-                        );
-                      })()
-                    ) : secondColMode === "list_item_list" &&
-                      (note.listItemLinks || []).length > 0 ? (
-                      (() => {
-                        const firstLink = (note.listItemLinks || [])[0];
-                        const extraCount = (note.listItemLinks || []).length - 1;
-                        const liveItem = firstLink.listItemId
-                          ? listItemById.get(firstLink.listItemId) ?? null
-                          : null;
-                        const liveList = liveItem
-                          ? listById.get(liveItem.listId) ?? null
-                          : firstLink.listId
-                            ? listById.get(firstLink.listId) ?? null
-                            : null;
-                        const iTitle =
-                          liveItem?.title || firstLink.itemTitle || "Untitled Item";
-                        const lTitle = liveList?.title || firstLink.listTitle;
-                        return onJumpToListItem && liveItem ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onJumpToListItem(liveItem.id);
-                            }}
-                            className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs hover:text-[var(--accent)] transition-colors cursor-pointer text-left"
-                            style={{ color: "var(--text-secondary)" }}
-                            title={`${iTitle}${lTitle ? ` · ${lTitle}` : ""}`}
-                          >
-                            <ListChecks
-                              className="w-3 h-3 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                            <span className="truncate">{iTitle}</span>
-                            {lTitle && (
-                              <span
-                                className="text-[11px] truncate max-w-[68px] shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                · {lTitle}
-                              </span>
-                            )}
-                            {extraCount > 0 && (
-                              <span
-                                className="text-[10px] font-mono shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                +{extraCount}
-                              </span>
-                            )}
-                          </button>
-                        ) : (
-                          <span
-                            className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            <ListChecks
-                              className="w-3 h-3 shrink-0"
-                              style={{ color: "var(--text-muted)" }}
-                            />
-                            <span className="truncate">{iTitle}</span>
-                            {lTitle && (
-                              <span
-                                className="text-[11px] truncate max-w-[68px] shrink-0"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                · {lTitle}
-                              </span>
-                            )}
-                          </span>
-                        );
-                      })()
-                    ) : secondColMode === "book_location" &&
-                      note.bookLink?.locationLabel ? (
-                      <span
-                        className="text-[11px] font-mono truncate"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {note.bookLink.locationLabel}
-                      </span>
-                    ) : noteNotebook ? (
-                      <button
-                        type="button"
-                        data-no-preview-promote="true"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSelectScope({
-                            kind: "notebook",
-                            notebookId: noteNotebook.id,
-                          });
-                        }}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          handleSelectScope(
-                            {
-                              kind: "notebook",
-                              notebookId: noteNotebook.id,
-                            },
-                            { preview: false },
-                          );
-                        }}
-                        className="inline-flex items-center gap-1.5 min-w-0 max-w-full text-xs hover:text-[var(--accent)] transition-colors cursor-pointer text-left"
-                        style={{ color: "var(--text-secondary)" }}
-                        title={`Open ${noteNotebook.name}`}
-                      >
-                        <DynamicIcon
-                          name={resolveNotebookIconName(noteNotebook.icon)}
-                          className="w-3 h-3 shrink-0"
-                          style={{ color: "var(--text-muted)" }}
-                        />
-                        <span className="truncate">{noteNotebook.name}</span>
-                      </button>
-                    ) : (
-                      <span
-                        className="text-xs opacity-60"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Unfiled
-                      </span>
-                    )}
-                  </div>
-                  )}
-
-                  {/* Column 3: Tags (unboxed zero-pill style) */}
-                  {visibleProps.tags && (
-                  <div
-                    className={`hidden lg:flex items-center gap-1.5 w-[150px] shrink-0 overflow-hidden ${
-                      visibleProps.wrapTitle ? "min-h-6" : ""
-                    }`}
-                  >
-                    {note.tags && note.tags.length > 0 ? (
-                      note.tags.slice(0, 3).map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedTag((prev) => (prev === tag ? "all" : tag));
-                          }}
-                          className="text-[11px] truncate hover:underline cursor-pointer"
-                          style={{
-                            color:
-                              selectedTag === tag
-                                ? "var(--accent)"
-                                : "var(--text-muted)",
-                          }}
-                        >
-                          #{tag}
-                        </button>
-                      ))
-                    ) : (
-                      <span
-                        className="text-[11px] opacity-40"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        —
-                      </span>
-                    )}
-                  </div>
-                  )}
-
-                  {/* Column 4: Words */}
-                  {visibleProps.words && (
-                  <span
-                    className={`hidden xl:flex items-center justify-end w-[72px] shrink-0 text-right text-[11px] font-mono tabular-nums ${
-                      visibleProps.wrapTitle ? "min-h-6" : ""
-                    }`}
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {words}w
-                  </span>
-                  )}
-
-                  {/* Column 5: Updated */}
-                  {visibleProps.updated && (
-                  <span
-                    className={`flex items-center justify-end w-[92px] shrink-0 text-right text-[11px] font-mono tabular-nums ${
-                      visibleProps.wrapTitle ? "min-h-6" : ""
-                    }`}
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {updatedDay}
-                  </span>
-                  )}
-
-                  {/* Column 6: Quick Row Actions */}
-                  <div
-                    className="w-[56px] shrink-0 flex items-center justify-end gap-0.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {note.archived ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            archiveNotePage(note.id, false, "promote");
-                            pushToast("Note restored", "success");
-                          }}
-                          title="Restore note"
-                          aria-label="Restore note"
-                          className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          style={{ color: "var(--accent)" }}
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteNotePage(note.id, "promote");
-                            pushToast("Note permanently deleted");
-                          }}
-                          title="Delete permanently"
-                          aria-label="Delete permanently"
-                          className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          style={{ color: "var(--danger)" }}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateEntry(note.id, { pinned: !note.pinned });
-                          }}
-                          title={note.pinned ? "Unpin note" : "Pin note"}
-                          aria-label={note.pinned ? "Unpin note" : "Pin note"}
-                          aria-pressed={Boolean(note.pinned)}
-                          className={`w-6 h-6 flex items-center justify-center rounded transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                            note.pinned
-                              ? "opacity-100"
-                              : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                          }`}
-                          style={{
-                            color: note.pinned
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
-                          }}
-                        >
-                          <Pin className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setFocusedNoteId(note.id);
-                            onOpenContextMenu({ kind: "entry", entry: note }, e);
-                          }}
-                          aria-label="Note actions"
-                          className="w-6 h-6 flex items-center justify-center rounded opacity-60 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          <MoreVertical className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
+                  note={note}
+                  anchorKey={anchorKey}
+                  secondColMode={secondColMode}
+                  wordCount={meta.wordCount}
+                  updatedDay={meta.updatedDay}
+                  notebookId={noteNotebook?.id ?? null}
+                  notebookName={noteNotebook?.name ?? null}
+                  notebookIcon={noteNotebook?.icon ?? null}
+                  parentTitle={
+                    parentNote ? parentNote.title || "Untitled Note" : null
+                  }
+                  showParentSubtitle={showRowParentSubtitle}
+                  subCount={directChildCounts.get(note.id) || 0}
+                  quote={listGroupContext?.quote}
+                  bookColInfo={linkMeta?.bookColInfo ?? null}
+                  listColInfo={linkMeta?.listColInfo ?? null}
+                  visibleProps={visibleProps}
+                  selectedTag={selectedTag}
+                  isSelected={isSelected}
+                  showCheckbox={selectionMode || isSelected}
+                  isBeingDragged={draggingNoteId === note.id}
+                  dropPosition={
+                    noteDropTarget?.noteId === note.id
+                      ? noteDropTarget.position
+                      : null
+                  }
+                  isKeyboardFocused={focusedRowNoteId === note.id}
+                  isIconPickerOpen={
+                    iconPickerTarget?.noteId === note.id &&
+                    iconPickerTarget.anchorKey === anchorKey
+                  }
+                  bulkIconCount={
+                    isSelected && bulkSelectedSize > 1 ? bulkSelectedSize : 0
+                  }
+                  onRegisterRef={handleRegisterNoteEl}
+                  onDragStartNote={handleItemDragStart}
+                  onDragEndNote={clearAllDragStates}
+                  onDragOverRow={handleListRowDragOver}
+                  onDragLeaveNote={handleItemDragLeave}
+                  onDropRow={handleListRowDrop}
+                  onClickNote={handleItemClick}
+                  onDoubleClickNote={handleItemDoubleClick}
+                  onContextMenuNote={handleItemContextMenu}
+                  onToggleSelect={toggleNoteSelection}
+                  onGripPointerDown={handleGripPointerDown}
+                  onGripPointerMove={handleGripPointerMove}
+                  onGripPointerUp={handleGripPointerUp}
+                  onGripPointerCancel={clearAllDragStates}
+                  onToggleIconPicker={handleToggleItemIconPicker}
+                  onCloseIconPicker={handleCloseItemIconPicker}
+                  onApplyNoteIcon={handleApplyNoteIcon}
+                  onDrillParent={handleDrillParentNote}
+                  onSelectNotebookScope={handleSelectNotebookFromRow}
+                  onJumpToBookLocation={onJumpToBookLocation}
+                  onJumpToListItem={onJumpToListItem}
+                  onToggleTagFilter={handleToggleTagFromRow}
+                  onTogglePinNote={handleTogglePinFromRow}
+                  onRestoreNote={handleRestoreArchivedNote}
+                  onDeleteNotePermanently={handleDeleteArchivedNote}
+                />
               );
             };
 
@@ -7257,6 +6737,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     setSortDir((d) => (d === "asc" ? "desc" : "asc"))
                   }
                   notebookMap={notebookMap}
+                  noteBodiesMap={noteBodiesMap}
+                  scrollContainerRef={mainScrollRef}
                   timeFormat={workspace.settings.timeFormat}
                   onOpenNote={handleOpenNoteById}
                   onUpdateNoteTags={(noteId, nextTags) =>
@@ -7359,8 +6841,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             if (effectiveScope.kind === "list_notes") {
               let remainingBudget = visibleLimit;
-              let expandedTotal = 0;
-              let expandedShown = 0;
 
               const listBatches = groupedListNotes.map((group) => {
                 const groupKey = `list:${group.key}`;
@@ -7368,14 +6848,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 if (isCollapsed) {
                   return { group, groupKey, isCollapsed, slice: [] as typeof group.notes };
                 }
-                expandedTotal += group.notes.length;
                 const take = Math.max(0, remainingBudget);
                 const slice = group.notes.slice(0, take);
                 remainingBudget = Math.max(0, remainingBudget - slice.length);
-                expandedShown += slice.length;
                 return { group, groupKey, isCollapsed, slice };
               });
-              const remainingListNotes = Math.max(0, expandedTotal - expandedShown);
 
               return (
                 <div className="space-y-4">
@@ -7556,40 +7033,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     );
                   })}
 
-                  {remainingListNotes > 0 && (
+                  {hasMoreVisibleNotes && (
                     <div
-                      className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <span className="font-mono tabular-nums">
-                        Showing {expandedShown} of {expandedTotal} visible notes
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setVisibleLimit((prev) => prev + NOTES_BATCH_SIZE)
-                          }
-                          className="h-8 px-3 rounded-lg border font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-primary)",
-                          }}
-                        >
-                          Show {Math.min(NOTES_BATCH_SIZE, remainingListNotes)} more (
-                          {remainingListNotes} remaining)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setVisibleLimit(expandedTotal)}
-                          className="h-8 px-2.5 rounded-lg text-xs font-medium hover:underline cursor-pointer"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          Show all
-                        </button>
-                      </div>
-                    </div>
+                      ref={loadMoreSentinelRef}
+                      className="h-4 w-full"
+                      aria-hidden="true"
+                    />
                   )}
                 </div>
               );
@@ -7597,8 +7046,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
             if (effectiveScope.kind === "book_notes") {
               let remainingBudget = visibleLimit;
-              let expandedTotal = 0;
-              let expandedShown = 0;
 
               const bookBatches = groupedBookNotes.map((group) => {
                 const groupKey = `book:${group.key}`;
@@ -7606,14 +7053,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 if (isCollapsed) {
                   return { group, groupKey, isCollapsed, slice: [] as Entry[] };
                 }
-                expandedTotal += group.notes.length;
                 const take = Math.max(0, remainingBudget);
                 const slice = group.notes.slice(0, take);
                 remainingBudget = Math.max(0, remainingBudget - slice.length);
-                expandedShown += slice.length;
                 return { group, groupKey, isCollapsed, slice };
               });
-              const remainingBookNotes = Math.max(0, expandedTotal - expandedShown);
 
               return (
                 <div className="space-y-4">
@@ -7807,40 +7251,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     );
                   })}
 
-                  {remainingBookNotes > 0 && (
+                  {hasMoreVisibleNotes && (
                     <div
-                      className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <span className="font-mono tabular-nums">
-                        Showing {expandedShown} of {expandedTotal} visible notes
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setVisibleLimit((prev) => prev + NOTES_BATCH_SIZE)
-                          }
-                          className="h-8 px-3 rounded-lg border font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-primary)",
-                          }}
-                        >
-                          Show {Math.min(NOTES_BATCH_SIZE, remainingBookNotes)} more (
-                          {remainingBookNotes} remaining)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setVisibleLimit(expandedTotal)}
-                          className="h-8 px-2.5 rounded-lg text-xs font-medium hover:underline cursor-pointer"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          Show all
-                        </button>
-                      </div>
-                    </div>
+                      ref={loadMoreSentinelRef}
+                      className="h-4 w-full"
+                      aria-hidden="true"
+                    />
                   )}
                 </div>
               );
@@ -7855,8 +7271,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 : [];
 
             let remainingBudget = visibleLimit;
-            let expandedTotal = 0;
-            let expandedShown = 0;
 
             const renderedSections = noteSections.map((sec) => {
               const isCollapsible = Boolean(sec.label);
@@ -7864,11 +7278,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
               if (isCollapsed) {
                 return { sec, isCollapsible, isCollapsed, slice: [] as Entry[] };
               }
-              expandedTotal += sec.notes.length;
               const take = Math.max(0, remainingBudget);
               const slice = sec.notes.slice(0, take);
               remainingBudget = Math.max(0, remainingBudget - slice.length);
-              expandedShown += slice.length;
               return { sec, isCollapsible, isCollapsed, slice };
             });
 
@@ -7885,24 +7297,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
             const isNbBookCollapsed = Boolean(collapsedGroups["nb:book-notes"]);
             let nbBookSlice: Entry[] = [];
             if (showNotebookBooks && !isNbBookCollapsed) {
-              expandedTotal += notebookBookNotes.length;
               const take = Math.max(0, remainingBudget);
               nbBookSlice = notebookBookNotes.slice(0, take);
               remainingBudget = Math.max(0, remainingBudget - nbBookSlice.length);
-              expandedShown += nbBookSlice.length;
             }
 
             const isNbListCollapsed = Boolean(collapsedGroups["nb:list-notes"]);
             let nbListSlice: Entry[] = [];
             if (showNotebookLists && !isNbListCollapsed) {
-              expandedTotal += notebookListNotes.length;
               const take = Math.max(0, remainingBudget);
               nbListSlice = notebookListNotes.slice(0, take);
               remainingBudget = Math.max(0, remainingBudget - nbListSlice.length);
-              expandedShown += nbListSlice.length;
             }
-
-            const remainingSectionNotes = Math.max(0, expandedTotal - expandedShown);
 
             return (
               <div className="space-y-6">
@@ -8348,40 +7754,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     </section>
                   )}
 
-                  {remainingSectionNotes > 0 && (
+                  {hasMoreVisibleNotes && (
                     <div
-                      className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <span className="font-mono tabular-nums">
-                        Showing {expandedShown} of {expandedTotal} visible notes
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setVisibleLimit((prev) => prev + NOTES_BATCH_SIZE)
-                          }
-                          className="h-8 px-3 rounded-lg border font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-surface)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-primary)",
-                          }}
-                        >
-                          Show {Math.min(NOTES_BATCH_SIZE, remainingSectionNotes)} more (
-                          {remainingSectionNotes} remaining)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setVisibleLimit(expandedTotal)}
-                          className="h-8 px-2.5 rounded-lg text-xs font-medium hover:underline cursor-pointer"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          Show all
-                        </button>
-                      </div>
-                    </div>
+                      ref={loadMoreSentinelRef}
+                      className="h-4 w-full"
+                      aria-hidden="true"
+                    />
                   )}
                 </div>
               </div>

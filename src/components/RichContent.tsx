@@ -95,10 +95,20 @@ function sanitizeTableStyle(rawStyle: string, tagName: string): string {
   return safeDecls.join('; ');
 }
 
+const RICH_HTML_CACHE_LIMIT = 400;
+const richHtmlCache = new Map<string, { html: string; hasTable: boolean }>();
+
 function processRichHtml(rawHtml: string): { html: string; hasTable: boolean } {
   if (!rawHtml || !rawHtml.trim()) return { html: '', hasTable: false };
   if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
     return { html: rawHtml, hasTable: /<table\b/i.test(rawHtml) };
+  }
+
+  const cached = richHtmlCache.get(rawHtml);
+  if (cached) {
+    richHtmlCache.delete(rawHtml);
+    richHtmlCache.set(rawHtml, cached);
+    return cached;
   }
 
   try {
@@ -294,10 +304,16 @@ function processRichHtml(rawHtml: string): { html: string; hasTable: boolean } {
       }
     });
 
-    return {
+    const result = {
       html: doc.body.innerHTML,
       hasTable: tables.length > 0,
     };
+    if (richHtmlCache.size >= RICH_HTML_CACHE_LIMIT) {
+      const oldest = richHtmlCache.keys().next().value;
+      if (oldest !== undefined) richHtmlCache.delete(oldest);
+    }
+    richHtmlCache.set(rawHtml, result);
+    return result;
   } catch {
     return { html: rawHtml, hasTable: /<table\b/i.test(rawHtml) };
   }
@@ -310,7 +326,7 @@ interface RichContentProps {
   onTimestampClick?: (seconds: number) => void;
 }
 
-export const RichContent: React.FC<RichContentProps> = ({
+export const RichContent: React.FC<RichContentProps> = React.memo(({
   html,
   className = '',
   fade = false,
@@ -372,4 +388,4 @@ export const RichContent: React.FC<RichContentProps> = ({
       dangerouslySetInnerHTML={{ __html: processed }}
     />
   );
-};
+});

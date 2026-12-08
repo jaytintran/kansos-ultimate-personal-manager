@@ -105,6 +105,8 @@ interface AiVaultPrefs {
   pinnedScopeKeys: string[];
   openTabIds: string[];
   activeTabKey: string | null;
+  previewTabKey: string | null;
+  previewAnchorKey: string | null;
   splitChatId: string | null;
   expandedFolders: Record<string, boolean>;
 }
@@ -123,6 +125,8 @@ const DEFAULT_PREFS: AiVaultPrefs = {
   pinnedScopeKeys: [],
   openTabIds: [],
   activeTabKey: null,
+  previewTabKey: null,
+  previewAnchorKey: null,
   splitChatId: null,
   expandedFolders: {},
 };
@@ -137,6 +141,34 @@ function loadPrefs(): AiVaultPrefs {
       readerFont?: "sans" | "serif" | "mono";
       readerWidth?: "normal" | "wide";
     };
+    const pinnedScopeKeys = Array.isArray(parsed.pinnedScopeKeys)
+      ? parsed.pinnedScopeKeys
+      : [];
+    const openTabIds = Array.isArray(parsed.openTabIds)
+      ? parsed.openTabIds
+      : [];
+    const rawPreview =
+      typeof parsed.previewTabKey === "string" && parsed.previewTabKey
+        ? parsed.previewTabKey
+        : null;
+    let previewTabKey: string | null = null;
+    if (rawPreview) {
+      if (isAiVaultScopeTabKey(rawPreview)) {
+        previewTabKey = pinnedScopeKeys.includes(rawPreview) ? null : rawPreview;
+      } else {
+        previewTabKey = openTabIds.includes(rawPreview) ? null : rawPreview;
+      }
+    }
+    const rawAnchor =
+      typeof parsed.previewAnchorKey === "string" && parsed.previewAnchorKey
+        ? parsed.previewAnchorKey
+        : null;
+    const previewAnchorKey =
+      previewTabKey &&
+      rawAnchor &&
+      (pinnedScopeKeys.includes(rawAnchor) || openTabIds.includes(rawAnchor))
+        ? rawAnchor
+        : null;
     const candidateActiveTabKey =
       parsed.activeTabKey !== undefined
         ? parsed.activeTabKey
@@ -145,11 +177,11 @@ function loadPrefs(): AiVaultPrefs {
       ...DEFAULT_PREFS,
       ...parsed,
       displayPrefs: migrateLegacyAiDisplayPrefs(parsed),
-      pinnedScopeKeys: Array.isArray(parsed.pinnedScopeKeys)
-        ? parsed.pinnedScopeKeys
-        : [],
-      openTabIds: Array.isArray(parsed.openTabIds) ? parsed.openTabIds : [],
+      pinnedScopeKeys,
+      openTabIds,
       activeTabKey: candidateActiveTabKey,
+      previewTabKey,
+      previewAnchorKey,
       splitChatId: parsed.splitChatId ?? null,
       groupBy: parsed.groupBy ?? "none",
       expandedFolders:
@@ -294,6 +326,15 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const allBooks = useMemo(() => workspace.books || [], [workspace.books]);
 
   const [prefs, setPrefs] = useState<AiVaultPrefs>(loadPrefs);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
+  const isDesktopViewportRef = useRef(isDesktopViewport);
+  isDesktopViewportRef.current = isDesktopViewport;
   const [scope, setScope] = useState<AiVaultScope>({ kind: "all" });
   const [isWorkspaceTab, setIsWorkspaceTab] = useState(false);
 
@@ -370,6 +411,53 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [],
   );
 
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const handleChange = () => {
+      setIsDesktopViewport(mq.matches);
+      if (!mq.matches) {
+        updatePrefs((prev) => {
+          const currPreview = prev.previewTabKey;
+          if (!currPreview) return prev;
+          if (isAiVaultScopeTabKey(currPreview)) {
+            return {
+              ...prev,
+              previewTabKey: null,
+              previewAnchorKey: null,
+              activeTabKey:
+                prev.activeTabKey === currPreview ? null : prev.activeTabKey,
+            };
+          }
+          if (prev.openTabIds.includes(currPreview)) {
+            return { ...prev, previewTabKey: null, previewAnchorKey: null };
+          }
+          const anchorIdx = prev.previewAnchorKey
+            ? prev.openTabIds.indexOf(prev.previewAnchorKey)
+            : -1;
+          const nextOpen =
+            anchorIdx >= 0
+              ? [
+                  ...prev.openTabIds.slice(0, anchorIdx + 1),
+                  currPreview,
+                  ...prev.openTabIds.slice(anchorIdx + 1),
+                ]
+              : [...prev.openTabIds, currPreview];
+          return {
+            ...prev,
+            openTabIds: nextOpen.slice(-12),
+            previewTabKey: null,
+            previewAnchorKey: null,
+          };
+        });
+      }
+    };
+    mq.addEventListener("change", handleChange);
+    return () => mq.removeEventListener("change", handleChange);
+  }, [updatePrefs]);
+
   const refreshBodiesCache = useCallback(async () => {
     const all = await aiVaultDb.getAllBodies();
     const map = new Map<string, AiChatBodyRecord>();
@@ -425,12 +513,97 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [folders],
   );
 
+  // Reconcile open tabs & preview tab with live chats/folders
+  useEffect(() => {
+    updatePrefs((prev) => {
+      let changed = false;
+      const validOpen = prev.openTabIds.filter((id) => chatById.has(id));
+      if (validOpen.length !== prev.openTabIds.length) changed = true;
+
+      let nextPreview = prev.previewTabKey;
+      let nextAnchor = prev.previewAnchorKey;
+      if (nextPreview) {
+        const parsedPreviewScope = parseAiVaultScopeTabKey(nextPreview);
+        const scopeInvalid =
+          parsedPreviewScope &&
+          parsedPreviewScope.kind === "folder" &&
+          !folderById.has(parsedPreviewScope.folderId);
+        const alreadyPermanent = parsedPreviewScope
+          ? prev.pinnedScopeKeys.includes(nextPreview)
+          : validOpen.includes(nextPreview);
+        const chatMissing = !parsedPreviewScope && !chatById.has(nextPreview);
+        if (scopeInvalid || alreadyPermanent || chatMissing) {
+          nextPreview = null;
+          nextAnchor = null;
+          changed = true;
+        }
+      }
+
+      if (
+        nextAnchor &&
+        !prev.pinnedScopeKeys.includes(nextAnchor) &&
+        !validOpen.includes(nextAnchor)
+      ) {
+        nextAnchor = null;
+        changed = true;
+      }
+
+      let nextActive = prev.activeTabKey;
+      if (nextActive) {
+        const parsedActiveScope = parseAiVaultScopeTabKey(nextActive);
+        if (parsedActiveScope) {
+          const scopeDeleted =
+            parsedActiveScope.kind === "folder" &&
+            !folderById.has(parsedActiveScope.folderId);
+          const scopeStillVisible =
+            !scopeDeleted &&
+            (prev.pinnedScopeKeys.includes(nextActive) ||
+              nextPreview === nextActive);
+          if (!scopeStillVisible) {
+            nextActive = null;
+            changed = true;
+          }
+        } else if (!validOpen.includes(nextActive) && nextPreview !== nextActive) {
+          nextActive =
+            validOpen[validOpen.length - 1] ??
+            prev.pinnedScopeKeys[prev.pinnedScopeKeys.length - 1] ??
+            null;
+          changed = true;
+        }
+      }
+
+      let nextSplit = prev.splitChatId;
+      if (nextSplit && (!validOpen.includes(nextSplit) || nextSplit === nextActive)) {
+        nextSplit = null;
+        changed = true;
+      }
+
+      if (!changed) return prev;
+      return {
+        ...prev,
+        openTabIds: validOpen,
+        previewTabKey: nextPreview,
+        previewAnchorKey: nextAnchor,
+        activeTabKey: nextActive,
+        splitChatId: nextSplit,
+      };
+    });
+  }, [chatById, folderById, updatePrefs]);
+
   const openChats = useMemo(
     () =>
       prefs.openTabIds
         .map((id) => chatById.get(id))
         .filter((c): c is AiChatRecord => Boolean(c)),
     [prefs.openTabIds, chatById],
+  );
+
+  const previewChat = useMemo(
+    () =>
+      prefs.previewTabKey && !isAiVaultScopeTabKey(prefs.previewTabKey)
+        ? chatById.get(prefs.previewTabKey) ?? null
+        : null,
+    [prefs.previewTabKey, chatById],
   );
 
   const activeChat = useMemo(() => {
@@ -448,7 +621,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     return chatById.get(prefs.splitChatId) ?? null;
   }, [activeChat, prefs.splitChatId, prefs.openTabIds, chatById]);
 
-  // Effective scope shown on the main canvas (either a pinned scope tab or current sidebar scope)
+  // Effective scope shown on the main canvas (either a pinned/preview scope tab or current sidebar scope)
   const pinnedTabScope = useMemo(
     () => parseAiVaultScopeTabKey(prefs.activeTabKey),
     [prefs.activeTabKey],
@@ -510,15 +683,28 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     setScope(snap.scope);
     setIsWorkspaceTab(false);
     updatePrefs((prev) => {
-      const validTab =
-        snap.activeTabKey &&
-        (isAiVaultScopeTabKey(snap.activeTabKey) ||
-          prev.openTabIds.includes(snap.activeTabKey))
-          ? snap.activeTabKey
-          : null;
-      return { ...prev, activeTabKey: validTab };
+      const target = snap.activeTabKey;
+      if (!target) {
+        return { ...prev, activeTabKey: null };
+      }
+      if (isAiVaultScopeTabKey(target)) {
+        if (prev.pinnedScopeKeys.includes(target)) {
+          return { ...prev, activeTabKey: target };
+        }
+        if (isDesktopViewportRef.current) {
+          return { ...prev, previewTabKey: target, activeTabKey: target };
+        }
+        return { ...prev, activeTabKey: null };
+      }
+      if (prev.openTabIds.includes(target)) {
+        return { ...prev, activeTabKey: target };
+      }
+      if (isDesktopViewportRef.current && chatById.has(target)) {
+        return { ...prev, previewTabKey: target, activeTabKey: target };
+      }
+      return { ...prev, activeTabKey: null };
     });
-  }, [navHistoryIdx, navHistory, updatePrefs]);
+  }, [navHistoryIdx, navHistory, updatePrefs, chatById]);
 
   const handleGoForward = useCallback(() => {
     if (navHistoryIdx >= navHistory.length - 1) return;
@@ -530,15 +716,28 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     setScope(snap.scope);
     setIsWorkspaceTab(false);
     updatePrefs((prev) => {
-      const validTab =
-        snap.activeTabKey &&
-        (isAiVaultScopeTabKey(snap.activeTabKey) ||
-          prev.openTabIds.includes(snap.activeTabKey))
-          ? snap.activeTabKey
-          : null;
-      return { ...prev, activeTabKey: validTab };
+      const target = snap.activeTabKey;
+      if (!target) {
+        return { ...prev, activeTabKey: null };
+      }
+      if (isAiVaultScopeTabKey(target)) {
+        if (prev.pinnedScopeKeys.includes(target)) {
+          return { ...prev, activeTabKey: target };
+        }
+        if (isDesktopViewportRef.current) {
+          return { ...prev, previewTabKey: target, activeTabKey: target };
+        }
+        return { ...prev, activeTabKey: null };
+      }
+      if (prev.openTabIds.includes(target)) {
+        return { ...prev, activeTabKey: target };
+      }
+      if (isDesktopViewportRef.current && chatById.has(target)) {
+        return { ...prev, previewTabKey: target, activeTabKey: target };
+      }
+      return { ...prev, activeTabKey: null };
     });
-  }, [navHistoryIdx, navHistory, updatePrefs]);
+  }, [navHistoryIdx, navHistory, updatePrefs, chatById]);
 
   // Auto-expand ancestor folders when active conversation tab changes
   useEffect(() => {
@@ -578,39 +777,220 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const openChatTab = useCallback(
-    (chatId: string, options?: { activate?: boolean }) => {
-      const shouldActivate = options?.activate !== false;
+  const resolvePreviewAnchorFromPrefs = useCallback(
+    (prev: AiVaultPrefs): string | null => {
+      const currActive = prev.activeTabKey;
+      const currPreview = prev.previewTabKey;
+      if (
+        currActive &&
+        currActive !== currPreview &&
+        (prev.pinnedScopeKeys.includes(currActive) ||
+          prev.openTabIds.includes(currActive))
+      ) {
+        return currActive;
+      }
+      const existingAnchor = prev.previewAnchorKey;
+      if (
+        existingAnchor &&
+        (prev.pinnedScopeKeys.includes(existingAnchor) ||
+          prev.openTabIds.includes(existingAnchor))
+      ) {
+        return existingAnchor;
+      }
+      return null;
+    },
+    [],
+  );
+
+  const promoteAiPreviewTab = useCallback(
+    (targetKey?: string | null) => {
       updatePrefs((prev) => {
-        const nextTabs = prev.openTabIds.includes(chatId)
-          ? prev.openTabIds
-          : [...prev.openTabIds, chatId].slice(-12);
+        const keyToPromote = targetKey ?? prev.previewTabKey;
+        if (!keyToPromote || keyToPromote !== prev.previewTabKey) return prev;
+        const anchor = prev.previewAnchorKey;
+
+        if (isAiVaultScopeTabKey(keyToPromote)) {
+          const parsed = parseAiVaultScopeTabKey(keyToPromote);
+          if (!parsed) {
+            return { ...prev, previewTabKey: null, previewAnchorKey: null };
+          }
+          if (parsed.kind === "folder" && !folderById.has(parsed.folderId)) {
+            return { ...prev, previewTabKey: null, previewAnchorKey: null };
+          }
+          const nextPinned = prev.pinnedScopeKeys.includes(keyToPromote)
+            ? prev.pinnedScopeKeys
+            : [...prev.pinnedScopeKeys, keyToPromote].slice(-8);
+          return {
+            ...prev,
+            pinnedScopeKeys: nextPinned,
+            previewTabKey: null,
+            previewAnchorKey: null,
+          };
+        }
+
+        if (!chatById.has(keyToPromote)) {
+          return { ...prev, previewTabKey: null, previewAnchorKey: null };
+        }
+        if (prev.openTabIds.includes(keyToPromote)) {
+          return { ...prev, previewTabKey: null, previewAnchorKey: null };
+        }
+        const anchorIdx = anchor ? prev.openTabIds.indexOf(anchor) : -1;
+        const inserted =
+          anchorIdx >= 0
+            ? [
+                ...prev.openTabIds.slice(0, anchorIdx + 1),
+                keyToPromote,
+                ...prev.openTabIds.slice(anchorIdx + 1),
+              ]
+            : [...prev.openTabIds, keyToPromote];
         return {
           ...prev,
-          openTabIds: nextTabs,
-          activeTabKey: shouldActivate ? chatId : prev.activeTabKey,
-          splitChatId:
-            shouldActivate && prev.splitChatId === chatId
-              ? null
-              : prev.splitChatId,
+          openTabIds: inserted.slice(-12),
+          previewTabKey: null,
+          previewAnchorKey: null,
         };
       });
+    },
+    [updatePrefs, folderById, chatById],
+  );
+
+  const promoteBrowserPreviewIfActive = useCallback(() => {
+    const curr = prefsRef.current;
+    if (
+      curr.previewTabKey &&
+      curr.activeTabKey === curr.previewTabKey &&
+      isAiVaultScopeTabKey(curr.previewTabKey)
+    ) {
+      promoteAiPreviewTab(curr.previewTabKey);
+    }
+  }, [promoteAiPreviewTab]);
+
+  const openChatTab = useCallback(
+    (chatId: string, options?: { activate?: boolean; preview?: boolean }) => {
+      if (!chatById.has(chatId)) return;
+      const shouldActivate = options?.activate !== false;
+      updatePrefs((prev) => {
+        // Background Ctrl+Click: open/keep permanent without activating or disturbing preview tab
+        if (!shouldActivate) {
+          const isPromoting = prev.previewTabKey === chatId;
+          const nextTabs = prev.openTabIds.includes(chatId)
+            ? prev.openTabIds
+            : [...prev.openTabIds, chatId].slice(-12);
+          return {
+            ...prev,
+            openTabIds: nextTabs,
+            previewTabKey: isPromoting ? null : prev.previewTabKey,
+            previewAnchorKey: isPromoting ? null : prev.previewAnchorKey,
+          };
+        }
+
+        // Already permanent: focus without disturbing any active preview tab
+        if (prev.openTabIds.includes(chatId)) {
+          return {
+            ...prev,
+            activeTabKey: chatId,
+            splitChatId: prev.splitChatId === chatId ? null : prev.splitChatId,
+          };
+        }
+
+        // Desktop single-click / previewable navigation: open/replace shared reusable preview tab
+        if (isDesktopViewportRef.current && options?.preview !== false) {
+          const anchor = resolvePreviewAnchorFromPrefs(prev);
+          return {
+            ...prev,
+            previewTabKey: chatId,
+            previewAnchorKey: anchor,
+            activeTabKey: chatId,
+            splitChatId: prev.splitChatId === chatId ? null : prev.splitChatId,
+          };
+        }
+
+        // Double-click, external jump, new chat, or mobile: open/promote permanent tab
+        const wasPreviewing = prev.previewTabKey === chatId;
+        const anchor = prev.previewAnchorKey;
+        const anchorIdx = wasPreviewing && anchor ? prev.openTabIds.indexOf(anchor) : -1;
+        const nextTabs =
+          anchorIdx >= 0
+            ? [
+                ...prev.openTabIds.slice(0, anchorIdx + 1),
+                chatId,
+                ...prev.openTabIds.slice(anchorIdx + 1),
+              ]
+            : [...prev.openTabIds, chatId];
+        return {
+          ...prev,
+          openTabIds: nextTabs.slice(-12),
+          previewTabKey: wasPreviewing ? null : prev.previewTabKey,
+          previewAnchorKey: wasPreviewing ? null : prev.previewAnchorKey,
+          activeTabKey: chatId,
+          splitChatId: prev.splitChatId === chatId ? null : prev.splitChatId,
+        };
+      });
+
       if (shouldActivate) {
         setIsWorkspaceTab(false);
       } else {
         pushToast("Opened in background tab", "neutral");
       }
     },
-    [updatePrefs, pushToast],
+    [chatById, updatePrefs, resolvePreviewAnchorFromPrefs, pushToast],
+  );
+
+  const handlePinScopeTab = useCallback(
+    (targetScope: AiVaultScope) => {
+      const tabKey = makeAiVaultScopeTabKey(targetScope);
+      setScope(targetScope);
+      setIsWorkspaceTab(false);
+      updatePrefs((prev) => {
+        const isPromoting = prev.previewTabKey === tabKey;
+        const nextPinned = prev.pinnedScopeKeys.includes(tabKey)
+          ? prev.pinnedScopeKeys
+          : [...prev.pinnedScopeKeys, tabKey].slice(-8);
+        return {
+          ...prev,
+          pinnedScopeKeys: nextPinned,
+          previewTabKey: isPromoting ? null : prev.previewTabKey,
+          previewAnchorKey: isPromoting ? null : prev.previewAnchorKey,
+          activeTabKey: tabKey,
+        };
+      });
+      pushToast(`Pinned "${getScopeLabel(targetScope, folders)}" tab`, "success");
+    },
+    [updatePrefs, folders, pushToast],
   );
 
   const handleSelectScope = useCallback(
-    (nextScope: AiVaultScope) => {
+    (
+      nextScope: AiVaultScope,
+      options?: { preview?: boolean; newTab?: boolean },
+    ) => {
+      const tabKey = makeAiVaultScopeTabKey(nextScope);
+      if (options?.newTab) {
+        handlePinScopeTab(nextScope);
+        return;
+      }
+
       setScope(nextScope);
       setIsWorkspaceTab(false);
+
+      if (prefsRef.current.pinnedScopeKeys.includes(tabKey)) {
+        updatePrefs({ activeTabKey: tabKey });
+        return;
+      }
+
+      if (isDesktopViewportRef.current && options?.preview !== false) {
+        updatePrefs((prev) => ({
+          ...prev,
+          previewAnchorKey: resolvePreviewAnchorFromPrefs(prev),
+          previewTabKey: tabKey,
+          activeTabKey: tabKey,
+        }));
+        return;
+      }
+
       updatePrefs({ activeTabKey: null });
     },
-    [updatePrefs],
+    [handlePinScopeTab, updatePrefs, resolvePreviewAnchorFromPrefs],
   );
 
   useBackHandler(filterPopoverOpen, BACK_PRIORITY.POPOVER, () => {
@@ -660,29 +1040,32 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     },
   );
 
-  const handlePinScopeTab = useCallback(
-    (targetScope: AiVaultScope) => {
-      const tabKey = makeAiVaultScopeTabKey(targetScope);
-      setIsWorkspaceTab(false);
-      updatePrefs((prev) => {
-        const nextPinned = prev.pinnedScopeKeys.includes(tabKey)
-          ? prev.pinnedScopeKeys
-          : [...prev.pinnedScopeKeys, tabKey].slice(-8);
-        return {
-          ...prev,
-          pinnedScopeKeys: nextPinned,
-          activeTabKey: tabKey,
-        };
-      });
-      pushToast(`Pinned "${getScopeLabel(targetScope, folders)}" tab`, "success");
-    },
-    [updatePrefs, folders, pushToast],
-  );
-
   const handleCloseTab = useCallback(
     (tabKey: string) => {
-      if (isAiVaultScopeTabKey(tabKey)) {
-        updatePrefs((prev) => {
+      updatePrefs((prev) => {
+        if (prev.previewTabKey === tabKey) {
+          let nextActive = prev.activeTabKey;
+          if (prev.activeTabKey === tabKey) {
+            const anchor = prev.previewAnchorKey;
+            const anchorValid =
+              anchor &&
+              (prev.pinnedScopeKeys.includes(anchor) ||
+                prev.openTabIds.includes(anchor));
+            nextActive = anchorValid
+              ? anchor
+              : prev.openTabIds[prev.openTabIds.length - 1] ??
+                prev.pinnedScopeKeys[prev.pinnedScopeKeys.length - 1] ??
+                null;
+          }
+          return {
+            ...prev,
+            previewTabKey: null,
+            previewAnchorKey: null,
+            activeTabKey: nextActive,
+          };
+        }
+
+        if (isAiVaultScopeTabKey(tabKey)) {
           const remainingPinned = prev.pinnedScopeKeys.filter(
             (k) => k !== tabKey,
           );
@@ -696,13 +1079,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           return {
             ...prev,
             pinnedScopeKeys: remainingPinned,
+            previewAnchorKey:
+              prev.previewAnchorKey === tabKey ? null : prev.previewAnchorKey,
             activeTabKey: nextActive,
           };
-        });
-        return;
-      }
+        }
 
-      updatePrefs((prev) => {
         const remaining = prev.openTabIds.filter((id) => id !== tabKey);
         const nextActive =
           prev.activeTabKey === tabKey
@@ -715,6 +1097,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         return {
           ...prev,
           openTabIds: remaining,
+          previewAnchorKey:
+            prev.previewAnchorKey === tabKey ? null : prev.previewAnchorKey,
           activeTabKey: nextActive,
           splitChatId: nextSplit,
         };
@@ -735,6 +1119,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           const otherId = prev.openTabIds.find((id) => id !== activeId) ?? null;
           return { ...prev, splitChatId: otherId };
         }
+        const isPromoting = prev.previewTabKey === targetChatId;
         const nextTabs = prev.openTabIds.includes(targetChatId)
           ? prev.openTabIds
           : [...prev.openTabIds, targetChatId].slice(-12);
@@ -746,16 +1131,26 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           return {
             ...prev,
             openTabIds: nextTabs,
+            previewTabKey: isPromoting ? null : prev.previewTabKey,
+            previewAnchorKey: isPromoting ? null : prev.previewAnchorKey,
             activeTabKey: targetChatId,
             splitChatId: null,
           };
         }
         if (activeId === targetChatId) {
-          return { ...prev, openTabIds: nextTabs, splitChatId: null };
+          return {
+            ...prev,
+            openTabIds: nextTabs,
+            previewTabKey: isPromoting ? null : prev.previewTabKey,
+            previewAnchorKey: isPromoting ? null : prev.previewAnchorKey,
+            splitChatId: null,
+          };
         }
         return {
           ...prev,
           openTabIds: nextTabs,
+          previewTabKey: isPromoting ? null : prev.previewTabKey,
+          previewAnchorKey: isPromoting ? null : prev.previewAnchorKey,
           splitChatId: prev.splitChatId === targetChatId ? null : targetChatId,
         };
       });
@@ -767,7 +1162,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   useEffect(() => {
     if (!aiVaultJumpRequest) return;
     if (chatById.has(aiVaultJumpRequest.chatId)) {
-      openChatTab(aiVaultJumpRequest.chatId);
+      openChatTab(aiVaultJumpRequest.chatId, { activate: true, preview: false });
     }
   }, [aiVaultJumpRequest, chatById, openChatTab]);
 
@@ -860,7 +1255,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         updatedAt: created.updatedAt,
       });
       emitSyncBodyDirty("ai", created.id);
-      openChatTab(created.id);
+      openChatTab(created.id, { activate: true, preview: false });
     },
     [addAiChat, displayScope, openChatTab],
   );
@@ -1183,7 +1578,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         const picked = orderedVisibleChats[focusedRowIndex];
         if (picked) {
           e.preventDefault();
-          openChatTab(picked.id, { activate: !(e.ctrlKey || e.metaKey) });
+          openChatTab(picked.id, {
+            activate: !(e.ctrlKey || e.metaKey),
+            preview: !(e.ctrlKey || e.metaKey),
+          });
         }
       } else if (e.key === "Escape" && focusedRowIndex >= 0) {
         setFocusedRowIndex(-1);
@@ -1291,7 +1689,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         previewPrompt: stats.previewPrompt,
       });
       setReimportChat(null);
-      openChatTab(reimportChat.id);
+      openChatTab(reimportChat.id, { activate: true, preview: false });
       void refreshBodiesCache();
       pushToast("Transcript updated", "success");
       return;
@@ -1332,7 +1730,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
     void refreshBodiesCache();
     if (items.length === 1 && lastCreatedId) {
-      openChatTab(lastCreatedId);
+      openChatTab(lastCreatedId, { activate: true, preview: false });
       pushToast("Saved AI conversation", "success");
     } else if (items.length > 1) {
       pushToast(`Imported ${items.length} AI conversations`, "success");
@@ -1375,6 +1773,36 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [updateAiChat, refreshBodiesCache, pushToast],
   );
 
+  const handleReaderUpdateChatMeta = useCallback(
+    (chatId: string, patch: Partial<AiChatRecord>) => {
+      updateAiChat(chatId, patch);
+      if (prefsRef.current.previewTabKey === chatId) {
+        promoteAiPreviewTab(chatId);
+      }
+    },
+    [updateAiChat, promoteAiPreviewTab],
+  );
+
+  const handleReaderToggleNoteLink = useCallback(
+    (chatId: string, noteId: string) => {
+      toggleAiChatNoteLink(chatId, noteId);
+      if (prefsRef.current.previewTabKey === chatId) {
+        promoteAiPreviewTab(chatId);
+      }
+    },
+    [toggleAiChatNoteLink, promoteAiPreviewTab],
+  );
+
+  const handleReaderToggleBookLink = useCallback(
+    (chatId: string, bookId: string) => {
+      toggleAiChatBookLink(chatId, bookId);
+      if (prefsRef.current.previewTabKey === chatId) {
+        promoteAiPreviewTab(chatId);
+      }
+    },
+    [toggleAiChatBookLink, promoteAiPreviewTab],
+  );
+
   const handleSendToNote = useCallback(
     (
       chat: AiChatRecord,
@@ -1382,6 +1810,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       customTitle?: string,
       customHtml?: string,
     ) => {
+      if (prefsRef.current.previewTabKey === chat.id) {
+        promoteAiPreviewTab(chat.id);
+      }
       const noteTitle =
         (customTitle || "").trim() ||
         chat.title.trim() ||
@@ -1396,7 +1827,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       toggleAiChatNoteLink(chat.id, createdNote.id);
       pushToast("Saved to Notes and linked", "success");
     },
-    [addNotePage, toggleAiChatNoteLink, pushToast],
+    [addNotePage, toggleAiChatNoteLink, pushToast, promoteAiPreviewTab],
   );
 
   const handleSendChatToNoteFromHome = useCallback(
@@ -1548,7 +1979,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   useEffect(() => {
     if (!contextHandlersRef) return;
     contextHandlersRef.current = {
-      openChatTab: (chatId) => openChatTab(chatId, { activate: true }),
+      openChatTab: (chatId) =>
+        openChatTab(chatId, { activate: true, preview: false }),
       toggleSplitChat: (chatId) => handleToggleSplitChat(chatId),
       pinScopeTab: handlePinScopeTab,
       appendMarkdown: (chat) => {
@@ -1746,6 +2178,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 key={folder.id}
                 role="button"
                 tabIndex={0}
+                data-no-preview-promote="true"
                 onClick={(e) => {
                   if (e.ctrlKey || e.metaKey) {
                     e.preventDefault();
@@ -1753,6 +2186,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   } else {
                     handleSelectScope({ kind: "folder", folderId: folder.id });
                   }
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  handlePinScopeTab({ kind: "folder", folderId: folder.id });
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -1854,6 +2291,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     return (
       <div
         key={chat.id}
+        data-no-preview-promote="true"
         draggable={!isMultiSelectActive}
         onDragStart={(e) => {
           if (isMultiSelectActive) return;
@@ -1866,7 +2304,15 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             toggleChatSelection(chat.id, e.shiftKey);
             return;
           }
-          openChatTab(chat.id, { activate: !(e.ctrlKey || e.metaKey) });
+          openChatTab(chat.id, {
+            activate: !(e.ctrlKey || e.metaKey),
+            preview: !(e.ctrlKey || e.metaKey),
+          });
+        }}
+        onDoubleClick={(e) => {
+          if (isMultiSelectActive || e.shiftKey) return;
+          e.stopPropagation();
+          openChatTab(chat.id, { activate: true, preview: false });
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -2023,6 +2469,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         key={chat.id}
         role="button"
         tabIndex={0}
+        data-no-preview-promote="true"
         draggable={!isMultiSelectActive}
         onDragStart={(e) => {
           if (isMultiSelectActive) return;
@@ -2035,12 +2482,23 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             toggleChatSelection(chat.id, e.shiftKey);
             return;
           }
-          openChatTab(chat.id, { activate: !(e.ctrlKey || e.metaKey) });
+          openChatTab(chat.id, {
+            activate: !(e.ctrlKey || e.metaKey),
+            preview: !(e.ctrlKey || e.metaKey),
+          });
+        }}
+        onDoubleClick={(e) => {
+          if (isMultiSelectActive || e.shiftKey) return;
+          e.stopPropagation();
+          openChatTab(chat.id, { activate: true, preview: false });
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            openChatTab(chat.id, { activate: !(e.ctrlKey || e.metaKey) });
+            openChatTab(chat.id, {
+              activate: !(e.ctrlKey || e.metaKey),
+              preview: !(e.ctrlKey || e.metaKey),
+            });
           }
         }}
         onContextMenu={(e) => {
@@ -2178,33 +2636,51 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           openChats={openChats}
           foldersById={folderById}
           activeTabKey={prefs.activeTabKey}
+          previewTabKey={prefs.previewTabKey}
+          previewChat={previewChat}
+          previewAnchorKey={prefs.previewAnchorKey}
           splitChatId={splitChat?.id ?? null}
           isWorkspaceActive={isWorkspaceTab}
           onSelectWorkspace={() => setIsWorkspaceTab(true)}
           onSelectTab={(tabKey) => {
             setIsWorkspaceTab(false);
-            if (isAiVaultScopeTabKey(tabKey)) {
+            if (
+              isAiVaultScopeTabKey(tabKey) ||
+              prefsRef.current.previewTabKey === tabKey
+            ) {
               updatePrefs({ activeTabKey: tabKey });
             } else {
-              openChatTab(tabKey, { activate: true });
+              openChatTab(tabKey, { activate: true, preview: false });
             }
           }}
+          onPromotePreviewTab={promoteAiPreviewTab}
           onCloseTab={handleCloseTab}
           onCloseOtherTabs={(keepId) =>
-            updatePrefs({
-              openTabIds: [keepId],
-              activeTabKey: keepId,
-              splitChatId: null,
-            })
-          }
-          onCloseAllTabs={() =>
             updatePrefs((prev) => ({
               ...prev,
-              openTabIds: [],
-              activeTabKey:
-                prev.pinnedScopeKeys[prev.pinnedScopeKeys.length - 1] ?? null,
+              openTabIds: [keepId],
+              previewTabKey:
+                prev.previewTabKey === keepId ? null : prev.previewTabKey,
+              previewAnchorKey:
+                prev.previewTabKey === keepId ? null : prev.previewAnchorKey,
+              activeTabKey: keepId,
               splitChatId: null,
             }))
+          }
+          onCloseAllTabs={() =>
+            updatePrefs((prev) => {
+              const previewIsChat =
+                prev.previewTabKey && !isAiVaultScopeTabKey(prev.previewTabKey);
+              return {
+                ...prev,
+                openTabIds: [],
+                previewTabKey: previewIsChat ? null : prev.previewTabKey,
+                previewAnchorKey: previewIsChat ? null : prev.previewAnchorKey,
+                activeTabKey:
+                  prev.pinnedScopeKeys[prev.pinnedScopeKeys.length - 1] ?? null,
+                splitChatId: null,
+              };
+            })
           }
           onReorderTabs={(draggedId, targetId, position) => {
             updatePrefs((prev) => {
@@ -2330,12 +2806,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 onDisplayPrefsChange={(displayPrefs) =>
                   updatePrefs({ displayPrefs })
                 }
-                onUpdateChatMeta={updateAiChat}
+                onUpdateChatMeta={handleReaderUpdateChatMeta}
                 onToggleNoteLink={(noteId) =>
-                  toggleAiChatNoteLink(activeChat.id, noteId)
+                  handleReaderToggleNoteLink(activeChat.id, noteId)
                 }
                 onToggleBookLink={(bookId) =>
-                  toggleAiChatBookLink(activeChat.id, bookId)
+                  handleReaderToggleBookLink(activeChat.id, bookId)
                 }
                 onSendToNote={handleSendToNote}
                 onDeleteChat={(c) => setConfirmDelete({ kind: "chat", chat: c })}
@@ -2354,6 +2830,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 onOpenContextMenu={onOpenContextMenu}
                 turnHandlersRef={turnHandlersRef}
                 onNotify={pushToast}
+                onCanvasInteract={() => promoteAiPreviewTab(activeChat.id)}
               />
             </div>
 
@@ -2390,12 +2867,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   onDisplayPrefsChange={(displayPrefs) =>
                     updatePrefs({ displayPrefs })
                   }
-                  onUpdateChatMeta={updateAiChat}
+                  onUpdateChatMeta={handleReaderUpdateChatMeta}
                   onToggleNoteLink={(noteId) =>
-                    toggleAiChatNoteLink(splitChat.id, noteId)
+                    handleReaderToggleNoteLink(splitChat.id, noteId)
                   }
                   onToggleBookLink={(bookId) =>
-                    toggleAiChatBookLink(splitChat.id, bookId)
+                    handleReaderToggleBookLink(splitChat.id, bookId)
                   }
                   onSendToNote={handleSendToNote}
                   onDeleteChat={(c) =>
@@ -2416,6 +2893,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   onOpenContextMenu={onOpenContextMenu}
                   turnHandlersRef={turnHandlersRef}
                   onNotify={pushToast}
+                  onCanvasInteract={() => promoteAiPreviewTab(splitChat.id)}
                 />
               </div>
             )}
@@ -2423,6 +2901,16 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         ) : (
           <div
             className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
+            onMouseDownCapture={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('[data-no-preview-promote="true"]')) return;
+              promoteBrowserPreviewIfActive();
+            }}
+            onKeyDownCapture={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('[data-no-preview-promote="true"]')) return;
+              promoteBrowserPreviewIfActive();
+            }}
             onDragOver={(e) => {
               if (e.dataTransfer.types.includes("Files")) {
                 e.preventDefault();
@@ -2478,6 +2966,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   {prefs.sidebarCollapsedDesktop && (
                     <button
                       type="button"
+                      data-no-preview-promote="true"
                       onClick={() =>
                         updatePrefs({ sidebarCollapsedDesktop: false })
                       }
@@ -2497,6 +2986,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   <div className="hidden sm:flex items-center gap-0.5 shrink-0">
                     <button
                       type="button"
+                      data-no-preview-promote="true"
                       disabled={!canGoBack}
                       onClick={handleGoBack}
                       title="Back"
@@ -2508,6 +2998,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     </button>
                     <button
                       type="button"
+                      data-no-preview-promote="true"
                       disabled={!canGoForward}
                       onClick={handleGoForward}
                       title="Forward"
@@ -2529,6 +3020,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       >
                         <button
                           type="button"
+                          data-no-preview-promote="true"
                           onClick={() => handleSelectScope({ kind: "all" })}
                           className="hover:underline cursor-pointer shrink-0"
                         >
@@ -2540,6 +3032,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                               <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
                               <button
                                 type="button"
+                                data-no-preview-promote="true"
                                 onClick={() =>
                                   handleSelectScope({
                                     kind: "folder",
@@ -2574,6 +3067,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       </span>
                       <button
                         type="button"
+                        data-no-preview-promote="true"
                         onClick={() => {
                           const key = makeAiVaultScopeTabKey(displayScope);
                           if (isCurrentScopePinned) {
@@ -2705,6 +3199,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 {/* Quick Switcher Button */}
                 <button
                   type="button"
+                  data-no-preview-promote="true"
                   onClick={() => setQuickSwitcherOpen(true)}
                   title="Quick Switcher (Ctrl+K)"
                   className="hidden md:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
@@ -3334,8 +3829,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     return (
                       <div
                         key={chat.id}
+                        data-no-preview-promote="true"
                         onClick={() => setPreviewChatId(chat.id)}
-                        onDoubleClick={() => openChatTab(chat.id)}
+                        onDoubleClick={() =>
+                          openChatTab(chat.id, { activate: true, preview: false })
+                        }
                         onContextMenu={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
@@ -3396,7 +3894,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                openChatTab(chat.id);
+                                openChatTab(chat.id, {
+                                  activate: true,
+                                  preview: false,
+                                });
                               }}
                               title="Open in tab"
                               className="md:hidden text-[11px] font-medium shrink-0"
@@ -3522,7 +4023,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => openChatTab(effectivePreviewChat.id)}
+                          onClick={() =>
+                            openChatTab(effectivePreviewChat.id, {
+                              activate: true,
+                              preview: false,
+                            })
+                          }
                           className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                           style={{
                             backgroundColor: "var(--accent)",
@@ -3546,7 +4052,12 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                           </p>
                           <button
                             type="button"
-                            onClick={() => openChatTab(effectivePreviewChat.id)}
+                            onClick={() =>
+                              openChatTab(effectivePreviewChat.id, {
+                                activate: true,
+                                preview: false,
+                              })
+                            }
                             className="h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer"
                             style={{
                               backgroundColor: "var(--accent)",

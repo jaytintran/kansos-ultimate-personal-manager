@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
@@ -26,7 +26,6 @@ import {
   Trash2,
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
-import { IconPickerPopover } from "../IconPicker";
 import {
   buildNoteChildrenMap,
   buildNotebookChildrenMap,
@@ -42,6 +41,7 @@ import {
   makeSmartViewTabKey,
   type SmartViewKind,
 } from "./NotesTabStrip";
+import { SidebarNotebookRow, SidebarPageRow } from "./NotesSidebarRows";
 
 export const DEFAULT_NOTES_SIDEBAR_WIDTH = 252;
 export const MIN_NOTES_SIDEBAR_WIDTH = 200;
@@ -310,6 +310,43 @@ const NotesWorkspaceTreeBody: React.FC<
 
   const normalizedSidebarSearch = "";
 
+  const allNotesRef = useRef(allNotes);
+  allNotesRef.current = allNotes;
+  const notebooksRef = useRef(notebooks);
+  notebooksRef.current = notebooks;
+  const notebookMapRef = useRef(notebookMap);
+  notebookMapRef.current = notebookMap;
+  const renamingNoteTitleRef = useRef(renamingNoteTitle);
+  renamingNoteTitleRef.current = renamingNoteTitle;
+  const renamingNotebookTitleRef = useRef(renamingNotebookTitle);
+  renamingNotebookTitleRef.current = renamingNotebookTitle;
+  const callbacksRef = useRef({
+    onRenameNote,
+    onRenameNotebook,
+    onNestNoteUnderParent,
+    onReorderNoteSibling,
+    onMoveNoteToNotebook,
+    onNestNotebookUnderParent,
+    onReorderNotebook,
+    onOpenNote,
+    onSelectScope,
+    onPinScopeTab,
+    onCreateNote,
+  });
+  callbacksRef.current = {
+    onRenameNote,
+    onRenameNotebook,
+    onNestNoteUnderParent,
+    onReorderNoteSibling,
+    onMoveNoteToNotebook,
+    onNestNotebookUnderParent,
+    onReorderNotebook,
+    onOpenNote,
+    onSelectScope,
+    onPinScopeTab,
+    onCreateNote,
+  };
+
   const focusedNotebook = useMemo(
     () => (focusedNotebookId ? notebookMap.get(focusedNotebookId) ?? null : null),
     [focusedNotebookId, notebookMap],
@@ -332,25 +369,25 @@ const NotesWorkspaceTreeBody: React.FC<
     };
   }, []);
 
-  const commitNoteRename = (note: Entry) => {
-    const trimmed = renamingNoteTitle.trim() || "Untitled Note";
-    if (trimmed !== (note.title || "") && onRenameNote) {
-      onRenameNote(note.id, trimmed);
+  const commitNoteRename = useCallback((note: Entry) => {
+    const trimmed = renamingNoteTitleRef.current.trim() || "Untitled Note";
+    if (trimmed !== (note.title || "") && callbacksRef.current.onRenameNote) {
+      callbacksRef.current.onRenameNote(note.id, trimmed);
     }
     setRenamingNoteId(null);
     setRenamingNoteTitle("");
-  };
+  }, []);
 
-  const commitNotebookRename = (nb: NoteNotebook) => {
-    const trimmed = renamingNotebookTitle.trim() || "Untitled";
-    if (trimmed !== nb.name && onRenameNotebook) {
-      onRenameNotebook(nb.id, trimmed);
+  const commitNotebookRename = useCallback((nb: NoteNotebook) => {
+    const trimmed = renamingNotebookTitleRef.current.trim() || "Untitled";
+    if (trimmed !== nb.name && callbacksRef.current.onRenameNotebook) {
+      callbacksRef.current.onRenameNotebook(nb.id, trimmed);
     }
     setRenamingNotebookId(null);
     setRenamingNotebookTitle("");
-  };
+  }, []);
 
-  const toggleExpanded = (key: string) => {
+  const toggleExpanded = useCallback((key: string) => {
     setExpandedNodes((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       try {
@@ -360,9 +397,9 @@ const NotesWorkspaceTreeBody: React.FC<
       }
       return next;
     });
-  };
+  }, []);
 
-  const setExpandedKeysTrue = (keys: string[]) => {
+  const setExpandedKeysTrue = useCallback((keys: string[]) => {
     if (keys.length === 0) return;
     setExpandedNodes((prev) => {
       const missing = keys.some((k) => !prev[k]);
@@ -378,7 +415,7 @@ const NotesWorkspaceTreeBody: React.FC<
       }
       return next;
     });
-  };
+  }, []);
 
   // Respect user-managed expansion states on navigation; only exit Focus Branch if needed and scroll visible row into view
   useEffect(() => {
@@ -451,55 +488,57 @@ const NotesWorkspaceTreeBody: React.FC<
       .sort(compareSidebarNotes);
   }, [unfiledNotes]);
 
-  const cancelSpringExpand = (onlyKey?: string) => {
+  const cancelSpringExpand = useCallback((onlyKey?: string) => {
     if (!springExpandRef.current) return;
     if (onlyKey && springExpandRef.current.key !== onlyKey) return;
     window.clearTimeout(springExpandRef.current.timer);
     springExpandRef.current = null;
-  };
+  }, []);
 
-  const scheduleSpringExpand = (
-    expandKey: string,
-    isCurrentlyExpanded: boolean,
-    hasBranch: boolean,
-  ) => {
-    if (!hasBranch || isCurrentlyExpanded) {
-      cancelSpringExpand(expandKey);
-      return;
-    }
-    if (springExpandRef.current?.key === expandKey) return;
-    cancelSpringExpand();
-    const timer = window.setTimeout(() => {
-      setExpandedKeysTrue([expandKey]);
-      springExpandRef.current = null;
-    }, 500);
-    springExpandRef.current = { key: expandKey, timer };
-  };
+  const scheduleSpringExpand = useCallback(
+    (expandKey: string, isCurrentlyExpanded: boolean, hasBranch: boolean) => {
+      if (!hasBranch || isCurrentlyExpanded) {
+        cancelSpringExpand(expandKey);
+        return;
+      }
+      if (springExpandRef.current?.key === expandKey) return;
+      cancelSpringExpand();
+      const timer = window.setTimeout(() => {
+        setExpandedKeysTrue([expandKey]);
+        springExpandRef.current = null;
+      }, 500);
+      springExpandRef.current = { key: expandKey, timer };
+    },
+    [cancelSpringExpand, setExpandedKeysTrue],
+  );
 
-  const clearHoverPeek = () => {
+  const clearHoverPeek = useCallback(() => {
     if (peekTimerRef.current) {
       window.clearTimeout(peekTimerRef.current);
       peekTimerRef.current = null;
     }
     setHoverPeek(null);
-  };
+  }, []);
 
-  const scheduleHoverPeek = (note: Entry, rect: DOMRect) => {
-    if (isTab || dragNoteIdRef.current || dragNotebookIdRef.current) return;
-    if (peekTimerRef.current) {
-      window.clearTimeout(peekTimerRef.current);
-    }
-    peekTimerRef.current = window.setTimeout(() => {
-      setHoverPeek({
-        note,
-        x: rect.right + 10,
-        y: rect.top - 4,
-      });
-      peekTimerRef.current = null;
-    }, 450);
-  };
+  const scheduleHoverPeek = useCallback(
+    (note: Entry, rect: DOMRect) => {
+      if (isTab || dragNoteIdRef.current || dragNotebookIdRef.current) return;
+      if (peekTimerRef.current) {
+        window.clearTimeout(peekTimerRef.current);
+      }
+      peekTimerRef.current = window.setTimeout(() => {
+        setHoverPeek({
+          note,
+          x: rect.right + 10,
+          y: rect.top - 4,
+        });
+        peekTimerRef.current = null;
+      }, 450);
+    },
+    [isTab],
+  );
 
-  const clearDragLocal = () => {
+  const clearDragLocal = useCallback(() => {
     cancelSpringExpand();
     dragNoteIdRef.current = null;
     dragNotebookIdRef.current = null;
@@ -507,7 +546,372 @@ const NotesWorkspaceTreeBody: React.FC<
     setDropHighlightKey(null);
     setNbDropTarget(null);
     setPageDropTarget(null);
-  };
+  }, [cancelSpringExpand]);
+
+  const handlePageDragStart = useCallback(
+    (noteId: string, e: React.DragEvent<HTMLDivElement>) => {
+      clearHoverPeek();
+      e.stopPropagation();
+      e.dataTransfer.setData("application/x-kanso-note-id", noteId);
+      e.dataTransfer.effectAllowed = "move";
+      dragNoteIdRef.current = noteId;
+    },
+    [clearHoverPeek],
+  );
+
+  const handlePageDragOver = useCallback(
+    (
+      note: Entry,
+      isExpanded: boolean,
+      hasChildren: boolean,
+      e: React.DragEvent<HTMLDivElement>,
+    ) => {
+      if (!e.dataTransfer.types.includes("application/x-kanso-note-id")) return;
+      const draggedId = dragNoteIdRef.current;
+      if (draggedId && draggedId === note.id) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+      let mode: "before" | "after" | "nest" =
+        ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
+      const notes = allNotesRef.current;
+      const isCycle =
+        draggedId && wouldCreateParentCycle(draggedId, note.id, notes);
+      if (isCycle && mode === "nest") {
+        mode = ratio < 0.5 ? "before" : "after";
+      }
+      if (
+        mode !== "nest" &&
+        draggedId &&
+        note.parentId &&
+        wouldCreateParentCycle(draggedId, note.parentId, notes)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "move";
+      setPageDropTarget((prev) =>
+        prev?.id === note.id && prev.mode === mode
+          ? prev
+          : { id: note.id, mode },
+      );
+      if (mode === "nest") {
+        scheduleSpringExpand(`note:${note.id}`, isExpanded, hasChildren);
+      } else {
+        cancelSpringExpand(`note:${note.id}`);
+      }
+    },
+    [scheduleSpringExpand, cancelSpringExpand],
+  );
+
+  const handlePageDragLeave = useCallback(
+    (noteId: string, e: React.DragEvent<HTMLDivElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+        cancelSpringExpand(`note:${noteId}`);
+        setPageDropTarget((prev) => (prev?.id === noteId ? null : prev));
+      }
+    },
+    [cancelSpringExpand],
+  );
+
+  const handlePageDrop = useCallback(
+    (note: Entry, e: React.DragEvent<HTMLDivElement>) => {
+      if (!e.dataTransfer.types.includes("application/x-kanso-note-id")) return;
+      const draggedId =
+        e.dataTransfer.getData("application/x-kanso-note-id") ||
+        dragNoteIdRef.current;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+      let mode: "before" | "after" | "nest" =
+        ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
+      const notes = allNotesRef.current;
+      if (
+        draggedId &&
+        mode === "nest" &&
+        wouldCreateParentCycle(draggedId, note.id, notes)
+      ) {
+        mode = ratio < 0.5 ? "before" : "after";
+      }
+      clearDragLocal();
+      if (!draggedId || draggedId === note.id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (mode === "nest") {
+        if (wouldCreateParentCycle(draggedId, note.id, notes)) return;
+        setExpandedKeysTrue([`note:${note.id}`]);
+        callbacksRef.current.onNestNoteUnderParent(draggedId, note.id);
+      } else if (callbacksRef.current.onReorderNoteSibling) {
+        callbacksRef.current.onReorderNoteSibling(draggedId, note.id, mode);
+      }
+    },
+    [clearDragLocal, setExpandedKeysTrue],
+  );
+
+  const handlePageContextMenu = useCallback(
+    (note: Entry, e: React.MouseEvent<HTMLDivElement>) => {
+      clearHoverPeek();
+      e.preventDefault();
+      e.stopPropagation();
+      setRowContextMenu({ kind: "page", note, x: e.clientX, y: e.clientY });
+    },
+    [clearHoverPeek],
+  );
+
+  const handleToggleNoteIconPicker = useCallback((noteId: string) => {
+    setSidebarIconTarget((prev) =>
+      prev?.kind === "note" && prev.id === noteId
+        ? null
+        : { kind: "note", id: noteId },
+    );
+  }, []);
+
+  const handleCloseIconPicker = useCallback(() => {
+    setSidebarIconTarget(null);
+  }, []);
+
+  const handleCancelNoteRename = useCallback(() => {
+    setRenamingNoteId(null);
+    setRenamingNoteTitle("");
+  }, []);
+
+  const handleStartNoteRename = useCallback((note: Entry) => {
+    setRenamingNoteId(note.id);
+    setRenamingNoteTitle(note.title || "");
+  }, []);
+
+  const handleOpenNoteClick = useCallback(
+    (noteId: string, newTab: boolean) => {
+      callbacksRef.current.onOpenNote(noteId, {
+        newTab,
+        preview: !isTab && !newTab,
+      });
+    },
+    [isTab],
+  );
+
+  const handleOpenNoteDoubleClick = useCallback((noteId: string) => {
+    callbacksRef.current.onOpenNote(noteId, { preview: false });
+  }, []);
+
+  const handleOpenMobilePageMenu = useCallback(
+    (note: Entry, rect: DOMRect) => {
+      setMobileActionMenu({
+        kind: "page",
+        note,
+        x: rect.right,
+        y: rect.bottom + 4,
+      });
+    },
+    [],
+  );
+
+  const handleNotebookDragStart = useCallback(
+    (nb: NoteNotebook, e: React.DragEvent<HTMLDivElement>) => {
+      clearHoverPeek();
+      e.stopPropagation();
+      e.dataTransfer.setData("application/x-kanso-notebook-id", nb.id);
+      e.dataTransfer.effectAllowed = "move";
+      dragNotebookIdRef.current = nb.id;
+      setDraggingNotebookHasParent(Boolean(nb.parentId));
+    },
+    [clearHoverPeek],
+  );
+
+  const handleNotebookDragOver = useCallback(
+    (
+      nb: NoteNotebook,
+      isNbExpanded: boolean,
+      hasBranch: boolean,
+      e: React.DragEvent<HTMLDivElement>,
+    ) => {
+      const types = e.dataTransfer.types;
+      const dropKey = `nb:${nb.id}`;
+      if (types.includes("application/x-kanso-note-id")) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        setDropHighlightKey((prev) => (prev === dropKey ? prev : dropKey));
+        scheduleSpringExpand(`nb:${nb.id}`, isNbExpanded, hasBranch);
+        return;
+      }
+      if (types.includes("application/x-kanso-notebook-id")) {
+        const draggedId = dragNotebookIdRef.current;
+        if (draggedId) {
+          if (
+            draggedId === nb.id ||
+            wouldCreateNotebookCycle(draggedId, nb.id, notebooksRef.current)
+          ) {
+            return;
+          }
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+        const mode: "before" | "after" | "nest" =
+          ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
+        setNbDropTarget((prev) =>
+          prev?.id === nb.id && prev.mode === mode
+            ? prev
+            : { id: nb.id, mode },
+        );
+        if (mode === "nest") {
+          scheduleSpringExpand(`nb:${nb.id}`, isNbExpanded, hasBranch);
+        } else {
+          cancelSpringExpand(`nb:${nb.id}`);
+        }
+      }
+    },
+    [scheduleSpringExpand, cancelSpringExpand],
+  );
+
+  const handleNotebookDragLeave = useCallback(
+    (nbId: string, e: React.DragEvent<HTMLDivElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+        cancelSpringExpand(`nb:${nbId}`);
+        const dropKey = `nb:${nbId}`;
+        setDropHighlightKey((prev) => (prev === dropKey ? null : prev));
+        setNbDropTarget((prev) => (prev?.id === nbId ? null : prev));
+      }
+    },
+    [cancelSpringExpand],
+  );
+
+  const handleNotebookDrop = useCallback(
+    (nb: NoteNotebook, e: React.DragEvent<HTMLDivElement>) => {
+      const types = e.dataTransfer.types;
+      if (types.includes("application/x-kanso-note-id")) {
+        const noteId =
+          e.dataTransfer.getData("application/x-kanso-note-id") ||
+          dragNoteIdRef.current;
+        clearDragLocal();
+        if (!noteId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setExpandedKeysTrue([`nb:${nb.id}`]);
+        callbacksRef.current.onMoveNoteToNotebook(noteId, nb.id, {
+          clearParent: true,
+        });
+        return;
+      }
+      if (types.includes("application/x-kanso-notebook-id")) {
+        const draggedNbId =
+          e.dataTransfer.getData("application/x-kanso-notebook-id") ||
+          dragNotebookIdRef.current;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+        const mode: "before" | "after" | "nest" =
+          ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
+        clearDragLocal();
+        if (!draggedNbId || draggedNbId === nb.id) return;
+        if (wouldCreateNotebookCycle(draggedNbId, nb.id, notebooksRef.current))
+          return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (mode === "nest") {
+          setExpandedKeysTrue([`nb:${nb.id}`]);
+          callbacksRef.current.onNestNotebookUnderParent(draggedNbId, nb.id);
+        } else {
+          const targetParent = nb.parentId ?? null;
+          const draggedNb = notebookMapRef.current.get(draggedNbId);
+          if ((draggedNb?.parentId ?? null) !== targetParent) {
+            callbacksRef.current.onNestNotebookUnderParent(
+              draggedNbId,
+              targetParent,
+            );
+          }
+          callbacksRef.current.onReorderNotebook(draggedNbId, nb.id, mode);
+        }
+      }
+    },
+    [clearDragLocal, setExpandedKeysTrue],
+  );
+
+  const handleNotebookContextMenu = useCallback(
+    (nb: NoteNotebook, e: React.MouseEvent<HTMLDivElement>) => {
+      clearHoverPeek();
+      e.preventDefault();
+      e.stopPropagation();
+      setRowContextMenu({
+        kind: "notebook",
+        notebook: nb,
+        x: e.clientX,
+        y: e.clientY,
+      });
+    },
+    [clearHoverPeek],
+  );
+
+  const handleToggleNotebookIconPicker = useCallback((nbId: string) => {
+    setSidebarIconTarget((prev) =>
+      prev?.kind === "notebook" && prev.id === nbId
+        ? null
+        : { kind: "notebook", id: nbId },
+    );
+  }, []);
+
+  const handleCancelNotebookRename = useCallback(() => {
+    setRenamingNotebookId(null);
+    setRenamingNotebookTitle("");
+  }, []);
+
+  const handleStartNotebookRename = useCallback((nb: NoteNotebook) => {
+    setRenamingNotebookId(nb.id);
+    setRenamingNotebookTitle(nb.name);
+  }, []);
+
+  const handleSelectNotebookClick = useCallback(
+    (nbId: string, modKey: boolean) => {
+      if (modKey) {
+        callbacksRef.current.onPinScopeTab?.(makeNotebookTabKey(nbId));
+      } else {
+        callbacksRef.current.onSelectScope(
+          { kind: "notebook", notebookId: nbId },
+          { preview: !isTab },
+        );
+      }
+    },
+    [isTab],
+  );
+
+  const handleSelectNotebookDoubleClick = useCallback((nbId: string) => {
+    callbacksRef.current.onSelectScope(
+      { kind: "notebook", notebookId: nbId },
+      { preview: false },
+    );
+  }, []);
+
+  const handleFocusNotebookBranch = useCallback(
+    (nbId: string) => {
+      setExpandedKeysTrue([`nb:${nbId}`]);
+      setFocusedNotebookId(nbId);
+      callbacksRef.current.onSelectScope(
+        { kind: "notebook", notebookId: nbId },
+        { preview: true },
+      );
+    },
+    [setExpandedKeysTrue],
+  );
+
+  const handleCreateNoteInNotebook = useCallback(
+    (nbId: string) => {
+      setExpandedKeysTrue([`nb:${nbId}`]);
+      callbacksRef.current.onCreateNote({ notebookId: nbId, parentId: null });
+    },
+    [setExpandedKeysTrue],
+  );
+
+  const handleOpenMobileNotebookMenu = useCallback(
+    (nb: NoteNotebook, rect: DOMRect) => {
+      setMobileActionMenu({
+        kind: "notebook",
+        notebook: nb,
+        x: rect.right,
+        y: rect.bottom + 4,
+      });
+    },
+    [],
+  );
 
   const renderPageNode = (
     note: Entry,
@@ -532,372 +936,50 @@ const NotesWorkspaceTreeBody: React.FC<
       : Boolean(expandedNodes[`note:${note.id}`]);
     const isActiveOnCanvas = activeCanvasNoteId === note.id;
     const isPinnedTab = openTabIdSet.has(note.id);
-    const isSelected = isActiveOnCanvas || isPinnedTab;
-    const targetInfo = pageDropTarget?.id === note.id ? pageDropTarget : null;
-    const isNestHover = targetInfo?.mode === "nest";
-
-    const selectedPillBorder =
-      "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)";
-    let rowBoxShadow: string | undefined;
-    if (targetInfo?.mode === "before") {
-      rowBoxShadow = isSelected
-        ? `inset 0 2px 0 var(--accent), ${selectedPillBorder}`
-        : "inset 0 2px 0 var(--accent)";
-    } else if (targetInfo?.mode === "after") {
-      rowBoxShadow = isSelected
-        ? `inset 0 -2px 0 var(--accent), ${selectedPillBorder}`
-        : "inset 0 -2px 0 var(--accent)";
-    } else if (isSelected) {
-      rowBoxShadow = selectedPillBorder;
-    }
+    const isRenaming = renamingNoteId === note.id;
 
     return (
       <div key={note.id} className="select-none">
-        <div
-          ref={isActiveOnCanvas ? activeNoteRowRef : undefined}
-          draggable={!isTab && !normalizedSidebarSearch && renamingNoteId !== note.id}
-          onMouseEnter={(e) => {
-            if (renamingNoteId === note.id) return;
-            scheduleHoverPeek(note, e.currentTarget.getBoundingClientRect());
-          }}
-          onMouseLeave={clearHoverPeek}
-          onMouseDown={clearHoverPeek}
-          onDragStart={(e) => {
-            clearHoverPeek();
-            e.stopPropagation();
-            e.dataTransfer.setData("application/x-kanso-note-id", note.id);
-            e.dataTransfer.effectAllowed = "move";
-            dragNoteIdRef.current = note.id;
-          }}
-          onDragEnd={clearDragLocal}
-          onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes("application/x-kanso-note-id"))
-              return;
-            const draggedId = dragNoteIdRef.current;
-            if (draggedId && draggedId === note.id) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
-            let mode: "before" | "after" | "nest" =
-              ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
-            const isCycle =
-              draggedId && wouldCreateParentCycle(draggedId, note.id, allNotes);
-            if (isCycle && mode === "nest") {
-              mode = ratio < 0.5 ? "before" : "after";
-            }
-            if (
-              mode !== "nest" &&
-              draggedId &&
-              note.parentId &&
-              wouldCreateParentCycle(draggedId, note.parentId, allNotes)
-            ) {
-              return;
-            }
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = "move";
-            setPageDropTarget({ id: note.id, mode });
-            if (mode === "nest") {
-              scheduleSpringExpand(`note:${note.id}`, isExpanded, hasChildren);
-            } else {
-              cancelSpringExpand(`note:${note.id}`);
-            }
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-              cancelSpringExpand(`note:${note.id}`);
-              setPageDropTarget((prev) => (prev?.id === note.id ? null : prev));
-            }
-          }}
-          onDrop={(e) => {
-            if (!e.dataTransfer.types.includes("application/x-kanso-note-id"))
-              return;
-            const draggedId =
-              e.dataTransfer.getData("application/x-kanso-note-id") ||
-              dragNoteIdRef.current;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
-            let mode: "before" | "after" | "nest" =
-              ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
-            if (
-              draggedId &&
-              mode === "nest" &&
-              wouldCreateParentCycle(draggedId, note.id, allNotes)
-            ) {
-              mode = ratio < 0.5 ? "before" : "after";
-            }
-            clearDragLocal();
-            if (!draggedId || draggedId === note.id) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (mode === "nest") {
-              if (wouldCreateParentCycle(draggedId, note.id, allNotes)) return;
-              setExpandedKeysTrue([`note:${note.id}`]);
-              onNestNoteUnderParent(draggedId, note.id);
-            } else if (onReorderNoteSibling) {
-              onReorderNoteSibling(draggedId, note.id, mode);
-            }
-          }}
-          onContextMenu={(e) => {
-            clearHoverPeek();
-            e.preventDefault();
-            e.stopPropagation();
-            setRowContextMenu({ kind: "page", note, x: e.clientX, y: e.clientY });
-          }}
-          style={{
-            paddingLeft: `${(isTab ? 10 : 6) + depth * (isTab ? 16 : 13)}px`,
-            backgroundColor: isNestHover
-              ? "var(--accent-soft)"
-              : isSelected
-                ? "color-mix(in srgb, var(--accent) 12%, transparent)"
-                : "transparent",
-            color: isSelected ? "var(--accent)" : "var(--text-secondary)",
-            boxShadow: rowBoxShadow,
-          }}
-          className={`group relative flex items-center gap-1 pr-1.5 rounded-lg ${
-            isTab
-              ? "py-1.5 text-[13px]"
-              : "min-h-[28px] py-0.5 text-[12.5px]"
-          } transition-colors hover:bg-[var(--bg-surface-hover)] ${
-            isNestHover ? "ring-1 ring-[var(--accent)]" : ""
-          }`}
-        >
-          {!isTab && depth > 0 && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 bottom-0 w-px"
-              style={{
-                left: `${12 + (depth - 1) * 13}px`,
-                backgroundColor: "var(--border-subtle)",
-              }}
-            />
-          )}
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (hasChildren) toggleExpanded(`note:${note.id}`);
-            }}
-            className={`${
-              isTab ? "w-5 h-5" : "w-4 h-4"
-            } flex items-center justify-center rounded shrink-0 ${
-              hasChildren
-                ? "hover:bg-[var(--bg-surface)] cursor-pointer opacity-75 hover:opacity-100"
-                : "opacity-0 pointer-events-none"
-            }`}
-            aria-label={isExpanded ? "Collapse sub-pages" : "Expand sub-pages"}
-            tabIndex={hasChildren ? 0 : -1}
-          >
-            {hasChildren &&
-              (isExpanded ? (
-                <ChevronDown className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
-              ) : (
-                <ChevronRight className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
-              ))}
-          </button>
-
-          <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
-            <span
-              className="relative shrink-0"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {onUpdateNoteIcon ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    clearHoverPeek();
-                    setSidebarIconTarget((prev) =>
-                      prev?.kind === "note" && prev.id === note.id
-                        ? null
-                        : { kind: "note", id: note.id },
-                    );
-                  }}
-                  title={note.icon ? "Change page icon" : "Add page icon"}
-                  aria-label={note.icon ? "Change page icon" : "Add page icon"}
-                  className={`${
-                    isTab ? "w-6 h-6" : "w-5 h-5 -ml-0.5"
-                  } rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer`}
-                >
-                  <NotePageIcon
-                    icon={note.icon}
-                    className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-90`}
-                    style={{
-                      color: isSelected
-                        ? "var(--accent)"
-                        : note.icon
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                    }}
-                  />
-                </button>
-              ) : (
-                <NotePageIcon
-                  icon={note.icon}
-                  className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0 opacity-85`}
-                  style={{
-                    color: isSelected
-                      ? "var(--accent)"
-                      : note.icon
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                  }}
-                />
-              )}
-              {onUpdateNoteIcon && (
-                <IconPickerPopover
-                  open={
-                    sidebarIconTarget?.kind === "note" &&
-                    sidebarIconTarget.id === note.id
-                  }
-                  onClose={() => setSidebarIconTarget(null)}
-                  value={note.icon}
-                  onChange={(nextIcon) => onUpdateNoteIcon(note.id, nextIcon)}
-                  onClear={() => onUpdateNoteIcon(note.id, "")}
-                  allowClear
-                  clearLabel="Default"
-                  title="Page Icon"
-                  align="left"
-                />
-              )}
-            </span>
-
-            {renamingNoteId === note.id ? (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className={`relative flex-1 min-w-0 grid items-center ${
-                  isTab ? "text-[13px]" : "text-[12.5px]"
-                } ${isSelected ? "font-semibold" : "font-normal"}`}
-              >
-                <span
-                  aria-hidden="true"
-                  className="truncate invisible pointer-events-none select-none"
-                >
-                  {renamingNoteTitle || "Untitled Note"}
-                </span>
-                <input
-                  type="text"
-                  autoFocus
-                  value={renamingNoteTitle}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => setRenamingNoteTitle(e.target.value)}
-                  onBlur={() => commitNoteRename(note)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      commitNoteRename(note);
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setRenamingNoteId(null);
-                      setRenamingNoteTitle("");
-                    }
-                  }}
-                  placeholder="Untitled Note"
-                  aria-label="Note title"
-                  className={`absolute inset-0 w-full h-full appearance-none bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0 ${
-                    isTab ? "text-[13px]" : "text-[12.5px]"
-                  } ${isSelected ? "font-semibold" : "font-normal"}`}
-                  style={{
-                    color: "var(--text-primary)",
-                  }}
-                />
-              </div>
-            ) : (
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={(e) => {
-                  clearHoverPeek();
-                  const newTab = e.ctrlKey || e.metaKey;
-                  onOpenNote(note.id, {
-                    newTab,
-                    preview: !isTab && !newTab,
-                  });
-                }}
-                onDoubleClick={(e) => {
-                  if (isTab) return;
-                  e.stopPropagation();
-                  clearHoverPeek();
-                  onOpenNote(note.id, { preview: false });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    clearHoverPeek();
-                    const newTab = e.ctrlKey || e.metaKey;
-                    onOpenNote(note.id, {
-                      newTab,
-                      preview: !isTab && !newTab,
-                    });
-                  } else if (e.key === "F2" && onRenameNote) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    clearHoverPeek();
-                    setRenamingNoteId(note.id);
-                    setRenamingNoteTitle(note.title || "");
-                  }
-                }}
-                className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
-                title={
-                  isTab
-                    ? note.title || "Untitled Note"
-                    : onRenameNote
-                      ? `${note.title || "Untitled Note"} · Double-click to keep tab open · F2 or Right-click to rename`
-                      : `${note.title || "Untitled Note"} · Double-click to keep tab open`
-                }
-              >
-                <span
-                  className={`truncate ${
-                    previewTabKey === note.id && !isPinnedTab
-                      ? "italic font-normal"
-                      : isSelected
-                        ? "font-semibold"
-                        : "font-normal"
-                  }`}
-                  style={{
-                    color: isSelected
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                  }}
-                >
-                  {note.title || "Untitled Note"}
-                </span>
-              </div>
-            )}
-          </div>
-
-          {!isTab && isPinnedTab && (
-            <div className="flex items-center shrink-0">
-              <Pin
-                className="w-3 h-3 shrink-0"
-                style={{ color: "var(--accent)" }}
-                aria-label="Open in tab bar"
-              />
-            </div>
-          )}
-
-          {isTab && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                const rect = e.currentTarget.getBoundingClientRect();
-                setMobileActionMenu({
-                  kind: "page",
-                  note,
-                  x: rect.right,
-                  y: rect.bottom + 4,
-                });
-              }}
-              title="Page actions"
-              aria-label={`Actions for ${note.title || "Untitled Note"}`}
-              className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-            >
-              <MoreVertical className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        <SidebarPageRow
+          note={note}
+          depth={depth}
+          isTab={isTab}
+          isSearchActive={Boolean(normalizedSidebarSearch)}
+          hasChildren={hasChildren}
+          isExpanded={isExpanded}
+          isActiveOnCanvas={isActiveOnCanvas}
+          isPinnedTab={isPinnedTab}
+          isPreview={previewTabKey === note.id && !isPinnedTab}
+          dropMode={pageDropTarget?.id === note.id ? pageDropTarget.mode : null}
+          isRenaming={isRenaming}
+          renamingTitle={isRenaming ? renamingNoteTitle : ""}
+          isIconPickerOpen={
+            sidebarIconTarget?.kind === "note" &&
+            sidebarIconTarget.id === note.id
+          }
+          canRename={Boolean(onRenameNote)}
+          canUpdateIcon={Boolean(onUpdateNoteIcon)}
+          activeRowRef={isActiveOnCanvas ? activeNoteRowRef : undefined}
+          onToggleExpand={toggleExpanded}
+          onMouseEnterRow={scheduleHoverPeek}
+          onClearHoverPeek={clearHoverPeek}
+          onDragStartRow={handlePageDragStart}
+          onDragEndRow={clearDragLocal}
+          onDragOverRow={handlePageDragOver}
+          onDragLeaveRow={handlePageDragLeave}
+          onDropRow={handlePageDrop}
+          onContextMenuRow={handlePageContextMenu}
+          onToggleIconPicker={handleToggleNoteIconPicker}
+          onCloseIconPicker={handleCloseIconPicker}
+          onUpdateIcon={onUpdateNoteIcon}
+          onRenamingTitleChange={setRenamingNoteTitle}
+          onCommitRename={commitNoteRename}
+          onCancelRename={handleCancelNoteRename}
+          onStartRename={handleStartNoteRename}
+          onOpenNoteClick={handleOpenNoteClick}
+          onOpenNoteDoubleClick={handleOpenNoteDoubleClick}
+          onOpenMobileActionMenu={handleOpenMobilePageMenu}
+        />
 
         {hasChildren && isExpanded && (
           <div className="space-y-0.5">
@@ -926,7 +1008,6 @@ const NotesWorkspaceTreeBody: React.FC<
       scope.kind === "notebook" &&
       scope.notebookId === nb.id;
     const isPinnedTab = pinnedScopeKeySet.has(makeNotebookTabKey(nb.id));
-    const active = isActiveOnCanvas || isPinnedTab;
     const allChildNotebooks = notebookChildrenMap.get(nb.id) ?? [];
     const childNotebooks = visibleSearchNotebookIds
       ? allChildNotebooks.filter((c) => visibleSearchNotebookIds.has(c.id))
@@ -940,424 +1021,52 @@ const NotesWorkspaceTreeBody: React.FC<
     const isNbExpanded = normalizedSidebarSearch
       ? hasVisibleBranch
       : Boolean(expandedNodes[`nb:${nb.id}`]);
-    const dropKey = `nb:${nb.id}`;
-    const isDropHover = dropHighlightKey === dropKey;
-    const targetInfo = nbDropTarget?.id === nb.id ? nbDropTarget : null;
-
-    const selectedPillBorder =
-      "inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent)";
-    let nbBoxShadow: string | undefined;
-    if (targetInfo && targetInfo.mode !== "nest") {
-      nbBoxShadow =
-        targetInfo.mode === "before"
-          ? active
-            ? `inset 0 2px 0 var(--accent), ${selectedPillBorder}`
-            : "inset 0 2px 0 var(--accent)"
-          : active
-            ? `inset 0 -2px 0 var(--accent), ${selectedPillBorder}`
-            : "inset 0 -2px 0 var(--accent)";
-    } else if (active) {
-      nbBoxShadow = selectedPillBorder;
-    }
+    const isRenaming = renamingNotebookId === nb.id;
 
     return (
       <div key={nb.id} className="space-y-0.5">
-        <div
-          draggable={!isTab && !normalizedSidebarSearch && renamingNotebookId !== nb.id}
-          onDragStart={(e) => {
-            clearHoverPeek();
-            e.stopPropagation();
-            e.dataTransfer.setData("application/x-kanso-notebook-id", nb.id);
-            e.dataTransfer.effectAllowed = "move";
-            dragNotebookIdRef.current = nb.id;
-            setDraggingNotebookHasParent(Boolean(nb.parentId));
-          }}
-          onDragEnd={clearDragLocal}
-          onDragOver={(e) => {
-            const types = e.dataTransfer.types;
-            if (types.includes("application/x-kanso-note-id")) {
-              e.preventDefault();
-              e.stopPropagation();
-              e.dataTransfer.dropEffect = "move";
-              setDropHighlightKey(dropKey);
-              scheduleSpringExpand(`nb:${nb.id}`, isNbExpanded, hasBranch);
-              return;
-            }
-            if (types.includes("application/x-kanso-notebook-id")) {
-              const draggedId = dragNotebookIdRef.current;
-              if (draggedId) {
-                if (
-                  draggedId === nb.id ||
-                  wouldCreateNotebookCycle(draggedId, nb.id, notebooks)
-                ) {
-                  return;
-                }
-              }
-              e.preventDefault();
-              e.stopPropagation();
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
-              const mode: "before" | "after" | "nest" =
-                ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
-              setNbDropTarget({ id: nb.id, mode });
-              if (mode === "nest") {
-                scheduleSpringExpand(`nb:${nb.id}`, isNbExpanded, hasBranch);
-              } else {
-                cancelSpringExpand(`nb:${nb.id}`);
-              }
-            }
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-              cancelSpringExpand(`nb:${nb.id}`);
-              setDropHighlightKey((prev) => (prev === dropKey ? null : prev));
-              setNbDropTarget((prev) => (prev?.id === nb.id ? null : prev));
-            }
-          }}
-          onDrop={(e) => {
-            const types = e.dataTransfer.types;
-            if (types.includes("application/x-kanso-note-id")) {
-              const noteId =
-                e.dataTransfer.getData("application/x-kanso-note-id") ||
-                dragNoteIdRef.current;
-              clearDragLocal();
-              if (!noteId) return;
-              e.preventDefault();
-              e.stopPropagation();
-              setExpandedKeysTrue([`nb:${nb.id}`]);
-              onMoveNoteToNotebook(noteId, nb.id, { clearParent: true });
-              return;
-            }
-            if (types.includes("application/x-kanso-notebook-id")) {
-              const draggedNbId =
-                e.dataTransfer.getData("application/x-kanso-notebook-id") ||
-                dragNotebookIdRef.current;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
-              const mode: "before" | "after" | "nest" =
-                ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
-              clearDragLocal();
-              if (!draggedNbId || draggedNbId === nb.id) return;
-              if (wouldCreateNotebookCycle(draggedNbId, nb.id, notebooks)) return;
-              e.preventDefault();
-              e.stopPropagation();
-              if (mode === "nest") {
-                setExpandedKeysTrue([`nb:${nb.id}`]);
-                onNestNotebookUnderParent(draggedNbId, nb.id);
-              } else {
-                const targetParent = nb.parentId ?? null;
-                const draggedNb = notebookMap.get(draggedNbId);
-                if ((draggedNb?.parentId ?? null) !== targetParent) {
-                  onNestNotebookUnderParent(draggedNbId, targetParent);
-                }
-                onReorderNotebook(draggedNbId, nb.id, mode);
-              }
-            }
-          }}
-          onContextMenu={(e) => {
-            clearHoverPeek();
-            e.preventDefault();
-            e.stopPropagation();
-            setRowContextMenu({
-              kind: "notebook",
-              notebook: nb,
-              x: e.clientX,
-              y: e.clientY,
-            });
-          }}
-          className={`group relative flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] rounded-lg ${
-            isTab
-              ? "pr-2 py-1.5 text-[13px]"
-              : "min-h-[28px] pr-1.5 py-0.5 text-[12.5px]"
-          } ${
-            isDropHover || targetInfo?.mode === "nest"
-              ? "ring-1 ring-[var(--accent)]"
-              : ""
-          }`}
-          style={{
-            paddingLeft: `${(isTab ? 8 : 6) + depth * (isTab ? 14 : 13)}px`,
-            backgroundColor:
-              isDropHover || targetInfo?.mode === "nest"
-                ? "var(--accent-soft)"
-                : active
-                  ? "color-mix(in srgb, var(--accent) 12%, transparent)"
-                  : "transparent",
-            color:
-              active || isDropHover || targetInfo?.mode === "nest"
-                ? "var(--accent)"
-                : "var(--text-secondary)",
-            boxShadow: nbBoxShadow,
-          }}
-        >
-          {!isTab && depth > 0 && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-0 bottom-0 w-px"
-              style={{
-                left: `${12 + (depth - 1) * 13}px`,
-                backgroundColor: "var(--border-subtle)",
-              }}
-            />
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              if (hasBranch) toggleExpanded(`nb:${nb.id}`);
-            }}
-            className={`${
-              isTab ? "w-5 h-5" : "w-4 h-4"
-            } flex items-center justify-center rounded shrink-0 ${
-              hasBranch
-                ? "hover:bg-[var(--bg-surface)] cursor-pointer opacity-75"
-                : "opacity-0 pointer-events-none"
-            }`}
-            aria-label={isNbExpanded ? "Collapse notebook" : "Expand notebook"}
-            tabIndex={hasBranch ? 0 : -1}
-          >
-            {hasBranch &&
-              (isNbExpanded ? (
-                <ChevronDown className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
-              ) : (
-                <ChevronRight className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
-              ))}
-          </button>
-
-          <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
-            <span
-              className="relative shrink-0"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {onUpdateNotebookIcon ? (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    clearHoverPeek();
-                    setSidebarIconTarget((prev) =>
-                      prev?.kind === "notebook" && prev.id === nb.id
-                        ? null
-                        : { kind: "notebook", id: nb.id },
-                    );
-                  }}
-                  title="Change notebook icon"
-                  aria-label={`Change icon for ${nb.name}`}
-                  className={`${
-                    isTab ? "w-6 h-6" : "w-5 h-5 -ml-0.5"
-                  } rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer`}
-                >
-                  <DynamicIcon
-                    name={nb.icon || "BookOpen"}
-                    className={`${isTab ? "w-4 h-4" : "w-3.5 h-3.5"} shrink-0`}
-                    style={{
-                      color: active ? "var(--accent)" : undefined,
-                    }}
-                  />
-                </button>
-              ) : (
-                <DynamicIcon
-                  name={nb.icon || "BookOpen"}
-                  className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-                  style={{
-                    color: active ? "var(--accent)" : undefined,
-                  }}
-                />
-              )}
-              {onUpdateNotebookIcon && (
-                <IconPickerPopover
-                  open={
-                    sidebarIconTarget?.kind === "notebook" &&
-                    sidebarIconTarget.id === nb.id
-                  }
-                  onClose={() => setSidebarIconTarget(null)}
-                  value={nb.icon || "BookOpen"}
-                  onChange={(nextIcon) => onUpdateNotebookIcon(nb.id, nextIcon)}
-                  title="Notebook Icon"
-                  align="left"
-                />
-              )}
-            </span>
-
-            {renamingNotebookId === nb.id ? (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className={`relative flex-1 min-w-0 grid items-center ${
-                  isTab ? "text-[13px]" : "text-[12.5px]"
-                } ${active ? "font-semibold" : "font-medium"}`}
-              >
-                <span
-                  aria-hidden="true"
-                  className="truncate invisible pointer-events-none select-none"
-                >
-                  {renamingNotebookTitle || "Untitled"}
-                </span>
-                <input
-                  type="text"
-                  autoFocus
-                  value={renamingNotebookTitle}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onChange={(e) => setRenamingNotebookTitle(e.target.value)}
-                  onBlur={() => commitNotebookRename(nb)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      commitNotebookRename(nb);
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setRenamingNotebookId(null);
-                      setRenamingNotebookTitle("");
-                    }
-                  }}
-                  placeholder="Untitled"
-                  aria-label="Notebook title"
-                  className={`absolute inset-0 w-full h-full appearance-none bg-transparent border-0 ring-0 focus:ring-0 focus:outline-none focus-visible:outline-none outline-none p-0 m-0 ${
-                    isTab ? "text-[13px]" : "text-[12.5px]"
-                  } ${active ? "font-semibold" : "font-medium"}`}
-                  style={{
-                    color: "var(--text-primary)",
-                  }}
-                />
-              </div>
-            ) : (
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={(e) => {
-                  if (e.ctrlKey || e.metaKey) {
-                    e.preventDefault();
-                    onPinScopeTab?.(makeNotebookTabKey(nb.id));
-                  } else {
-                    onSelectScope(
-                      { kind: "notebook", notebookId: nb.id },
-                      { preview: !isTab },
-                    );
-                  }
-                }}
-                onDoubleClick={(e) => {
-                  if (isTab) return;
-                  e.stopPropagation();
-                  onSelectScope(
-                    { kind: "notebook", notebookId: nb.id },
-                    { preview: false },
-                  );
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    if (e.ctrlKey || e.metaKey) {
-                      onPinScopeTab?.(makeNotebookTabKey(nb.id));
-                    } else {
-                      onSelectScope(
-                        { kind: "notebook", notebookId: nb.id },
-                        { preview: !isTab },
-                      );
-                    }
-                  } else if (e.key === "F2" && onRenameNotebook) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setRenamingNotebookId(nb.id);
-                    setRenamingNotebookTitle(nb.name);
-                  }
-                }}
-                className="flex-1 min-w-0 flex items-center text-left cursor-pointer"
-                title={
-                  isTab
-                    ? nb.name
-                    : onRenameNotebook
-                      ? `${nb.name} · Double-click to keep tab open · F2 or Right-click to rename`
-                      : `${nb.name} · Double-click to keep tab open`
-                }
-              >
-                <span
-                  className={`truncate ${
-                    previewTabKey === makeNotebookTabKey(nb.id) && !isPinnedTab
-                      ? "italic font-normal"
-                      : active
-                        ? "font-semibold"
-                        : "font-medium"
-                  }`}
-                  style={{
-                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
-                  }}
-                >
-                  {nb.name}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-              {!isTab && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setExpandedKeysTrue([`nb:${nb.id}`]);
-                    setFocusedNotebookId(nb.id);
-                    onSelectScope(
-                      { kind: "notebook", notebookId: nb.id },
-                      { preview: true },
-                    );
-                  }}
-                  title={`Focus ${nb.name} as sidebar root`}
-                  aria-label={`Focus ${nb.name} in sidebar`}
-                  className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 w-5 h-5 flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer transition-opacity"
-                >
-                  <Crosshair className="w-3 h-3" />
-                </button>
-              )}
-              {!isTab && isPinnedTab && (
-                <span
-                  className="w-4 flex items-center justify-end shrink-0"
-                  style={{ color: "var(--accent)" }}
-                  title="Pinned tab"
-                >
-                  <Pin className="w-3 h-3 shrink-0" />
-                </span>
-              )}
-              {isTab && (
-                <>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setExpandedKeysTrue([`nb:${nb.id}`]);
-                      onCreateNote({ notebookId: nb.id, parentId: null });
-                    }}
-                    title={`New note in ${nb.name}`}
-                    aria-label={`New note in ${nb.name}`}
-                    className="h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:opacity-90 cursor-pointer shrink-0"
-                    style={{
-                      backgroundColor: "var(--accent-soft)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>New Note</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setMobileActionMenu({
-                        kind: "notebook",
-                        notebook: nb,
-                        x: rect.right,
-                        y: rect.bottom + 4,
-                      });
-                    }}
-                    title={`More actions for ${nb.name}`}
-                    aria-label={`More actions for ${nb.name}`}
-                    className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-                  >
-                    <MoreVertical className="w-4 h-4" />
-                  </button>
-                </>
-              )}
-          </div>
-        </div>
+        <SidebarNotebookRow
+          nb={nb}
+          depth={depth}
+          isTab={isTab}
+          isSearchActive={Boolean(normalizedSidebarSearch)}
+          hasBranch={hasBranch}
+          isNbExpanded={isNbExpanded}
+          isActiveOnCanvas={isActiveOnCanvas}
+          isPinnedTab={isPinnedTab}
+          isPreview={
+            previewTabKey === makeNotebookTabKey(nb.id) && !isPinnedTab
+          }
+          isDropHover={dropHighlightKey === `nb:${nb.id}`}
+          dropMode={nbDropTarget?.id === nb.id ? nbDropTarget.mode : null}
+          isRenaming={isRenaming}
+          renamingTitle={isRenaming ? renamingNotebookTitle : ""}
+          isIconPickerOpen={
+            sidebarIconTarget?.kind === "notebook" &&
+            sidebarIconTarget.id === nb.id
+          }
+          canRename={Boolean(onRenameNotebook)}
+          canUpdateIcon={Boolean(onUpdateNotebookIcon)}
+          onToggleExpand={toggleExpanded}
+          onDragStartRow={handleNotebookDragStart}
+          onDragEndRow={clearDragLocal}
+          onDragOverRow={handleNotebookDragOver}
+          onDragLeaveRow={handleNotebookDragLeave}
+          onDropRow={handleNotebookDrop}
+          onContextMenuRow={handleNotebookContextMenu}
+          onToggleIconPicker={handleToggleNotebookIconPicker}
+          onCloseIconPicker={handleCloseIconPicker}
+          onUpdateIcon={onUpdateNotebookIcon}
+          onRenamingTitleChange={setRenamingNotebookTitle}
+          onCommitRename={commitNotebookRename}
+          onCancelRename={handleCancelNotebookRename}
+          onStartRename={handleStartNotebookRename}
+          onSelectNotebookClick={handleSelectNotebookClick}
+          onSelectNotebookDoubleClick={handleSelectNotebookDoubleClick}
+          onFocusNotebookBranch={handleFocusNotebookBranch}
+          onCreateNoteInNotebook={handleCreateNoteInNotebook}
+          onOpenMobileActionMenu={handleOpenMobileNotebookMenu}
+        />
 
         {isNbExpanded && hasBranch && (
           <div className="space-y-0.5">

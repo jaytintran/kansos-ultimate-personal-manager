@@ -130,6 +130,7 @@ interface AiVaultReaderProps {
   onToggleSplit?: () => void;
   onCloseSplitPane?: () => void;
   onSelectScope?: (scope: AiVaultScope) => void;
+  onCanvasInteract?: () => void;
 }
 
 function makeTurnId(): string {
@@ -208,6 +209,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onToggleSplit,
   onCloseSplitPane,
   onSelectScope,
+  onCanvasInteract,
 }) => {
   const [body, setBody] = useState<AiChatBodyRecord | null>(null);
   const [bodyLoaded, setBodyLoaded] = useState(false);
@@ -1080,7 +1082,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   let nNum = 0;
 
   return (
-    <div className="flex-1 min-h-0 flex overflow-hidden">
+    <div
+      className="flex-1 min-h-0 flex overflow-hidden"
+      onKeyDownCapture={() => onCanvasInteract?.()}
+      onInputCapture={() => onCanvasInteract?.()}
+    >
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative">
         {/* Streamlined 4-Zone Top Header Bar */}
         <header
@@ -1100,6 +1106,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             {sidebarCollapsedDesktop && !isSecondaryPane && (
               <button
                 type="button"
+                data-no-preview-promote="true"
                 onClick={onExpandDesktopSidebar}
                 title="Show AI Vault sidebar"
                 aria-label="Show AI Vault sidebar"
@@ -1117,6 +1124,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               <div className="hidden sm:flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
+                  data-no-preview-promote="true"
                   disabled={!canGoBack}
                   onClick={onGoBack}
                   title="Back"
@@ -1128,6 +1136,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-no-preview-promote="true"
                   disabled={!canGoForward}
                   onClick={onGoForward}
                   title="Forward"
@@ -1166,6 +1175,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                   <React.Fragment key={folder.id}>
                     <button
                       type="button"
+                      data-no-preview-promote="true"
                       onClick={() =>
                         onSelectScope?.({ kind: "folder", folderId: folder.id })
                       }
@@ -1184,6 +1194,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 <>
                   <button
                     type="button"
+                    data-no-preview-promote="true"
                     onClick={() => onSelectScope?.({ kind: "unfiled" })}
                     className="hidden sm:inline hover:underline cursor-pointer shrink-0"
                     style={{ color: "var(--text-muted)" }}
@@ -1210,6 +1221,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             {onOpenQuickSwitcher && !isSecondaryPane && (
               <button
                 type="button"
+                data-no-preview-promote="true"
                 onClick={onOpenQuickSwitcher}
                 title="Quick Switcher (Ctrl+K)"
                 aria-label="Quick Switcher"
@@ -1227,6 +1239,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             {onToggleSplit && canSplit && !isSecondaryPane && (
               <button
                 type="button"
+                data-no-preview-promote="true"
                 onClick={onToggleSplit}
                 title={isSplitView ? "Close Split View" : "Open Split View"}
                 aria-label={isSplitView ? "Close Split View" : "Open Split View"}
@@ -1469,6 +1482,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         {/* Scrollable Editorial Reader Canvas + Floating Compact Outline */}
         <div
           ref={scrollContainerRef}
+          onMouseDownCapture={() => onCanvasInteract?.()}
           onClick={() => {
             if (activeTurnId) {
               clearActiveTurnEditor();

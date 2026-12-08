@@ -97,11 +97,15 @@ interface AiVaultTabStripProps {
   pinnedScopeKeys: string[];
   openChats: AiChatRecord[];
   foldersById: Map<string, AiChatFolder>;
-  activeTabKey: string | null; // null = canvas scope; scope key = pinned scope; chatId = chat tab
+  activeTabKey: string | null; // null = canvas scope; scope key = pinned/preview scope; chatId = chat tab
+  previewTabKey?: string | null;
+  previewChat?: AiChatRecord | null;
+  previewAnchorKey?: string | null;
   splitChatId?: string | null;
   isWorkspaceActive?: boolean;
   onSelectWorkspace?: () => void;
   onSelectTab: (tabKey: string) => void;
+  onPromotePreviewTab?: (tabKey: string) => void;
   onCloseTab: (tabKey: string) => void;
   onCloseOtherTabs: (keepChatId: string) => void;
   onCloseAllTabs: () => void;
@@ -114,6 +118,48 @@ interface AiVaultTabStripProps {
   onToggleSplitChat?: (chatId: string) => void;
 }
 
+type OrderedAiTabItem =
+  | {
+      kind: "scope";
+      tabKey: string;
+      scope: PinnedScopeEntry;
+      isPreview: boolean;
+    }
+  | {
+      kind: "chat";
+      tabKey: string;
+      chat: AiChatRecord;
+      isPreview: boolean;
+    };
+
+function buildScopeEntry(
+  tabKey: string,
+  foldersById: Map<string, AiChatFolder>,
+): PinnedScopeEntry | null {
+  const parsed = parseAiVaultScopeTabKey(tabKey);
+  if (!parsed) return null;
+  if (parsed.kind === "folder") {
+    const folder = foldersById.get(parsed.folderId);
+    if (!folder) return null;
+    return { tabKey, scope: parsed, label: folder.name, folder };
+  }
+  if (parsed.kind === "all") return { tabKey, scope: parsed, label: "All Chats" };
+  if (parsed.kind === "favorites") return { tabKey, scope: parsed, label: "Favorites" };
+  if (parsed.kind === "unfiled") return { tabKey, scope: parsed, label: "Unfiled" };
+  if (parsed.kind === "model") {
+    return {
+      tabKey,
+      scope: parsed,
+      label: parsed.modelName,
+      platform: parsed.platform,
+    };
+  }
+  if (parsed.kind === "topic") {
+    return { tabKey, scope: parsed, label: `# ${parsed.topic}` };
+  }
+  return { tabKey, scope: parsed, label: `#${parsed.tag}` };
+}
+
 const TAB_DRAG_MIME = "application/x-kanso-ai-tab-id";
 
 export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
@@ -121,10 +167,14 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
   openChats,
   foldersById,
   activeTabKey,
+  previewTabKey = null,
+  previewChat = null,
+  previewAnchorKey = null,
   splitChatId = null,
   isWorkspaceActive = false,
   onSelectWorkspace,
   onSelectTab,
+  onPromotePreviewTab,
   onCloseTab,
   onCloseOtherTabs,
   onCloseAllTabs,
@@ -135,41 +185,74 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
   const pinnedScopes = useMemo<PinnedScopeEntry[]>(() => {
     const entries: PinnedScopeEntry[] = [];
     for (const tabKey of pinnedScopeKeys) {
-      const parsed = parseAiVaultScopeTabKey(tabKey);
-      if (!parsed) continue;
-      if (parsed.kind === "folder") {
-        const folder = foldersById.get(parsed.folderId);
-        if (!folder) continue;
-        entries.push({
-          tabKey,
-          scope: parsed,
-          label: folder.name,
-          folder,
-        });
-      } else if (parsed.kind === "all") {
-        entries.push({ tabKey, scope: parsed, label: "All Chats" });
-      } else if (parsed.kind === "favorites") {
-        entries.push({ tabKey, scope: parsed, label: "Favorites" });
-      } else if (parsed.kind === "unfiled") {
-        entries.push({ tabKey, scope: parsed, label: "Unfiled" });
-      } else if (parsed.kind === "model") {
-        entries.push({
-          tabKey,
-          scope: parsed,
-          label: parsed.modelName,
-          platform: parsed.platform,
-        });
-      } else if (parsed.kind === "topic") {
-        entries.push({ tabKey, scope: parsed, label: `# ${parsed.topic}` });
-      } else if (parsed.kind === "tag") {
-        entries.push({ tabKey, scope: parsed, label: `#${parsed.tag}` });
-      }
+      const entry = buildScopeEntry(tabKey, foldersById);
+      if (entry) entries.push(entry);
     }
     return entries;
   }, [pinnedScopeKeys, foldersById]);
 
-  const hasAnyTabs = pinnedScopes.length > 0 || openChats.length > 0;
-  const totalTabCount = pinnedScopes.length + openChats.length;
+  const orderedTabs = useMemo<OrderedAiTabItem[]>(() => {
+    const scopeTabs: OrderedAiTabItem[] = pinnedScopes.map((scopeEntry) => ({
+      kind: "scope",
+      tabKey: scopeEntry.tabKey,
+      scope: scopeEntry,
+      isPreview: false,
+    }));
+    const chatTabs: OrderedAiTabItem[] = openChats.map((chat) => ({
+      kind: "chat",
+      tabKey: chat.id,
+      chat,
+      isPreview: false,
+    }));
+    const permanentItems: OrderedAiTabItem[] = [...scopeTabs, ...chatTabs];
+
+    let previewItem: OrderedAiTabItem | null = null;
+    if (previewTabKey) {
+      const alreadyPermanent = permanentItems.some(
+        (it) => it.tabKey === previewTabKey,
+      );
+      if (!alreadyPermanent) {
+        const scopeEntry = buildScopeEntry(previewTabKey, foldersById);
+        if (scopeEntry) {
+          previewItem = {
+            kind: "scope",
+            tabKey: previewTabKey,
+            scope: scopeEntry,
+            isPreview: true,
+          };
+        } else if (previewChat && previewChat.id === previewTabKey) {
+          previewItem = {
+            kind: "chat",
+            tabKey: previewChat.id,
+            chat: previewChat,
+            isPreview: true,
+          };
+        }
+      }
+    }
+
+    if (!previewItem) return permanentItems;
+
+    const anchorIdx = previewAnchorKey
+      ? permanentItems.findIndex((it) => it.tabKey === previewAnchorKey)
+      : -1;
+    const insertIdx = anchorIdx >= 0 ? anchorIdx + 1 : scopeTabs.length;
+    return [
+      ...permanentItems.slice(0, insertIdx),
+      previewItem,
+      ...permanentItems.slice(insertIdx),
+    ];
+  }, [
+    pinnedScopes,
+    openChats,
+    previewTabKey,
+    previewChat,
+    previewAnchorKey,
+    foldersById,
+  ]);
+
+  const hasAnyTabs = orderedTabs.length > 0;
+  const totalTabCount = orderedTabs.length;
 
   const activeDragIdRef = useRef<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -227,7 +310,7 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
       ro?.disconnect();
       window.removeEventListener("resize", scheduleUpdate);
     };
-  }, [updateScrollState, pinnedScopes.length, openChats.length]);
+  }, [updateScrollState, totalTabCount]);
 
   const scrollTabsBy = (delta: number) => {
     scrollerRef.current?.scrollBy({ left: delta, behavior: "smooth" });
@@ -402,200 +485,255 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
               </button>
             )}
 
-            {/* Pinned Scope Tabs (Folders, Smart Scopes, Models, Topics, Tags) */}
-            {pinnedScopes.map((entry) => {
-              const isActive = !isWorkspaceActive && activeTabKey === entry.tabKey;
+            {/* Ordered Scope & Conversation Tabs (including shared Preview Tab) */}
+            {orderedTabs.map((item, idx) => {
+              const showScopeChatDivider =
+                idx > 0 &&
+                orderedTabs[idx - 1].kind === "scope" &&
+                item.kind === "chat";
 
-              return (
-                <div
-                  key={entry.tabKey}
-                  ref={(el) => {
-                    if (el) tabRefs.current.set(entry.tabKey, el);
-                    else tabRefs.current.delete(entry.tabKey);
-                  }}
-                  role="tab"
-                  aria-selected={isActive}
-                  onContextMenu={(e) =>
-                    openContextMenuAt(e, {
-                      kind: "scope",
-                      tabKey: entry.tabKey,
-                      label: entry.label,
-                    })
-                  }
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      onCloseTab(entry.tabKey);
-                    }
-                  }}
-                  className={`relative group h-9 lg:h-8 max-w-[180px] min-w-[96px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
-                    isActive
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] font-medium border-[var(--border-subtle)] -mb-px"
-                      : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab(entry.tabKey)}
-                    title={`Pinned scope: ${entry.label}`}
-                    className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
-                  >
-                    <Pin
-                      className="w-2.5 h-2.5 shrink-0"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    {renderScopeIcon(entry)}
-                    <span className="truncate">{entry.label}</span>
-                  </button>
+              if (item.kind === "scope") {
+                const entry = item.scope;
+                const isPreview = item.isPreview;
+                const isActive = !isWorkspaceActive && activeTabKey === entry.tabKey;
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(entry.tabKey);
-                    }}
-                    aria-label={`Unpin ${entry.label}`}
-                    className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
-                      isActive
-                        ? "opacity-85 hover:opacity-100"
-                        : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
-                    }`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
+                return (
+                  <React.Fragment key={entry.tabKey}>
+                    {showScopeChatDivider && (
+                      <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
+                    )}
+                    <div
+                      ref={(el) => {
+                        if (el) tabRefs.current.set(entry.tabKey, el);
+                        else tabRefs.current.delete(entry.tabKey);
+                      }}
+                      role="tab"
+                      aria-selected={isActive}
+                      onContextMenu={(e) =>
+                        openContextMenuAt(e, {
+                          kind: "scope",
+                          tabKey: entry.tabKey,
+                          label: entry.label,
+                        })
+                      }
+                      onMouseDown={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          onCloseTab(entry.tabKey);
+                        }
+                      }}
+                      className={`relative group h-9 lg:h-8 max-w-[180px] min-w-[96px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
+                        isActive
+                          ? `bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
+                              isPreview ? "font-normal" : "font-medium"
+                            } border-[var(--border-subtle)] -mb-px`
+                          : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectTab(entry.tabKey);
+                          if (isPreview) onPromotePreviewTab?.(entry.tabKey);
+                        }}
+                        onDoubleClick={() => {
+                          if (isPreview) onPromotePreviewTab?.(entry.tabKey);
+                        }}
+                        title={
+                          isPreview
+                            ? `Preview: ${entry.label} (Click to keep open)`
+                            : `Pinned scope: ${entry.label}`
+                        }
+                        className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
+                      >
+                        {!isPreview && (
+                          <Pin
+                            className="w-2.5 h-2.5 shrink-0"
+                            style={{ color: "var(--accent)" }}
+                          />
+                        )}
+                        {renderScopeIcon(entry)}
+                        <span
+                          className={`truncate ${
+                            isPreview ? "italic font-normal" : ""
+                          }`}
+                        >
+                          {entry.label}
+                        </span>
+                      </button>
 
-            {pinnedScopes.length > 0 && openChats.length > 0 && (
-              <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
-            )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCloseTab(entry.tabKey);
+                        }}
+                        aria-label={
+                          isPreview
+                            ? `Close ${entry.label}`
+                            : `Unpin ${entry.label}`
+                        }
+                        className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
+                          isActive
+                            ? "opacity-85 hover:opacity-100"
+                            : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </React.Fragment>
+                );
+              }
 
-            {/* Open Conversation Tabs */}
-            {openChats.map((chat) => {
+              const chat = item.chat;
+              const isPreview = item.isPreview;
               const isActive = !isWorkspaceActive && activeTabKey === chat.id;
-              const isSplit = !isWorkspaceActive && splitChatId === chat.id;
-              const isTarget = dropTarget?.tabId === chat.id;
+              const isSplit = !isWorkspaceActive && !isPreview && splitChatId === chat.id;
+              const isTarget = !isPreview && dropTarget?.tabId === chat.id;
               const label = chat.title.trim() || "Untitled Chat";
               const dot = AI_PLATFORM_META[chat.platform]?.dotColor || "#8b5cf6";
 
               return (
-                <div
-                  key={chat.id}
-                  ref={(el) => {
-                    if (el) tabRefs.current.set(chat.id, el);
-                    else tabRefs.current.delete(chat.id);
-                  }}
-                  role="tab"
-                  aria-selected={isActive}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData(TAB_DRAG_MIME, chat.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    activeDragIdRef.current = chat.id;
-                    setDraggingId(chat.id);
-                  }}
-                  onDragEnd={clearDrag}
-                  onDragOver={(e) => {
-                    if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
-                    if (activeDragIdRef.current === chat.id) return;
-                    e.preventDefault();
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" =
-                      e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                    setDropTarget({ tabId: chat.id, position });
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setDropTarget((prev) =>
-                        prev?.tabId === chat.id ? null : prev,
-                      );
-                    }
-                  }}
-                  onDrop={(e) => {
-                    if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
-                    const dragged =
-                      e.dataTransfer.getData(TAB_DRAG_MIME) ||
-                      activeDragIdRef.current;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const position: "before" | "after" =
-                      e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                    clearDrag();
-                    if (!dragged || dragged === chat.id) return;
-                    e.preventDefault();
-                    onReorderTabs(dragged, chat.id, position);
-                  }}
-                  onContextMenu={(e) =>
-                    openContextMenuAt(e, { kind: "chat", chatId: chat.id })
-                  }
-                  onMouseDown={(e) => {
-                    if (e.button === 1) {
+                <React.Fragment key={chat.id}>
+                  {showScopeChatDivider && (
+                    <div className="h-4 w-px bg-[var(--border-subtle)] self-center mx-0.5 shrink-0" />
+                  )}
+                  <div
+                    ref={(el) => {
+                      if (el) tabRefs.current.set(chat.id, el);
+                      else tabRefs.current.delete(chat.id);
+                    }}
+                    role="tab"
+                    aria-selected={isActive}
+                    draggable={!isPreview}
+                    onDragStart={(e) => {
+                      if (isPreview) return;
+                      e.dataTransfer.setData(TAB_DRAG_MIME, chat.id);
+                      e.dataTransfer.effectAllowed = "move";
+                      activeDragIdRef.current = chat.id;
+                      setDraggingId(chat.id);
+                    }}
+                    onDragEnd={clearDrag}
+                    onDragOver={(e) => {
+                      if (isPreview) return;
+                      if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
+                      if (activeDragIdRef.current === chat.id) return;
                       e.preventDefault();
-                      onCloseTab(chat.id);
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const position: "before" | "after" =
+                        e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+                      setDropTarget({ tabId: chat.id, position });
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setDropTarget((prev) =>
+                          prev?.tabId === chat.id ? null : prev,
+                        );
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (isPreview) return;
+                      if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
+                      const dragged =
+                        e.dataTransfer.getData(TAB_DRAG_MIME) ||
+                        activeDragIdRef.current;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const position: "before" | "after" =
+                        e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+                      clearDrag();
+                      if (!dragged || dragged === chat.id) return;
+                      e.preventDefault();
+                      onReorderTabs(dragged, chat.id, position);
+                    }}
+                    onContextMenu={(e) =>
+                      openContextMenuAt(e, { kind: "chat", chatId: chat.id })
                     }
-                  }}
-                  className={`relative group h-9 lg:h-8 pl-2.5 pr-1 max-w-[220px] min-w-[110px] rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors whitespace-nowrap shrink-0 border-t border-x ${
-                    isActive
-                      ? "bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] font-medium -mb-px"
-                      : isSplit
-                        ? "bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] border-[var(--border-subtle)] font-medium -mb-px"
-                        : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
-                  }`}
-                  style={{ opacity: draggingId === chat.id ? 0.5 : 1 }}
-                >
-                  {isTarget && dropTarget.position === "before" && (
-                    <span
-                      className="absolute left-0 top-1 bottom-1 w-0.5 rounded-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
-                  {isTarget && dropTarget.position === "after" && (
-                    <span
-                      className="absolute right-0 top-1 bottom-1 w-0.5 rounded-full"
-                      style={{ backgroundColor: "var(--accent)" }}
-                    />
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => onSelectTab(chat.id)}
-                    className="flex-1 min-w-0 h-full inline-flex items-center gap-1.5 text-left cursor-pointer"
-                    title={
-                      isSplit
-                        ? `${label} (Split Pane)`
-                        : `${label}${chat.model ? ` · ${chat.model}` : ""}`
-                    }
+                    onMouseDown={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        onCloseTab(chat.id);
+                      }
+                    }}
+                    className={`relative group h-9 lg:h-8 pl-2.5 pr-1 max-w-[220px] min-w-[110px] rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors whitespace-nowrap shrink-0 border-t border-x ${
+                      isActive
+                        ? `bg-[var(--bg-canvas)] text-[var(--text-primary)] border-[var(--border-subtle)] ${
+                            isPreview ? "font-normal" : "font-medium"
+                          } -mb-px`
+                        : isSplit
+                          ? "bg-[var(--bg-surface-subtle)] text-[var(--text-primary)] border-[var(--border-subtle)] font-medium -mb-px"
+                          : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                    }`}
+                    style={{ opacity: draggingId === chat.id ? 0.5 : 1 }}
                   >
-                    {isSplit ? (
-                      <Columns2 className="w-3 h-3 shrink-0 text-[var(--accent)]" />
-                    ) : (
+                    {isTarget && dropTarget.position === "before" && (
                       <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: dot }}
+                        className="absolute left-0 top-1 bottom-1 w-0.5 rounded-full"
+                        style={{ backgroundColor: "var(--accent)" }}
                       />
                     )}
-                    <span className="truncate">{label}</span>
-                    {chat.favorite && (
-                      <Star className="w-2.5 h-2.5 shrink-0 fill-amber-400 text-amber-400" />
+                    {isTarget && dropTarget.position === "after" && (
+                      <span
+                        className="absolute right-0 top-1 bottom-1 w-0.5 rounded-full"
+                        style={{ backgroundColor: "var(--accent)" }}
+                      />
                     )}
-                  </button>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(chat.id);
-                    }}
-                    aria-label={`Close ${label}`}
-                    className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
-                      isActive || isSplit
-                        ? "opacity-85 hover:opacity-100"
-                        : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
-                    }`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectTab(chat.id);
+                        if (isPreview) onPromotePreviewTab?.(chat.id);
+                      }}
+                      onDoubleClick={() => {
+                        if (isPreview) onPromotePreviewTab?.(chat.id);
+                      }}
+                      className="flex-1 min-w-0 h-full inline-flex items-center gap-1.5 text-left cursor-pointer"
+                      title={
+                        isPreview
+                          ? `Preview: ${label} (Click to keep open)`
+                          : isSplit
+                            ? `${label} (Split Pane)`
+                            : `${label}${chat.model ? ` · ${chat.model}` : ""}`
+                      }
+                    >
+                      {isSplit ? (
+                        <Columns2 className="w-3 h-3 shrink-0 text-[var(--accent)]" />
+                      ) : (
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: dot }}
+                        />
+                      )}
+                      <span
+                        className={`truncate ${
+                          isPreview ? "italic font-normal" : ""
+                        }`}
+                      >
+                        {label}
+                      </span>
+                      {chat.favorite && (
+                        <Star className="w-2.5 h-2.5 shrink-0 fill-amber-400 text-amber-400" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(chat.id);
+                      }}
+                      aria-label={`Close ${label}`}
+                      className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
+                        isActive || isSplit
+                          ? "opacity-85 hover:opacity-100"
+                          : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
+                      }`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </React.Fragment>
               );
             })}
 
@@ -676,54 +814,73 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                       )}
                     </div>
 
-                    {pinnedScopes.map((entry) => {
-                      const isActive =
-                        !isWorkspaceActive && activeTabKey === entry.tabKey;
-                      return (
-                        <div
-                          key={entry.tabKey}
-                          className="group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
-                          style={{
-                            backgroundColor: isActive
-                              ? "var(--accent-soft)"
-                              : "transparent",
-                          }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTabsMenuOpen(false);
-                              onSelectTab(entry.tabKey);
-                            }}
-                            className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+                    {orderedTabs.map((item) => {
+                      if (item.kind === "scope") {
+                        const entry = item.scope;
+                        const isPreview = item.isPreview;
+                        const isActive =
+                          !isWorkspaceActive && activeTabKey === entry.tabKey;
+                        return (
+                          <div
+                            key={entry.tabKey}
+                            className="group flex items-center gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)]"
                             style={{
-                              color: isActive
-                                ? "var(--accent)"
-                                : "var(--text-primary)",
+                              backgroundColor: isActive
+                                ? "var(--accent-soft)"
+                                : "transparent",
                             }}
                           >
-                            <Pin className="w-3 h-3 shrink-0 opacity-75" />
-                            <span className="truncate font-medium">
-                              {entry.label}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onCloseTab(entry.tabKey)}
-                            aria-label={`Unpin ${entry.label}`}
-                            className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </div>
-                      );
-                    })}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTabsMenuOpen(false);
+                                onSelectTab(entry.tabKey);
+                                if (isPreview) onPromotePreviewTab?.(entry.tabKey);
+                              }}
+                              className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+                              style={{
+                                color: isActive
+                                  ? "var(--accent)"
+                                  : "var(--text-primary)",
+                              }}
+                            >
+                              {!isPreview ? (
+                                <Pin className="w-3 h-3 shrink-0 opacity-75" />
+                              ) : (
+                                renderScopeIcon(entry)
+                              )}
+                              <span
+                                className={`truncate ${
+                                  isPreview
+                                    ? "italic font-normal"
+                                    : "font-medium"
+                                }`}
+                              >
+                                {entry.label}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onCloseTab(entry.tabKey)}
+                              aria-label={
+                                isPreview
+                                  ? `Close ${entry.label}`
+                                  : `Unpin ${entry.label}`
+                              }
+                              className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      }
 
-                    {openChats.map((chat) => {
+                      const chat = item.chat;
+                      const isPreview = item.isPreview;
                       const isActive =
                         !isWorkspaceActive && activeTabKey === chat.id;
                       const isSplit =
-                        !isWorkspaceActive && splitChatId === chat.id;
+                        !isWorkspaceActive && !isPreview && splitChatId === chat.id;
                       const label = chat.title.trim() || "Untitled Chat";
                       const dot =
                         AI_PLATFORM_META[chat.platform]?.dotColor || "#8b5cf6";
@@ -742,6 +899,7 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                             onClick={() => {
                               setTabsMenuOpen(false);
                               onSelectTab(chat.id);
+                              if (isPreview) onPromotePreviewTab?.(chat.id);
                             }}
                             className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
                             style={{
@@ -754,7 +912,13 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                               className="w-2 h-2 rounded-full shrink-0"
                               style={{ backgroundColor: dot }}
                             />
-                            <span className="truncate">{label}</span>
+                            <span
+                              className={`truncate ${
+                                isPreview ? "italic font-normal" : ""
+                              }`}
+                            >
+                              {label}
+                            </span>
                             {isSplit && (
                               <span
                                 className="text-[10px] font-mono shrink-0"
@@ -798,8 +962,24 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
         >
           {contextMenu.kind === "chat" ? (
             <>
+              {previewTabKey === contextMenu.chatId && onPromotePreviewTab && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const id = contextMenu.chatId;
+                    setContextMenu(null);
+                    onPromotePreviewTab(id);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                >
+                  <Pin className="w-3.5 h-3.5 opacity-75" />
+                  <span>Keep Tab Open</span>
+                </button>
+              )}
               {onToggleSplitChat &&
                 openChats.length >= 2 &&
+                previewTabKey !== contextMenu.chatId &&
                 activeTabKey !== contextMenu.chatId && (
                   <button
                     type="button"
@@ -858,18 +1038,48 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
             </>
           ) : (
             <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const key = contextMenu.tabKey;
-                  setContextMenu(null);
-                  onCloseTab(key);
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              >
-                Unpin "{contextMenu.label}" Tab
-              </button>
+              {previewTabKey === contextMenu.tabKey && onPromotePreviewTab ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const key = contextMenu.tabKey;
+                      setContextMenu(null);
+                      onPromotePreviewTab(key);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  >
+                    <Pin className="w-3.5 h-3.5 opacity-75" />
+                    <span>Keep Tab Open</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const key = contextMenu.tabKey;
+                      setContextMenu(null);
+                      onCloseTab(key);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  >
+                    Close Tab
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const key = contextMenu.tabKey;
+                    setContextMenu(null);
+                    onCloseTab(key);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                >
+                  Unpin "{contextMenu.label}" Tab
+                </button>
+              )}
               {openChats.length > 0 && (
                 <button
                   type="button"

@@ -266,6 +266,17 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
     onSelectScope(targetScope);
   };
 
+  const handleScopeDoubleClick = (
+    e: React.MouseEvent,
+    targetScope: AiVaultScope,
+    isMobile: boolean,
+  ) => {
+    if (isMobile || !onPinScopeTab) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onPinScopeTab(targetScope);
+  };
+
   const renderFolderBranch = (
     parentId: string | null,
     depth: number,
@@ -394,7 +405,8 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             <button
               type="button"
               onClick={(e) => handleScopeClick(e, folderScope)}
-              title={`${folder.name} (Ctrl+Click to pin as tab)`}
+              onDoubleClick={(e) => handleScopeDoubleClick(e, folderScope, isMobile)}
+              title={`${folder.name} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
               className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
             >
               <NotePageIcon
@@ -551,8 +563,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <button
                 key={label}
                 type="button"
-                title={`${label} (Ctrl+Click to pin as tab)`}
+                title={`${label} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
                 onClick={(e) => handleScopeClick(e, scopeItem)}
+                onDoubleClick={(e) => handleScopeDoubleClick(e, scopeItem, isMobile)}
                 onDragOver={
                   allowChatDrop && !isMobile
                     ? (e) => {
@@ -689,8 +702,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     <button
                       key={`${m.platform}::${m.modelName}`}
                       type="button"
-                      title={`${m.modelName} (Ctrl+Click to pin as tab)`}
+                      title={`${m.modelName} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
                       onClick={(e) => handleScopeClick(e, s)}
+                      onDoubleClick={(e) => handleScopeDoubleClick(e, s, isMobile)}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
                         backgroundColor: active
@@ -767,8 +781,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     <button
                       key={t.topic}
                       type="button"
-                      title={`${t.topic} (Ctrl+Click to pin as tab)`}
+                      title={`${t.topic} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
                       onClick={(e) => handleScopeClick(e, s)}
+                      onDoubleClick={(e) => handleScopeDoubleClick(e, s, isMobile)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -852,8 +867,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     <button
                       key={t.tag}
                       type="button"
-                      title={`#${t.tag} (Ctrl+Click to pin as tab)`}
+                      title={`#${t.tag} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
                       onClick={(e) => handleScopeClick(e, s)}
+                      onDoubleClick={(e) => handleScopeDoubleClick(e, s, isMobile)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();

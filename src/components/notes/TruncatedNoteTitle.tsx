@@ -8,7 +8,7 @@ interface TruncatedNoteTitleProps {
   style?: React.CSSProperties;
 }
 
-export const TruncatedNoteTitle: React.FC<TruncatedNoteTitleProps> = ({
+export const TruncatedNoteTitle: React.FC<TruncatedNoteTitleProps> = React.memo(({
   title,
   as = "h2",
   className = "",
@@ -103,4 +103,4 @@ export const TruncatedNoteTitle: React.FC<TruncatedNoteTitleProps> = ({
         )}
     </>
   );
-};
+});
