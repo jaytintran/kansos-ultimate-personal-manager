@@ -803,11 +803,11 @@ export const ResumeV2LeftSidebar: React.FC<ResumeV2LeftSidebarProps> = ({
                       }}
                     >
                       <Plus className="w-3 h-3" />
-                      <span>Add Item</span>
+                      <span>{sec.kind === "skills" ? "Add Skill" : "Add Item"}</span>
                     </button>
                   </div>
 
-                  {/* Draggable Item Cards */}
+                  {/* Draggable Item Cards (or grouped category cards for Skills) */}
                   <div
                     ref={(el) => dnd.registerContainerRef(sec.id, el)}
                     className="space-y-1.5"
@@ -820,8 +820,216 @@ export const ResumeV2LeftSidebar: React.FC<ResumeV2LeftSidebarProps> = ({
                           color: "var(--text-muted)",
                         }}
                       >
-                        No entries yet — slot from Bio or add a blank item.
+                        {sec.kind === "skills"
+                          ? "No skills yet — slot role tracks or categories from Bio, or add a skill."
+                          : "No entries yet — slot from Bio or add a blank item."}
                       </div>
+                    ) : sec.kind === "skills" ? (
+                      (() => {
+                        const skillItems = sec.items as ResumeSkillItem[];
+                        const bucketMap = new Map<string, ResumeSkillItem[]>();
+                        const canonByLower = new Map<string, string>();
+                        const registerCat = (raw: string) => {
+                          const clean = raw.trim() || "General";
+                          const lower = clean.toLowerCase();
+                          if (!canonByLower.has(lower)) {
+                            canonByLower.set(lower, clean);
+                            bucketMap.set(clean, []);
+                          }
+                          return canonByLower.get(lower)!;
+                        };
+                        for (const orderedName of sec.skillsConfig?.categoryOrder ?? []) {
+                          registerCat(orderedName);
+                        }
+                        for (const sk of skillItems) {
+                          const cat = registerCat(sk.category || "General");
+                          bucketMap.get(cat)!.push(sk);
+                        }
+                        const hiddenCatSet = new Set(
+                          (sec.skillsConfig?.hiddenCategories ?? []).map((c) =>
+                            c.trim().toLowerCase(),
+                          ),
+                        );
+
+                        return Array.from(bucketMap.entries())
+                          .filter(([, list]) => list.length > 0)
+                          .map(([catName, list]) => {
+                            const isCatHidden = hiddenCatSet.has(
+                              catName.toLowerCase(),
+                            );
+                            const visibleCount = list.filter(
+                              (sk) => !sk.hidden,
+                            ).length;
+                            return (
+                              <div
+                                key={catName}
+                                className="rounded-lg border p-2 space-y-1.5"
+                                style={{
+                                  backgroundColor: "var(--bg-canvas)",
+                                  borderColor: "var(--border-subtle)",
+                                  opacity: isCatHidden ? 0.55 : 1,
+                                }}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="text-[11px] font-semibold truncate">
+                                      {catName}
+                                    </span>
+                                    <span
+                                      className="text-[10px] tabular-nums shrink-0"
+                                      style={{ color: "var(--text-muted)" }}
+                                    >
+                                      {visibleCount}/{list.length}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const lower = catName.toLowerCase();
+                                        const current =
+                                          sec.skillsConfig?.hiddenCategories ??
+                                          [];
+                                        const nextHidden = isCatHidden
+                                          ? current.filter(
+                                              (c) =>
+                                                c.trim().toLowerCase() !==
+                                                lower,
+                                            )
+                                          : [...current, catName];
+                                        onUpdateSection(sec.id, (prev) => ({
+                                          ...prev,
+                                          skillsConfig: {
+                                            ...(prev.skillsConfig ?? {}),
+                                            hiddenCategories: nextHidden,
+                                          },
+                                        }));
+                                      }}
+                                      className="h-5 w-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                                      style={{
+                                        color: isCatHidden
+                                          ? "var(--accent)"
+                                          : "var(--text-muted)",
+                                      }}
+                                      title={
+                                        isCatHidden
+                                          ? `Show "${catName}" category`
+                                          : `Hide "${catName}" category`
+                                      }
+                                    >
+                                      {isCatHidden ? (
+                                        <EyeOff className="w-3 h-3" />
+                                      ) : (
+                                        <Eye className="w-3 h-3" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const lower = catName.toLowerCase();
+                                        onUpdateSection(sec.id, (prev) => ({
+                                          ...prev,
+                                          skillsConfig: prev.skillsConfig
+                                            ? {
+                                                ...prev.skillsConfig,
+                                                categoryOrder: (
+                                                  prev.skillsConfig
+                                                    .categoryOrder ?? []
+                                                ).filter(
+                                                  (c) =>
+                                                    c.trim().toLowerCase() !==
+                                                    lower,
+                                                ),
+                                                hiddenCategories: (
+                                                  prev.skillsConfig
+                                                    .hiddenCategories ?? []
+                                                ).filter(
+                                                  (c) =>
+                                                    c.trim().toLowerCase() !==
+                                                    lower,
+                                                ),
+                                              }
+                                            : undefined,
+                                          items: prev.items.filter((raw) => {
+                                            const sk = raw as ResumeSkillItem;
+                                            const c =
+                                              (sk.category || "General").trim() ||
+                                              "General";
+                                            return c.toLowerCase() !== lower;
+                                          }),
+                                        }));
+                                      }}
+                                      className="h-5 w-5 rounded flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                                      style={{ color: "var(--text-muted)" }}
+                                      title={`Remove "${catName}" category`}
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap gap-1">
+                                  {list.map((sk) => (
+                                    <div
+                                      key={sk.id}
+                                      className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded border text-[11px]"
+                                      style={{
+                                        backgroundColor: "var(--bg-surface)",
+                                        borderColor: "var(--border-subtle)",
+                                        opacity: sk.hidden ? 0.45 : 1,
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenItemModal(sec.id, sk.id)
+                                        }
+                                        className={`cursor-pointer font-medium text-left hover:underline ${sk.hidden ? "line-through" : ""}`}
+                                        title="Click to edit skill"
+                                      >
+                                        {sk.name || "Skill"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onToggleItemHidden(sec.id, sk.id)
+                                        }
+                                        className="p-0.5 rounded cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                                        style={{
+                                          color: sk.hidden
+                                            ? "var(--accent)"
+                                            : "var(--text-muted)",
+                                        }}
+                                        title={
+                                          sk.hidden
+                                            ? "Show skill"
+                                            : "Hide skill"
+                                        }
+                                      >
+                                        {sk.hidden ? (
+                                          <EyeOff className="w-2.5 h-2.5" />
+                                        ) : (
+                                          <Eye className="w-2.5 h-2.5" />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onDeleteItem(sec.id, sk.id)
+                                        }
+                                        className="p-0.5 rounded cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                                        style={{ color: "var(--text-muted)" }}
+                                        aria-label={`Remove ${sk.name}`}
+                                      >
+                                        <X className="w-2.5 h-2.5" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          });
+                      })()
                     ) : (
                       sec.items.map((item) => {
                         const summary = getItemSummary(sec.kind, item);

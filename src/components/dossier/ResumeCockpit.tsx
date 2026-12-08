@@ -2312,6 +2312,7 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             display={resume.display}
             dnd={dnd}
             allBioSkills={allBioSkills}
+            bioSkillTracks={bio.skillTracks}
             onUpdateSection={(updater) => updateSection(sec.id, updater)}
             onUpdateSkillItem={(itemId, updater) =>
               updateSectionItem(sec.id, itemId, (prev) =>
@@ -4058,6 +4059,72 @@ export const ResumeCockpit: React.FC<ResumeCockpitProps> = ({
             };
           });
           onToast(`Slotted "${grp.category}" skills`, "success");
+        }}
+        onSlotSkillGroups={(groups: BioSkillGroup[]) => {
+          if (!slotPickerSectionId || groups.length === 0) return;
+          let addedSkillsCount = 0;
+          let addedCatCount = 0;
+          updateSection(slotPickerSectionId, (s) => {
+            const existingBioIds = new Set(
+              (s.items as ResumeSkillItem[])
+                .map((it) => it.bioSourceId)
+                .filter(Boolean),
+            );
+            const nextOrder = [...(s.skillsConfig?.categoryOrder ?? [])];
+            const toAdd: ResumeSkillItem[] = [];
+            for (const grp of groups) {
+              const catAdd = grp.skills
+                .filter((tok) => !existingBioIds.has(tok.id))
+                .map((tok) => {
+                  existingBioIds.add(tok.id);
+                  const slotted = slotSkillFromBio(tok, grp, false);
+                  slotted.level = 4;
+                  return slotted;
+                });
+              if (catAdd.length > 0) {
+                addedCatCount += 1;
+                addedSkillsCount += catAdd.length;
+                toAdd.push(...catAdd);
+              }
+              if (
+                !nextOrder.some(
+                  (c) => c.toLowerCase() === grp.category.toLowerCase(),
+                )
+              ) {
+                nextOrder.push(grp.category);
+              }
+            }
+            if (toAdd.length === 0) return s;
+            return {
+              ...s,
+              skillsConfig: {
+                ...(s.skillsConfig ?? {}),
+                categoryOrder: nextOrder,
+              },
+              items: [...s.items, ...toAdd],
+            };
+          });
+          if (addedSkillsCount > 0) {
+            onToast(
+              `Slotted ${addedSkillsCount} skills across ${addedCatCount} categories`,
+              "success",
+            );
+          }
+        }}
+        onUnslotSkillGroup={(grp: BioSkillGroup) => {
+          if (!slotPickerSectionId) return;
+          const bioIds = new Set(grp.skills.map((t) => t.id));
+          updateSection(slotPickerSectionId, (s) => ({
+            ...s,
+            items: s.items.filter((raw) => {
+              const sk = raw as ResumeSkillItem;
+              return !(
+                (sk.bioSourceId && bioIds.has(sk.bioSourceId)) ||
+                sk.bioGroupId === grp.id
+              );
+            }),
+          }));
+          onToast(`Removed "${grp.category}" skills`, "neutral");
         }}
         onAddCustomSkill={(name, category) => {
           if (!slotPickerSectionId) return;

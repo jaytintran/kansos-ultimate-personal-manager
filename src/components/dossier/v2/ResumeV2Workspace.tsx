@@ -1194,7 +1194,26 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
               ),
             }));
           } else {
-            slotItemIntoSection(slotSkillFromBio(tok, grp, true));
+            commitResumeMutation((prev) => ({
+              ...prev,
+              sections: prev.sections.map((s) => {
+                if (s.id !== targetSectionForSlot.id) return s;
+                const prevOrder = s.skillsConfig?.categoryOrder ?? [];
+                const nextOrder = prevOrder.some(
+                  (c) => c.toLowerCase() === grp.category.toLowerCase(),
+                )
+                  ? prevOrder
+                  : [...prevOrder, grp.category];
+                return {
+                  ...s,
+                  skillsConfig: {
+                    ...(s.skillsConfig ?? {}),
+                    categoryOrder: nextOrder,
+                  },
+                  items: [...s.items, slotSkillFromBio(tok, grp, true)],
+                };
+              }),
+            }));
           }
         }}
         onSlotSkillGroup={(grp: BioSkillGroup) => {
@@ -1210,21 +1229,135 @@ export const ResumeV2Workspace: React.FC<ResumeV2WorkspaceProps> = ({
           if (additions.length > 0) {
             commitResumeMutation((prev) => ({
               ...prev,
-              sections: prev.sections.map((s) =>
-                s.id === targetSectionForSlot.id
-                  ? { ...s, items: [...s.items, ...additions] }
-                  : s,
-              ),
+              sections: prev.sections.map((s) => {
+                if (s.id !== targetSectionForSlot.id) return s;
+                const prevOrder = s.skillsConfig?.categoryOrder ?? [];
+                const nextOrder = prevOrder.some(
+                  (c) => c.toLowerCase() === grp.category.toLowerCase(),
+                )
+                  ? prevOrder
+                  : [...prevOrder, grp.category];
+                return {
+                  ...s,
+                  skillsConfig: {
+                    ...(s.skillsConfig ?? {}),
+                    categoryOrder: nextOrder,
+                  },
+                  items: [...s.items, ...additions],
+                };
+              }),
             }));
+            onToast(
+              `Slotted "${grp.category}" (${additions.length} skills)`,
+              "success",
+            );
           }
         }}
+        onSlotSkillGroups={(groups: BioSkillGroup[]) => {
+          if (!targetSectionForSlot || groups.length === 0) return;
+          const existingIds = new Set(
+            targetSectionForSlot.items
+              .map((x) => ("bioSourceId" in x ? x.bioSourceId : undefined))
+              .filter(Boolean),
+          );
+          const additions: ResumeSkillItem[] = [];
+          const addedCategories: string[] = [];
+          for (const grp of groups) {
+            const catAdd = grp.skills
+              .filter((t) => !existingIds.has(t.id))
+              .map((t) => {
+                existingIds.add(t.id);
+                return slotSkillFromBio(t, grp, true);
+              });
+            if (catAdd.length > 0) {
+              additions.push(...catAdd);
+              addedCategories.push(grp.category);
+            }
+          }
+          if (additions.length > 0) {
+            commitResumeMutation((prev) => ({
+              ...prev,
+              sections: prev.sections.map((s) => {
+                if (s.id !== targetSectionForSlot.id) return s;
+                const nextOrder = [...(s.skillsConfig?.categoryOrder ?? [])];
+                for (const grp of groups) {
+                  if (
+                    !nextOrder.some(
+                      (c) => c.toLowerCase() === grp.category.toLowerCase(),
+                    )
+                  ) {
+                    nextOrder.push(grp.category);
+                  }
+                }
+                return {
+                  ...s,
+                  skillsConfig: {
+                    ...(s.skillsConfig ?? {}),
+                    categoryOrder: nextOrder,
+                  },
+                  items: [...s.items, ...additions],
+                };
+              }),
+            }));
+            onToast(
+              `Slotted ${additions.length} skills across ${addedCategories.length} categories`,
+              "success",
+            );
+          }
+        }}
+        onUnslotSkillGroup={(grp: BioSkillGroup) => {
+          if (!targetSectionForSlot) return;
+          const bioIds = new Set(grp.skills.map((t) => t.id));
+          commitResumeMutation((prev) => ({
+            ...prev,
+            sections: prev.sections.map((s) =>
+              s.id === targetSectionForSlot.id
+                ? {
+                    ...s,
+                    items: s.items.filter((raw) => {
+                      const sk = raw as ResumeSkillItem;
+                      return !(
+                        (sk.bioSourceId && bioIds.has(sk.bioSourceId)) ||
+                        sk.bioGroupId === grp.id
+                      );
+                    }),
+                  }
+                : s,
+            ),
+          }));
+          onToast(`Removed "${grp.category}" skills`, "neutral");
+        }}
         onAddCustomSkill={(name, category) => {
-          slotItemIntoSection({
-            id: dossierUid("rit"),
-            linkWithBio: false,
-            name,
-            category: category || "General",
-          });
+          if (!targetSectionForSlot) return;
+          const cleanCat = category || "General";
+          commitResumeMutation((prev) => ({
+            ...prev,
+            sections: prev.sections.map((s) => {
+              if (s.id !== targetSectionForSlot.id) return s;
+              const prevOrder = s.skillsConfig?.categoryOrder ?? [];
+              const nextOrder = prevOrder.some(
+                (c) => c.toLowerCase() === cleanCat.toLowerCase(),
+              )
+                ? prevOrder
+                : [...prevOrder, cleanCat];
+              return {
+                ...s,
+                skillsConfig: {
+                  ...(s.skillsConfig ?? {}),
+                  categoryOrder: nextOrder,
+                },
+                items: [
+                  ...s.items,
+                  {
+                    id: dossierUid("rit"),
+                    linkWithBio: false,
+                    name,
+                    category: cleanCat,
+                  },
+                ],
+              };
+            }),
+          }));
         }}
         onSlotCustom={(cSec: BioCustomSection, item) => {
           slotItemIntoSection(slotCustomEntryFromBio(cSec, item, true));

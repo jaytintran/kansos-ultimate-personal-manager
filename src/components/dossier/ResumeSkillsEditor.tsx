@@ -20,6 +20,7 @@ import {
 import type {
   BioSkillGroup,
   BioSkillToken,
+  BioSkillTrack,
   ResumeDisplayConfig,
   ResumeSection,
   ResumeSkillCategoryStyle,
@@ -29,7 +30,11 @@ import type {
   ResumeSkillsLayout,
   ResumeSkillsSectionConfig,
 } from "../../types/dossier";
-import { dossierUid, slotSkillFromBio } from "../../lib/dossierUtils";
+import {
+  DEFAULT_SKILL_TRACKS,
+  dossierUid,
+  slotSkillFromBio,
+} from "../../lib/dossierUtils";
 import {
   BioSyncStatusChip,
   DossierInsertionLine,
@@ -42,6 +47,7 @@ interface ResumeSkillsEditorProps {
   display: ResumeDisplayConfig;
   dnd: ReturnType<typeof useDossierDnd>;
   allBioSkills: { token: BioSkillToken; group: BioSkillGroup }[];
+  bioSkillTracks?: BioSkillTrack[];
   onUpdateSection: (updater: (sec: ResumeSection) => ResumeSection) => void;
   onUpdateSkillItem: (
     itemId: string,
@@ -66,6 +72,7 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
   display,
   dnd,
   allBioSkills,
+  bioSkillTracks,
   onUpdateSection,
   onUpdateSkillItem,
   onToggleLinkSkill,
@@ -192,15 +199,32 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
     return base;
   };
 
+  const skillTrackLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    const tracks =
+      bioSkillTracks && bioSkillTracks.length > 0
+        ? bioSkillTracks
+        : DEFAULT_SKILL_TRACKS;
+    for (const tr of tracks) map.set(tr.id, tr.label);
+    return map;
+  }, [bioSkillTracks]);
+
   const getBioSuggestions = (query: string) => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
     return allBioSkills
-      .filter(
-        ({ token }) =>
-          !existingBioIds.has(token.id) && token.name.toLowerCase().includes(q),
-      )
-      .slice(0, 6);
+      .filter(({ token, group }) => {
+        if (existingBioIds.has(token.id)) return false;
+        const trackLabel = group.trackId
+          ? skillTrackLabelMap.get(group.trackId) ?? ""
+          : "";
+        return (
+          token.name.toLowerCase().includes(q) ||
+          group.category.toLowerCase().includes(q) ||
+          trackLabel.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 8);
   };
 
   const addSkillTokensToCategory = (rawText: string, targetCategory: string) => {
@@ -541,25 +565,31 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
               >
                 From Bio
               </div>
-              {quickSuggestions.map(({ token, group }) => (
-                <button
-                  key={token.id}
-                  type="button"
-                  onClick={() => {
-                    slotBioTokenIntoCategory(token, group);
-                    setQuickInput("");
-                  }}
-                  className="w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                >
-                  <span className="font-medium">{token.name}</span>
-                  <span
-                    className="text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
+              {quickSuggestions.map(({ token, group }) => {
+                const trackLabel = group.trackId
+                  ? skillTrackLabelMap.get(group.trackId)
+                  : undefined;
+                return (
+                  <button
+                    key={token.id}
+                    type="button"
+                    onClick={() => {
+                      slotBioTokenIntoCategory(token, group);
+                      setQuickInput("");
+                    }}
+                    className="w-full text-left px-2 py-1.5 rounded text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   >
-                    {group.category}
-                  </span>
-                </button>
-              ))}
+                    <span className="font-medium truncate">{token.name}</span>
+                    <span
+                      className="text-[11px] truncate shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {trackLabel ? `${trackLabel} · ` : ""}
+                      {group.category}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -570,6 +600,20 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={(e) => onOpenSlotBio(e.currentTarget)}
+              className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              style={{
+                backgroundColor: "var(--accent-soft)",
+                color: "var(--accent)",
+              }}
+              title="Browse and slot Bio skill tracks or categories"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Slot Bio</span>
+            </button>
+
             <DossierToolbarBtn
               size="sm"
               active={newCatOpen}
@@ -1518,25 +1562,33 @@ export const ResumeSkillsEditor: React.FC<ResumeSkillsEditorProps> = ({
                             boxShadow: "var(--shadow-popover)",
                           }}
                         >
-                          {catSuggestions.map(({ token, group }) => (
-                            <button
-                              key={token.id}
-                              type="button"
-                              onClick={() => {
-                                slotBioTokenIntoCategory(token, group, catName);
-                                setCatInputs((p) => ({ ...p, [catName]: "" }));
-                              }}
-                              className="w-full text-left px-2 py-1 rounded text-xs flex items-center justify-between hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                            >
-                              <span className="font-medium">{token.name}</span>
-                              <span
-                                className="text-[11px]"
-                                style={{ color: "var(--text-muted)" }}
+                          {catSuggestions.map(({ token, group }) => {
+                            const trackLabel = group.trackId
+                              ? skillTrackLabelMap.get(group.trackId)
+                              : undefined;
+                            return (
+                              <button
+                                key={token.id}
+                                type="button"
+                                onClick={() => {
+                                  slotBioTokenIntoCategory(token, group, catName);
+                                  setCatInputs((p) => ({ ...p, [catName]: "" }));
+                                }}
+                                className="w-full text-left px-2 py-1 rounded text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                               >
-                                Bio · {group.category}
-                              </span>
-                            </button>
-                          ))}
+                                <span className="font-medium truncate">
+                                  {token.name}
+                                </span>
+                                <span
+                                  className="text-[11px] truncate shrink-0"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {trackLabel ? `${trackLabel} · ` : "Bio · "}
+                                  {group.category}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>

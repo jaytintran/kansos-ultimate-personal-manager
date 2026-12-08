@@ -16,6 +16,7 @@ import type {
   ResumeSectionKind,
 } from "../../types/dossier";
 import {
+  DEFAULT_SKILL_TRACKS,
   getTracksForTimelineKind,
   sortTimelineEntriesChronologically,
 } from "../../lib/dossierUtils";
@@ -47,6 +48,8 @@ interface BioSlotPickerProps {
   onSlotProject?: (item: BioProjectItem) => void;
   onToggleSkill?: (token: BioSkillToken, group: BioSkillGroup) => void;
   onSlotSkillGroup?: (group: BioSkillGroup) => void;
+  onSlotSkillGroups?: (groups: BioSkillGroup[]) => void;
+  onUnslotSkillGroup?: (group: BioSkillGroup) => void;
   onAddCustomSkill?: (name: string, category?: string) => void;
   onSlotCustom?: (
     sec: BioCustomSection,
@@ -67,6 +70,8 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
   onSlotProject,
   onToggleSkill,
   onSlotSkillGroup,
+  onSlotSkillGroups,
+  onUnslotSkillGroup,
   onAddCustomSkill,
   onSlotCustom,
 }) => {
@@ -165,21 +170,52 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
       .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
   }, [bio.projects, pinnedOnly, q]);
 
+  const skillTracks = useMemo(
+    () =>
+      bio.skillTracks && bio.skillTracks.length > 0
+        ? bio.skillTracks
+        : DEFAULT_SKILL_TRACKS,
+    [bio.skillTracks],
+  );
+
+  const skillTrackLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const tr of skillTracks) map.set(tr.id, tr.label);
+    return map;
+  }, [skillTracks]);
+
+  const hasUnassignedSkillGroups = useMemo(() => {
+    return bio.skillGroups.some(
+      (g) => !g.trackId || !skillTrackLabelMap.has(g.trackId),
+    );
+  }, [bio.skillGroups, skillTrackLabelMap]);
+
   const filteredSkillGroups = useMemo(() => {
     return bio.skillGroups
+      .filter((g) => {
+        if (selectedTrack === "all") return true;
+        if (selectedTrack === "__unassigned__") {
+          return !g.trackId || !skillTrackLabelMap.has(g.trackId);
+        }
+        return g.trackId === selectedTrack;
+      })
       .filter((g) => !pinnedOnly || g.pinned)
-      .map((g) => ({
-        ...g,
-        skills: q
-          ? g.skills.filter(
-              (s) =>
-                s.name.toLowerCase().includes(q) ||
-                g.category.toLowerCase().includes(q),
-            )
-          : g.skills,
-      }))
+      .map((g) => {
+        const trackLabel = g.trackId ? skillTrackLabelMap.get(g.trackId) ?? "" : "";
+        return {
+          ...g,
+          skills: q
+            ? g.skills.filter(
+                (s) =>
+                  s.name.toLowerCase().includes(q) ||
+                  g.category.toLowerCase().includes(q) ||
+                  trackLabel.toLowerCase().includes(q),
+              )
+            : g.skills,
+        };
+      })
       .filter((g) => g.skills.length > 0);
-  }, [bio.skillGroups, pinnedOnly, q]);
+  }, [bio.skillGroups, selectedTrack, skillTrackLabelMap, pinnedOnly, q]);
 
   const relevantTimelineTracks = useMemo(() => {
     if (!target || (target.kind !== "experience" && target.kind !== "education")) {
@@ -227,8 +263,14 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
   const useDesktopPopover = isDesktop && Boolean(anchorRect);
   let popoverStyle: React.CSSProperties | undefined;
   if (useDesktopPopover && anchorRect && typeof window !== "undefined") {
-    const popWidth = Math.min(440, window.innerWidth - 24);
-    const popMaxHeight = Math.min(480, window.innerHeight - 32);
+    const popWidth = Math.min(
+      target.kind === "skills" ? 500 : 440,
+      window.innerWidth - 24,
+    );
+    const popMaxHeight = Math.min(
+      target.kind === "skills" ? 540 : 480,
+      window.innerHeight - 32,
+    );
     const left = Math.max(
       12,
       Math.min(anchorRect.right - popWidth, window.innerWidth - popWidth - 12),
@@ -386,6 +428,72 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 ))}
               </div>
             )}
+
+          {target.kind === "skills" && bio.skillGroups.length > 0 && (
+            <div className="w-full flex items-center gap-1 overflow-x-auto pt-1">
+              <button
+                type="button"
+                onClick={() => setSelectedTrack("all")}
+                className="px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor:
+                    selectedTrack === "all" ? "var(--accent)" : "transparent",
+                  color:
+                    selectedTrack === "all"
+                      ? "var(--accent-fg)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                All Tracks
+              </button>
+              {skillTracks.map((tr) => {
+                const groupCount = bio.skillGroups.filter(
+                  (g) => g.trackId === tr.id,
+                ).length;
+                if (groupCount === 0 && selectedTrack !== tr.id) return null;
+                return (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    onClick={() => setSelectedTrack(tr.id)}
+                    className="px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 transition-colors"
+                    style={{
+                      backgroundColor:
+                        selectedTrack === tr.id ? "var(--accent)" : "transparent",
+                      color:
+                        selectedTrack === tr.id
+                          ? "var(--accent-fg)"
+                          : "var(--text-secondary)",
+                    }}
+                  >
+                    <span>{tr.label}</span>
+                    <span className="text-[10px] opacity-75 tabular-nums">
+                      ({groupCount})
+                    </span>
+                  </button>
+                );
+              })}
+              {hasUnassignedSkillGroups && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedTrack("__unassigned__")}
+                  className="px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor:
+                      selectedTrack === "__unassigned__"
+                        ? "var(--accent)"
+                        : "transparent",
+                    color:
+                      selectedTrack === "__unassigned__"
+                        ? "var(--accent-fg)"
+                        : "var(--text-secondary)",
+                  }}
+                >
+                  Unassigned
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Body */}
@@ -593,8 +701,27 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
             </>
           )}
 
-          {target.kind === "skills" && (
-            <div className="space-y-4">
+          {target.kind === "skills" && (() => {
+            const totalVisibleSkills = filteredSkillGroups.reduce(
+              (acc, g) => acc + g.skills.length,
+              0,
+            );
+            const totalSlottedVisible = filteredSkillGroups.reduce(
+              (acc, g) =>
+                acc +
+                g.skills.filter((tok) => alreadySlottedIds.has(tok.id)).length,
+              0,
+            );
+            const unslottedCount = totalVisibleSkills - totalSlottedVisible;
+            const activeTrackLabel =
+              selectedTrack === "all"
+                ? "All Matching"
+                : selectedTrack === "__unassigned__"
+                  ? "Unassigned"
+                  : skillTrackLabelMap.get(selectedTrack) ?? "Track";
+
+            return (
+            <div className="space-y-3">
               {/* Quick add custom skill */}
               {onAddCustomSkill && (
                 <form
@@ -620,12 +747,20 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                   />
                   <input
                     type="text"
+                    list="bio-slot-skill-cats"
                     value={customSkillCat}
                     onChange={(e) => setCustomSkillCat(e.target.value)}
                     placeholder="Category"
-                    className="w-28 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
+                    className="w-32 px-2 py-1 rounded border text-xs bg-transparent focus:outline-none"
                     style={{ borderColor: "var(--border-subtle)" }}
                   />
+                  <datalist id="bio-slot-skill-cats">
+                    {Array.from(
+                      new Set(filteredSkillGroups.map((g) => g.category)),
+                    ).map((cat) => (
+                      <option key={cat} value={cat} />
+                    ))}
+                  </datalist>
                   <button
                     type="submit"
                     className="min-h-[32px] px-3 rounded-md text-xs font-medium cursor-pointer"
@@ -639,8 +774,81 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 </form>
               )}
 
+              {/* Track / View Batch Action Bar */}
+              {filteredSkillGroups.length > 0 && (
+                <div
+                  className="px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <div className="min-w-0 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                    <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                      {activeTrackLabel}
+                    </span>{" "}
+                    ·{" "}
+                    <span className="tabular-nums">
+                      {filteredSkillGroups.length}{" "}
+                      {filteredSkillGroups.length === 1 ? "category" : "categories"} ·{" "}
+                      {totalSlottedVisible}/{totalVisibleSkills} slotted
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={unslottedCount === 0}
+                    onClick={() => {
+                      if (onSlotSkillGroups) {
+                        onSlotSkillGroups(filteredSkillGroups);
+                      } else if (onSlotSkillGroup) {
+                        for (const grp of filteredSkillGroups) {
+                          onSlotSkillGroup(grp);
+                        }
+                      } else if (onToggleSkill) {
+                        for (const grp of filteredSkillGroups) {
+                          for (const tok of grp.skills) {
+                            if (!alreadySlottedIds.has(tok.id)) {
+                              onToggleSkill(tok, grp);
+                            }
+                          }
+                        }
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-default whitespace-nowrap shrink-0 transition-colors"
+                    style={{
+                      backgroundColor:
+                        unslottedCount === 0
+                          ? "var(--bg-surface)"
+                          : "var(--accent)",
+                      borderColor:
+                        unslottedCount === 0
+                          ? "var(--border-subtle)"
+                          : "var(--accent)",
+                      color:
+                        unslottedCount === 0
+                          ? "var(--text-muted)"
+                          : "var(--accent-fg)",
+                    }}
+                  >
+                    {unslottedCount === 0 ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>All Slotted</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3 h-3" />
+                        <span>
+                          Slot {selectedTrack === "all" ? "Visible" : "Track"} ({unslottedCount})
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
               {filteredSkillGroups.length === 0 && (
-                <EmptyPickerState label="No matching skills in Bio yet." />
+                <EmptyPickerState label="No matching skills in this track yet." />
               )}
 
               {filteredSkillGroups.map((group) => {
@@ -649,6 +857,10 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 ).length;
                 const allSlotted =
                   group.skills.length > 0 && slottedCount === group.skills.length;
+                const trackBadge =
+                  selectedTrack === "all" && group.trackId
+                    ? skillTrackLabelMap.get(group.trackId)
+                    : undefined;
                 return (
                   <div
                     key={group.id}
@@ -666,6 +878,17 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                         >
                           {group.category}
                         </span>
+                        {trackBadge && (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap shrink-0"
+                            style={{
+                              backgroundColor: "var(--bg-surface-subtle)",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            {trackBadge}
+                          </span>
+                        )}
                         <span
                           className="text-[11px] tabular-nums shrink-0"
                           style={{ color: "var(--text-muted)" }}
@@ -673,45 +896,64 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                           {slottedCount}/{group.skills.length}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        disabled={allSlotted}
-                        onClick={() => {
-                          if (onSlotSkillGroup) {
-                            onSlotSkillGroup(group);
-                          } else {
-                            for (const tok of group.skills) {
-                              if (!alreadySlottedIds.has(tok.id)) {
-                                onToggleSkill?.(tok, group);
-                              }
-                            }
-                          }
-                        }}
-                        className="h-6 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-default whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
-                        style={{
-                          backgroundColor: allSlotted
-                            ? "var(--bg-surface)"
-                            : "var(--accent-soft)",
-                          borderColor: allSlotted
-                            ? "var(--border-subtle)"
-                            : "var(--accent)",
-                          color: allSlotted
-                            ? "var(--text-muted)"
-                            : "var(--accent)",
-                        }}
-                      >
-                        {allSlotted ? (
-                          <>
-                            <Check className="w-3 h-3" />
-                            <span>Category Slotted</span>
-                          </>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {allSlotted && onUnslotSkillGroup ? (
+                          <button
+                            type="button"
+                            onClick={() => onUnslotSkillGroup(group)}
+                            className="h-6 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                            title={`Remove ${group.category} skills from resume`}
+                          >
+                            <Check className="w-3 h-3" style={{ color: "var(--accent)" }} />
+                            <span>Slotted · Remove</span>
+                          </button>
                         ) : (
-                          <>
-                            <Plus className="w-3 h-3" />
-                            <span>Slot Category</span>
-                          </>
+                          <button
+                            type="button"
+                            disabled={allSlotted}
+                            onClick={() => {
+                              if (onSlotSkillGroup) {
+                                onSlotSkillGroup(group);
+                              } else {
+                                for (const tok of group.skills) {
+                                  if (!alreadySlottedIds.has(tok.id)) {
+                                    onToggleSkill?.(tok, group);
+                                  }
+                                }
+                              }
+                            }}
+                            className="h-6 px-2 rounded border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-default whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)]"
+                            style={{
+                              backgroundColor: allSlotted
+                                ? "var(--bg-surface)"
+                                : "var(--accent-soft)",
+                              borderColor: allSlotted
+                                ? "var(--border-subtle)"
+                                : "var(--accent)",
+                              color: allSlotted
+                                ? "var(--text-muted)"
+                                : "var(--accent)",
+                            }}
+                          >
+                            {allSlotted ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Category Slotted</span>
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-3 h-3" />
+                                <span>Slot Category</span>
+                              </>
+                            )}
+                          </button>
                         )}
-                      </button>
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {group.skills.map((tok) => {
@@ -744,7 +986,8 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 );
               })}
             </div>
-          )}
+            );
+          })()}
 
           {target.kind === "custom" && (
             <>
