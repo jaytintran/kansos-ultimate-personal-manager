@@ -260,17 +260,12 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 ? "Skills"
                 : "Custom Bio Items";
 
-  const useDesktopPopover = isDesktop && Boolean(anchorRect);
+  const isSkillsModal = target.kind === "skills";
+  const useDesktopPopover = isDesktop && Boolean(anchorRect) && !isSkillsModal;
   let popoverStyle: React.CSSProperties | undefined;
   if (useDesktopPopover && anchorRect && typeof window !== "undefined") {
-    const popWidth = Math.min(
-      target.kind === "skills" ? 500 : 440,
-      window.innerWidth - 24,
-    );
-    const popMaxHeight = Math.min(
-      target.kind === "skills" ? 540 : 480,
-      window.innerHeight - 32,
-    );
+    const popWidth = Math.min(440, window.innerWidth - 24);
+    const popMaxHeight = Math.min(480, window.innerHeight - 32);
     const left = Math.max(
       12,
       Math.min(anchorRect.right - popWidth, window.innerWidth - popWidth - 12),
@@ -300,12 +295,12 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
       className={
         useDesktopPopover
           ? "fixed inset-0 z-50"
-          : "fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-4"
+          : "fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-6"
       }
       style={{
         backgroundColor: useDesktopPopover
           ? "transparent"
-          : "rgba(0, 0, 0, 0.35)",
+          : "rgba(0, 0, 0, 0.42)",
       }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -316,7 +311,9 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
         className={
           useDesktopPopover
             ? "rounded-xl border flex flex-col overflow-hidden"
-            : "w-full md:max-w-[500px] h-[80vh] md:h-auto md:max-h-[78vh] rounded-t-2xl md:rounded-xl border flex flex-col overflow-hidden shadow-xl"
+            : isSkillsModal
+              ? "w-full md:w-[min(900px,92vw)] h-[86vh] md:h-[min(82vh,760px)] rounded-t-2xl md:rounded-xl border flex flex-col overflow-hidden shadow-2xl"
+              : "w-full md:max-w-[500px] h-[80vh] md:h-auto md:max-h-[78vh] rounded-t-2xl md:rounded-xl border flex flex-col overflow-hidden shadow-xl"
         }
         style={
           useDesktopPopover
@@ -332,14 +329,14 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
       >
         {/* Top Header */}
         <div
-          className="px-3.5 py-2.5 border-b flex items-center justify-between gap-3 shrink-0"
+          className={`${isSkillsModal ? "px-5 py-3" : "px-3.5 py-2.5"} border-b flex items-center justify-between gap-3 shrink-0`}
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-surface-subtle)",
           }}
         >
           <div className="min-w-0">
-            <h3 className="text-xs font-semibold truncate">
+            <h3 className={`${isSkillsModal ? "text-sm" : "text-xs"} font-semibold truncate`}>
               Slot from Bio · {sectionLabel}
             </h3>
           </div>
@@ -350,7 +347,7 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
             style={{ color: "var(--text-muted)" }}
             aria-label="Close picker"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -858,11 +855,11 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                 </div>
               )}
 
-              {filteredSkillGroups.length === 0 && (
+              {filteredSkillGroups.length === 0 ? (
                 <EmptyPickerState label="No matching skills in this track yet." />
-              )}
-
-              {filteredSkillGroups.map((group) => {
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {filteredSkillGroups.map((group) => {
                 const slottedCount = group.skills.filter((tok) =>
                   alreadySlottedIds.has(tok.id),
                 ).length;
@@ -995,7 +992,9 @@ export const BioSlotPicker: React.FC<BioSlotPickerProps> = ({
                     </div>
                   </div>
                 );
-              })}
+                  })}
+                </div>
+              )}
             </div>
             );
           })()}
