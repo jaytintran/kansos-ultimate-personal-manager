@@ -5510,6 +5510,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       timelineTracks: prev.dossierBio?.timelineTracks ?? [],
                       timelineEntries: [],
                       projects: [],
+                      skillTracks: prev.dossierBio?.skillTracks ?? [],
                       skillGroups: [],
                       customSections: [],
                     },

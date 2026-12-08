@@ -8,6 +8,7 @@ import type {
   BioProjectItem,
   BioSkillGroup,
   BioSkillToken,
+  BioSkillTrack,
   BioSummaryItem,
   BioTimelineEntry,
   BioTimelineEntryKind,
@@ -54,6 +55,13 @@ export const DEFAULT_TIMELINE_TRACKS: BioTimelineTrack[] = [
   { id: "track-education", label: "Education", kind: "education" },
 ];
 
+export const DEFAULT_SKILL_TRACKS: BioSkillTrack[] = [
+  { id: "sktrk-tech", label: "Tech & AI" },
+  { id: "sktrk-sales", label: "Sales & BizDev" },
+  { id: "sktrk-culinary", label: "Culinary & Kitchen" },
+  { id: "sktrk-general", label: "General & Local Ops" },
+];
+
 export function getTracksForTimelineKind(
   tracks: BioTimelineTrack[],
   kind: BioTimelineEntryKind,
@@ -69,6 +77,7 @@ export const DEFAULT_DOSSIER_BIO: DossierBio = {
   timelineTracks: [...DEFAULT_TIMELINE_TRACKS],
   timelineEntries: [],
   projects: [],
+  skillTracks: [...DEFAULT_SKILL_TRACKS],
   skillGroups: [],
   customSections: [],
 };
@@ -631,12 +640,21 @@ export function normalizeDossierBio(raw: unknown): DossierBio {
         )
       : [...DEFAULT_TIMELINE_TRACKS];
 
+  const skillTracks =
+    Array.isArray(input.skillTracks) && input.skillTracks.length > 0
+      ? input.skillTracks.filter(
+          (t): t is BioSkillTrack =>
+            Boolean(t && typeof t.id === "string" && typeof t.label === "string"),
+        )
+      : [...DEFAULT_SKILL_TRACKS];
+
   return {
     headers: Array.isArray(input.headers) ? input.headers : [],
     summaries: Array.isArray(input.summaries) ? input.summaries : [],
     timelineTracks: tracks,
     timelineEntries: Array.isArray(input.timelineEntries) ? input.timelineEntries : [],
     projects: Array.isArray(input.projects) ? input.projects : [],
+    skillTracks,
     skillGroups: Array.isArray(input.skillGroups) ? input.skillGroups : [],
     customSections: Array.isArray(input.customSections) ? input.customSections : [],
   };
@@ -1555,6 +1573,588 @@ export function saveManualResumeItemToBio(
 // Seed Sample Data for Dossier
 // ============================================================================
 
+export function createFullStackAiSeedSkillGroups(
+  nowIso?: string,
+  trackId?: string,
+): BioSkillGroup[] {
+  const now = nowIso || new Date().toISOString();
+  const groups: BioSkillGroup[] = [
+    {
+      id: "bio_sk_langs",
+      category: "Languages",
+      skills: [
+        { id: "sk_ts", name: "TypeScript" },
+        { id: "sk_js", name: "JavaScript (ES2024)" },
+        { id: "sk_py", name: "Python" },
+        { id: "sk_sql", name: "SQL" },
+        { id: "sk_go", name: "Go" },
+        { id: "sk_css", name: "HTML5 / CSS3" },
+        { id: "sk_bash", name: "Bash / Shell" },
+      ],
+      pinned: true,
+      updatedAt: now,
+    },
+    {
+      id: "bio_sk_fw",
+      category: "Frontend & Product UI",
+      skills: [
+        { id: "sk_react", name: "React" },
+        { id: "sk_next", name: "Next.js" },
+        { id: "sk_vite", name: "Vite" },
+        { id: "sk_tw", name: "Tailwind CSS" },
+        { id: "sk_idb", name: "IndexedDB" },
+        { id: "sk_tq", name: "TanStack Query" },
+        { id: "sk_zustand", name: "Zustand / Redux" },
+        { id: "sk_tiptap", name: "TipTap / ProseMirror" },
+        { id: "sk_radix", name: "Radix UI / shadcn/ui" },
+        { id: "sk_framer", name: "Framer Motion" },
+        { id: "sk_sse", name: "Streaming UI (SSE / WebSockets)" },
+        { id: "sk_a11y", name: "Design Systems & WCAG" },
+      ],
+      pinned: true,
+      updatedAt: now,
+    },
+    {
+      id: "bio_sk_backend",
+      category: "Backend & APIs",
+      skills: [
+        { id: "sk_node", name: "Node.js" },
+        { id: "sk_express", name: "Express" },
+        { id: "sk_fastify", name: "Fastify / Hono" },
+        { id: "sk_fastapi", name: "FastAPI" },
+        { id: "sk_django", name: "Django" },
+        { id: "sk_rest", name: "RESTful APIs" },
+        { id: "sk_graphql", name: "GraphQL" },
+        { id: "sk_trpc", name: "tRPC" },
+        { id: "sk_grpc", name: "gRPC" },
+        { id: "sk_auth", name: "OAuth 2.0 / JWT / RBAC" },
+        { id: "sk_queues", name: "Background Jobs (BullMQ / Celery)" },
+        { id: "sk_eda", name: "Event-Driven & Microservices" },
+      ],
+      pinned: true,
+      updatedAt: now,
+    },
+    {
+      id: "bio_sk_ai",
+      category: "AI, LLMs & Agent Engineering",
+      skills: [
+        { id: "sk_genai", name: "OpenAI / Anthropic / Gemini APIs" },
+        { id: "sk_aisdk", name: "Vercel AI SDK" },
+        { id: "sk_rag", name: "RAG Pipelines & Hybrid Search" },
+        { id: "sk_tools", name: "Structured Outputs & Tool Calling" },
+        { id: "sk_prompt", name: "Prompt Engineering & Context Caching" },
+        { id: "sk_langchain", name: "LangChain" },
+        { id: "sk_langgraph", name: "LangGraph & Multi-Agent Workflows" },
+        { id: "sk_llamaindex", name: "LlamaIndex" },
+        { id: "sk_evals", name: "LLM Evals & Regression Benchmarks" },
+        { id: "sk_guardrails", name: "AI Observability (LangSmith / Helicone)" },
+        { id: "sk_emb", name: "Embeddings & Reranking" },
+        { id: "sk_ft", name: "Fine-Tuning (LoRA / QLoRA)" },
+        { id: "sk_hf", name: "Hugging Face Transformers" },
+        { id: "sk_pytorch", name: "PyTorch" },
+        { id: "sk_mcp", name: "MCP (Model Context Protocol)" },
+      ],
+      pinned: true,
+      updatedAt: now,
+    },
+    {
+      id: "bio_sk_data",
+      category: "Databases, Caching & Vector Stores",
+      skills: [
+        { id: "sk_pg", name: "PostgreSQL" },
+        { id: "sk_pgvec", name: "pgvector" },
+        { id: "sk_redis", name: "Redis" },
+        { id: "sk_mongo", name: "MongoDB" },
+        { id: "sk_sqlite", name: "SQLite / LibSQL" },
+        { id: "sk_prisma", name: "Prisma" },
+        { id: "sk_drizzle", name: "Drizzle ORM" },
+        { id: "sk_pinecone", name: "Pinecone" },
+        { id: "sk_qdrant", name: "Qdrant / Weaviate" },
+        { id: "sk_s3", name: "AWS S3 / Cloudflare R2" },
+        { id: "sk_supa", name: "Supabase / Firebase" },
+      ],
+      pinned: false,
+      updatedAt: now,
+    },
+    {
+      id: "bio_sk_devops",
+      category: "Cloud, DevOps & Observability",
+      skills: [
+        { id: "sk_docker", name: "Docker" },
+        { id: "sk_k8s", name: "Kubernetes / Helm" },
+        { id: "sk_tf", name: "Terraform (IaC)" },
+        { id: "sk_aws", name: "AWS (ECS, Lambda, RDS, CloudFront)" },
+        { id: "sk_gcp", name: "Google Cloud Platform (Cloud Run, GKE)" },
+        { id: "sk_cf", name: "Cloudflare Workers" },
+        { id: "sk_gha", name: "GitHub Actions (CI/CD)" },
+        { id: "sk_nginx", name: "Nginx / Reverse Proxies" },
+        { id: "sk_linux", name: "Linux Administration" },
+        { id: "sk_otel", name: "OpenTelemetry" },
+        { id: "sk_prom", name: "Prometheus & Grafana" },
+        { id: "sk_sentry", name: "Sentry / Structured Logging" },
+      ],
+      pinned: false,
+      updatedAt: now,
+    },
+    {
+      id: "bio_sk_quality",
+      category: "Testing, Architecture & Product",
+      skills: [
+        { id: "sk_pw", name: "Playwright (E2E)" },
+        { id: "sk_vitest", name: "Vitest / Jest" },
+        { id: "sk_pytest", name: "Pytest" },
+        { id: "sk_k6", name: "Load Testing (k6)" },
+        { id: "sk_sys", name: "Distributed System Design" },
+        { id: "sk_perf", name: "Web & API Latency Profiling" },
+        { id: "sk_ab", name: "A/B Testing & PostHog Analytics" },
+        { id: "sk_local", name: "Local-First Sync & Offline Engines" },
+      ],
+      pinned: false,
+      updatedAt: now,
+    },
+  ];
+  return trackId ? groups.map((g) => ({ ...g, trackId })) : groups;
+}
+
+function buildSeedSkillGroupsFromSpec(
+  specs: Array<{ category: string; pinned?: boolean; skills: string[] }>,
+  nowIso?: string,
+): BioSkillGroup[] {
+  const now = nowIso || new Date().toISOString();
+  return specs.map((spec) => ({
+    id: dossierUid("skg"),
+    category: spec.category,
+    skills: spec.skills.map((name) => ({ id: dossierUid("sk"), name })),
+    pinned: spec.pinned,
+    updatedAt: now,
+  }));
+}
+
+export type BioSkillPresetId =
+  | "fullstack-ai"
+  | "sales-bizdev"
+  | "culinary-cooking"
+  | "adaptive-generalist"
+  | "customer-support"
+  | "retail-logistics";
+
+export interface BioSkillPresetMeta {
+  id: BioSkillPresetId;
+  label: string;
+  subtitle: string;
+  buildGroups: (nowIso?: string) => BioSkillGroup[];
+}
+
+export const SKILL_PRESET_CATALOG: BioSkillPresetMeta[] = [
+  {
+    id: "fullstack-ai",
+    label: "Full-Stack AI Engineer",
+    subtitle: "Languages, Frontend, Backend, LLMs, Databases & DevOps",
+    buildGroups: (nowIso) => createFullStackAiSeedSkillGroups(nowIso),
+  },
+  {
+    id: "sales-bizdev",
+    label: "Sales & Business Development",
+    subtitle: "Prospecting, Consultative Closing, Account Growth & CRM",
+    buildGroups: (nowIso) =>
+      buildSeedSkillGroupsFromSpec(
+        [
+          {
+            category: "Prospecting & Pipeline Generation",
+            pinned: true,
+            skills: [
+              "Cold Calling & Warm Outreach",
+              "Multi-Channel Outbound Sequences",
+              "LinkedIn Sales Navigator",
+              "Account Research & Lead Mapping",
+              "Lead Qualification (MEDDIC / BANT)",
+              "Referral & Partner Sourcing",
+            ],
+          },
+          {
+            category: "Consultative Selling & Closing",
+            pinned: true,
+            skills: [
+              "Discovery Calls & Needs Analysis",
+              "Product Demos & Tailored Pitches",
+              "Value-Based Selling & ROI Framing",
+              "Objection Handling",
+              "Pricing & Contract Negotiation",
+              "Executive Stakeholder Alignment",
+            ],
+          },
+          {
+            category: "Account Management & Expansion",
+            pinned: true,
+            skills: [
+              "Client Retention & Renewals",
+              "Upselling & Cross-Selling",
+              "Quarterly Business Reviews (QBRs)",
+              "Pipeline & Quota Forecasting",
+              "Churn Risk Mitigation",
+              "Relationship Building",
+            ],
+          },
+          {
+            category: "CRM & Revenue Tools",
+            pinned: false,
+            skills: [
+              "Salesforce",
+              "HubSpot CRM",
+              "Outreach / Salesloft",
+              "Gong / Call Coaching",
+              "Apollo.io & ZoomInfo",
+              "Google Sheets & Excel Reporting",
+            ],
+          },
+          {
+            category: "GTM Strategy & Communication",
+            pinned: false,
+            skills: [
+              "Territory & Account Planning",
+              "RFP & Proposal Writing",
+              "Competitive Battlecards",
+              "Cross-Functional Sales-Marketing Sync",
+              "Active Listening & Persuasion",
+            ],
+          },
+        ],
+        nowIso,
+      ),
+  },
+  {
+    id: "culinary-cooking",
+    label: "Culinary & Cooking",
+    subtitle: "Line Cooking, Prep, Food Safety, Equipment & Kitchen Ops",
+    buildGroups: (nowIso) =>
+      buildSeedSkillGroupsFromSpec(
+        [
+          {
+            category: "Line Cooking & Culinary Techniques",
+            pinned: true,
+            skills: [
+              "Sauté, Grill & Broil",
+              "Roasting, Braising & Simmering",
+              "Precision Knife Skills & Prep Speed",
+              "Sauce, Stock & Dressing Preparation",
+              "Plating, Garnishing & Consistency",
+              "Scratch & Batch Cooking",
+            ],
+          },
+          {
+            category: "Kitchen Stations & Service Flow",
+            pinned: true,
+            skills: [
+              "High-Volume Dinner Rush Execution",
+              "Prep Cook & Mise en Place",
+              "Garde Manger (Cold Station)",
+              "Expediting & Ticket Pacing",
+              "Allergy & Dietary Modification Handling",
+              "Station Breakdown & Reset",
+            ],
+          },
+          {
+            category: "Food Safety & Sanitation",
+            pinned: true,
+            skills: [
+              "ServSafe / Food Handler Certified",
+              "HACCP Temperature Monitoring",
+              "Cross-Contamination Prevention",
+              "FIFO Stock Rotation & Labeling",
+              "Deep Cleaning & Sanitization Protocols",
+            ],
+          },
+          {
+            category: "Commercial Kitchen Equipment",
+            pinned: false,
+            skills: [
+              "Convection & Combi Ovens",
+              "Flat-Top Griddle & Charbroiler",
+              "Commercial Deep Fryers",
+              "Immersion Circulators (Sous Vide)",
+              "Industrial Mixers, Slicers & Food Processors",
+              "Dish Pit & Commercial Sanitizer Operation",
+            ],
+          },
+          {
+            category: "Inventory & Kitchen Operations",
+            pinned: false,
+            skills: [
+              "Daily Prep Lists & Par Levels",
+              "Portion Control & Waste Reduction",
+              "Vendor Receiving & Quality Checks",
+              "Recipe Scaling & Cost Awareness",
+              "Calm Team Communication Under Pressure",
+            ],
+          },
+        ],
+        nowIso,
+      ),
+  },
+  {
+    id: "adaptive-generalist",
+    label: "Adaptive Generalist Local Jobs",
+    subtitle: "Reliability, Front Desk, Practical Tech & Hands-On Ops",
+    buildGroups: (nowIso) =>
+      buildSeedSkillGroupsFromSpec(
+        [
+          {
+            category: "Workplace Reliability & Adaptability",
+            pinned: true,
+            skills: [
+              "Fast Onboarding & Cross-Training",
+              "Punctuality & Shift Dependability",
+              "Multi-Tasking in Busy Environments",
+              "Calm On-the-Spot Problem Solving",
+              "Following SOPs & Closing Checklists",
+              "Flexible Coverage & Team Support",
+            ],
+          },
+          {
+            category: "Front Desk & Administrative Support",
+            pinned: true,
+            skills: [
+              "Reception & Friendly Greeting",
+              "Multi-Line Phone Etiquette",
+              "Appointment & Shift Scheduling",
+              "Accurate Data Entry & Filing",
+              "Mail, Parcel & Supply Handling",
+              "Cash Drawer & Receipt Reconciliation",
+            ],
+          },
+          {
+            category: "Client & Community Service",
+            pinned: true,
+            skills: [
+              "Walk-In Guest Assistance",
+              "Clear Verbal & Written Communication",
+              "Calm Conflict De-Escalation",
+              "Local Neighborhood Familiarity",
+              "Event Room Setup & Teardown",
+            ],
+          },
+          {
+            category: "Everyday Office & POS Tools",
+            pinned: false,
+            skills: [
+              "Google Workspace (Docs, Sheets, Calendar)",
+              "Microsoft Word & Excel",
+              "Square / Toast / Shopify POS",
+              "Slack, Email & Shift Apps",
+              "Handheld Barcode & Inventory Scanners",
+            ],
+          },
+          {
+            category: "Hands-On & Facility Upkeep",
+            pinned: false,
+            skills: [
+              "Supply Restocking & Organization",
+              "Light Maintenance & Troubleshooting",
+              "Opening & Lockup Procedures",
+              "Workplace Safety & Cleanliness",
+              "Safe Lifting & Equipment Handling",
+            ],
+          },
+        ],
+        nowIso,
+      ),
+  },
+  {
+    id: "customer-support",
+    label: "Customer Support & Service",
+    subtitle: "Omnichannel Tickets, De-Escalation, Helpdesks & Retention",
+    buildGroups: (nowIso) =>
+      buildSeedSkillGroupsFromSpec(
+        [
+          {
+            category: "Omnichannel Customer Support",
+            pinned: true,
+            skills: [
+              "Live Chat & Messaging Support",
+              "Email Ticket Resolution",
+              "Inbound Phone Support",
+              "Priority Queue Triage",
+              "Warm Handoffs & Escalation",
+            ],
+          },
+          {
+            category: "Communication & De-Escalation",
+            pinned: true,
+            skills: [
+              "Empathetic De-Escalation",
+              "Active Listening & Clarifying Questions",
+              "Clear Step-by-Step Troubleshooting",
+              "Difficult Customer Conversations",
+              "Tone & Brand Voice Adaptation",
+            ],
+          },
+          {
+            category: "Helpdesk & Knowledge Tools",
+            pinned: false,
+            skills: [
+              "Zendesk",
+              "Intercom",
+              "Freshdesk / Help Scout",
+              "Jira Service Management",
+              "Notion / Confluence Help Centers",
+              "Macro & Canned Response Authoring",
+            ],
+          },
+          {
+            category: "Technical Triage & Account Ops",
+            pinned: false,
+            skills: [
+              "Bug Reproduction & Screen Recording",
+              "Billing Adjustments, Refunds & Credits",
+              "Order Tracking & Carrier Claims",
+              "SLA & Response-Time Compliance",
+              "CSAT / NPS Feedback Analysis",
+            ],
+          },
+          {
+            category: "Customer Success & Retention",
+            pinned: false,
+            skills: [
+              "New User Onboarding Walkthroughs",
+              "Proactive Churn Prevention",
+              "Voice-of-Customer Product Feedback",
+              "Self-Service Documentation",
+            ],
+          },
+        ],
+        nowIso,
+      ),
+  },
+  {
+    id: "retail-logistics",
+    label: "Retail, Logistics & Operations",
+    subtitle: "POS Floor Ops, Merchandising, Warehouse Picking & Safety",
+    buildGroups: (nowIso) =>
+      buildSeedSkillGroupsFromSpec(
+        [
+          {
+            category: "Store Floor & POS Operations",
+            pinned: true,
+            skills: [
+              "Square / Shopify / Clover POS",
+              "Cash Register Balancing & Deposits",
+              "Returns, Exchanges & Store Credit",
+              "Product Recommendations & Upselling",
+              "Opening & Closing Store Checklists",
+            ],
+          },
+          {
+            category: "Merchandising & Inventory Control",
+            pinned: true,
+            skills: [
+              "Stocking, Zoning & Facing Shelves",
+              "Planogram & Display Execution",
+              "Cycle Counting & Inventory Audits",
+              "Price Tagging & Promo Signage",
+              "Shrinkage & Loss Prevention",
+            ],
+          },
+          {
+            category: "Warehouse Picking, Packing & Dispatch",
+            pinned: true,
+            skills: [
+              "Pick-List & Batch Order Fulfillment",
+              "RF Scanner & WMS Operations",
+              "Protective Packing & Box Sizing",
+              "Shipping Labels, Manifests & Dispatch",
+              "Pallet Building & Stretch Wrapping",
+            ],
+          },
+          {
+            category: "Receiving & Supply Chain",
+            pinned: false,
+            skills: [
+              "Dock Unloading & Truck Check-In",
+              "Bill of Lading (BOL) Verification",
+              "Damage & Shortage Claims",
+              "Bin & Backroom Organization",
+              "UPS / FedEx / Freight Carrier Handoffs",
+            ],
+          },
+          {
+            category: "Safety & Material Handling Equipment",
+            pinned: false,
+            skills: [
+              "Manual & Electric Pallet Jack",
+              "Forklift / Reach Truck Awareness",
+              "OSHA Warehouse & Ladder Safety",
+              "Safe Lifting & Ergonomics",
+              "Clean Aisle & Dock Compliance",
+            ],
+          },
+        ],
+        nowIso,
+      ),
+  },
+];
+
+export function mergeSkillGroupsIntoBio(
+  bio: DossierBio,
+  presetGroups: BioSkillGroup[],
+  targetTrackId?: string,
+): { nextBio: DossierBio; addedGroups: number; addedSkills: number } {
+  const now = new Date().toISOString();
+  const nextGroups = bio.skillGroups.map((g) => ({
+    ...g,
+    skills: [...g.skills],
+  }));
+  let addedGroups = 0;
+  let addedSkills = 0;
+
+  for (const preset of presetGroups) {
+    const catKey = preset.category.trim().toLowerCase();
+    const existing = targetTrackId
+      ? nextGroups.find(
+          (g) =>
+            g.category.trim().toLowerCase() === catKey &&
+            g.trackId === targetTrackId,
+        )
+      : nextGroups.find(
+          (g) => g.category.trim().toLowerCase() === catKey && !g.trackId,
+        ) ??
+        nextGroups.find((g) => g.category.trim().toLowerCase() === catKey);
+    if (existing) {
+      const existingNames = new Set(
+        existing.skills.map((s) => s.name.trim().toLowerCase()),
+      );
+      for (const sk of preset.skills) {
+        const key = sk.name.trim().toLowerCase();
+        if (!key || existingNames.has(key)) continue;
+        existingNames.add(key);
+        existing.skills.push({ id: dossierUid("sk"), name: sk.name });
+        existing.updatedAt = now;
+        addedSkills += 1;
+      }
+    } else {
+      const clonedSkills = preset.skills.map((sk) => ({
+        id: dossierUid("sk"),
+        name: sk.name,
+      }));
+      nextGroups.push({
+        id: dossierUid("skg"),
+        ...(targetTrackId ? { trackId: targetTrackId } : {}),
+        category: preset.category,
+        skills: clonedSkills,
+        pinned: preset.pinned,
+        updatedAt: now,
+      });
+      addedGroups += 1;
+      addedSkills += clonedSkills.length;
+    }
+  }
+
+  return {
+    nextBio: { ...bio, skillGroups: nextGroups },
+    addedGroups,
+    addedSkills,
+  };
+}
+
 export function createSeedDossierData(todayIso?: string): {
   dossierBio: DossierBio;
   dossierResumes: DossierResume[];
@@ -1685,34 +2285,9 @@ export function createSeedDossierData(todayIso?: string): {
     updatedAt: now,
   };
 
-  const skLangs: BioSkillGroup = {
-    id: "bio_sk_langs",
-    category: "Languages",
-    skills: [
-      { id: "sk_ts", name: "TypeScript" },
-      { id: "sk_js", name: "JavaScript" },
-      { id: "sk_py", name: "Python" },
-      { id: "sk_sql", name: "SQL" },
-      { id: "sk_css", name: "HTML / CSS" },
-    ],
-    pinned: true,
-    updatedAt: now,
-  };
-
-  const skFrameworks: BioSkillGroup = {
-    id: "bio_sk_fw",
-    category: "Frameworks & Architecture",
-    skills: [
-      { id: "sk_react", name: "React" },
-      { id: "sk_next", name: "Next.js" },
-      { id: "sk_node", name: "Node.js" },
-      { id: "sk_tw", name: "Tailwind CSS" },
-      { id: "sk_idb", name: "IndexedDB" },
-      { id: "sk_pw", name: "Playwright" },
-    ],
-    pinned: true,
-    updatedAt: now,
-  };
+  const seedSkillGroups = createFullStackAiSeedSkillGroups(now, "sktrk-tech");
+  const skLangs = seedSkillGroups[0];
+  const skFrameworks = seedSkillGroups[1];
 
   const customCerts: BioCustomSection = {
     id: "bio_csec_certs",
@@ -1734,7 +2309,8 @@ export function createSeedDossierData(todayIso?: string): {
     timelineTracks: [...DEFAULT_TIMELINE_TRACKS],
     timelineEntries: [exp1, exp2, edu1],
     projects: [proj1],
-    skillGroups: [skLangs, skFrameworks],
+    skillTracks: [...DEFAULT_SKILL_TRACKS],
+    skillGroups: seedSkillGroups,
     customSections: [customCerts],
   };
 

@@ -16,6 +16,7 @@ import {
   Phone,
   Plus,
   Search,
+  Sparkles,
   Star,
   Trash2,
   X,
@@ -38,12 +39,15 @@ import type {
 } from "../../types/dossier";
 import {
   cloneDossierSafe,
+  DEFAULT_SKILL_TRACKS,
   dossierUid,
   getBioItemResumeUsage,
   getTracksForTimelineKind,
+  mergeSkillGroupsIntoBio,
   parseTimelineDateScore,
   propagateBioHeaderToResumes,
   propagateBioItemToResumes,
+  SKILL_PRESET_CATALOG,
   sortTimelineEntriesChronologically,
 } from "../../lib/dossierUtils";
 import {
@@ -279,6 +283,34 @@ export const BioView: React.FC<BioViewProps> = ({
     useState<BioTimelineEntryKind | null>(null);
   const [newTrackTitle, setNewTrackTitle] = useState("");
 
+  // Skills role track tabs & Load Preset dropdown states
+  const [activeSkillTrackTab, setActiveSkillTrackTab] = useState<string>("all");
+  const [addingSkillTrack, setAddingSkillTrack] = useState(false);
+  const [newSkillTrackTitle, setNewSkillTrackTitle] = useState("");
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const presetMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!presetMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        presetMenuRef.current &&
+        !presetMenuRef.current.contains(e.target as Node)
+      ) {
+        setPresetMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPresetMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [presetMenuOpen]);
+
   // Projects sort dropdown state
   const [projectSort, setProjectSort] = useState<ProjectSortMode>("manual");
 
@@ -354,6 +386,41 @@ export const BioView: React.FC<BioViewProps> = ({
         };
         updateBioAndPropagate(nextBio, dragItem.id);
         onToast("Moved entry to track", "success");
+      }
+      return;
+    }
+
+    if (
+      target.type === "container" &&
+      target.containerId.startsWith("skilltrack:")
+    ) {
+      const targetTrackId = target.containerId.slice("skilltrack:".length);
+      if (dragItem.kind === "skills") {
+        const resolvedTrackId =
+          targetTrackId === "all" ? undefined : targetTrackId;
+        const tracksList = bio.skillTracks ?? DEFAULT_SKILL_TRACKS;
+        const trackLabel = resolvedTrackId
+          ? tracksList.find((t) => t.id === resolvedTrackId)?.label
+          : undefined;
+        const nextBio: DossierBio = {
+          ...bio,
+          skillGroups: bio.skillGroups.map((g) =>
+            g.id === dragItem.id
+              ? {
+                  ...g,
+                  trackId: resolvedTrackId,
+                  updatedAt: new Date().toISOString(),
+                }
+              : g,
+          ),
+        };
+        updateBioAndPropagate(nextBio);
+        onToast(
+          trackLabel
+            ? `Moved skill group to ${trackLabel}`
+            : "Unassigned skill group from role track",
+          "success",
+        );
       }
       return;
     }
@@ -438,6 +505,12 @@ export const BioView: React.FC<BioViewProps> = ({
       if (
         item.kind === "timeline-education" &&
         targetContainerId.startsWith("track:education:")
+      ) {
+        return true;
+      }
+      if (
+        item.kind === "skills" &&
+        targetContainerId.startsWith("skilltrack:")
       ) {
         return true;
       }
@@ -535,8 +608,19 @@ export const BioView: React.FC<BioViewProps> = ({
     });
   }, [bio.projects, pinnedOnly, q, projectSort]);
 
+  const skillTracks = useMemo(
+    () =>
+      bio.skillTracks && bio.skillTracks.length > 0
+        ? bio.skillTracks
+        : DEFAULT_SKILL_TRACKS,
+    [bio.skillTracks],
+  );
+
   const visibleSkillGroups = useMemo(() => {
     return bio.skillGroups.filter((g) => {
+      if (activeSkillTrackTab !== "all" && g.trackId !== activeSkillTrackTab) {
+        return false;
+      }
       if (pinnedOnly && !g.pinned) return false;
       if (!q) return true;
       return (
@@ -544,7 +628,7 @@ export const BioView: React.FC<BioViewProps> = ({
         g.skills.some((s) => s.name.toLowerCase().includes(q))
       );
     });
-  }, [bio.skillGroups, pinnedOnly, q]);
+  }, [bio.skillGroups, activeSkillTrackTab, pinnedOnly, q]);
 
   useEffect(() => {
     dnd.setContainerOrder(
@@ -2680,29 +2764,311 @@ export const BioView: React.FC<BioViewProps> = ({
           {activeTab === "education" && renderTimelineSection("education")}
 
           {/* ================================================================
-              6. SKILLS (Fixed-height 2-col cards, exact-fit chips, pinned footer)
+              6. SKILLS (Role track tabs, 2-col cards, exact-fit chips, pinned footer)
               ================================================================ */}
-          {activeTab === "skills" && (
+          {activeTab === "skills" && (() => {
+            const activeTrackObj =
+              activeSkillTrackTab === "all"
+                ? null
+                : skillTracks.find((t) => t.id === activeSkillTrackTab) ?? null;
+            const activeSkillTrackLabel = activeTrackObj
+              ? activeTrackObj.label
+              : "All Skills";
+
+            return (
             <section className="space-y-4">
-              <div className="flex items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-semibold tracking-tight">
                     Skills
                   </h2>
                   <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                    Click any skill name to rename inline — each skill slots individually into resumes
+                    Organize skill groups across career tracks or click any skill name to rename inline
                   </p>
                 </div>
-                <span
-                  className="text-xs tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  {visibleSkillGroups.reduce(
-                    (acc, g) => acc + g.skills.length,
-                    0,
-                  )}{" "}
-                  skills
-                </span>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="relative" ref={presetMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setPresetMenuOpen((o) => !o)}
+                      className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-colors whitespace-nowrap"
+                      style={{
+                        backgroundColor: presetMenuOpen
+                          ? "var(--bg-surface-hover)"
+                          : "var(--bg-surface)",
+                        borderColor: presetMenuOpen
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                      title="Load ready-to-use career skill groups into the currently active role tab"
+                    >
+                      <Sparkles
+                        className="w-3.5 h-3.5"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>Load Preset</span>
+                      <ChevronDown className="w-3 h-3 opacity-70" />
+                    </button>
+
+                    {presetMenuOpen && (
+                      <div
+                        className="absolute right-0 mt-1.5 w-72 sm:w-80 rounded-xl border shadow-xl p-1.5 z-40"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <div
+                          className="px-2.5 py-1.5 border-b mb-1 flex items-center justify-between gap-2 text-[11px]"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          <span>Load career skills into:</span>
+                          <span
+                            className="font-medium truncate max-w-[140px]"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            {activeSkillTrackLabel}
+                          </span>
+                        </div>
+                        <div className="space-y-0.5 max-h-[320px] overflow-y-auto">
+                          {SKILL_PRESET_CATALOG.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                const targetTrackId =
+                                  activeSkillTrackTab !== "all"
+                                    ? activeSkillTrackTab
+                                    : undefined;
+                                const presetGroups = preset.buildGroups();
+                                const { nextBio, addedGroups, addedSkills } =
+                                  mergeSkillGroupsIntoBio(
+                                    bio,
+                                    presetGroups,
+                                    targetTrackId,
+                                  );
+                                setPresetMenuOpen(false);
+                                if (addedGroups === 0 && addedSkills === 0) {
+                                  onToast(
+                                    `${preset.label} preset is already loaded${targetTrackId ? ` in ${activeSkillTrackLabel}` : ""}`,
+                                    "neutral",
+                                  );
+                                  return;
+                                }
+                                onCommit(nextBio);
+                                onToast(
+                                  `Loaded ${addedSkills} skills${addedGroups > 0 ? ` across ${addedGroups} new groups` : ""}${targetTrackId ? ` into ${activeSkillTrackLabel}` : ""}`,
+                                  "success",
+                                );
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer flex flex-col gap-0.5"
+                            >
+                              <span
+                                className="text-xs font-medium"
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {preset.label}
+                              </span>
+                              <span
+                                className="text-[11px] leading-snug"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {preset.subtitle}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <span
+                    className="text-xs tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {visibleSkillGroups.reduce(
+                      (acc, g) => acc + g.skills.length,
+                      0,
+                    )}{" "}
+                    skills
+                  </span>
+                </div>
+              </div>
+
+              {/* Horizontal Role Track Tabs Strip (matches Experience tab) */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {(() => {
+                  const isAllHot = dnd.isContainerDropActive("skilltrack:all");
+                  return (
+                    <button
+                      ref={(el) => dnd.registerContainerRef("skilltrack:all", el)}
+                      type="button"
+                      onClick={() => setActiveSkillTrackTab("all")}
+                      className="min-h-[34px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors"
+                      style={{
+                        backgroundColor: isAllHot
+                          ? "var(--accent-soft)"
+                          : activeSkillTrackTab === "all"
+                            ? "var(--accent)"
+                            : "var(--bg-surface)",
+                        borderColor: isAllHot
+                          ? "var(--accent)"
+                          : activeSkillTrackTab === "all"
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                        color: isAllHot
+                          ? "var(--accent)"
+                          : activeSkillTrackTab === "all"
+                            ? "var(--accent-fg)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      All
+                    </button>
+                  );
+                })()}
+
+                {skillTracks.map((tr) => {
+                  const trackDropId = `skilltrack:${tr.id}`;
+                  const isTrackDropHot = dnd.isContainerDropActive(trackDropId);
+                  const isSelected = activeSkillTrackTab === tr.id;
+                  return (
+                    <div
+                      key={tr.id}
+                      ref={(el) => dnd.registerContainerRef(trackDropId, el)}
+                      className="h-8 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border inline-flex items-center transition-colors"
+                      style={{
+                        backgroundColor: isTrackDropHot
+                          ? "var(--accent-soft)"
+                          : isSelected
+                            ? "var(--accent)"
+                            : "var(--bg-surface)",
+                        borderColor: isTrackDropHot
+                          ? "var(--accent)"
+                          : isSelected
+                            ? "var(--accent)"
+                            : "var(--border-subtle)",
+                        color: isTrackDropHot
+                          ? "var(--accent)"
+                          : isSelected
+                            ? "var(--accent-fg)"
+                            : "var(--text-secondary)",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveSkillTrackTab(tr.id)}
+                        className="h-full px-2.5 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <span>{tr.label}</span>
+                      </button>
+                      {isSelected && skillTracks.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextTracks = skillTracks.filter(
+                              (t) => t.id !== tr.id,
+                            );
+                            const nextGroups = bio.skillGroups.map((g) =>
+                              g.trackId === tr.id
+                                ? { ...g, trackId: undefined }
+                                : g,
+                            );
+                            updateBioAndPropagate({
+                              ...bio,
+                              skillTracks: nextTracks,
+                              skillGroups: nextGroups,
+                            });
+                            setActiveSkillTrackTab("all");
+                            onToast(
+                              `Removed "${tr.label}" tab (groups kept in All)`,
+                              "neutral",
+                            );
+                          }}
+                          className="pr-2 pl-0.5 h-full inline-flex items-center opacity-75 hover:opacity-100 cursor-pointer"
+                          title={`Remove ${tr.label} role track`}
+                          aria-label={`Remove ${tr.label} role track`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {addingSkillTrack ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newSkillTrackTitle.trim()) {
+                        setAddingSkillTrack(false);
+                        return;
+                      }
+                      const newTrack = {
+                        id: dossierUid("sktrk"),
+                        label: newSkillTrackTitle.trim(),
+                      };
+                      updateBioAndPropagate({
+                        ...bio,
+                        skillTracks: [...skillTracks, newTrack],
+                      });
+                      setActiveSkillTrackTab(newTrack.id);
+                      setNewSkillTrackTitle("");
+                      setAddingSkillTrack(false);
+                    }}
+                    className="inline-flex items-center gap-1 shrink-0"
+                  >
+                    <input
+                      type="text"
+                      value={newSkillTrackTitle}
+                      onChange={(e) => setNewSkillTrackTitle(e.target.value)}
+                      placeholder="Role track name..."
+                      autoFocus
+                      className="w-36 px-2 py-1.5 rounded-lg border text-xs bg-transparent focus:outline-none"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    />
+                    <button
+                      type="submit"
+                      className="min-h-[32px] px-2.5 rounded-lg text-xs font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingSkillTrack(false);
+                        setNewSkillTrackTitle("");
+                      }}
+                      className="p-1 cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewSkillTrackTitle("");
+                      setAddingSkillTrack(true);
+                    }}
+                    className="min-h-[34px] px-2.5 rounded-lg border border-dashed text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Role Track</span>
+                  </button>
+                )}
               </div>
 
               <form
@@ -2716,6 +3082,9 @@ export const BioView: React.FC<BioViewProps> = ({
                     .map((name) => ({ id: dossierUid("sk"), name }));
                   const created: BioSkillGroup = {
                     id: dossierUid("skg"),
+                    ...(activeSkillTrackTab !== "all"
+                      ? { trackId: activeSkillTrackTab }
+                      : {}),
                     category: qaSkillCat.trim(),
                     skills: tokens,
                     updatedAt: new Date().toISOString(),
@@ -2764,7 +3133,7 @@ export const BioView: React.FC<BioViewProps> = ({
               </form>
 
               {visibleSkillGroups.length === 0 ? (
-                <EmptyTabState label="No skill groups match your filters yet." />
+                <EmptyTabState label="No skill groups in this role track yet — add one above, drag a card onto this tab, or use Load Preset." />
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                   {visibleSkillGroups.map((grp) => {
@@ -2830,7 +3199,7 @@ export const BioView: React.FC<BioViewProps> = ({
                           <div className="flex items-center gap-1.5 flex-1 min-w-0">
                             <span
                               {...dnd.getGripProps(skillDragMeta)}
-                              title="Drag to reorder"
+                              title="Drag to reorder or drop onto a role track tab"
                               className="inline-flex items-center justify-center p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-grab active:cursor-grabbing"
                             >
                               <GripVertical
@@ -2866,6 +3235,41 @@ export const BioView: React.FC<BioViewProps> = ({
                             </span>
                           </div>
                           <div className="flex items-center gap-1 shrink-0">
+                            <select
+                              value={grp.trackId ?? ""}
+                              onChange={(e) => {
+                                const nextTrackId =
+                                  e.target.value.trim() || undefined;
+                                updateBioAndPropagate({
+                                  ...bio,
+                                  skillGroups: bio.skillGroups.map((g) =>
+                                    g.id === grp.id
+                                      ? {
+                                          ...g,
+                                          trackId: nextTrackId,
+                                          updatedAt: new Date().toISOString(),
+                                        }
+                                      : g,
+                                  ),
+                                });
+                              }}
+                              title="Assign role track"
+                              aria-label={`Assign role track for ${grp.category}`}
+                              className="max-w-[125px] px-1.5 py-0.5 rounded border text-[11px] bg-transparent focus:outline-none cursor-pointer truncate"
+                              style={{
+                                borderColor: "var(--border-subtle)",
+                                color: grp.trackId
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                            >
+                              <option value="">All / Unassigned</option>
+                              {skillTracks.map((tr) => (
+                                <option key={tr.id} value={tr.id}>
+                                  {tr.label}
+                                </option>
+                              ))}
+                            </select>
                             <button
                               type="button"
                               onClick={() =>
@@ -3065,7 +3469,8 @@ export const BioView: React.FC<BioViewProps> = ({
                 </div>
               )}
             </section>
-          )}
+            );
+          })()}
 
           {/* ================================================================
               7. CUSTOM SECTIONS (Single Custom pill showing all custom sections)
@@ -3356,6 +3761,7 @@ export const BioView: React.FC<BioViewProps> = ({
                           ...bio.timelineEntries,
                         ],
                         projects: [...parsed.projects, ...bio.projects],
+                        skillTracks: skillTracks,
                         skillGroups: [...bio.skillGroups, ...parsed.skillGroups],
                         customSections: [
                           ...bio.customSections,

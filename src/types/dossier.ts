@@ -74,6 +74,11 @@ export interface BioProjectItem {
   updatedAt: string;
 }
 
+export interface BioSkillTrack {
+  id: string;
+  label: string;
+}
+
 export interface BioSkillToken {
   id: string;
   name: string;
@@ -81,6 +86,7 @@ export interface BioSkillToken {
 
 export interface BioSkillGroup {
   id: string;
+  trackId?: string;
   category: string;
   skills: BioSkillToken[];
   pinned?: boolean;
@@ -139,6 +145,7 @@ export interface DossierBio {
   timelineTracks: BioTimelineTrack[];
   timelineEntries: BioTimelineEntry[];
   projects: BioProjectItem[];
+  skillTracks?: BioSkillTrack[];
   skillGroups: BioSkillGroup[];
   customSections: BioCustomSection[];
 }
