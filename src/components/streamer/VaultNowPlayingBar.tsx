@@ -11,6 +11,8 @@ import {
   Repeat,
   RotateCcw,
   Trash2,
+  Video,
+  VideoOff,
   Volume2,
   VolumeX,
   X,
@@ -37,12 +39,14 @@ interface VaultNowPlayingBarProps {
 }
 
 const VAULT_NOW_PLAYING_COLLAPSED_KEY = 'kanso_vault_now_playing_collapsed_v1';
+const VAULT_NOW_PLAYING_HIDE_VIDEO_KEY = 'kanso_vault_now_playing_hide_video_v1';
 
 interface CompactVaultPlayerCardProps {
   slot: StackSlot;
   stream: StreamItem;
   orderIndex: number;
   autoPlayOnMount: boolean;
+  hideVideo: boolean;
   isPlaying: boolean;
   isGloballyMuted: boolean;
   completedLoops: number;
@@ -63,6 +67,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
   stream,
   orderIndex,
   autoPlayOnMount,
+  hideVideo,
   isPlaying,
   isGloballyMuted,
   completedLoops,
@@ -242,8 +247,15 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
         </button>
       </div>
 
-      {/* 16:9 Live Video + Static Thumbnail Poster Backing */}
-      <div className="relative aspect-video w-full bg-black overflow-hidden">
+      {/* 16:9 Live Video + Static Thumbnail Poster Backing (kept mounted at 0 height when hidden) */}
+      <div
+        className={
+          hideVideo
+            ? 'h-0 overflow-hidden opacity-0 pointer-events-none'
+            : 'relative aspect-video w-full bg-black overflow-hidden'
+        }
+        aria-hidden={hideVideo}
+      >
         {!thumbFailed && fallbackThumbUrl && (
           <img
             src={fallbackThumbUrl}
@@ -270,7 +282,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
 
       {/* Compact Control Strip: Play/Pause, Mute + Volume Slider, Loop Control */}
       <div
-        className="px-2 py-1.5 border-t flex items-center gap-1.5"
+        className={`px-2 py-1.5 flex items-center gap-1.5 ${hideVideo ? '' : 'border-t'}`}
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-subtle)',
@@ -512,6 +524,13 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
       return false;
     }
   });
+  const [hideVideo, setHideVideo] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(VAULT_NOW_PLAYING_HIDE_VIDEO_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [viewMuted, setViewMuted] = useState(false);
   const [allPaused, setAllPaused] = useState(false);
   const [playerStates, setPlayerStates] = useState<Record<string, number>>({});
@@ -564,6 +583,14 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
       // Ignore storage errors
     }
   }, [isCollapsed]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VAULT_NOW_PLAYING_HIDE_VIDEO_KEY, String(hideVideo));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [hideVideo]);
 
   const applySlotAudio = useCallback(
     (slot: StackSlot, iframe: HTMLIFrameElement | null) => {
@@ -1095,6 +1122,30 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
 
           <button
             type="button"
+            onClick={() => setHideVideo((prev) => !prev)}
+            className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+            style={{
+              backgroundColor: hideVideo ? 'var(--accent-soft)' : 'var(--bg-surface)',
+              borderColor: hideVideo ? 'var(--accent)' : 'var(--border-subtle)',
+              color: hideVideo ? 'var(--accent)' : 'var(--text-secondary)',
+            }}
+            aria-pressed={hideVideo}
+            title={
+              hideVideo
+                ? 'Show video frames on player cards'
+                : 'Hide video frames to compact player cards (audio keeps playing)'
+            }
+          >
+            {hideVideo ? (
+              <Video className="w-3.5 h-3.5" />
+            ) : (
+              <VideoOff className="w-3.5 h-3.5" />
+            )}
+            <span>{hideVideo ? 'Show Video' : 'Hide Video'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsCollapsed((prev) => !prev)}
             className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
             style={{
@@ -1145,6 +1196,7 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
               stream={stream}
               orderIndex={slotOrderById.get(slot.slotId) ?? 0}
               autoPlayOnMount={autoPlayCapturedRef.current.get(slot.slotId) ?? false}
+              hideVideo={hideVideo}
               isPlaying={isPlaying}
               isGloballyMuted={viewMuted}
               completedLoops={completedLoops[slot.slotId] ?? 0}
