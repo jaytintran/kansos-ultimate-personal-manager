@@ -2201,6 +2201,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                         formatFilter={formatFilter}
                         groupBy={prefs.groupBy}
                         coverSize={prefs.coverSize}
+                        coverAspect={prefs.coverAspect}
                         cardDetails={prefs.cardDetails}
                         allTags={allTags}
                         selectedTags={selectedTags}
@@ -2213,6 +2214,9 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                         onGroupByChange={(groupBy) => updateUiPrefs({ groupBy })}
                         onCoverSizeChange={(coverSize) =>
                           updateUiPrefs({ coverSize })
+                        }
+                        onCoverAspectChange={(coverAspect) =>
+                          updateUiPrefs({ coverAspect })
                         }
                         onCardDetailsChange={updateCardDetails}
                         onToggleTag={(tag) =>
@@ -2466,6 +2470,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                               selectedIds={selectedIds}
                               isSelectionMode={selectedIds.size > 0}
                               coverSize={prefs.coverSize}
+                              coverAspect={prefs.coverAspect}
                               cardDetails={prefs.cardDetails}
                               inspectorOpen={inspectorOpen}
                               inspectedTrackId={inspectedTrackId}
@@ -2724,6 +2729,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           sortField={prefs.sortField}
           sortDirection={prefs.sortDirection}
           coverSize={prefs.coverSize}
+          coverAspect={prefs.coverAspect}
           cardDetails={prefs.cardDetails}
           hasActiveFilters={hasActiveFilters}
           onFormatChange={setFormatFilter}
@@ -2735,6 +2741,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
             })
           }
           onCoverSizeChange={(coverSize) => updateUiPrefs({ coverSize })}
+          onCoverAspectChange={(coverAspect) => updateUiPrefs({ coverAspect })}
           onCardDetailsChange={updateCardDetails}
           onResetFilters={() => {
             setFormatFilter("all");

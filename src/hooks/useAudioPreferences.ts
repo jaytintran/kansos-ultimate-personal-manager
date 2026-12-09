@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
   AudioCardDetailOptions,
+  AudioCoverAspect,
   AudioCoverSize,
   AudioGroupByField,
   AudioScrubberStyle,
@@ -35,6 +36,7 @@ export const DEFAULT_AUDIO_CARD_DETAILS: AudioCardDetailOptions = {
 export interface AudioStudioUiPreferences {
   viewMode: "grid" | "table";
   coverSize: AudioCoverSize;
+  coverAspect: AudioCoverAspect;
   cardDetails: AudioCardDetailOptions;
   sortField: AudioSortField;
   sortDirection: AudioSortDirection;
@@ -49,6 +51,7 @@ export interface AudioStudioUiPreferences {
 const DEFAULT_AUDIO_UI_PREFS: AudioStudioUiPreferences = {
   viewMode: "grid",
   coverSize: "standard",
+  coverAspect: "16:9",
   cardDetails: DEFAULT_AUDIO_CARD_DETAILS,
   sortField: "addedAt",
   sortDirection: "desc",
@@ -75,9 +78,14 @@ function loadAudioPrefs(): AudioStudioUiPreferences {
       parsed.scrubberStyle && VALID_SCRUBBER_STYLES.has(parsed.scrubberStyle)
         ? parsed.scrubberStyle
         : DEFAULT_AUDIO_UI_PREFS.scrubberStyle;
+    const coverAspect: AudioCoverAspect =
+      parsed.coverAspect === "square" || parsed.coverAspect === "16:9"
+        ? parsed.coverAspect
+        : DEFAULT_AUDIO_UI_PREFS.coverAspect;
     return {
       ...DEFAULT_AUDIO_UI_PREFS,
       ...parsed,
+      coverAspect,
       scrubberStyle,
       cardDetails: {
         ...DEFAULT_AUDIO_CARD_DETAILS,

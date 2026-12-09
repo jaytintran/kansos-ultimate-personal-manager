@@ -3,6 +3,7 @@ import React, { useRef, useState } from "react";
 import { formatFileSize } from "../../lib/formatters";
 import type {
   AudioCardDetailOptions,
+  AudioCoverAspect,
   AudioCoverSize,
   AudioFormat,
   AudioGroupByField,
@@ -14,6 +15,7 @@ interface AudioOptionsPopoverProps {
   formatFilter: "all" | AudioFormat;
   groupBy: AudioGroupByField;
   coverSize: AudioCoverSize;
+  coverAspect: AudioCoverAspect;
   cardDetails: AudioCardDetailOptions;
   allTags: Array<{ name: string; count: number }>;
   selectedTags: string[];
@@ -25,6 +27,7 @@ interface AudioOptionsPopoverProps {
   onFormatFilterChange: (fmt: "all" | AudioFormat) => void;
   onGroupByChange: (group: AudioGroupByField) => void;
   onCoverSizeChange: (size: AudioCoverSize) => void;
+  onCoverAspectChange: (aspect: AudioCoverAspect) => void;
   onCardDetailsChange: (patch: Partial<AudioCardDetailOptions>) => void;
   onToggleTag: (tag: string) => void;
   onClearTags: () => void;
@@ -53,6 +56,7 @@ export const AudioOptionsPopover: React.FC<AudioOptionsPopoverProps> = ({
   formatFilter,
   groupBy,
   coverSize,
+  coverAspect,
   cardDetails,
   allTags,
   selectedTags,
@@ -64,6 +68,7 @@ export const AudioOptionsPopover: React.FC<AudioOptionsPopoverProps> = ({
   onFormatFilterChange,
   onGroupByChange,
   onCoverSizeChange,
+  onCoverAspectChange,
   onCardDetailsChange,
   onToggleTag,
   onClearTags,
@@ -178,6 +183,38 @@ export const AudioOptionsPopover: React.FC<AudioOptionsPopoverProps> = ({
               {step}
             </button>
           ))}
+        </div>
+
+        <div className="pt-1 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+              Card Aspect
+            </span>
+            <span className="font-mono tabular-nums text-[11px] text-[var(--text-secondary)]">
+              {coverAspect === "16:9" ? "16:9" : "Square"}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {(
+              [
+                { id: "16:9", label: "16:9 Widescreen" },
+                { id: "square", label: "Square (1:1)" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onCoverAspectChange(opt.id)}
+                className={`h-7 text-[11px] rounded-lg border transition-colors cursor-pointer ${
+                  coverAspect === opt.id
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="pt-1 space-y-1">

@@ -8,6 +8,7 @@ import {
 import React from "react";
 import type {
   AudioCardDetailOptions,
+  AudioCoverAspect,
   AudioCoverSize,
   AudioFormat,
   AudioGroupByField,
@@ -23,6 +24,7 @@ interface AudioMobileFilterSheetProps {
   sortField: AudioSortField;
   sortDirection: AudioSortDirection;
   coverSize: AudioCoverSize;
+  coverAspect: AudioCoverAspect;
   cardDetails: AudioCardDetailOptions;
   hasActiveFilters: boolean;
   onFormatChange: (fmt: "all" | AudioFormat) => void;
@@ -30,6 +32,7 @@ interface AudioMobileFilterSheetProps {
   onSortFieldChange: (field: AudioSortField) => void;
   onToggleSortDirection: () => void;
   onCoverSizeChange: (size: AudioCoverSize) => void;
+  onCoverAspectChange: (aspect: AudioCoverAspect) => void;
   onCardDetailsChange: (patch: Partial<AudioCardDetailOptions>) => void;
   onResetFilters: () => void;
   onClose: () => void;
@@ -85,6 +88,7 @@ export const AudioMobileFilterSheet: React.FC<AudioMobileFilterSheetProps> = ({
   sortField,
   sortDirection,
   coverSize,
+  coverAspect,
   cardDetails,
   hasActiveFilters,
   onFormatChange,
@@ -92,6 +96,7 @@ export const AudioMobileFilterSheet: React.FC<AudioMobileFilterSheetProps> = ({
   onSortFieldChange,
   onToggleSortDirection,
   onCoverSizeChange,
+  onCoverAspectChange,
   onCardDetailsChange,
   onResetFilters,
   onClose,
@@ -241,6 +246,33 @@ export const AudioMobileFilterSheet: React.FC<AudioMobileFilterSheetProps> = ({
                 }`}
               >
                 {sz}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+            Card Aspect
+          </p>
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)]">
+            {(
+              [
+                { id: "16:9", label: "16:9 Widescreen" },
+                { id: "square", label: "Square (1:1)" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onCoverAspectChange(opt.id)}
+                className={`min-h-[38px] text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  coverAspect === opt.id
+                    ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs"
+                    : "text-[var(--text-secondary)]"
+                }`}
+              >
+                {opt.label}
               </button>
             ))}
           </div>

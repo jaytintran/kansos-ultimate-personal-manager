@@ -12,6 +12,7 @@ interface AudioArtworkProps {
   paletteIndex: number;
   coverStyle?: CoverStyle;
   size?: "sm" | "md" | "lg";
+  aspect?: "square" | "video";
   isPlaying?: boolean;
   className?: string;
 }
@@ -24,36 +25,92 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
   paletteIndex,
   coverStyle = "editorial",
   size = "md",
+  aspect = "square",
   isPlaying = false,
   className = "",
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgDimensions, setImgDimensions] = useState<{
+    w: number;
+    h: number;
+  } | null>(null);
 
   useEffect(() => {
     setImgFailed(false);
+    setImgDimensions(null);
   }, [coverDataUrl]);
 
   const palette =
     COVER_PALETTES[Math.abs(paletteIndex) % COVER_PALETTES.length];
   const showImage = Boolean(coverDataUrl && !imgFailed);
+  const isVideoAspect = aspect === "video";
+  const aspectClass = isVideoAspect ? "aspect-video" : "aspect-square";
 
   if (showImage && coverDataUrl) {
+    const naturalRatio = imgDimensions
+      ? imgDimensions.w / Math.max(1, imgDimensions.h)
+      : null;
+    const isSquareOrPortrait =
+      isVideoAspect && naturalRatio !== null && naturalRatio < 1.2;
+
     return (
       <div
-        className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] aspect-square ${className}`}
+        className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] ${aspectClass} ${className}`}
       >
-        <img
-          src={coverDataUrl}
-          alt={`Artwork for ${title}`}
-          draggable={false}
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover pointer-events-none select-none"
-        />
+        {isSquareOrPortrait && (
+          <>
+            <img
+              src={coverDataUrl}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover blur-xl scale-125 brightness-[0.58] saturate-125 pointer-events-none select-none"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-black/15 pointer-events-none"
+            />
+          </>
+        )}
+
+        <div
+          className={
+            isSquareOrPortrait
+              ? "relative z-10 w-full h-full flex items-center justify-center p-2"
+              : "w-full h-full"
+          }
+        >
+          <img
+            src={coverDataUrl}
+            alt={`Artwork for ${title}`}
+            draggable={false}
+            referrerPolicy="no-referrer"
+            onLoad={(e) => {
+              const nw = e.currentTarget.naturalWidth || e.currentTarget.width;
+              const nh =
+                e.currentTarget.naturalHeight || e.currentTarget.height;
+              if (nw > 0 && nh > 0) {
+                setImgDimensions((prev) =>
+                  prev && prev.w === nw && prev.h === nh
+                    ? prev
+                    : { w: nw, h: nh },
+                );
+              }
+            }}
+            onError={() => setImgFailed(true)}
+            className={
+              isSquareOrPortrait
+                ? "h-full aspect-square object-cover rounded-[4px] shadow-md ring-1 ring-white/15 pointer-events-none select-none"
+                : "w-full h-full object-cover pointer-events-none select-none"
+            }
+          />
+        </div>
+
         {isPlaying && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-[var(--accent)]"
+            className="pointer-events-none absolute inset-0 z-20 ring-2 ring-inset ring-[var(--accent)]"
           />
         )}
       </div>
@@ -63,12 +120,20 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
   if (coverStyle === "minimal") {
     return (
       <div
-        className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] aspect-square flex flex-col justify-between select-none ${className}`}
+        className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] ${aspectClass} flex flex-col justify-between select-none ${className}`}
         style={{ backgroundColor: palette.bg, color: palette.ink }}
       >
         <div
           className={`flex flex-col justify-between h-full ${
-            size === "sm" ? "p-1.5" : size === "lg" ? "p-5" : "p-3.5"
+            size === "sm"
+              ? "p-1.5"
+              : isVideoAspect
+                ? size === "lg"
+                  ? "p-4"
+                  : "p-3"
+                : size === "lg"
+                  ? "p-5"
+                  : "p-3.5"
           }`}
         >
           {size === "sm" ? (
@@ -77,7 +142,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
             </div>
           ) : (
             <>
-              <div className="space-y-1">
+              <div className="space-y-0.5 min-w-0">
                 <p
                   className={`font-display font-semibold leading-snug line-clamp-2 ${
                     size === "lg" ? "text-base" : "text-xs"
@@ -107,16 +172,26 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
   if (coverStyle === "framed") {
     return (
       <div
-        className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] aspect-square flex flex-col select-none ${className}`}
+        className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] ${aspectClass} flex flex-col select-none ${className}`}
         style={{ backgroundColor: palette.bg, color: palette.ink }}
       >
         <div
-          className={`flex-1 flex flex-col ${
-            size === "sm" ? "p-1" : size === "lg" ? "p-3.5" : "p-2.5"
+          className={`flex-1 flex flex-col min-h-0 ${
+            size === "sm"
+              ? "p-1"
+              : isVideoAspect
+                ? size === "lg"
+                  ? "p-3"
+                  : "p-2"
+                : size === "lg"
+                  ? "p-3.5"
+                  : "p-2.5"
           }`}
         >
           <div
-            className="flex-1 flex flex-col justify-between items-center text-center border p-2"
+            className={`flex-1 flex flex-col justify-between items-center text-center border min-h-0 ${
+              isVideoAspect ? "px-3 py-2" : "p-2"
+            }`}
             style={{ borderColor: `${palette.accent}70` }}
           >
             {size === "sm" ? (
@@ -150,14 +225,16 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
   if (coverStyle === "swiss") {
     return (
       <div
-        className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] aspect-square flex flex-col justify-between select-none ${className}`}
+        className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] ${aspectClass} flex flex-col justify-between select-none ${className}`}
         style={{ backgroundColor: palette.spine, color: palette.ink }}
       >
         <div
           className={
             size === "sm"
               ? "h-[32%] w-full"
-              : "px-3 pt-2.5 pb-2 flex items-center justify-between"
+              : isVideoAspect
+                ? "px-3 py-1.5 flex items-center justify-between"
+                : "px-3 pt-2.5 pb-2 flex items-center justify-between"
           }
           style={{ backgroundColor: palette.bg }}
         >
@@ -179,8 +256,14 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
           </div>
         ) : (
           <div
-            className={`flex-1 flex flex-col justify-between px-3 ${
-              size === "lg" ? "py-4" : "py-2.5"
+            className={`flex-1 flex flex-col justify-between px-3 min-h-0 ${
+              isVideoAspect
+                ? size === "lg"
+                  ? "py-3"
+                  : "py-2"
+                : size === "lg"
+                  ? "py-4"
+                  : "py-2.5"
             }`}
           >
             <p
@@ -202,17 +285,29 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
   // Default: Editorial Vinyl Sleeve
   return (
     <div
-      className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] aspect-square flex flex-col justify-between select-none ${className}`}
+      className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] ${aspectClass} flex flex-col justify-between select-none ${className}`}
       style={{ backgroundColor: palette.bg, color: palette.ink }}
     >
       <div
         aria-hidden="true"
-        className="absolute -right-6 -bottom-6 w-24 h-24 rounded-full border opacity-15 pointer-events-none"
+        className={`absolute rounded-full border opacity-15 pointer-events-none ${
+          isVideoAspect
+            ? "-right-5 -bottom-7 w-24 h-24"
+            : "-right-6 -bottom-6 w-24 h-24"
+        }`}
         style={{ borderColor: palette.accent }}
       />
       <div
         className={`relative z-10 flex flex-col justify-between h-full ${
-          size === "sm" ? "p-1.5" : size === "lg" ? "p-5" : "p-3.5"
+          size === "sm"
+            ? "p-1.5"
+            : isVideoAspect
+              ? size === "lg"
+                ? "p-4"
+                : "p-3"
+              : size === "lg"
+                ? "p-5"
+                : "p-3.5"
         }`}
       >
         {size === "sm" ? (
@@ -231,7 +326,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
               </span>
             </div>
 
-            <div className="my-auto py-1">
+            <div className={isVideoAspect ? "my-auto py-0.5" : "my-auto py-1"}>
               <p
                 className={`font-display font-semibold leading-snug line-clamp-2 ${
                   size === "lg" ? "text-base" : "text-xs"

@@ -14,6 +14,7 @@ import React, { useRef, useState } from "react";
 import { formatAudioDuration } from "../../lib/audioFormatters";
 import type {
   AudioCardDetailOptions,
+  AudioCoverAspect,
   AudioCoverSize,
   AudioTrackRecord,
 } from "../../types/audio";
@@ -25,6 +26,7 @@ interface AudioGridProps {
   selectedIds: Set<string>;
   isSelectionMode: boolean;
   coverSize: AudioCoverSize;
+  coverAspect?: AudioCoverAspect;
   cardDetails: AudioCardDetailOptions;
   inspectorOpen: boolean;
   inspectedTrackId: string | null;
@@ -48,7 +50,7 @@ interface AudioGridProps {
   onRelinkTrack?: (track: AudioTrackRecord) => void;
 }
 
-const GRID_COLUMNS_BY_SIZE: Record<AudioCoverSize, string> = {
+const SQUARE_GRID_COLUMNS_BY_SIZE: Record<AudioCoverSize, string> = {
   compact:
     "grid-cols-2 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-x-4 gap-y-6 sm:gap-y-7",
   standard:
@@ -57,11 +59,21 @@ const GRID_COLUMNS_BY_SIZE: Record<AudioCoverSize, string> = {
     "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-5 sm:gap-x-7 gap-y-7 sm:gap-y-9",
 };
 
+const LANDSCAPE_GRID_COLUMNS_BY_SIZE: Record<AudioCoverSize, string> = {
+  compact:
+    "grid-cols-1 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-4 gap-y-5 sm:gap-y-6",
+  standard:
+    "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 sm:gap-x-6 gap-y-6 sm:gap-y-7",
+  large:
+    "grid-cols-1 sm:grid-cols-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-x-5 sm:gap-x-7 gap-y-7 sm:gap-y-8",
+};
+
 export const AudioGrid: React.FC<AudioGridProps> = ({
   tracks,
   selectedIds,
   isSelectionMode,
   coverSize,
+  coverAspect = "16:9",
   cardDetails,
   inspectorOpen,
   inspectedTrackId,
@@ -113,8 +125,13 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
     }
   };
 
+  const gridColumnsClass =
+    coverAspect === "16:9"
+      ? LANDSCAPE_GRID_COLUMNS_BY_SIZE[coverSize]
+      : SQUARE_GRID_COLUMNS_BY_SIZE[coverSize];
+
   return (
-    <div className={`grid ${GRID_COLUMNS_BY_SIZE[coverSize]}`}>
+    <div className={`grid ${gridColumnsClass}`}>
       {tracks.map((track) => {
         const isSelected = selectedIds.has(track.id);
         const isInspected = inspectorOpen && inspectedTrackId === track.id;
@@ -265,6 +282,7 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                 paletteIndex={track.coverPaletteIndex}
                 coverStyle={track.coverStyle}
                 size={coverSize === "large" ? "lg" : "md"}
+                aspect={coverAspect === "16:9" ? "video" : "square"}
                 isPlaying={isPlayingTrack}
               />
 

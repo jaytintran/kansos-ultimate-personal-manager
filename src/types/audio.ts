@@ -31,6 +31,8 @@ export type AudioScrubberStyle =
 
 export type AudioCoverSize = "compact" | "standard" | "large";
 
+export type AudioCoverAspect = "16:9" | "square";
+
 export type AudioSmartView =
   | "all"
   | "mixing"
