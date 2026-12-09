@@ -32,6 +32,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Table2,
   Tag,
   Trash2,
   X,
@@ -48,7 +49,14 @@ import {
   KanbanListCard,
   ListsItemVisibility,
   StackedListRow,
+  TableListRow,
 } from "../components/lists/ListItemVisuals";
+import {
+  ListsCardStyle,
+  ListsCardStyleMenu,
+  ListsCardStylePicker,
+  normalizeListsCardStyle,
+} from "../components/lists/ListsCardStylePicker";
 import {
   SublistFilterValue,
   SublistTabStrip,
@@ -149,6 +157,7 @@ type ListsScope =
 
 interface LayoutConfig {
   viewMode: ListsViewMode;
+  cardStyle?: ListsCardStyle;
   groupBy: ListsGroupBy;
   thenBy: ListsGroupBy;
   sortBy: ListsSortMode;
@@ -254,7 +263,7 @@ function getScopeStorageKey(scope: ListsScope): string {
 }
 
 function normalizeListsViewMode(mode: unknown): ListsViewMode {
-  if (mode === "grid" || mode === "board") return mode;
+  if (mode === "grid" || mode === "compact" || mode === "board") return mode;
   return "stacked";
 }
 
@@ -275,6 +284,7 @@ function loadGlobalPrefs(): LayoutConfig & {
         inspectorEnabled: true,
         ...parsed,
         viewMode: normalizeListsViewMode(parsed?.viewMode),
+        cardStyle: normalizeListsCardStyle(parsed?.cardStyle),
         itemVisibility: {
           ...DEFAULT_LISTS_ITEM_VISIBILITY,
           ...(parsed?.itemVisibility || {}),
@@ -286,6 +296,7 @@ function loadGlobalPrefs(): LayoutConfig & {
   }
   return {
     viewMode: "stacked",
+    cardStyle: "editorial",
     groupBy: "status",
     thenBy: "none",
     sortBy: "custom",
@@ -860,6 +871,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (!saved) {
       return {
         viewMode: normalizeListsViewMode(prefs.viewMode),
+        cardStyle: normalizeListsCardStyle(prefs.cardStyle),
         groupBy: defaultGroup,
         thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
         sortBy: prefs.sortBy,
@@ -867,6 +879,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
     return {
       viewMode: normalizeListsViewMode(saved.viewMode),
+      cardStyle: normalizeListsCardStyle(saved.cardStyle ?? prefs.cardStyle),
       groupBy: saved.groupBy || defaultGroup,
       thenBy: saved.thenBy || "none",
       sortBy: saved.sortBy || "custom",
@@ -879,6 +892,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
     hasSublists,
     prefs,
   ]);
+
+  const activeCardStyle = normalizeListsCardStyle(
+    activeLayout.cardStyle ?? prefs.cardStyle,
+  );
 
   const rawEffectiveGroupBy: ListsGroupBy =
     activeLayout.groupBy === "sublist" && !effectiveHasSublists
@@ -913,6 +930,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const updateActiveLayout = useCallback(
     (patch: Partial<LayoutConfig>) => {
+      if (patch.cardStyle) {
+        const nextStyle = normalizeListsCardStyle(patch.cardStyle);
+        setPrefs((prev) =>
+          prev.cardStyle === nextStyle ? prev : { ...prev, cardStyle: nextStyle },
+        );
+      }
       setLocalState((prev) => {
         const defaultGroup: ListsGroupBy = isSmartScope
           ? "none"
@@ -923,6 +946,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
               : prefs.groupBy;
         const current = prev.perListLayout[scopeKey] || {
           viewMode: prefs.viewMode,
+          cardStyle: normalizeListsCardStyle(prefs.cardStyle),
           groupBy: defaultGroup,
           thenBy: isSmartScope || isResourcesScope ? "none" : prefs.thenBy,
           sortBy: prefs.sortBy,
@@ -1186,6 +1210,39 @@ export const ListsView: React.FC<ListsViewProps> = ({
     activeLayout.sortBy,
     customListItemCompare,
   ]);
+
+  const linkedNotesCountByItemId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of workspace.entries) {
+      if (entry.type !== "note" || entry.archived) continue;
+      const links = entry.listItemLinks;
+      if (!links || links.length === 0) continue;
+      for (const link of links) {
+        if (link.listItemId && !link.itemRemoved) {
+          counts.set(link.listItemId, (counts.get(link.listItemId) || 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [workspace.entries]);
+
+  const getItemSnippet = useCallback(
+    (item: ListItem): string | null => {
+      const preview = item.contentPreview?.trim();
+      if (preview) return preview;
+      const cached = listItemBodiesMap.get(item.id)?.searchText?.trim();
+      if (cached) return cached;
+      if (item.content) {
+        const plain = item.content
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (plain) return plain;
+      }
+      return null;
+    },
+    [listItemBodiesMap],
+  );
 
   // Linked Notes & Events for current/active list (archived notes excluded!)
   const linkedNotes = useMemo(() => {
@@ -2718,6 +2775,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
         visibility={prefs.itemVisibility}
+        cardStyle={activeCardStyle}
+        snippet={getItemSnippet(item)}
+        linkedNotesCount={linkedNotesCountByItemId.get(item.id) || 0}
         resumeLabel={resumeLabel}
         bookLink={bookLink}
         linkedBookTitle={linkedBookRecord?.title || null}
@@ -2739,7 +2799,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     );
   };
 
-  // Airy Card-like Stacked Row Renderer
+  // Stacked List / Compact Table Row Renderer
   const renderItemRow = (item: ListItem) => {
     if (activeLayout.viewMode === "grid") {
       return renderCard(item, false);
@@ -2768,8 +2828,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
       : null;
     const statusMeta = STATUS_META[item.status] || STATUS_META.inbox;
 
+    const RowComp =
+      activeLayout.viewMode === "compact" ? TableListRow : StackedListRow;
+
     return (
-      <StackedListRow
+      <RowComp
         key={item.id}
         item={item}
         itemList={itemList}
@@ -2784,6 +2847,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
         visibility={prefs.itemVisibility}
+        snippet={getItemSnippet(item)}
+        linkedNotesCount={linkedNotesCountByItemId.get(item.id) || 0}
         resumeLabel={resumeLabel}
         bookLink={bookLink}
         linkedBookTitle={linkedBookRecord?.title || null}
@@ -3145,7 +3210,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         targetListPickerOpen ||
         isWorkspaceTab ||
         activeTabItem ||
-        activeLayout.viewMode !== "stacked" ||
+        (activeLayout.viewMode !== "stacked" &&
+          activeLayout.viewMode !== "compact") ||
         renderedItemOrder.length === 0
       ) {
         return;
@@ -4331,7 +4397,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   )}
                 </button>
 
-                {/* Inline View Mode Switcher (Stacked | Grid | Board) */}
+                {/* Inline View Mode Switcher (List | Cards | Table | Board) */}
                 <div
                   className="inline-flex items-center h-9 lg:h-8 p-0.5 rounded-xl lg:rounded-lg border shrink-0"
                   style={{
@@ -4341,8 +4407,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 >
                   {(
                     [
-                      { id: "stacked", icon: ListIcon, label: "Stacked list" },
-                      { id: "grid", icon: LayoutGrid, label: "Grid cards" },
+                      { id: "stacked", icon: ListIcon, label: "List view" },
+                      { id: "grid", icon: LayoutGrid, label: "Card grid" },
+                      { id: "compact", icon: Table2, label: "Ledger table" },
                       { id: "board", icon: Columns3, label: "Kanban board" },
                     ] as {
                       id: ListsViewMode;
@@ -4375,7 +4442,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   })}
                 </div>
 
-                {/* Desktop Compact Display Popover (Group By, Then By, Sort, Board Columns, Custom Order) */}
+                {/* Card Design Style Switcher (visible in Cards layout) */}
+                {activeLayout.viewMode === "grid" && (
+                  <ListsCardStyleMenu
+                    value={activeCardStyle}
+                    onChange={(cs) => updateActiveLayout({ cardStyle: cs })}
+                  />
+                )}
+
+                {/* Desktop Compact Display Popover (Card Design, Group By, Then By, Sort, Board Columns, Custom Order) */}
                 <div className="hidden lg:block relative">
                   <button
                     type="button"
@@ -4413,20 +4488,52 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       <div
                         role="dialog"
                         aria-label="Display options"
-                        className="absolute right-0 top-9 z-40 w-64 rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
+                        className="absolute right-0 top-9 z-40 w-72 rounded-2xl border p-3 space-y-3 max-h-[75dvh] overflow-y-auto"
                         style={{
                           backgroundColor: "var(--bg-elevated)",
                           borderColor: "var(--border-strong)",
                           boxShadow: "var(--shadow-popover)",
                         }}
                       >
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="text-xs font-semibold"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              Card Design
+                            </span>
+                            {activeLayout.viewMode !== "grid" && (
+                              <span
+                                className="text-[11px]"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                Switches to Cards
+                              </span>
+                            )}
+                          </div>
+                          <ListsCardStylePicker
+                            value={activeCardStyle}
+                            compact
+                            onChange={(cs) =>
+                              updateActiveLayout({
+                                cardStyle: cs,
+                                viewMode: "grid",
+                              })
+                            }
+                          />
+                        </div>
+
                         {activeLayout.viewMode === "board" &&
                         currentList &&
                         effectiveHasSublists &&
                         !isResourcesScope ? (
-                          <div className="space-y-1">
+                          <div
+                            className="pt-2.5 border-t space-y-1"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
                             <label
-                              className="text-[11px] font-semibold uppercase tracking-wide"
+                              className="text-[11px] font-medium"
                               style={{ color: "var(--text-muted)" }}
                             >
                               Board Columns
@@ -4458,10 +4565,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           </div>
                         ) : (
                           activeLayout.viewMode !== "board" && (
-                            <>
+                            <div
+                              className="pt-2.5 border-t space-y-2.5"
+                              style={{ borderColor: "var(--border-subtle)" }}
+                            >
                               <div className="space-y-1">
                                 <label
-                                  className="text-[11px] font-semibold uppercase tracking-wide"
+                                  className="text-[11px] font-medium"
                                   style={{ color: "var(--text-muted)" }}
                                 >
                                   Group By
@@ -4496,7 +4606,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                               {effectiveGroupBy !== "none" && (
                                 <div className="space-y-1">
                                   <label
-                                    className="text-[11px] font-semibold uppercase tracking-wide"
+                                    className="text-[11px] font-medium"
                                     style={{ color: "var(--text-muted)" }}
                                   >
                                     Then By
@@ -4534,13 +4644,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   </select>
                                 </div>
                               )}
-                            </>
+                            </div>
                           )
                         )}
 
                         <div className="space-y-1">
                           <label
-                            className="text-[11px] font-semibold uppercase tracking-wide"
+                            className="text-[11px] font-medium"
                             style={{ color: "var(--text-muted)" }}
                           >
                             Sort Order
@@ -4592,7 +4702,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             <GripVertical className="w-3.5 h-3.5" />
                             <span>Drag-to-reorder</span>
                           </span>
-                          <span className="font-mono text-[10px] uppercase">
+                          <span className="font-mono text-[10px]">
                             {isCustomSort ? "On" : "Off"}
                           </span>
                         </button>
@@ -4603,8 +4713,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span
-                              className="text-[11px] font-semibold uppercase tracking-wide"
-                              style={{ color: "var(--text-muted)" }}
+                              className="text-xs font-semibold"
+                              style={{ color: "var(--text-primary)" }}
                             >
                               Show on Items
                             </span>
@@ -4636,7 +4746,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 { key: "dueDate", label: "Due date" },
                                 { key: "tags", label: "Tags" },
                                 { key: "link", label: "Links" },
-                                { key: "resourceBadge", label: "Type badge" },
+                                { key: "resourceBadge", label: "Type label" },
                               ] as {
                                 key: keyof ListsItemVisibility;
                                 label: string;
@@ -4697,7 +4807,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                               }}
                             >
                               <span>Hide card footer</span>
-                              <span className="font-mono text-[10px] uppercase">
+                              <span className="font-mono text-[10px]">
                                 {prefs.itemVisibility.hideGridFooter
                                   ? "On"
                                   : "Off"}
@@ -5205,31 +5315,91 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           const isGroupDropHover =
                             isStatusDropHover || isSublistDropHover;
 
-                          const gridClassName = splitVisible
-                            ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
-                            : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5";
+                          const gridClassName =
+                            activeCardStyle === "bento"
+                              ? splitVisible
+                                ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"
+                                : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3"
+                              : splitVisible
+                                ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
+                                : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5";
 
                           const isAddingHere = addingGroupKey === group.key;
+
+                          const renderItemsContainer = (
+                            groupItems: ListItem[],
+                          ) => {
+                            if (activeLayout.viewMode === "grid") {
+                              return (
+                                <div className={gridClassName}>
+                                  {groupItems.map(renderItemRow)}
+                                </div>
+                              );
+                            }
+                            if (activeLayout.viewMode === "compact") {
+                              return (
+                                <div
+                                  className="rounded-xl border overflow-hidden"
+                                  style={{
+                                    backgroundColor: "var(--bg-surface)",
+                                    borderColor: "var(--border-subtle)",
+                                  }}
+                                >
+                                  <div
+                                    className="hidden md:grid grid-cols-[minmax(0,2.2fr)_110px_110px_130px_76px] items-center gap-3 px-4 h-8 border-b text-[11px] font-medium"
+                                    style={{
+                                      backgroundColor:
+                                        "var(--bg-surface-subtle)",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--text-muted)",
+                                    }}
+                                  >
+                                    <span>Item</span>
+                                    <span>
+                                      {isResourcesScope ? "Type" : "Status"}
+                                    </span>
+                                    <span>Due</span>
+                                    <span>Source / Tags</span>
+                                    <span className="text-right">Actions</span>
+                                  </div>
+                                  <div className="divide-y divide-[var(--border-subtle)]">
+                                    {groupItems.map(renderItemRow)}
+                                  </div>
+                                </div>
+                              );
+                            }
+                            return (
+                              <div
+                                className="rounded-xl border divide-y divide-[var(--border-subtle)] overflow-hidden"
+                                style={{
+                                  backgroundColor: "var(--bg-surface)",
+                                  borderColor: "var(--border-subtle)",
+                                }}
+                              >
+                                {groupItems.map(renderItemRow)}
+                              </div>
+                            );
+                          };
 
                           return (
                             <section
                               key={group.key}
-                              className={`group/panel rounded-2xl border p-3.5 sm:p-4 space-y-2.5 transition-colors ${
+                              className={`group/panel space-y-2.5 transition-colors rounded-2xl ${
                                 isGroupDropHover
-                                  ? "ring-2 ring-[var(--accent)]"
+                                  ? "p-2.5 ring-2 ring-[var(--accent)]"
                                   : ""
                               }`}
                               style={{
                                 backgroundColor: isGroupDropHover
                                   ? "var(--accent-soft)"
-                                  : "var(--bg-surface)",
-                                borderColor: isGroupDropHover
-                                  ? "var(--accent)"
-                                  : "var(--border-subtle)",
+                                  : "transparent",
                               }}
                             >
                               {group.label && (
-                                <div className="flex items-center justify-between gap-2">
+                                <div
+                                  className="flex items-center justify-between gap-2 pb-1.5 border-b"
+                                  style={{ borderColor: "var(--border-subtle)" }}
+                                >
                                   <button
                                     ref={(el) => {
                                       if (!statusKey) return;
@@ -5353,11 +5523,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                     )}
                                     <span>{group.label}</span>
                                     <span
-                                      className="font-mono tabular-nums text-[11px] px-1.5 py-0.5 rounded-md"
+                                      className="font-mono tabular-nums text-[11px] font-normal"
                                       style={{
-                                        backgroundColor:
-                                          "var(--bg-surface-subtle)",
-                                        color: "var(--text-muted)",
+                                        color: isGroupDropHover
+                                          ? "var(--accent)"
+                                          : "var(--text-muted)",
                                       }}
                                     >
                                       {group.items.length}
@@ -5429,7 +5599,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   }}
                                   className="flex items-center gap-2 p-2 rounded-xl border"
                                   style={{
-                                    backgroundColor: "var(--bg-canvas)",
+                                    backgroundColor: "var(--bg-surface)",
                                     borderColor: "var(--accent)",
                                   }}
                                 >
@@ -5478,42 +5648,21 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                               {!collapsed &&
                                 (group.hasSubGroups ? (
-                                  <div
-                                    className="space-y-3 pl-3 border-l"
-                                    style={{
-                                      borderColor: "var(--border-subtle)",
-                                    }}
-                                  >
+                                  <div className="space-y-3 pt-0.5">
                                     {group.subGroups.map((sub) => (
                                       <div key={sub.key} className="space-y-1.5">
                                         <div
-                                          className="text-[11px] font-mono font-medium pt-0.5"
+                                          className="text-[11px] font-mono tabular-nums font-medium pt-0.5"
                                           style={{ color: "var(--text-muted)" }}
                                         >
-                                          {sub.label} ({sub.items.length})
+                                          {sub.label} · {sub.items.length}
                                         </div>
-                                        <div
-                                          className={
-                                            activeLayout.viewMode === "grid"
-                                              ? gridClassName
-                                              : "space-y-2"
-                                          }
-                                        >
-                                          {sub.items.map(renderItemRow)}
-                                        </div>
+                                        {renderItemsContainer(sub.items)}
                                       </div>
                                     ))}
                                   </div>
                                 ) : (
-                                  <div
-                                    className={
-                                      activeLayout.viewMode === "grid"
-                                        ? gridClassName
-                                        : "space-y-2"
-                                    }
-                                  >
-                                    {group.items.map(renderItemRow)}
-                                  </div>
+                                  renderItemsContainer(group.items)
                                 ))}
                             </section>
                           );
@@ -6178,6 +6327,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         hideStatusControls={isResourcesScope}
         hasSublists={effectiveHasSublists}
         viewMode={activeLayout.viewMode}
+        cardStyle={activeCardStyle}
         groupBy={effectiveGroupBy}
         thenBy={effectiveThenBy}
         sortBy={activeLayout.sortBy}
@@ -6191,6 +6341,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }))}
         visibility={prefs.itemVisibility}
         onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
+        onChangeCardStyle={(cs) =>
+          updateActiveLayout({ cardStyle: cs, viewMode: "grid" })
+        }
         onChangeGroupBy={(gb) => updateActiveLayout({ groupBy: gb })}
         onChangeThenBy={(tb) => updateActiveLayout({ thenBy: tb })}
         onChangeSortBy={(sb) => updateActiveLayout({ sortBy: sb })}

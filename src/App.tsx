@@ -37,6 +37,8 @@ import {
 } from "lucide-react";
 import { DetailSheet } from "./components/DetailSheet";
 import { KansoLogo } from "./components/KansoLogo";
+import { OfflineIndicator } from "./components/OfflineIndicator";
+import { PWAInstallButton } from "./components/PWAInstallButton";
 import {
   SettingsModalTab,
   SettingsSyncModal,
@@ -2011,6 +2013,12 @@ const KansoShell: React.FC = () => {
                   )}
               </button>
 
+              <PWAInstallButton
+                variant="rail"
+                onRailHover={showRailTooltip}
+                onRailLeave={hideRailTooltip}
+              />
+
               <button
                 type="button"
                 onClick={() => openModal("appearance")}
@@ -2379,6 +2387,8 @@ const KansoShell: React.FC = () => {
                   <span style={{ color: "var(--text-muted)" }}>Setup</span>
                 </button>
               )}
+
+              <PWAInstallButton variant="sidebar" />
 
               {/* Bottom Row: Wide Settings Button */}
               <button
@@ -3466,6 +3476,8 @@ const KansoShell: React.FC = () => {
                 </button>
               )}
 
+              <PWAInstallButton variant="mobile" />
+
               <button
                 type="button"
                 onClick={() => openModal("appearance")}
@@ -4153,7 +4165,8 @@ const KansoShell: React.FC = () => {
         onClose={() => setSettingsOpen(false)}
       />
 
-      {/* Non-intrusive Toast Feedback */}
+      {/* Non-intrusive Toast & Offline Feedback */}
+      <OfflineIndicator />
       <ToastViewport />
     </div>
     </EditorWikiLinkProvider>

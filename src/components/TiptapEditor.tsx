@@ -823,7 +823,7 @@ function hasMarkdownTable(text: string): boolean {
   return false;
 }
 
-function looksLikeMarkdown(text: string): boolean {
+export function looksLikeMarkdown(text: string): boolean {
   return (
     /^#{1,3}\s+/m.test(text) ||
     /^[-*]\s+\[[ xX]\]\s+/m.test(text) ||
@@ -925,7 +925,7 @@ function inlineMd(s: string): string {
   });
 }
 
-function markdownToHtml(md: string): string {
+export function markdownToHtml(md: string): string {
   const normalized = md.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   const out: string[] = [];
@@ -1166,6 +1166,41 @@ function markdownToHtml(md: string): string {
     );
   }
   return out.join('');
+}
+
+export function normalizeEditorContent(raw: string | undefined | null): string {
+  const value = raw || '';
+  if (!value.trim()) return '';
+  const hasBlockHtml = /<(?:p|h[1-6]|ul|ol|li|blockquote|pre|table|div|hr|br)\b/i.test(value);
+  if (!hasBlockHtml) {
+    if (looksLikeMarkdown(value) || value.includes('\n')) {
+      return markdownToHtml(value);
+    }
+    return value;
+  }
+
+  const hasRichOrNestedFormatting =
+    /<(?:h[1-6]|ul|ol|li|blockquote|pre|table|div|hr|strong|em|b|i|u|s|code|a|img|span|mark)\b/i.test(
+      value
+    ) || /data-(?:wiki-link|type)=/i.test(value);
+
+  if (!hasRichOrNestedFormatting && /^\s*(?:<p[^>]*>[\s\S]*?<\/p>\s*)+$/i.test(value)) {
+    const plainLines = value
+      .replace(/<\/p>\s*<p[^>]*>/gi, '\n')
+      .replace(/^\s*<p[^>]*>|<\/p>\s*$/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'");
+    if (looksLikeMarkdown(plainLines)) {
+      return markdownToHtml(plainLines);
+    }
+  }
+
+  return value;
 }
 
 function cleanPastedHtml(rawHtml: string): string {
@@ -1481,7 +1516,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   onFocusRef.current = onFocus;
   const onBlurRef = useRef(onBlur);
   onBlurRef.current = onBlur;
-  const lastEmittedHtmlRef = useRef<string>(content || '');
+  const lastEmittedHtmlRef = useRef<string>(normalizeEditorContent(content));
   const prevDocIdRef = useRef<string>(docId);
 
   const allSlashItems = useMemo(() => {
@@ -1708,7 +1743,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       TabIndentExtension,
       SearchHighlightExtension,
     ],
-    content: content || '',
+    content: normalizeEditorContent(content),
     editorProps: {
       attributes: {
         autocapitalize: 'sentences',
@@ -2208,7 +2243,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     const docChanged = prevDocIdRef.current !== docId;
     prevDocIdRef.current = docId;
 
-    const normalizedNext = content || '';
+    const normalizedNext = normalizeEditorContent(content);
     if (!docChanged && editor.isFocused) {
       return;
     }

@@ -16,6 +16,10 @@ import type {
   ListItemStatus,
 } from "../../types";
 import type { ListsItemVisibility } from "./ListItemVisuals";
+import {
+  type ListsCardStyle,
+  ListsCardStylePicker,
+} from "./ListsCardStylePicker";
 import { formatCompactDayHeading, getEntryDayKey, toLocalDateKey } from "../../utils/date";
 
 export type ListsViewMode = "stacked" | "grid" | "compact" | "board";
@@ -469,6 +473,8 @@ interface MobileListsFilterSheetProps {
   uniqueTags: string[];
   statusOptions: { id: ListItemStatus; label: string; count: number }[];
   visibility: ListsItemVisibility;
+  cardStyle?: ListsCardStyle;
+  onChangeCardStyle?: (cs: ListsCardStyle) => void;
   onChangeViewMode: (vm: ListsViewMode) => void;
   onChangeGroupBy: (gb: ListsGroupBy) => void;
   onChangeThenBy: (tb: ListsGroupBy) => void;
@@ -495,6 +501,8 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
   uniqueTags,
   statusOptions,
   visibility,
+  cardStyle = "editorial",
+  onChangeCardStyle,
   onChangeViewMode,
   onChangeGroupBy,
   onChangeThenBy,
@@ -569,28 +577,27 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
         {/* Layout */}
         <div className="space-y-1.5">
           <div
-            className="text-[11px] font-semibold uppercase tracking-wider"
-            style={{ color: "var(--text-muted)" }}
+            className="text-xs font-semibold"
+            style={{ color: "var(--text-primary)" }}
           >
             Layout
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-4 gap-1.5">
             {(
               [
-                { id: "stacked", label: "Quiet" },
+                { id: "stacked", label: "List" },
                 { id: "grid", label: "Cards" },
+                { id: "compact", label: "Table" },
                 { id: "board", label: "Board" },
               ] as { id: ListsViewMode; label: string }[]
             ).map((opt) => {
-              const active =
-                viewMode === opt.id ||
-                (opt.id === "stacked" && viewMode === "compact");
+              const active = viewMode === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => onChangeViewMode(opt.id)}
-                  className="h-9 rounded-xl border text-xs font-medium"
+                  className="h-9 rounded-xl border text-xs font-medium cursor-pointer"
                   style={{
                     backgroundColor: active
                       ? "var(--accent-soft)"
@@ -607,6 +614,38 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
             })}
           </div>
         </div>
+
+        {/* Card Design Picker */}
+        {onChangeCardStyle && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-xs font-semibold"
+                style={{ color: "var(--text-primary)" }}
+              >
+                Card Design
+              </span>
+              {viewMode !== "grid" && (
+                <button
+                  type="button"
+                  onClick={() => onChangeViewMode("grid")}
+                  className="text-[11px] font-medium hover:underline cursor-pointer"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Switch to Cards
+                </button>
+              )}
+            </div>
+            <ListsCardStylePicker
+              value={cardStyle}
+              onChange={(next) => {
+                onChangeCardStyle(next);
+                if (viewMode !== "grid") onChangeViewMode("grid");
+              }}
+              compact
+            />
+          </div>
+        )}
 
         {/* Status filter (when viewing a non-Resources specific list) */}
         {!isSmartScope && !hideStatusControls && (

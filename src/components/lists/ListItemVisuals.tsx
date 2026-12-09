@@ -7,27 +7,57 @@ import {
   ExternalLink,
   FileText,
   Globe,
-  GripVertical,
   MoreVertical,
   Play,
   Square,
 } from "lucide-react";
 import type { BookNoteLink, ListCollection, ListItem } from "../../types";
 import { formatCompactDayHeading } from "../../utils/date";
-import { formatUrlDisplayLabel, normalizeExternalUrl, openExternalUrlSafely } from "../../utils/listBookLinks";
+import {
+  formatUrlDisplayLabel,
+  normalizeExternalUrl,
+  openExternalUrlSafely,
+} from "../../utils/listBookLinks";
 import { useListItemCover } from "../../utils/listItemCovers";
 import { parseYouTubeCourseUrl } from "../../utils/youtube";
 import { KansoCalendarPanel } from "../ui/KansoDatePicker";
+import type { ListsCardStyle } from "./ListsCardStylePicker";
+
+export type { ListsCardStyle } from "./ListsCardStylePicker";
 
 const BANNER_PALETTES = [
-  { bg: "linear-gradient(135deg, rgba(99,102,241,0.16), rgba(168,85,247,0.12))", fg: "#6366f1" },
-  { bg: "linear-gradient(135deg, rgba(14,165,233,0.16), rgba(56,189,248,0.10))", fg: "#0284c7" },
-  { bg: "linear-gradient(135deg, rgba(16,185,129,0.16), rgba(52,211,153,0.10))", fg: "#059669" },
-  { bg: "linear-gradient(135deg, rgba(245,158,11,0.18), rgba(251,191,36,0.10))", fg: "#d97706" },
-  { bg: "linear-gradient(135deg, rgba(244,63,94,0.15), rgba(251,113,133,0.10))", fg: "#e11d48" },
-  { bg: "linear-gradient(135deg, rgba(139,92,246,0.16), rgba(99,102,241,0.10))", fg: "#7c3aed" },
-  { bg: "linear-gradient(135deg, rgba(20,184,166,0.16), rgba(45,212,191,0.10))", fg: "#0d9488" },
-  { bg: "linear-gradient(135deg, rgba(234,88,12,0.15), rgba(249,115,22,0.10))", fg: "#ea580c" },
+  {
+    bg: "linear-gradient(135deg, rgba(99,102,241,0.12), rgba(168,85,247,0.08))",
+    fg: "#6366f1",
+  },
+  {
+    bg: "linear-gradient(135deg, rgba(14,165,233,0.12), rgba(56,189,248,0.08))",
+    fg: "#0284c7",
+  },
+  {
+    bg: "linear-gradient(135deg, rgba(16,185,129,0.12), rgba(52,211,153,0.08))",
+    fg: "#059669",
+  },
+  {
+    bg: "linear-gradient(135deg, rgba(245,158,11,0.14), rgba(251,191,36,0.08))",
+    fg: "#d97706",
+  },
+  {
+    bg: "linear-gradient(135deg, rgba(244,63,94,0.12), rgba(251,113,133,0.08))",
+    fg: "#e11d48",
+  },
+  {
+    bg: "linear-gradient(135deg, rgba(139,92,246,0.12), rgba(99,102,241,0.08))",
+    fg: "#7c3aed",
+  },
+  {
+    bg: "linear-gradient(135deg, rgba(20,184,166,0.12), rgba(45,212,191,0.08))",
+    fg: "#0d9488",
+  },
+  {
+    bg: "linear-gradient(135deg, rgba(234,88,12,0.12), rgba(249,115,22,0.08))",
+    fg: "#ea580c",
+  },
 ];
 
 export function getDeterministicBannerPalette(id: string) {
@@ -72,7 +102,7 @@ export const DEFAULT_LISTS_ITEM_VISIBILITY: ListsItemVisibility = {
   hideGridFooter: false,
 };
 
-interface CommonItemHandlersProps {
+export interface CommonItemHandlersProps {
   item: ListItem;
   itemList?: ListCollection;
   todayKey: string;
@@ -86,6 +116,9 @@ interface CommonItemHandlersProps {
   isChecked: boolean;
   selectionActive: boolean;
   visibility?: ListsItemVisibility;
+  cardStyle?: ListsCardStyle;
+  snippet?: string | null;
+  linkedNotesCount?: number;
   resumeLabel: string | null;
   bookLink: BookNoteLink | null;
   linkedBookTitle?: string | null;
@@ -115,7 +148,11 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
   isKeyboardFocused = false,
   isChecked,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
+  snippet,
+  linkedNotesCount = 0,
   resumeLabel,
+  bookLink,
+  linkedBookTitle,
   renderStatusButton,
   dragHandle,
   dragBindings,
@@ -124,6 +161,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
   onToggleSelection,
   onOpenContextMenu,
   onPlayYouTube,
+  onJumpToBook,
   onInlineUpdateTitle,
   onInlineUpdateDueDate,
 }) => {
@@ -163,12 +201,14 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
   }, [duePopoverOpen]);
 
   const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
+  const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
   const effectiveCoverSrc =
     src && failedSrc !== src
       ? src
       : ytCourseInfo?.thumbnailUrl && failedSrc !== ytCourseInfo.thumbnailUrl
         ? ytCourseInfo.thumbnailUrl
         : null;
+  const hasRealMedia = Boolean(effectiveCoverSrc || ytCourseInfo);
   const palette = getDeterministicBannerPalette(item.id);
 
   const isDone = item.status === "done";
@@ -189,6 +229,10 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
       setTitleDraft(item.title);
     }
   };
+
+  const secondaryLine =
+    (visibility.subtitle && item.subtitle?.trim()) ||
+    (!item.subtitle?.trim() && snippet?.trim() ? snippet.trim() : "");
 
   return (
     <div
@@ -217,23 +261,23 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
           ? "var(--accent-soft)"
           : isSelectedForEdit
             ? "var(--bg-surface-subtle)"
-            : "var(--bg-surface)",
-        borderColor:
-          isDropTarget || isChecked || isSelectedForEdit || isKeyboardFocused
-            ? "var(--accent)"
-            : "var(--border-subtle)",
+            : "transparent",
       }}
-      className={`group relative flex items-center gap-2.5 sm:gap-3 rounded-xl border px-3 py-2.5 min-h-[58px] cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] ${
+      className={`group relative flex items-center gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-2.5 min-h-[54px] cursor-pointer transition-colors duration-150 hover:bg-[var(--bg-surface-subtle)]/75 ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${
-        isDragging ? "opacity-45 scale-[0.99]" : isDone ? "opacity-65" : ""
-      } ${isKeyboardFocused ? "ring-2 ring-[var(--accent)]/45" : ""}`}
+      } ${isDragging ? "opacity-45" : isDone ? "opacity-65" : ""} ${
+        isKeyboardFocused
+          ? "ring-2 ring-inset ring-[var(--accent)]/60"
+          : isDropTarget
+            ? "ring-1 ring-inset ring-[var(--accent)]"
+            : ""
+      }`}
     >
       {isDropTarget && (
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-x-3 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-            dropPosition === "before" ? "-top-1.5" : "-bottom-1.5"
+            dropPosition === "before" ? "top-0" : "bottom-0"
           }`}
         />
       )}
@@ -253,7 +297,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
               className={`h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-opacity cursor-pointer ${
                 isChecked
                   ? "opacity-100"
-                  : "opacity-65 sm:opacity-50 group-hover:opacity-100"
+                  : "opacity-60 sm:opacity-35 group-hover:opacity-100"
               }`}
               style={{
                 color: isChecked ? "var(--accent)" : "var(--text-muted)",
@@ -269,8 +313,9 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
         </div>
       )}
 
-      {/* Left Thumbnail Box */}
+      {/* Media Thumbnail ONLY when an actual cover or YouTube course exists */}
       {visibility.cover &&
+        hasRealMedia &&
         (ytCourseInfo ? (
           <button
             type="button"
@@ -278,8 +323,10 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
               e.stopPropagation();
               onPlayYouTube();
             }}
-            title={resumeLabel ? `Resume course (${resumeLabel})` : "Play course"}
-            className="relative w-12 h-9 sm:w-14 sm:h-10 rounded-lg overflow-hidden border shrink-0 group/thumb cursor-pointer"
+            title={
+              resumeLabel ? `Resume course (${resumeLabel})` : "Play course"
+            }
+            className="relative w-12 h-9 sm:w-14 sm:h-9 rounded-lg overflow-hidden border shrink-0 cursor-pointer"
             style={{
               background: palette.bg,
               borderColor: "var(--border-subtle)",
@@ -298,41 +345,34 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
               />
             ) : null}
             <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
-              <Play className="w-3.5 h-3.5 text-white fill-white" />
+              <Play className="w-3 h-3 text-white fill-white" />
             </span>
           </button>
-        ) : (
+        ) : effectiveCoverSrc ? (
           <div
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden border shrink-0 flex items-center justify-center"
+            className="w-10 h-10 rounded-lg overflow-hidden border shrink-0"
             style={{
-              background: effectiveCoverSrc ? "var(--bg-surface-subtle)" : palette.bg,
+              backgroundColor: "var(--bg-surface-subtle)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            {effectiveCoverSrc ? (
-              <img
-                src={effectiveCoverSrc}
-                alt=""
-                referrerPolicy="no-referrer"
-                loading="lazy"
-                onError={() => setFailedSrc(effectiveCoverSrc)}
-                className={`w-full h-full object-cover ${
-                  isDone ? "opacity-60 grayscale-[50%]" : ""
-                }`}
-              />
-            ) : (
-              <FileText
-                className="w-4 h-4 opacity-55"
-                style={{ color: palette.fg }}
-              />
-            )}
+            <img
+              src={effectiveCoverSrc}
+              alt=""
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              onError={() => setFailedSrc(effectiveCoverSrc)}
+              className={`w-full h-full object-cover ${
+                isDone ? "opacity-60 grayscale-[50%]" : ""
+              }`}
+            />
           </div>
-        ))}
+        ) : null)}
 
-      {/* Status Icon + Popover (hidden in Resources lists) */}
+      {/* Status Icon + Popover */}
       {visibility.status && !isResourceItem && renderStatusButton()}
 
-      {/* Title (Double-click to inline edit; calm view: no clutter) */}
+      {/* Title + Clean Unboxed Metadata */}
       <div className="flex-1 min-w-0">
         {editingTitle ? (
           <input
@@ -361,57 +401,132 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
             }}
           />
         ) : (
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              onDoubleClick={(e) => {
-                if (!onInlineUpdateTitle) return;
-                e.stopPropagation();
-                setEditingTitle(true);
-              }}
-              title={`${item.title} (Double-click title to rename)`}
-              className={`text-sm font-medium leading-snug truncate ${
-                isDone ? "line-through" : ""
-              }`}
-              style={{ color: "var(--text-primary)" }}
-            >
-              {item.title}
-            </span>
-            {visibility.link && ytCourseInfo && resumeLabel && (
-              <button
-                type="button"
-                onClick={(e) => {
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                onDoubleClick={(e) => {
+                  if (!onInlineUpdateTitle) return;
                   e.stopPropagation();
-                  onPlayYouTube();
+                  setEditingTitle(true);
                 }}
-                className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums shrink-0 cursor-pointer hover:opacity-90"
+                title={`${item.title} (Double-click title to rename)`}
+                className={`text-sm font-medium leading-snug truncate ${
+                  isDone ? "line-through" : ""
+                }`}
                 style={{
-                  backgroundColor: "var(--accent-soft)",
-                  color: "var(--accent)",
+                  color: isSelectedForEdit
+                    ? "var(--accent)"
+                    : "var(--text-primary)",
                 }}
               >
-                <Play className="w-2.5 h-2.5 fill-current" />
-                <span>{resumeLabel}</span>
-              </button>
-            )}
-            {visibility.resourceBadge &&
-              isResourceItem &&
-              item.resourceType?.trim() && (
-                <span
-                  className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    color: "var(--text-secondary)",
+                {item.title}
+              </span>
+              {visibility.link && ytCourseInfo && resumeLabel && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPlayYouTube();
                   }}
+                  className="hidden md:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums shrink-0 cursor-pointer hover:underline"
+                  style={{ color: "var(--accent)" }}
                 >
-                  {item.resourceType.trim()}
-                </span>
+                  <Play className="w-2.5 h-2.5 fill-current" />
+                  <span>{resumeLabel}</span>
+                </button>
               )}
+            </div>
+
+            {(secondaryLine ||
+              (visibility.resourceBadge &&
+                isResourceItem &&
+                item.resourceType?.trim()) ||
+              (visibility.tags && item.tags && item.tags.length > 0) ||
+              (visibility.link && validUrl && !ytCourseInfo) ||
+              (visibility.link &&
+                bookLink &&
+                linkedBookTitle &&
+                onJumpToBook) ||
+              linkedNotesCount > 0) && (
+              <div
+                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] leading-snug truncate"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {secondaryLine && (
+                  <span
+                    className="truncate max-w-[320px]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {secondaryLine}
+                  </span>
+                )}
+                {visibility.resourceBadge &&
+                  isResourceItem &&
+                  item.resourceType?.trim() && (
+                    <>
+                      {secondaryLine && <span aria-hidden="true">·</span>}
+                      <span>{item.resourceType.trim()}</span>
+                    </>
+                  )}
+                {visibility.tags &&
+                  item.tags &&
+                  item.tags.length > 0 &&
+                  item.tags.slice(0, 3).map((tag) => (
+                    <span
+                      key={tag}
+                      className="font-mono"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                {linkedNotesCount > 0 && (
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <FileText className="w-3 h-3 shrink-0 opacity-75" />
+                    <span>{linkedNotesCount}</span>
+                  </span>
+                )}
+                {visibility.link && validUrl && !ytCourseInfo && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openExternalUrlSafely(item.url!);
+                    }}
+                    title={`Open ${validUrl}`}
+                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[160px]"
+                  >
+                    <Globe className="w-3 h-3 shrink-0 opacity-70" />
+                    <span className="truncate">
+                      {formatUrlDisplayLabel(item.url!)}
+                    </span>
+                  </button>
+                )}
+                {visibility.link &&
+                  bookLink &&
+                  linkedBookTitle &&
+                  onJumpToBook && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onJumpToBook(bookLink);
+                      }}
+                      className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[150px]"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      <BookOpen className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{linkedBookTitle}</span>
+                    </button>
+                  )}
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Right Controls: Soft-tinted Clickable Due Date Badge + Always-Accessible Open Button */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      {/* Right Controls: Quiet Unboxed Due Date + Hover/Mobile Actions */}
+      <div className="flex items-center gap-1 shrink-0">
         {visibility.dueDate && (
           <div className="relative">
             {dueLabel ? (
@@ -422,12 +537,9 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
                   setDuePopoverOpen((o) => !o);
                 }}
                 title="Click to edit due date"
-                className="h-7 px-2 rounded-lg text-[11px] font-mono tabular-nums inline-flex items-center gap-1 transition-colors hover:brightness-95 cursor-pointer"
+                className="h-7 px-2 rounded-md text-[11px] font-mono tabular-nums inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
                 style={{
-                  backgroundColor: isOverdue
-                    ? "color-mix(in srgb, var(--danger) 12%, transparent)"
-                    : "var(--bg-surface-subtle)",
-                  color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
+                  color: isOverdue ? "var(--danger)" : "var(--text-muted)",
                 }}
               >
                 <Calendar className="w-3 h-3 shrink-0 opacity-75" />
@@ -442,7 +554,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
                 }}
                 title="Set due date"
                 aria-label="Set due date"
-                className={`h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-opacity cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                className={`h-7 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-opacity cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                   duePopoverOpen
                     ? "opacity-100"
                     : "opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -496,12 +608,8 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
           }}
           title="Open in tab"
           aria-label="Open item in tab"
-          className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-strong)] cursor-pointer"
-          style={{
-            backgroundColor: "var(--bg-canvas)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
+          className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+          style={{ color: "var(--text-secondary)" }}
         >
           <ArrowUpRight className="w-3.5 h-3.5" />
         </button>
@@ -514,7 +622,255 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
           }}
           title="More actions"
           aria-label="Item actions"
-          className="h-9 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-60 sm:group-hover:opacity-100"
+          className="h-9 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-45 sm:group-hover:opacity-100"
+          style={{ color: "var(--text-muted)" }}
+        >
+          <MoreVertical className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const TableListRow: React.FC<CommonItemHandlersProps> = ({
+  item,
+  itemList,
+  todayKey,
+  isCustomSort,
+  isDragging,
+  isDropTarget,
+  dropPosition,
+  isSelectedForEdit,
+  isKeyboardFocused = false,
+  isChecked,
+  visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
+  resumeLabel,
+  bookLink,
+  linkedBookTitle,
+  statusMeta,
+  renderStatusButton,
+  dragHandle,
+  dragBindings,
+  onOpenInspector,
+  onOpenTab,
+  onToggleSelection,
+  onOpenContextMenu,
+  onPlayYouTube,
+  onJumpToBook,
+}) => {
+  const isResourceItem = itemList?.listType === "resources";
+  const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
+  const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
+  const isDone = item.status === "done";
+  const dueKey = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
+  const isOverdue =
+    Boolean(dueKey) &&
+    dueKey < todayKey &&
+    item.status !== "done" &&
+    item.status !== "dropped";
+  const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
+
+  return (
+    <div
+      {...(dragBindings as React.HTMLAttributes<HTMLDivElement>)}
+      onClick={(e) => {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenTab(false);
+          return;
+        }
+        onOpenInspector();
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onOpenTab(true);
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onOpenContextMenu(e);
+      }}
+      style={{
+        backgroundColor: isChecked
+          ? "var(--accent-soft)"
+          : isSelectedForEdit
+            ? "var(--bg-surface-subtle)"
+            : "transparent",
+      }}
+      className={`group relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,2.2fr)_110px_110px_130px_76px] items-center gap-3 px-3 sm:px-4 h-11 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]/75 ${
+        isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
+      } ${isDragging ? "opacity-45" : isDone ? "opacity-65" : ""} ${
+        isKeyboardFocused
+          ? "ring-2 ring-inset ring-[var(--accent)]/60"
+          : isDropTarget
+            ? "ring-1 ring-inset ring-[var(--accent)]"
+            : ""
+      }`}
+    >
+      {isDropTarget && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-3 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
+            dropPosition === "before" ? "top-0" : "bottom-0"
+          }`}
+        />
+      )}
+
+      {/* Col 1: Drag + Checkbox + Status + Title */}
+      <div className="flex items-center gap-2 min-w-0">
+        {visibility.dragHandle ? dragHandle : null}
+        {visibility.checkbox && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelection();
+            }}
+            aria-label={isChecked ? "Deselect item" : "Select item"}
+            className={`h-6 w-6 flex items-center justify-center rounded transition-opacity cursor-pointer shrink-0 ${
+              isChecked
+                ? "opacity-100"
+                : "opacity-55 md:opacity-25 group-hover:opacity-100"
+            }`}
+            style={{
+              color: isChecked ? "var(--accent)" : "var(--text-muted)",
+            }}
+          >
+            {isChecked ? (
+              <CheckSquare className="w-3.5 h-3.5" />
+            ) : (
+              <Square className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
+        {visibility.status && !isResourceItem && renderStatusButton()}
+        <span
+          title={item.title}
+          className={`text-[13px] font-medium truncate ${
+            isDone ? "line-through" : ""
+          }`}
+          style={{
+            color: isSelectedForEdit ? "var(--accent)" : "var(--text-primary)",
+          }}
+        >
+          {item.title}
+        </span>
+        {visibility.subtitle && item.subtitle && (
+          <span
+            className="hidden xl:inline text-xs truncate max-w-[180px]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            · {item.subtitle}
+          </span>
+        )}
+      </div>
+
+      {/* Col 2: Status / Type Label (Desktop) */}
+      <div
+        className="hidden md:flex items-center text-xs truncate"
+        style={{
+          color: isResourceItem ? "var(--text-secondary)" : statusMeta.color,
+        }}
+      >
+        <span className="truncate">
+          {isResourceItem
+            ? item.resourceType?.trim() || "Resource"
+            : statusMeta.label}
+        </span>
+      </div>
+
+      {/* Col 3: Due Date (Desktop) */}
+      <div
+        className="hidden md:flex items-center text-xs font-mono tabular-nums truncate"
+        style={{
+          color: isOverdue ? "var(--danger)" : "var(--text-muted)",
+        }}
+      >
+        <span>{dueLabel || "—"}</span>
+      </div>
+
+      {/* Col 4: Tags / Source (Desktop) */}
+      <div
+        className="hidden md:flex items-center gap-1.5 text-xs min-w-0 truncate"
+        style={{ color: "var(--text-muted)" }}
+      >
+        {visibility.link && ytCourseInfo ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onPlayYouTube();
+            }}
+            className="inline-flex items-center gap-1 font-mono tabular-nums hover:underline cursor-pointer truncate"
+            style={{ color: "var(--accent)" }}
+          >
+            <Play className="w-2.5 h-2.5 fill-current shrink-0" />
+            <span className="truncate">{resumeLabel || "Watch"}</span>
+          </button>
+        ) : visibility.link && bookLink && linkedBookTitle && onJumpToBook ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onJumpToBook(bookLink);
+            }}
+            className="inline-flex items-center gap-1 hover:underline cursor-pointer truncate"
+            style={{ color: "var(--accent)" }}
+          >
+            <BookOpen className="w-3 h-3 shrink-0" />
+            <span className="truncate">{linkedBookTitle}</span>
+          </button>
+        ) : visibility.link && validUrl ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              openExternalUrlSafely(item.url!);
+            }}
+            className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer truncate"
+          >
+            <Globe className="w-3 h-3 shrink-0 opacity-70" />
+            <span className="truncate">{formatUrlDisplayLabel(item.url!)}</span>
+          </button>
+        ) : visibility.tags && item.tags && item.tags.length > 0 ? (
+          <span
+            className="font-mono truncate"
+            style={{ color: "var(--accent)" }}
+          >
+            {item.tags
+              .slice(0, 2)
+              .map((t) => `#${t}`)
+              .join(" ")}
+          </span>
+        ) : (
+          <span>—</span>
+        )}
+      </div>
+
+      {/* Col 5: Actions */}
+      <div className="flex items-center justify-end gap-0.5 shrink-0">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenTab(true);
+          }}
+          title="Open in tab"
+          aria-label="Open item in tab"
+          className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <ArrowUpRight className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenContextMenu(e);
+          }}
+          title="Item actions"
+          aria-label="Item actions"
+          className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-50 md:group-hover:opacity-100"
           style={{ color: "var(--text-muted)" }}
         >
           <MoreVertical className="w-3.5 h-3.5" />
@@ -537,6 +893,9 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   isChecked,
   selectionActive,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
+  cardStyle = "editorial",
+  snippet,
+  linkedNotesCount = 0,
   resumeLabel,
   bookLink,
   linkedBookTitle,
@@ -561,7 +920,9 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
 
   const showYouTubeCover = Boolean(ytCourseInfo) && !item.coverUrl;
   const showImageCover =
-    (!ytCourseInfo || Boolean(item.coverUrl)) && Boolean(src && failedSrc !== src);
+    (!ytCourseInfo || Boolean(item.coverUrl)) &&
+    Boolean(src && failedSrc !== src);
+  const hasRealMedia = showYouTubeCover || showImageCover;
 
   const dueKey = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
   const isOverdue =
@@ -571,389 +932,633 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
 
-  const showResourceBadge =
-    visibility.resourceBadge && isResourceItem && Boolean(item.resourceType?.trim());
+  const showResourceLabel =
+    visibility.resourceBadge &&
+    isResourceItem &&
+    Boolean(item.resourceType?.trim());
   const showDueDate = visibility.dueDate && Boolean(dueLabel);
-  const showTags = visibility.tags && Boolean(item.tags && item.tags.length > 0);
-  const showExternalLink = visibility.link && Boolean(validUrl && !ytCourseInfo);
+  const showTags =
+    visibility.tags && Boolean(item.tags && item.tags.length > 0);
+  const showExternalLink =
+    visibility.link && Boolean(validUrl && !ytCourseInfo);
   const showBookLink =
     visibility.link && Boolean(bookLink && linkedBookTitle && onJumpToBook);
-  const showFooter =
+  const showWordCount = Boolean(item.wordCount && item.wordCount > 0);
+
+  const hasFooterMeta =
     !visibility.hideGridFooter &&
-    (showResourceBadge ||
-      showDueDate ||
+    (showDueDate ||
       showTags ||
       showExternalLink ||
-      showBookLink);
+      showBookLink ||
+      linkedNotesCount > 0 ||
+      showWordCount);
 
-  return (
-    <div
-      {...(dragBindings as React.HTMLAttributes<HTMLDivElement>)}
-      onClick={(e) => {
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          e.stopPropagation();
-          onOpenTab(false);
-          return;
+  const secondaryBody =
+    (visibility.subtitle && item.subtitle?.trim()) ||
+    (snippet?.trim() ? snippet.trim() : "");
+
+  const cardSurfaceStyle: React.CSSProperties = {
+    backgroundColor: isChecked
+      ? "var(--accent-soft)"
+      : isSelectedForEdit
+        ? "var(--bg-surface-subtle)"
+        : "var(--bg-surface)",
+    borderColor:
+      isDropTarget || isChecked || isSelectedForEdit
+        ? "var(--accent)"
+        : "var(--border-subtle)",
+  };
+
+  const renderDropBar = () =>
+    isDropTarget ? (
+      <div
+        aria-hidden="true"
+        className={
+          isSingleCol
+            ? `pointer-events-none absolute inset-x-2 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
+                dropPosition === "before" ? "top-0" : "bottom-0"
+              }`
+            : `pointer-events-none absolute top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
+                dropPosition === "before" ? "left-0" : "right-0"
+              }`
         }
-        onOpenInspector();
-      }}
-      onDoubleClick={(e) => {
-        if (selectionActive) return;
-        e.stopPropagation();
-        onOpenTab(true);
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        onOpenContextMenu(e);
-      }}
-      style={{
-        backgroundColor: isChecked
-          ? "var(--accent-soft)"
-          : isSelectedForEdit
-            ? "var(--bg-surface-subtle)"
-            : "var(--bg-surface)",
-        borderColor:
-          isDropTarget || isChecked || isSelectedForEdit
-            ? "var(--accent)"
-            : "var(--border-subtle)",
-      }}
-      className={`group relative rounded-2xl border overflow-hidden cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
-        isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${
-        isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""
-      } ${isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""}`}
-    >
-      {isDropTarget && (
-        <div
-          aria-hidden="true"
-          className={
-            isSingleCol
-              ? `pointer-events-none absolute inset-x-2 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                  dropPosition === "before" ? "top-0" : "bottom-0"
-                }`
-              : `pointer-events-none absolute top-2 bottom-2 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-                  dropPosition === "before" ? "left-0" : "right-0"
-                }`
-          }
-        />
-      )}
+      />
+    ) : null;
 
-      {/* Uniform 16:9 Top Banner (Real Cover / YouTube Resume Card / Deterministic Soft Tinted Box) */}
-      {visibility.cover && (
-        <div
-          className="relative aspect-video w-full overflow-hidden border-b shrink-0"
+  const renderHoverControls = (overlay = false) => (
+    <div
+      className={`flex items-center gap-0.5 shrink-0 transition-opacity ${
+        overlay
+          ? "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100"
+          : isChecked || selectionActive
+            ? "opacity-100"
+            : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100"
+      }`}
+    >
+      {visibility.checkbox && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelection();
+          }}
+          aria-label={isChecked ? "Deselect item" : "Select item"}
+          className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           style={{
-            background: showImageCover || showYouTubeCover ? "var(--bg-surface-subtle)" : palette.bg,
+            backgroundColor: overlay
+              ? isChecked
+                ? "var(--accent)"
+                : "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
+              : "transparent",
+            color:
+              overlay && isChecked
+                ? "var(--accent-fg)"
+                : isChecked
+                  ? "var(--accent)"
+                  : "var(--text-muted)",
+          }}
+        >
+          {isChecked ? (
+            <CheckSquare className="w-3.5 h-3.5" />
+          ) : (
+            <Square className="w-3.5 h-3.5" />
+          )}
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenTab(true);
+        }}
+        title="Open in tab"
+        aria-label="Open in tab"
+        className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+        style={{
+          backgroundColor: overlay
+            ? "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
+            : "transparent",
+          color: "var(--text-secondary)",
+        }}
+      >
+        <ArrowUpRight className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenContextMenu(e);
+        }}
+        title="Item actions"
+        aria-label="Item actions"
+        className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+        style={{
+          backgroundColor: overlay
+            ? "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
+            : "transparent",
+          color: "var(--text-muted)",
+        }}
+      >
+        <MoreVertical className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+
+  const renderCleanMetadataFooter = (withBorder = true) => {
+    if (!hasFooterMeta) return null;
+    return (
+      <div
+        className={`${
+          withBorder ? "pt-2.5 border-t" : "pt-1"
+        } flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11.5px] tabular-nums`}
+        style={{
+          borderColor: "var(--border-subtle)",
+          color: "var(--text-muted)",
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+          {showDueDate && dueLabel && (
+            <span
+              className="inline-flex items-center gap-1 font-mono"
+              style={{
+                color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
+              }}
+            >
+              <Calendar className="w-3 h-3 shrink-0 opacity-70" />
+              <span>{dueLabel}</span>
+            </span>
+          )}
+          {showTags &&
+            (item.tags || []).slice(0, 2).map((tag) => (
+              <span
+                key={tag}
+                className="font-mono"
+                style={{ color: "var(--accent)" }}
+              >
+                #{tag}
+              </span>
+            ))}
+          {linkedNotesCount > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <FileText className="w-3 h-3 shrink-0 opacity-70" />
+              <span>{linkedNotesCount}</span>
+            </span>
+          )}
+          {showWordCount && <span>{item.wordCount}w</span>}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
+          {showExternalLink && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openExternalUrlSafely(item.url!);
+              }}
+              title={`Open ${validUrl}`}
+              className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[140px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <Globe className="w-3 h-3 shrink-0 opacity-75" />
+              <span className="truncate">{formatUrlDisplayLabel(item.url!)}</span>
+              <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-55" />
+            </button>
+          )}
+          {showBookLink && bookLink && linkedBookTitle && onJumpToBook && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onJumpToBook(bookLink);
+              }}
+              title={`Open "${linkedBookTitle}" in Library`}
+              className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[130px]"
+              style={{ color: "var(--accent)" }}
+            >
+              <BookOpen className="w-3 h-3 shrink-0" />
+              <span className="truncate">{linkedBookTitle}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderMediaFrame = (aspectClass: string) => {
+    if (showYouTubeCover && ytCourseInfo) {
+      return (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            onPlayYouTube();
+          }}
+          className={`relative ${aspectClass} w-full overflow-hidden border-b shrink-0 group/thumb cursor-pointer`}
+          style={{
+            background: "var(--bg-surface-subtle)",
             borderColor: "var(--border-subtle)",
           }}
         >
-          {showYouTubeCover && ytCourseInfo ? (
-            <div
-              onClick={(e) => {
-                e.stopPropagation();
-                onPlayYouTube();
-              }}
-              className="w-full h-full relative group/thumb cursor-pointer"
-            >
-              {ytCourseInfo.thumbnailUrl && failedSrc !== ytCourseInfo.thumbnailUrl ? (
-                <img
-                  src={ytCourseInfo.thumbnailUrl}
-                  alt={item.title}
-                  referrerPolicy="no-referrer"
-                  onError={() => setFailedSrc(ytCourseInfo.thumbnailUrl)}
-                  className={`w-full h-full object-cover transition-transform duration-200 group-hover/thumb:scale-[1.03] ${
-                    isDone ? "opacity-60 grayscale-[55%]" : ""
-                  }`}
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <Play className="w-7 h-7" style={{ color: "var(--accent)" }} />
-                </div>
-              )}
-              {visibility.link && (
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end justify-between p-3">
-                  <span
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold shadow-sm"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                  >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>{resumeLabel ? "Resume" : "Play Course"}</span>
-                  </span>
-                  {resumeLabel && (
-                    <span className="px-2 py-0.5 rounded-md bg-black/75 text-white text-[11px] font-mono tabular-nums">
-                      {resumeLabel}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          ) : showImageCover && src ? (
+          {ytCourseInfo.thumbnailUrl &&
+          failedSrc !== ytCourseInfo.thumbnailUrl ? (
             <img
-              src={src}
+              src={ytCourseInfo.thumbnailUrl}
               alt={item.title}
               referrerPolicy="no-referrer"
-              loading="lazy"
-              onError={() => setFailedSrc(src)}
-              className={`w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02] ${
+              onError={() => setFailedSrc(ytCourseInfo.thumbnailUrl)}
+              className={`w-full h-full object-cover transition-transform duration-200 group-hover/thumb:scale-[1.03] ${
                 isDone ? "opacity-60 grayscale-[55%]" : ""
               }`}
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center">
-              <span
-                className="text-[11px] font-semibold uppercase tracking-widest opacity-40 select-none"
-                style={{ color: palette.fg }}
-              >
-                {isResourceItem
-                  ? item.resourceType?.trim() || "Resource"
-                  : statusMeta.chipLabel}
-              </span>
+              <Play className="w-7 h-7" style={{ color: "var(--accent)" }} />
             </div>
           )}
+          {visibility.link && (
+            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent flex items-end justify-between p-3">
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                <Play className="w-3 h-3 fill-current" />
+                <span>{resumeLabel ? "Resume" : "Play Course"}</span>
+              </span>
+              {resumeLabel && (
+                <span className="text-[11px] font-mono tabular-nums text-white/95">
+                  {resumeLabel}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
 
-          {/* Hover Actions Overlay (Checkbox top-left, Open + Menu top-right) */}
-          {visibility.checkbox && (
+    if (showImageCover && src) {
+      return (
+        <div
+          className={`relative ${aspectClass} w-full overflow-hidden border-b shrink-0`}
+          style={{
+            backgroundColor: "var(--bg-surface-subtle)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <img
+            src={src}
+            alt={item.title}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            onError={() => setFailedSrc(src)}
+            className={`w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.02] ${
+              isDone ? "opacity-60 grayscale-[55%]" : ""
+            }`}
+          />
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  const commonCardEvents = {
+    ...(dragBindings as React.HTMLAttributes<HTMLDivElement>),
+    onClick: (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenTab(false);
+        return;
+      }
+      onOpenInspector();
+    },
+    onDoubleClick: (e: React.MouseEvent<HTMLDivElement>) => {
+      if (selectionActive) return;
+      e.stopPropagation();
+      onOpenTab(true);
+    },
+    onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      onOpenContextMenu(e);
+    },
+  };
+
+  /* ------------------------------------------------------------------
+   * VARIANT 1: BENTO — Compact Horizontal Tile (High-density scanning)
+   * ------------------------------------------------------------------ */
+  if (cardStyle === "bento") {
+    const thumbSrc =
+      showImageCover && src
+        ? src
+        : showYouTubeCover &&
+            ytCourseInfo?.thumbnailUrl &&
+            failedSrc !== ytCourseInfo.thumbnailUrl
+          ? ytCourseInfo.thumbnailUrl
+          : null;
+    return (
+      <div
+        {...commonCardEvents}
+        style={cardSurfaceStyle}
+        className={`group relative rounded-xl border p-3 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col justify-between gap-2.5 ${
+          isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
+        } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
+          isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
+        }`}
+      >
+        {renderDropBar()}
+        <div className="flex items-start gap-2.5 min-w-0">
+          {visibility.cover && thumbSrc ? (
             <button
               type="button"
               onClick={(e) => {
-                e.stopPropagation();
-                onToggleSelection();
+                if (ytCourseInfo) {
+                  e.stopPropagation();
+                  onPlayYouTube();
+                }
               }}
-              aria-label={isChecked ? "Deselect item" : "Select item"}
-              className={`absolute top-2.5 left-2.5 z-10 h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm transition-opacity cursor-pointer ${
-                isChecked || selectionActive
-                  ? "opacity-100"
-                  : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-              }`}
-              style={{
-                backgroundColor: isChecked
-                  ? "var(--accent)"
-                  : "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-                borderColor: isChecked ? "var(--accent)" : "var(--border-subtle)",
-                color: isChecked ? "var(--accent-fg)" : "var(--text-primary)",
-              }}
+              className="relative w-12 h-12 rounded-lg overflow-hidden border shrink-0 bg-[var(--bg-surface-subtle)]"
+              style={{ borderColor: "var(--border-subtle)" }}
             >
-              {isChecked ? (
-                <CheckSquare className="w-3.5 h-3.5" />
-              ) : (
-                <Square className="w-3.5 h-3.5" />
+              <img
+                src={thumbSrc}
+                alt={item.title}
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                onError={() => setFailedSrc(thumbSrc)}
+                className="w-full h-full object-cover"
+              />
+              {ytCourseInfo && (
+                <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                  <Play className="w-3.5 h-3.5 text-white fill-white" />
+                </span>
               )}
             </button>
+          ) : (
+            <div className="flex items-center gap-0.5 pt-0.5 shrink-0">
+              {visibility.dragHandle ? dragHandle : null}
+              {visibility.status && !isResourceItem && renderStatusButton()}
+            </div>
           )}
 
-          <div
-            className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenTab(true);
-              }}
-              title="Open in tab"
-              aria-label="Open in tab"
-              className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm cursor-pointer hover:border-[var(--border-strong)]"
-              style={{
-                backgroundColor:
-                  "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenContextMenu(e);
-              }}
-              title="Item actions"
-              aria-label="Item actions"
-              className="h-7 w-7 rounded-lg border flex items-center justify-center backdrop-blur-sm cursor-pointer hover:border-[var(--border-strong)]"
-              style={{
-                backgroundColor:
-                  "color-mix(in srgb, var(--bg-elevated) 88%, transparent)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <MoreVertical className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Card Content */}
-      <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
-        <div className="flex items-start gap-2 min-w-0">
-          {visibility.dragHandle ? dragHandle : null}
-          {visibility.status && !isResourceItem && renderStatusButton()}
-          <div className="flex-1 min-w-0 pt-0.5">
-            <div
-              title={item.title}
-              className={`text-sm font-semibold leading-snug line-clamp-2 ${
-                isDone ? "line-through" : ""
-              }`}
-              style={{ color: "var(--text-primary)" }}
-            >
-              {item.title}
-            </div>
-            {visibility.subtitle && item.subtitle && (
+          <div className="flex-1 min-w-0">
+            <div className="flex items-start justify-between gap-1.5">
               <div
+                title={item.title}
+                className={`text-[13.5px] font-semibold leading-snug line-clamp-2 ${
+                  isDone ? "line-through" : ""
+                }`}
+                style={{
+                  color: isSelectedForEdit
+                    ? "var(--accent)"
+                    : "var(--text-primary)",
+                }}
+              >
+                {item.title}
+              </div>
+              {renderHoverControls(false)}
+            </div>
+            {secondaryBody && (
+              <p
                 className="text-xs line-clamp-1 mt-0.5"
                 style={{ color: "var(--text-muted)" }}
               >
-                {item.subtitle}
-              </div>
+                {secondaryBody}
+              </p>
             )}
           </div>
-
-          {!visibility.cover && (
-            <div className="flex items-center gap-0.5 shrink-0">
-              {visibility.checkbox && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleSelection();
-                  }}
-                  aria-label={isChecked ? "Deselect item" : "Select item"}
-                  className={`h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer ${
-                    isChecked || selectionActive
-                      ? "opacity-100"
-                      : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-                  }`}
-                  style={{
-                    color: isChecked ? "var(--accent)" : "var(--text-muted)",
-                  }}
-                >
-                  {isChecked ? (
-                    <CheckSquare className="w-3.5 h-3.5" />
-                  ) : (
-                    <Square className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenTab(true);
-                }}
-                title="Open in tab"
-                aria-label="Open in tab"
-                className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenContextMenu(e);
-                }}
-                title="Item actions"
-                aria-label="Item actions"
-                className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <MoreVertical className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
         </div>
 
-        {/* Footer Metadata Bar */}
-        {showFooter && (
-          <div
-            className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              {showResourceBadge && (
-                <span
-                  className="px-1.5 py-0.5 rounded-md font-medium"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  {item.resourceType!.trim()}
-                </span>
-              )}
-              {showDueDate && dueLabel && (
-                <span
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-mono tabular-nums"
-                  style={{
-                    backgroundColor: isOverdue
-                      ? "color-mix(in srgb, var(--danger) 12%, transparent)"
-                      : "var(--bg-surface-subtle)",
-                    color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
-                  }}
-                >
-                  <Calendar className="w-2.5 h-2.5 shrink-0 opacity-75" />
-                  <span>{dueLabel}</span>
-                </span>
-              )}
-              {showTags &&
-                (item.tags || []).slice(0, 2).map((tag) => (
-                  <span
-                    key={tag}
-                    className="px-1.5 py-0.5 rounded-md font-mono"
-                    style={{
-                      backgroundColor: "var(--accent-soft)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    #{tag}
-                  </span>
-                ))}
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              {showExternalLink && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openExternalUrlSafely(item.url!);
-                  }}
-                  title={`Open ${validUrl}`}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer max-w-[130px]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <Globe className="w-3 h-3 shrink-0" />
-                  <span className="truncate">{formatUrlDisplayLabel(item.url!)}</span>
-                  <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-60" />
-                </button>
-              )}
-              {showBookLink && bookLink && linkedBookTitle && onJumpToBook && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onJumpToBook(bookLink);
-                  }}
-                  title={`Open "${linkedBookTitle}" in Library`}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md cursor-pointer max-w-[130px]"
-                  style={{
-                    backgroundColor: "var(--accent-soft)",
-                    color: "var(--accent)",
-                  }}
-                >
-                  <BookOpen className="w-3 h-3 shrink-0" />
-                  <span className="truncate">{linkedBookTitle}</span>
-                </button>
-              )}
+        {(hasFooterMeta || (visibility.cover && thumbSrc)) && (
+          <div className="flex items-center justify-between gap-2">
+            {visibility.cover && thumbSrc && visibility.status && !isResourceItem && (
+              <div className="flex items-center gap-1 shrink-0">
+                {visibility.dragHandle ? dragHandle : null}
+                {renderStatusButton()}
+              </div>
+            )}
+            <div className="flex-1 min-w-0">
+              {renderCleanMetadataFooter(false)}
             </div>
           </div>
         )}
+      </div>
+    );
+  }
+
+  /* ------------------------------------------------------------------
+   * VARIANT 2: QUIET — Minimal Text-First Card
+   * ------------------------------------------------------------------ */
+  if (cardStyle === "quiet") {
+    return (
+      <div
+        {...commonCardEvents}
+        style={cardSurfaceStyle}
+        className={`group relative rounded-xl border p-4 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col justify-between gap-3 ${
+          isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
+        } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
+          isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
+        }`}
+      >
+        {renderDropBar()}
+        <div className="space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              {visibility.dragHandle ? dragHandle : null}
+              {visibility.status && !isResourceItem && renderStatusButton()}
+              <h3
+                title={item.title}
+                className={`text-[15px] font-semibold leading-snug line-clamp-2 pt-0.5 ${
+                  isDone ? "line-through" : ""
+                }`}
+                style={{
+                  color: isSelectedForEdit
+                    ? "var(--accent)"
+                    : "var(--text-primary)",
+                  textWrap: "balance",
+                }}
+              >
+                {item.title}
+              </h3>
+            </div>
+            {renderHoverControls(false)}
+          </div>
+
+          {secondaryBody && (
+            <p
+              className="text-xs leading-relaxed line-clamp-2 pl-0.5"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {secondaryBody}
+            </p>
+          )}
+        </div>
+
+        {renderCleanMetadataFooter(false)}
+      </div>
+    );
+  }
+
+  /* ------------------------------------------------------------------
+   * VARIANT 3: GALLERY — Visual Poster / Cover Showcase
+   * ------------------------------------------------------------------ */
+  if (cardStyle === "gallery") {
+    return (
+      <div
+        {...commonCardEvents}
+        style={cardSurfaceStyle}
+        className={`group relative rounded-xl border overflow-hidden cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
+          isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
+        } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
+          isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
+        }`}
+      >
+        {renderDropBar()}
+        {visibility.cover && (
+          <div className="relative">
+            {hasRealMedia ? (
+              renderMediaFrame("aspect-[16/10]")
+            ) : (
+              <div
+                className="h-14 w-full px-3.5 border-b flex items-center justify-between gap-2"
+                style={{
+                  background: palette.bg,
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <span
+                  className="text-xs font-medium truncate opacity-85"
+                  style={{ color: palette.fg }}
+                >
+                  {showResourceLabel
+                    ? item.resourceType!.trim()
+                    : itemList?.title || statusMeta.label}
+                </span>
+              </div>
+            )}
+
+            <div className="absolute top-2.5 right-2.5 z-10">
+              {renderHoverControls(true)}
+            </div>
+          </div>
+        )}
+
+        <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                {visibility.dragHandle ? dragHandle : null}
+                {visibility.status && !isResourceItem && renderStatusButton()}
+                <h3
+                  title={item.title}
+                  className={`text-sm font-semibold leading-snug line-clamp-2 pt-0.5 ${
+                    isDone ? "line-through" : ""
+                  }`}
+                  style={{
+                    color: isSelectedForEdit
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                    textWrap: "balance",
+                  }}
+                >
+                  {item.title}
+                </h3>
+              </div>
+              {!visibility.cover && renderHoverControls(false)}
+            </div>
+
+            {secondaryBody && (
+              <p
+                className="text-xs leading-relaxed line-clamp-2"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {secondaryBody}
+              </p>
+            )}
+          </div>
+
+          {renderCleanMetadataFooter(true)}
+        </div>
+      </div>
+    );
+  }
+
+  /* ------------------------------------------------------------------
+   * VARIANT 4: EDITORIAL (Default) — Adaptive Cover + Architectural Index
+   * ------------------------------------------------------------------ */
+  const kickerParts: string[] = [];
+  if (showResourceLabel) {
+    kickerParts.push(item.resourceType!.trim());
+  } else if (itemList?.title) {
+    kickerParts.push(itemList.title);
+  } else {
+    kickerParts.push(statusMeta.label);
+  }
+  if (!isResourceItem && itemList?.title) {
+    kickerParts.push(statusMeta.label);
+  }
+
+  return (
+    <div
+      {...commonCardEvents}
+      style={cardSurfaceStyle}
+      className={`group relative rounded-xl border overflow-hidden cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col ${
+        isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
+      } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
+        isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
+      }`}
+    >
+      {renderDropBar()}
+
+      {visibility.cover && hasRealMedia && renderMediaFrame("aspect-video")}
+
+      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+        <div className="space-y-2">
+          {/* Quiet 1-line Kicker + Controls */}
+          <div className="flex items-center justify-between gap-2 min-h-[24px]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {visibility.dragHandle ? dragHandle : null}
+              {visibility.status && !isResourceItem && renderStatusButton()}
+              <span
+                className="text-[11.5px] font-medium truncate"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {kickerParts.join(" · ")}
+              </span>
+            </div>
+            {renderHoverControls(false)}
+          </div>
+
+          {/* Primary Title + Subtitle / Snippet */}
+          <div className="space-y-1">
+            <h3
+              title={item.title}
+              className={`text-[15px] font-semibold leading-snug line-clamp-2 ${
+                isDone ? "line-through" : ""
+              }`}
+              style={{
+                color: isSelectedForEdit
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+                textWrap: "balance",
+              }}
+            >
+              {item.title}
+            </h3>
+            {secondaryBody && (
+              <p
+                className="text-xs leading-relaxed line-clamp-2"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {secondaryBody}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {renderCleanMetadataFooter(true)}
       </div>
     </div>
   );
@@ -997,7 +1602,8 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
 
   const showDueDate = visibility.dueDate && Boolean(dueLabel);
-  const showTags = visibility.tags && Boolean(item.tags && item.tags.length > 0);
+  const showTags =
+    visibility.tags && Boolean(item.tags && item.tags.length > 0);
   const showExternalLink = visibility.link && Boolean(validUrl);
   const showBookLink =
     visibility.link && Boolean(bookLink && linkedBookTitle && onJumpToBook);
@@ -1037,9 +1643,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
       }}
       className={`group relative rounded-xl border p-3 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col gap-2 ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${
-        isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-60" : ""
-      }`}
+      } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-60" : ""}`}
     >
       {isDropTarget && (
         <div
@@ -1050,7 +1654,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
         />
       )}
 
-      {/* Compact Row 1: Header (Drag + Status + Hover Checkbox / Open / Menu) */}
+      {/* Header Row */}
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1 min-w-0">
           {visibility.dragHandle ? dragHandle : null}
@@ -1059,18 +1663,15 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
             isResourceItem &&
             item.resourceType?.trim() && (
               <span
-                className="px-1.5 py-0.5 rounded-md text-[10px] font-medium truncate"
-                style={{
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  color: "var(--text-secondary)",
-                }}
+                className="text-[11px] font-medium truncate"
+                style={{ color: "var(--text-muted)" }}
               >
                 {item.resourceType.trim()}
               </span>
             )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           {visibility.checkbox && (
             <button
               type="button"
@@ -1123,14 +1724,16 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
         </div>
       </div>
 
-      {/* Compact Row 2: Title + Optional 1-line Subtitle */}
+      {/* Title + Optional Subtitle */}
       <div className="min-w-0 space-y-0.5">
         <div
           title={item.title}
           className={`text-sm font-semibold leading-snug line-clamp-2 ${
             isDone ? "line-through" : ""
           }`}
-          style={{ color: "var(--text-primary)" }}
+          style={{
+            color: isSelectedForEdit ? "var(--accent)" : "var(--text-primary)",
+          }}
         >
           {item.title}
         </div>
@@ -1144,20 +1747,20 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
         )}
       </div>
 
-      {/* Compact Row 3: Tidy Footer Metadata */}
+      {/* Zero-Pill Unboxed Footer Metadata */}
       {hasFooter && (
         <div
-          className="pt-2 border-t flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
-          style={{ borderColor: "var(--border-subtle)" }}
+          className="pt-2 border-t flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] tabular-nums"
+          style={{
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-muted)",
+          }}
         >
-          <div className="flex flex-wrap items-center gap-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
             {showDueDate && dueLabel && (
               <span
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md font-mono tabular-nums"
+                className="inline-flex items-center gap-1 font-mono"
                 style={{
-                  backgroundColor: isOverdue
-                    ? "color-mix(in srgb, var(--danger) 12%, transparent)"
-                    : "var(--bg-surface-subtle)",
                   color: isOverdue ? "var(--danger)" : "var(--text-secondary)",
                 }}
               >
@@ -1169,11 +1772,8 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
               (item.tags || []).slice(0, 2).map((tag) => (
                 <span
                   key={tag}
-                  className="px-1.5 py-0.5 rounded-md font-mono"
-                  style={{
-                    backgroundColor: "var(--accent-soft)",
-                    color: "var(--accent)",
-                  }}
+                  className="font-mono"
+                  style={{ color: "var(--accent)" }}
                 >
                   #{tag}
                 </span>
@@ -1188,9 +1788,8 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
                 if (ytCourseInfo) onPlayYouTube();
                 else openExternalUrlSafely(item.url!);
               }}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer max-w-[125px]"
+              className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[125px]"
               style={{
-                backgroundColor: ytCourseInfo ? "var(--accent-soft)" : "transparent",
                 color: ytCourseInfo ? "var(--accent)" : "var(--text-muted)",
               }}
             >
@@ -1214,11 +1813,8 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
                 e.stopPropagation();
                 onJumpToBook(bookLink);
               }}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md cursor-pointer max-w-[125px]"
-              style={{
-                backgroundColor: "var(--accent-soft)",
-                color: "var(--accent)",
-              }}
+              className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[125px]"
+              style={{ color: "var(--accent)" }}
             >
               <BookOpen className="w-3 h-3 shrink-0" />
               <span className="truncate">{linkedBookTitle}</span>

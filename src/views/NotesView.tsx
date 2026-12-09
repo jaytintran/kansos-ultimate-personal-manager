@@ -90,6 +90,7 @@ import {
   type TableSecondColMode,
 } from "../components/notes/NoteListRow";
 import { NoteTabEditor } from "../components/notes/NoteTabEditor";
+import { SplitNoteEditorPane } from "../components/notes/SplitNoteEditorPane";
 import { NotesGlobalDisplayModal } from "../components/notes/NotesGlobalDisplayModal";
 import { NotesMobileActionSheet } from "../components/notes/NotesMobileActionSheet";
 import { NoteMoveDestinationModal } from "../components/notes/NoteMoveDestinationModal";
@@ -125,7 +126,6 @@ import {
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { VIEW_PREFERENCE_SYNC_EVENT } from "../utils/viewPreferences";
 import {
-  resolveEntryContent,
   useContactBodiesSearchCache,
   useListItemBodiesSearchCache,
   useNoteBodiesSearchCache,
@@ -135,12 +135,6 @@ import {
   getNoteEffectiveMeta,
 } from "../lib/notePreviewCache";
 import type { CrossViewBacklink } from "../lib/crossViewBacklinks";
-import {
-  buildReaderTypographyStyle,
-  loadNotesDisplayPrefs,
-  NOTES_DISPLAY_PREFS_SYNC_EVENT,
-  type ReaderDisplayPrefs,
-} from "../utils/readerDisplayPrefs";
 
 type NoteSort =
   | "custom"
@@ -774,11 +768,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [splitPreviewNoteId, setSplitPreviewNoteId] = useState<string | null>(
     null,
   );
-  const [splitPreviewHtml, setSplitPreviewHtml] = useState<string>("");
-  const [splitPreviewLoading, setSplitPreviewLoading] = useState(false);
-  const [notesTypoPrefs, setNotesTypoPrefs] = useState<ReaderDisplayPrefs>(
-    loadNotesDisplayPrefs,
-  );
 
   const [branchPrompt, setBranchPrompt] =
     useState<NoteBranchActionPrompt | null>(null);
@@ -963,16 +952,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
       // Ignore
     }
   }, [inspectorTab]);
-
-  useEffect(() => {
-    const onDisplaySync = (e: Event) => {
-      const detail = (e as CustomEvent<ReaderDisplayPrefs>).detail;
-      if (detail) setNotesTypoPrefs(detail);
-    };
-    window.addEventListener(NOTES_DISPLAY_PREFS_SYNC_EVENT, onDisplaySync);
-    return () =>
-      window.removeEventListener(NOTES_DISPLAY_PREFS_SYNC_EVENT, onDisplaySync);
-  }, []);
 
   useEffect(() => {
     const onSynced = () => {
@@ -1702,36 +1681,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
     return filteredNotes[0];
   }, [isSplitNotesViewActive, filteredNotes, splitPreviewNoteId]);
-
-  useEffect(() => {
-    if (!isSplitNotesViewActive || !effectiveSplitPreviewNote) {
-      setSplitPreviewHtml("");
-      setSplitPreviewLoading(false);
-      return;
-    }
-    const cached = noteBodiesMap.get(effectiveSplitPreviewNote.id)?.content;
-    if (typeof cached === "string") {
-      setSplitPreviewHtml(cached);
-      setSplitPreviewLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setSplitPreviewLoading(true);
-    void resolveEntryContent(effectiveSplitPreviewNote).then((html) => {
-      if (!cancelled) {
-        setSplitPreviewHtml(html);
-        setSplitPreviewLoading(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [isSplitNotesViewActive, effectiveSplitPreviewNote, noteBodiesMap]);
-
-  const splitTypographyStyle = useMemo(
-    () => buildReaderTypographyStyle(notesTypoPrefs, "notes"),
-    [notesTypoPrefs],
-  );
 
   const groupedBookNotes = useMemo(() => {
     if (effectiveScope.kind !== "book_notes") return [];
@@ -7309,9 +7258,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       notebookMap,
                     )
                   : [];
-              const previewMeta = effectiveSplitPreviewNote
-                ? getNoteEffectiveMeta(effectiveSplitPreviewNote, noteBodiesMap)
-                : null;
 
               return (
                 <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -7457,259 +7403,42 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     })}
                   </div>
 
-                  {/* Right Live Rendered Note Preview */}
+                  {/* Right Live Markdown-Editable Note Pane */}
                   {effectiveSplitPreviewNote && (
-                    <div
-                      className="hidden md:flex flex-1 min-w-0 flex-col overflow-hidden"
-                      style={{ backgroundColor: "var(--bg-canvas)" }}
-                    >
-                      <div
+                    <div className="hidden md:flex flex-1 min-w-0 flex-col overflow-hidden">
+                      <SplitNoteEditorPane
+                        key={effectiveSplitPreviewNote.id}
+                        note={effectiveSplitPreviewNote}
+                        allActiveNotes={allNotes}
+                        noteBodiesMap={noteBodiesMap}
+                        subPages={previewSubPages}
+                        notebookChain={previewNotebookChain}
                         onContextMenu={(e) =>
                           handleItemContextMenu(effectiveSplitPreviewNote, e)
                         }
-                        className="shrink-0 px-6 py-3.5 border-b flex items-center justify-between gap-4"
-                        style={{
-                          backgroundColor: "var(--bg-surface)",
-                          borderColor: "var(--border-subtle)",
+                        onTogglePin={(targetNote) => {
+                          updateEntry(targetNote.id, {
+                            pinned: !targetNote.pinned,
+                          });
+                          pushToast(
+                            targetNote.pinned
+                              ? "Note unpinned"
+                              : "Note pinned",
+                            "success",
+                          );
                         }}
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <NotePageIcon
-                              icon={effectiveSplitPreviewNote.icon}
-                              className="w-4 h-4 shrink-0"
-                              style={{ color: "var(--accent)" }}
-                            />
-                            <h2 className="font-display text-base font-semibold truncate">
-                              {effectiveSplitPreviewNote.title ||
-                                "Untitled Note"}
-                            </h2>
-                          </div>
-                          <div
-                            className="text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {previewNotebookChain.length > 0 && (
-                              <>
-                                <span>
-                                  {previewNotebookChain
-                                    .map((nb) => nb.name)
-                                    .join(" / ")}
-                                </span>
-                                <span>·</span>
-                              </>
-                            )}
-                            {previewMeta && (
-                              <>
-                                <span>{previewMeta.wordCount} words</span>
-                                <span>·</span>
-                                <span>Updated {previewMeta.updatedDay}</span>
-                              </>
-                            )}
-                            {previewSubPages.length > 0 && (
-                              <>
-                                <span>·</span>
-                                <span>
-                                  {previewSubPages.length} sub-page
-                                  {previewSubPages.length === 1 ? "" : "s"}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              updateEntry(effectiveSplitPreviewNote.id, {
-                                pinned: !effectiveSplitPreviewNote.pinned,
-                              });
-                              pushToast(
-                                effectiveSplitPreviewNote.pinned
-                                  ? "Note unpinned"
-                                  : "Note pinned",
-                                "success",
-                              );
-                            }}
-                            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                            style={{
-                              backgroundColor: effectiveSplitPreviewNote.pinned
-                                ? "var(--accent-soft)"
-                                : "var(--bg-canvas)",
-                              borderColor: effectiveSplitPreviewNote.pinned
-                                ? "var(--accent)"
-                                : "var(--border-subtle)",
-                              color: effectiveSplitPreviewNote.pinned
-                                ? "var(--accent)"
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            <Pin className="w-3.5 h-3.5" />
-                            <span>
-                              {effectiveSplitPreviewNote.pinned
-                                ? "Pinned"
-                                : "Pin"}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setMoveModalNoteIds([
-                                effectiveSplitPreviewNote.id,
-                              ])
-                            }
-                            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                            style={{
-                              backgroundColor: "var(--bg-canvas)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--text-secondary)",
-                            }}
-                          >
-                            <FolderInput className="w-3.5 h-3.5" />
-                            <span>Move</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFocusedNoteId(effectiveSplitPreviewNote.id);
-                              setConnOpenDesktop((v) => !v);
-                            }}
-                            aria-pressed={connOpenDesktop}
-                            className="hidden lg:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                            style={{
-                              backgroundColor: connOpenDesktop
-                                ? "var(--accent-soft)"
-                                : "var(--bg-canvas)",
-                              borderColor: connOpenDesktop
-                                ? "var(--accent)"
-                                : "var(--border-subtle)",
-                              color: connOpenDesktop
-                                ? "var(--accent)"
-                                : "var(--text-secondary)",
-                            }}
-                          >
-                            <PanelRight className="w-3.5 h-3.5" />
-                            <span>Connections</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) =>
-                              handleOpenNoteById(
-                                effectiveSplitPreviewNote.id,
-                                {
-                                  newTab: e.ctrlKey || e.metaKey,
-                                  preview: false,
-                                },
-                              )
-                            }
-                            className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                            style={{
-                              backgroundColor: "var(--accent)",
-                              color: "var(--accent-fg)",
-                            }}
-                          >
-                            <span>Open in Tab</span>
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div
-                        data-reader-font={notesTypoPrefs.fontFamily}
-                        style={splitTypographyStyle}
-                        className="kanso-note-canvas flex-1 min-h-0 overflow-y-auto px-6 py-5"
-                      >
-                        <div
-                          className="mx-auto space-y-5"
-                          style={{ maxWidth: `${notesTypoPrefs.pageWidth}px` }}
-                        >
-                          {effectiveSplitPreviewNote.tags &&
-                            effectiveSplitPreviewNote.tags.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5">
-                                {effectiveSplitPreviewNote.tags.map((tag) => (
-                                  <span
-                                    key={tag}
-                                    className="px-2 py-0.5 rounded-md border text-[11px]"
-                                    style={{
-                                      backgroundColor: "var(--bg-surface)",
-                                      borderColor: "var(--border-subtle)",
-                                      color: "var(--text-secondary)",
-                                    }}
-                                  >
-                                    #{tag}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-
-                          {splitPreviewLoading ? (
-                            <p
-                              className="text-xs"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              Loading note content…
-                            </p>
-                          ) : splitPreviewHtml &&
-                            splitPreviewHtml !== "<p></p>" ? (
-                            <div
-                              className="ProseMirror"
-                              dangerouslySetInnerHTML={{
-                                __html: splitPreviewHtml,
-                              }}
-                            />
-                          ) : (
-                            <p
-                              className="text-xs italic"
-                              style={{ color: "var(--text-muted)" }}
-                            >
-                              Empty page — open in tab to start writing.
-                            </p>
-                          )}
-
-                          {previewSubPages.length > 0 && (
-                            <div
-                              className="pt-4 border-t space-y-2"
-                              style={{ borderColor: "var(--border-subtle)" }}
-                            >
-                              <div
-                                className="text-[11px] font-semibold uppercase tracking-[0.06em]"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                Sub-pages ({previewSubPages.length})
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {previewSubPages.map((sub) => (
-                                  <button
-                                    key={sub.id}
-                                    type="button"
-                                    onClick={() =>
-                                      handleOpenNoteById(sub.id, {
-                                        preview: false,
-                                      })
-                                    }
-                                    className="h-7 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 hover:border-[var(--accent)] cursor-pointer"
-                                    style={{
-                                      backgroundColor: "var(--bg-surface)",
-                                      borderColor: "var(--border-subtle)",
-                                      color: "var(--text-primary)",
-                                    }}
-                                  >
-                                    <NotePageIcon
-                                      icon={sub.icon}
-                                      className="w-3 h-3 shrink-0"
-                                      style={{ color: "var(--accent)" }}
-                                    />
-                                    <span className="truncate max-w-[180px]">
-                                      {sub.title || "Untitled Note"}
-                                    </span>
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                        onRequestMoveNote={(targetNote) =>
+                          setMoveModalNoteIds([targetNote.id])
+                        }
+                        connectionsOpen={connOpenDesktop}
+                        onToggleConnections={(noteId) => {
+                          setFocusedNoteId(noteId);
+                          setConnOpenDesktop((v) => !v);
+                        }}
+                        onOpenNote={(noteId, opts) =>
+                          handleOpenNoteById(noteId, opts)
+                        }
+                      />
                     </div>
                   )}
                 </div>
