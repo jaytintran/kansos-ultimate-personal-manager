@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Brain,
   Check,
   CheckSquare,
@@ -10,7 +12,10 @@ import {
   Columns2,
   Download,
   ExternalLink,
+  Eye,
   FileText,
+  FolderInput,
+  GripVertical,
   LayoutGrid,
   List,
   MessageSquareText,
@@ -23,6 +28,7 @@ import {
   Sparkles,
   Square,
   Star,
+  Tag,
   Trash2,
   Upload,
   X,
@@ -59,9 +65,16 @@ import {
 } from "../components/ai-vault/AiVaultTabStrip";
 import { AiVaultQuickSwitcherModal } from "../components/ai-vault/AiVaultQuickSwitcherModal";
 import { AiVaultReader } from "../components/ai-vault/AiVaultReader";
+import { AiVaultMoveDestinationModal } from "../components/ai-vault/AiVaultMoveDestinationModal";
+import { AiVaultMobileActionSheet } from "../components/ai-vault/AiVaultMobileActionSheet";
+import { AiVaultGlobalDisplayModal } from "../components/ai-vault/AiVaultGlobalDisplayModal";
+import { TruncatedNoteTitle } from "../components/notes/TruncatedNoteTitle";
 import {
+  AI_VAULT_DISPLAY_PREFS_SYNC_EVENT,
   DEFAULT_AI_VAULT_DISPLAY_PREFS,
+  loadAiVaultDisplayPrefs,
   migrateLegacyAiDisplayPrefs,
+  saveAiVaultDisplayPrefs,
   type ReaderDisplayPrefs,
 } from "../utils/readerDisplayPrefs";
 import {
@@ -85,18 +98,46 @@ import { addDaysToKey, getTodayKey, toLocalDateKey } from "../utils/date";
 
 const AI_VAULT_PREFS_KEY = "kanso_ai_vault_prefs_v1";
 const CHAT_DRAG_MIME = "application/x-kanso-ai-chat-id";
+const CHAT_MULTI_DRAG_MIME = "application/x-kanso-ai-chat-ids";
 
 type AiVaultDisplayMode = "grid" | "table" | "split";
-type AiVaultSortKey = "updated" | "chatDate" | "turns" | "title";
+type AiVaultSortKey = "updated" | "chatDate" | "turns" | "title" | "custom";
+type AiVaultSortDir = "asc" | "desc";
 type AiVaultSearchScope = "all" | "prompts" | "replies";
 type AiVaultGroupBy = "none" | "date" | "folder" | "platform" | "topic" | "tag";
+
+export type AiVaultVisiblePropKey =
+  | "model"
+  | "turns"
+  | "folder"
+  | "tags"
+  | "chatDate"
+  | "updatedAt"
+  | "snippet"
+  | "wrapTitle";
+
+type AiVaultVisibleProps = Record<AiVaultVisiblePropKey, boolean>;
+
+const DEFAULT_AI_VISIBLE_PROPS: AiVaultVisibleProps = {
+  model: true,
+  turns: true,
+  folder: true,
+  tags: true,
+  chatDate: true,
+  updatedAt: false,
+  snippet: true,
+  wrapTitle: false,
+};
 
 interface AiVaultPrefs {
   sidebarWidth: number;
   sidebarCollapsedDesktop: boolean;
   displayMode: AiVaultDisplayMode;
   sortKey: AiVaultSortKey;
+  sortDir: AiVaultSortDir;
   groupBy: AiVaultGroupBy;
+  folderIncludeNested: boolean;
+  visibleProps: AiVaultVisibleProps;
   displayPrefs: ReaderDisplayPrefs;
   outlineMode: AiOutlineMode;
   inspectorOpenDesktop: boolean;
@@ -116,8 +157,11 @@ const DEFAULT_PREFS: AiVaultPrefs = {
   sidebarCollapsedDesktop: false,
   displayMode: "grid",
   sortKey: "updated",
+  sortDir: "desc",
   groupBy: "none",
-  displayPrefs: { ...DEFAULT_AI_VAULT_DISPLAY_PREFS },
+  folderIncludeNested: true,
+  visibleProps: { ...DEFAULT_AI_VISIBLE_PROPS },
+  displayPrefs: loadAiVaultDisplayPrefs(),
   outlineMode: "full",
   inspectorOpenDesktop: false,
   inspectorTab: "outline",
@@ -173,10 +217,30 @@ function loadPrefs(): AiVaultPrefs {
       parsed.activeTabKey !== undefined
         ? parsed.activeTabKey
         : parsed.activeTabId ?? null;
+    const migratedDisplay = loadAiVaultDisplayPrefs(
+      migrateLegacyAiDisplayPrefs(parsed),
+    );
+    const sortDir: AiVaultSortDir =
+      parsed.sortDir === "asc" || parsed.sortDir === "desc"
+        ? parsed.sortDir
+        : parsed.sortKey === "title" || parsed.sortKey === "custom"
+          ? "asc"
+          : "desc";
     return {
       ...DEFAULT_PREFS,
       ...parsed,
-      displayPrefs: migrateLegacyAiDisplayPrefs(parsed),
+      sortDir,
+      folderIncludeNested:
+        typeof parsed.folderIncludeNested === "boolean"
+          ? parsed.folderIncludeNested
+          : true,
+      visibleProps: {
+        ...DEFAULT_AI_VISIBLE_PROPS,
+        ...(parsed.visibleProps && typeof parsed.visibleProps === "object"
+          ? parsed.visibleProps
+          : {}),
+      },
+      displayPrefs: migratedDisplay,
       pinnedScopeKeys,
       openTabIds,
       activeTabKey: candidateActiveTabKey,
@@ -305,6 +369,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     addNotePage,
     addAiChat,
     updateAiChat,
+    bulkUpdateAiChats,
+    reorderAiChats,
     deleteAiChat,
     addAiChatFolder,
     updateAiChatFolder,
@@ -344,7 +410,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [onlyWithCode, setOnlyWithCode] = useState(false);
   const [onlyAnnotated, setOnlyAnnotated] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+  const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const filterPopoverRef = useRef<HTMLDivElement | null>(null);
+  const displayPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [focusedRowIndex, setFocusedRowIndex] = useState(-1);
@@ -353,11 +421,34 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const lastSelectedIdRef = useRef<string | null>(null);
+  const [bulkAddTagOpen, setBulkAddTagOpen] = useState(false);
+  const [bulkTagDraft, setBulkTagDraft] = useState("");
 
-  // Drag-to-file folder shelf state
+  // Move modal, mobile action sheet & global display modal
+  const [moveModalChatIds, setMoveModalChatIds] = useState<string[] | null>(null);
+  const [mobileActionChat, setMobileActionChat] = useState<AiChatRecord | null>(null);
+  const [globalDisplayOpen, setGlobalDisplayOpen] = useState(false);
+
+  // Drag-to-file folder shelf & sibling reorder drag state
   const [dropTargetFolderId, setDropTargetFolderId] = useState<string | null>(
     null,
   );
+  const activeDragChatIdsRef = useRef<string[]>([]);
+  const [draggingChatIds, setDraggingChatIds] = useState<Set<string>>(() => new Set());
+  const [chatSiblingDropTarget, setChatSiblingDropTarget] = useState<{
+    chatId: string;
+    position: "before" | "after";
+  } | null>(null);
+  const [touchGripDragState, setTouchGripDragState] = useState<{
+    chatIds: string[];
+    label: string;
+    clientX: number;
+    clientY: number;
+    hoverFolderId: string | null;
+    hoverSibling: { chatId: string; position: "before" | "after" } | null;
+  } | null>(null);
+  const touchLongPressTimerRef = useRef<number | null>(null);
+  const touchLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
 
   // Local IndexedDB bodies cache for full-text search & split preview
   const [bodiesById, setBodiesById] = useState<Map<string, AiChatBodyRecord>>(
@@ -482,20 +573,47 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       window.removeEventListener(AI_VAULT_BODY_CHANGE_EVENT, onBodyChange);
   }, [searchQuery, prefs.displayMode, refreshBodiesCache]);
 
-  // Dismiss filter popover on outside click / Escape
+  // Sync global Reader Display modal changes with prefs.displayPrefs
   useEffect(() => {
-    if (!filterPopoverOpen) return;
+    const onDisplaySync = (e: Event) => {
+      const detail = (e as CustomEvent<ReaderDisplayPrefs>).detail;
+      if (detail) {
+        updatePrefs({ displayPrefs: detail });
+      }
+    };
+    window.addEventListener(AI_VAULT_DISPLAY_PREFS_SYNC_EVENT, onDisplaySync);
+    return () =>
+      window.removeEventListener(
+        AI_VAULT_DISPLAY_PREFS_SYNC_EVENT,
+        onDisplaySync,
+      );
+  }, [updatePrefs]);
+
+  // Dismiss filter & display popovers on outside click / Escape
+  useEffect(() => {
+    if (!filterPopoverOpen && !displayPopoverOpen) return;
     const onDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (
+        filterPopoverOpen &&
         filterPopoverRef.current &&
         !filterPopoverRef.current.contains(target)
       ) {
         setFilterPopoverOpen(false);
       }
+      if (
+        displayPopoverOpen &&
+        displayPopoverRef.current &&
+        !displayPopoverRef.current.contains(target)
+      ) {
+        setDisplayPopoverOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFilterPopoverOpen(false);
+      if (e.key === "Escape") {
+        setFilterPopoverOpen(false);
+        setDisplayPopoverOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("touchstart", onDown);
@@ -505,7 +623,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       document.removeEventListener("touchstart", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [filterPopoverOpen]);
+  }, [filterPopoverOpen, displayPopoverOpen]);
 
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats]);
   const folderById = useMemo(
@@ -996,6 +1114,18 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   useBackHandler(filterPopoverOpen, BACK_PRIORITY.POPOVER, () => {
     setFilterPopoverOpen(false);
   });
+  useBackHandler(displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+    setDisplayPopoverOpen(false);
+  });
+  useBackHandler(Boolean(mobileActionChat), BACK_PRIORITY.POPOVER, () => {
+    setMobileActionChat(null);
+  });
+  useBackHandler(Boolean(moveModalChatIds), BACK_PRIORITY.MODAL, () => {
+    setMoveModalChatIds(null);
+  });
+  useBackHandler(globalDisplayOpen, BACK_PRIORITY.MODAL, () => {
+    setGlobalDisplayOpen(false);
+  });
   useBackHandler(Boolean(confirmDelete), BACK_PRIORITY.CONFIRM, () => {
     setConfirmDelete(null);
   });
@@ -1371,7 +1501,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     const folderIdsInScope =
       displayScope.kind === "folder"
-        ? getAiFolderDescendantIds(folders, displayScope.folderId)
+        ? prefs.folderIncludeNested
+          ? getAiFolderDescendantIds(folders, displayScope.folderId)
+          : new Set([displayScope.folderId])
         : null;
 
     const list = chats.filter((chat) => {
@@ -1442,23 +1574,40 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     });
 
     const sorted = [...list];
+    const dirMul = prefs.sortDir === "asc" ? 1 : -1;
     sorted.sort((a, b) => {
+      if (prefs.sortKey === "custom") {
+        const aHas = typeof a.sortOrder === "number";
+        const bHas = typeof b.sortOrder === "number";
+        if (aHas && bHas && a.sortOrder !== b.sortOrder) {
+          return ((a.sortOrder as number) - (b.sortOrder as number)) * dirMul;
+        }
+        if (aHas !== bHas) return aHas ? -1 : 1;
+        return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+      }
       if (prefs.sortKey === "title") {
-        return (a.title || "").localeCompare(b.title || "");
+        return (a.title || "").localeCompare(b.title || "") * dirMul;
       }
       if (prefs.sortKey === "turns") {
-        return (b.turnCount || 0) - (a.turnCount || 0);
+        return ((a.turnCount || 0) - (b.turnCount || 0)) * dirMul;
       }
       if (prefs.sortKey === "chatDate") {
-        return (b.chatDate || b.createdAt).localeCompare(a.chatDate || a.createdAt);
+        return (
+          (a.chatDate || a.createdAt).localeCompare(b.chatDate || b.createdAt) *
+          dirMul
+        );
       }
-      return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+      return (
+        (a.updatedAt || a.createdAt).localeCompare(b.updatedAt || b.createdAt) *
+        dirMul
+      );
     });
     return sorted;
   }, [
     chats,
     folders,
     displayScope,
+    prefs.folderIncludeNested,
     platformFilter,
     onlyWithCode,
     onlyAnnotated,
@@ -1466,6 +1615,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     searchScope,
     bodiesById,
     prefs.sortKey,
+    prefs.sortDir,
   ]);
 
   // Grouping for Grid & Quiet Ledger views
@@ -1997,6 +2147,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       copyChatMarkdown: (chat) => {
         void handleCopyChatMarkdownFromHome(chat);
       },
+      requestMoveChat: (chat) => {
+        setMoveModalChatIds([chat.id]);
+      },
       requestDeleteChat: (chat) => {
         setConfirmDelete({ kind: "chat", chat });
       },
@@ -2098,6 +2251,43 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [],
   );
 
+  const hiddenPropsCount = (
+    [
+      "model",
+      "turns",
+      "folder",
+      "tags",
+      "chatDate",
+      "updatedAt",
+      "snippet",
+      "wrapTitle",
+    ] as AiVaultVisiblePropKey[]
+  ).filter((k) => visiblePropsDefaultDiff(prefs.visibleProps, k)).length;
+
+  function visiblePropsDefaultDiff(
+    vp: AiVaultVisibleProps,
+    key: AiVaultVisiblePropKey,
+  ): boolean {
+    return vp[key] !== DEFAULT_AI_VISIBLE_PROPS[key];
+  }
+
+  const toggleVisibleProp = useCallback(
+    (key: AiVaultVisiblePropKey) => {
+      updatePrefs((prev) => ({
+        ...prev,
+        visibleProps: {
+          ...prev.visibleProps,
+          [key]: !prev.visibleProps[key],
+        },
+      }));
+    },
+    [updatePrefs],
+  );
+
+  const resetVisibleProps = useCallback(() => {
+    updatePrefs({ visibleProps: { ...DEFAULT_AI_VISIBLE_PROPS } });
+  }, [updatePrefs]);
+
   const activeFilterCount =
     (platformFilter !== "all" ? 1 : 0) +
     (onlyWithCode ? 1 : 0) +
@@ -2108,6 +2298,369 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   const allSelectedStarred =
     selectedIds.size > 0 &&
     Array.from(selectedIds).every((id) => chatById.get(id)?.favorite);
+
+  const handleMoveChatsToFolder = useCallback(
+    (chatIds: string | string[], targetFolderId: string | null) => {
+      const ids = Array.isArray(chatIds) ? chatIds : [chatIds];
+      const cleanIds = Array.from(new Set(ids)).filter((id) => chatById.has(id));
+      if (cleanIds.length === 0) return;
+      if (cleanIds.length === 1) {
+        updateAiChat(cleanIds[0], { folderId: targetFolderId });
+      } else {
+        bulkUpdateAiChats(cleanIds, { folderId: targetFolderId });
+      }
+      const targetName = targetFolderId
+        ? folderById.get(targetFolderId)?.name || "folder"
+        : "Unfiled";
+      pushToast(
+        cleanIds.length === 1
+          ? `Moved to "${targetName}"`
+          : `Moved ${cleanIds.length} chats to "${targetName}"`,
+        "success",
+      );
+      if (selectedIds.size > 0 && cleanIds.every((id) => selectedIds.has(id))) {
+        setSelectedIds(new Set());
+        setSelectionMode(false);
+      }
+    },
+    [chatById, folderById, updateAiChat, bulkUpdateAiChats, pushToast, selectedIds],
+  );
+
+  const resolveDraggedChatIds = useCallback(
+    (primaryChatId: string): string[] => {
+      if (selectedIds.has(primaryChatId) && selectedIds.size > 1) {
+        const ordered = orderedVisibleChats
+          .filter((c) => selectedIds.has(c.id))
+          .map((c) => c.id);
+        return ordered.length > 0 ? ordered : Array.from(selectedIds);
+      }
+      return [primaryChatId];
+    },
+    [selectedIds, orderedVisibleChats],
+  );
+
+  const clearChatDragState = useCallback(() => {
+    activeDragChatIdsRef.current = [];
+    setDraggingChatIds(new Set());
+    setChatSiblingDropTarget(null);
+    setDropTargetFolderId(null);
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("dragend", clearChatDragState);
+    window.addEventListener("drop", clearChatDragState);
+    return () => {
+      window.removeEventListener("dragend", clearChatDragState);
+      window.removeEventListener("drop", clearChatDragState);
+    };
+  }, [clearChatDragState]);
+
+  const handleReorderSiblingChats = useCallback(
+    (draggedIds: string[], targetChatId: string, position: "before" | "after") => {
+      const dragSet = new Set(draggedIds);
+      if (dragSet.size === 0 || dragSet.has(targetChatId)) return;
+      const baseList = filteredChats;
+      const draggedItems = baseList.filter((c) => dragSet.has(c.id));
+      if (draggedItems.length === 0) return;
+      const remaining = baseList.filter((c) => !dragSet.has(c.id));
+      const targetIdx = remaining.findIndex((c) => c.id === targetChatId);
+      if (targetIdx === -1) return;
+      const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+      const nextList = [
+        ...remaining.slice(0, insertIdx),
+        ...draggedItems,
+        ...remaining.slice(insertIdx),
+      ];
+      const sortOrderById: Record<string, number> = {};
+      nextList.forEach((c, idx) => {
+        sortOrderById[c.id] = idx * 10;
+      });
+      reorderAiChats(sortOrderById);
+      if (prefsRef.current.sortKey !== "custom" || prefsRef.current.sortDir !== "asc") {
+        updatePrefs({ sortKey: "custom", sortDir: "asc" });
+        pushToast("Switched to Custom order", "neutral");
+      }
+    },
+    [filteredChats, reorderAiChats, updatePrefs, pushToast],
+  );
+
+  const extractDroppedChatIds = useCallback((dt: DataTransfer): string[] => {
+    const rawMulti = dt.getData(CHAT_MULTI_DRAG_MIME);
+    if (rawMulti) {
+      try {
+        const parsed = JSON.parse(rawMulti);
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter(
+            (id): id is string => typeof id === "string" && id.length > 0,
+          );
+          if (clean.length > 0) return clean;
+        }
+      } catch {
+        // fall through
+      }
+    }
+    const single = dt.getData(CHAT_DRAG_MIME);
+    if (single) return [single];
+    return activeDragChatIdsRef.current;
+  }, []);
+
+  const handleChatDragStart = useCallback(
+    (e: React.DragEvent, chat: AiChatRecord) => {
+      const ids = resolveDraggedChatIds(chat.id);
+      activeDragChatIdsRef.current = ids;
+      setDraggingChatIds(new Set(ids));
+      e.dataTransfer.setData(CHAT_DRAG_MIME, chat.id);
+      e.dataTransfer.setData(CHAT_MULTI_DRAG_MIME, JSON.stringify(ids));
+      e.dataTransfer.effectAllowed = "move";
+
+      if (ids.length > 1 && typeof document !== "undefined") {
+        const ghost = document.createElement("div");
+        ghost.textContent = `Moving ${ids.length} chats`;
+        ghost.style.position = "fixed";
+        ghost.style.top = "-9999px";
+        ghost.style.left = "-9999px";
+        ghost.style.padding = "6px 12px";
+        ghost.style.borderRadius = "999px";
+        ghost.style.fontSize = "12px";
+        ghost.style.fontWeight = "600";
+        ghost.style.backgroundColor = "var(--accent)";
+        ghost.style.color = "var(--accent-fg)";
+        ghost.style.boxShadow = "0 8px 20px rgba(0,0,0,0.22)";
+        document.body.appendChild(ghost);
+        e.dataTransfer.setDragImage(ghost, 18, 16);
+        window.setTimeout(() => {
+          ghost.remove();
+        }, 0);
+      }
+    },
+    [resolveDraggedChatIds],
+  );
+
+  const cancelTouchLongPress = useCallback(() => {
+    if (touchLongPressTimerRef.current !== null) {
+      window.clearTimeout(touchLongPressTimerRef.current);
+      touchLongPressTimerRef.current = null;
+    }
+    touchLongPressStartRef.current = null;
+  }, []);
+
+  const handleCardTouchStart = useCallback(
+    (chat: AiChatRecord, e: React.TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("button, input, select, a, [data-grip-handle='true']")) {
+        return;
+      }
+      cancelTouchLongPress();
+      const touch = e.touches[0];
+      touchLongPressStartRef.current = { x: touch.clientX, y: touch.clientY };
+      touchLongPressTimerRef.current = window.setTimeout(() => {
+        touchLongPressTimerRef.current = null;
+        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+          try {
+            navigator.vibrate(14);
+          } catch {
+            // ignore
+          }
+        }
+        setMobileActionChat(chat);
+      }, 450);
+    },
+    [cancelTouchLongPress],
+  );
+
+  const handleCardTouchMove = useCallback(
+    (e: React.TouchEvent) => {
+      if (!touchLongPressStartRef.current || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - touchLongPressStartRef.current.x;
+      const dy = t.clientY - touchLongPressStartRef.current.y;
+      if (Math.hypot(dx, dy) > 10) {
+        cancelTouchLongPress();
+      }
+    },
+    [cancelTouchLongPress],
+  );
+
+  const handleGripPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>, chat: AiChatRecord) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancelTouchLongPress();
+
+      const dragIds = resolveDraggedChatIds(chat.id);
+      const dragSet = new Set(dragIds);
+      const label =
+        dragIds.length > 1
+          ? `${dragIds.length} chats`
+          : chat.title || "Untitled AI Chat";
+
+      activeDragChatIdsRef.current = dragIds;
+      setDraggingChatIds(dragSet);
+
+      const resolveDropAt = (clientX: number, clientY: number) => {
+        if (typeof document === "undefined") {
+          return {
+            hoverFolderId: null,
+            hoverSibling: null,
+          };
+        }
+        const els = document.elementsFromPoint(clientX, clientY);
+        for (const el of els) {
+          const folderAttr = el.getAttribute("data-ai-folder-drop-id");
+          if (folderAttr) {
+            return {
+              hoverFolderId: folderAttr,
+              hoverSibling: null,
+            };
+          }
+          const siblingId = el.getAttribute("data-ai-chat-id");
+          if (siblingId && !dragSet.has(siblingId)) {
+            const rect = el.getBoundingClientRect();
+            const isRow = el.getAttribute("data-ai-chat-layout") === "row";
+            const pos: "before" | "after" = isRow
+              ? clientY < rect.top + rect.height / 2
+                ? "before"
+                : "after"
+              : clientX < rect.left + rect.width / 2
+                ? "before"
+                : "after";
+            return {
+              hoverFolderId: null,
+              hoverSibling: { chatId: siblingId, position: pos },
+            };
+          }
+        }
+        return { hoverFolderId: null, hoverSibling: null };
+      };
+
+      const initialHit = resolveDropAt(e.clientX, e.clientY);
+      setTouchGripDragState({
+        chatIds: dragIds,
+        label,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        ...initialHit,
+      });
+      setDropTargetFolderId(initialHit.hoverFolderId);
+      setChatSiblingDropTarget(initialHit.hoverSibling);
+
+      const onMove = (ev: PointerEvent) => {
+        const hit = resolveDropAt(ev.clientX, ev.clientY);
+        setTouchGripDragState({
+          chatIds: dragIds,
+          label,
+          clientX: ev.clientX,
+          clientY: ev.clientY,
+          ...hit,
+        });
+        setDropTargetFolderId(hit.hoverFolderId);
+        setChatSiblingDropTarget(hit.hoverSibling);
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        const hit = resolveDropAt(ev.clientX, ev.clientY);
+        setTouchGripDragState(null);
+        clearChatDragState();
+
+        if (hit.hoverFolderId) {
+          const targetFolderId =
+            hit.hoverFolderId === "__unfiled__" ? null : hit.hoverFolderId;
+          handleMoveChatsToFolder(dragIds, targetFolderId);
+        } else if (hit.hoverSibling) {
+          handleReorderSiblingChats(
+            dragIds,
+            hit.hoverSibling.chatId,
+            hit.hoverSibling.position,
+          );
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [
+      cancelTouchLongPress,
+      resolveDraggedChatIds,
+      clearChatDragState,
+      handleMoveChatsToFolder,
+      handleReorderSiblingChats,
+    ],
+  );
+
+  const handleLedgerSortColumn = useCallback(
+    (colKey: AiVaultSortKey) => {
+      updatePrefs((prev) => {
+        if (prev.sortKey === colKey) {
+          return {
+            ...prev,
+            sortDir: prev.sortDir === "asc" ? "desc" : "asc",
+          };
+        }
+        return {
+          ...prev,
+          sortKey: colKey,
+          sortDir: colKey === "title" || colKey === "custom" ? "asc" : "desc",
+        };
+      });
+    },
+    [updatePrefs],
+  );
+
+  const handleBulkAddTag = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      const clean = bulkTagDraft.trim().replace(/^#/, "");
+      if (!clean || selectedIds.size === 0) return;
+      selectedIds.forEach((id) => {
+        const chat = chatById.get(id);
+        if (!chat) return;
+        if (!(chat.tags || []).includes(clean)) {
+          updateAiChat(id, { tags: [...(chat.tags || []), clean] });
+        }
+      });
+      pushToast(`Added #${clean} to ${selectedIds.size} chats`, "success");
+      setBulkTagDraft("");
+      setBulkAddTagOpen(false);
+    },
+    [bulkTagDraft, selectedIds, chatById, updateAiChat, pushToast],
+  );
+
+  const handleBulkSendToNote = useCallback(async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    let sentCount = 0;
+    for (const id of ids) {
+      const chat = chatById.get(id);
+      if (!chat) continue;
+      const body = bodiesById.get(id) || (await aiVaultDb.getBody(id));
+      const turns = body?.turns || [];
+      if (turns.length === 0) continue;
+      const html = buildNoteHtmlFromAiTurns(chat, turns);
+      const createdNote = addNotePage({
+        title: chat.title.trim() || "AI Conversation Note",
+        content: html,
+        tags: chat.tags,
+      });
+      toggleAiChatNoteLink(chat.id, createdNote.id);
+      sentCount += 1;
+    }
+    if (sentCount > 0) {
+      pushToast(
+        `Sent ${sentCount} conversation${sentCount === 1 ? "" : "s"} to Notes`,
+        "success",
+      );
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+    } else {
+      pushToast("Selected chats have no turns to send yet", "neutral");
+    }
+  }, [selectedIds, chatById, bodiesById, addNotePage, toggleAiChatNoteLink, pushToast]);
 
   // Horizontal scrollable Folder Cards Shelf
   const renderFoldersShelf = () => {
@@ -2179,6 +2732,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 role="button"
                 tabIndex={0}
                 data-no-preview-promote="true"
+                data-ai-folder-drop-id={folder.id}
                 onClick={(e) => {
                   if (e.ctrlKey || e.metaKey) {
                     e.preventDefault();
@@ -2203,7 +2757,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   onOpenContextMenu({ kind: "ai_chat_folder", folder }, e);
                 }}
                 onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes(CHAT_DRAG_MIME)) {
+                  if (
+                    e.dataTransfer.types.includes(CHAT_DRAG_MIME) ||
+                    e.dataTransfer.types.includes(CHAT_MULTI_DRAG_MIME)
+                  ) {
                     e.preventDefault();
                     setDropTargetFolderId(folder.id);
                   }
@@ -2216,12 +2773,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   }
                 }}
                 onDrop={(e) => {
-                  const chatId = e.dataTransfer.getData(CHAT_DRAG_MIME);
-                  setDropTargetFolderId(null);
-                  if (!chatId) return;
+                  const droppedIds = extractDroppedChatIds(e.dataTransfer);
+                  clearChatDragState();
+                  if (droppedIds.length === 0) return;
                   e.preventDefault();
-                  updateAiChat(chatId, { folderId: folder.id });
-                  pushToast(`Moved to "${folder.name}"`, "success");
+                  handleMoveChatsToFolder(droppedIds, folder.id);
                 }}
                 title={`${folder.name} (Click to open · Ctrl+Click to pin tab · Drop thread to file)`}
                 className="group w-[204px] shrink-0 rounded-xl border px-3 py-2.5 flex flex-col justify-between gap-2 transition-colors hover:border-[var(--accent)] cursor-pointer text-left"
@@ -2242,9 +2798,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       className="w-4 h-4 shrink-0"
                       style={{ color: "var(--accent)" }}
                     />
-                    <span className="text-xs font-semibold truncate group-hover:text-[var(--accent)] transition-colors">
-                      {folder.name}
-                    </span>
+                    <TruncatedNoteTitle
+                      as="span"
+                      title={folder.name}
+                      className="text-xs font-semibold group-hover:text-[var(--accent)] transition-colors"
+                    />
                   </div>
                   <span
                     className="text-[11px] font-mono tabular-nums shrink-0"
@@ -2287,17 +2845,71 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       ? extractSearchSnippet(bodiesById.get(chat.id), searchQuery, searchScope)
       : null;
     const isSelected = selectedIds.has(chat.id);
+    const isDraggingThis = draggingChatIds.has(chat.id);
+    const dropSide =
+      chatSiblingDropTarget?.chatId === chat.id
+        ? chatSiblingDropTarget.position
+        : null;
+    const vp = prefs.visibleProps;
+    const footerTokens: string[] = [];
+    if (chat.topic) footerTokens.push(chat.topic);
+    if (vp.folder && folderName) footerTokens.push(folderName);
+    if (vp.tags) {
+      footerTokens.push(...chat.tags.slice(0, 3).map((t) => `#${t}`));
+    }
+    const footerDateText = vp.updatedAt
+      ? `Upd ${formatAiChatDate(chat.updatedAt)}`
+      : vp.chatDate
+        ? formatAiChatDate(chat.chatDate || chat.createdAt)
+        : "";
 
     return (
       <div
         key={chat.id}
         data-no-preview-promote="true"
-        draggable={!isMultiSelectActive}
-        onDragStart={(e) => {
-          if (isMultiSelectActive) return;
-          e.dataTransfer.setData(CHAT_DRAG_MIME, chat.id);
-          e.dataTransfer.effectAllowed = "move";
+        data-ai-chat-id={chat.id}
+        data-ai-chat-layout="card"
+        draggable
+        onDragStart={(e) => handleChatDragStart(e, chat)}
+        onDragEnd={clearChatDragState}
+        onDragOver={(e) => {
+          if (
+            !e.dataTransfer.types.includes(CHAT_DRAG_MIME) &&
+            !e.dataTransfer.types.includes(CHAT_MULTI_DRAG_MIME)
+          ) {
+            return;
+          }
+          if (activeDragChatIdsRef.current.includes(chat.id)) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pos: "before" | "after" =
+            e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+          setChatSiblingDropTarget({ chatId: chat.id, position: pos });
         }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setChatSiblingDropTarget((prev) =>
+              prev?.chatId === chat.id ? null : prev,
+            );
+          }
+        }}
+        onDrop={(e) => {
+          const droppedIds = extractDroppedChatIds(e.dataTransfer);
+          if (droppedIds.length === 0 || droppedIds.includes(chat.id)) {
+            clearChatDragState();
+            return;
+          }
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pos: "before" | "after" =
+            e.clientX < rect.left + rect.width / 2 ? "before" : "after";
+          clearChatDragState();
+          handleReorderSiblingChats(droppedIds, chat.id, pos);
+        }}
+        onTouchStart={(e) => handleCardTouchStart(chat, e)}
+        onTouchMove={handleCardTouchMove}
+        onTouchEnd={cancelTouchLongPress}
+        onTouchCancel={cancelTouchLongPress}
         onClick={(e) => {
           if (isMultiSelectActive || e.shiftKey) {
             e.preventDefault();
@@ -2319,14 +2931,28 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           e.stopPropagation();
           onOpenContextMenu({ kind: "ai_chat", chat }, e);
         }}
-        className="relative group rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors hover:border-[var(--accent)] cursor-pointer"
+        className="relative group rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors hover:border-[var(--accent)] cursor-pointer select-none"
         style={{
           backgroundColor: isSelected
             ? "color-mix(in srgb, var(--accent-soft) 55%, var(--bg-surface))"
             : "var(--bg-surface)",
           borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+          opacity: isDraggingThis ? 0.5 : 1,
         }}
       >
+        {dropSide === "before" && (
+          <div
+            className="absolute -left-1.5 top-2 bottom-2 w-1 rounded-full pointer-events-none z-20"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
+        {dropSide === "after" && (
+          <div
+            className="absolute -right-1.5 top-2 bottom-2 w-1 rounded-full pointer-events-none z-20"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
+
         <div className="space-y-2">
           {/* Unboxed Metadata Row */}
           <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -2334,6 +2960,18 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               className="inline-flex items-center gap-1.5 font-medium truncate"
               style={{ color: "var(--text-secondary)" }}
             >
+              <button
+                type="button"
+                data-grip-handle="true"
+                onPointerDown={(e) => handleGripPointerDown(e, chat)}
+                onClick={(e) => e.stopPropagation()}
+                aria-label="Drag to reorder or move chat"
+                title="Drag to reorder or move"
+                className="lg:hidden -ml-1 h-6 w-5 flex items-center justify-center rounded touch-none cursor-grab active:cursor-grabbing shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <GripVertical className="w-3.5 h-3.5" />
+              </button>
               {isMultiSelectActive && (
                 <button
                   type="button"
@@ -2358,14 +2996,20 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 className="w-2 h-2 rounded-full shrink-0"
                 style={{ backgroundColor: pInfo.dotColor }}
               />
-              <span className="truncate">{chat.model || pInfo.label}</span>
-              <span style={{ color: "var(--text-muted)" }}>·</span>
-              <span
-                className="font-mono tabular-nums shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {chat.turnCount} turns
-              </span>
+              {vp.model && (
+                <span className="truncate">{chat.model || pInfo.label}</span>
+              )}
+              {vp.model && vp.turns && (
+                <span style={{ color: "var(--text-muted)" }}>·</span>
+              )}
+              {vp.turns && (
+                <span
+                  className="font-mono tabular-nums shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {chat.turnCount} turns
+                </span>
+              )}
             </span>
 
             <div className="flex items-center gap-0.5 shrink-0">
@@ -2390,10 +3034,17 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (
+                    typeof window !== "undefined" &&
+                    window.innerWidth < 1024
+                  ) {
+                    setMobileActionChat(chat);
+                    return;
+                  }
                   onOpenContextMenu({ kind: "ai_chat", chat }, e);
                 }}
                 aria-label="Conversation actions"
-                className="h-6 w-6 flex items-center justify-center rounded-md opacity-60 group-hover:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-6 w-6 flex items-center justify-center rounded-md opacity-70 lg:opacity-60 lg:group-hover:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />
@@ -2401,68 +3052,169 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             </div>
           </div>
 
-          <h3 className="font-display text-[15px] font-semibold leading-snug line-clamp-2 group-hover:text-[var(--accent)] transition-colors">
-            {chat.title || "Untitled AI Chat"}
-          </h3>
-
-          {snippet ? (
-            <p
-              className="text-xs leading-relaxed line-clamp-3"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <HighlightedSnippet text={snippet} query={searchQuery} />
-            </p>
-          ) : chat.previewPrompt ? (
-            <p
-              className="text-xs leading-relaxed line-clamp-3"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              {chat.previewPrompt}
-            </p>
+          {vp.wrapTitle ? (
+            <h3 className="font-display text-[15px] font-semibold leading-snug break-words group-hover:text-[var(--accent)] transition-colors">
+              {chat.title || "Untitled AI Chat"}
+            </h3>
           ) : (
-            <p
-              className="text-xs italic"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Blank draft — click to write or paste turns
-            </p>
+            <TruncatedNoteTitle
+              as="h3"
+              title={chat.title || "Untitled AI Chat"}
+              className="font-display text-[15px] font-semibold leading-snug group-hover:text-[var(--accent)] transition-colors"
+            />
           )}
+
+          {vp.snippet &&
+            (snippet ? (
+              <p
+                className="text-xs leading-relaxed line-clamp-3"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <HighlightedSnippet text={snippet} query={searchQuery} />
+              </p>
+            ) : chat.previewPrompt ? (
+              <p
+                className="text-xs leading-relaxed line-clamp-3"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {chat.previewPrompt}
+              </p>
+            ) : (
+              <p
+                className="text-xs italic"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Blank draft — click to write or paste turns
+              </p>
+            ))}
         </div>
 
-        <div
-          className="pt-2 border-t flex items-center justify-between gap-2 text-[11px]"
+        {(footerTokens.length > 0 || footerDateText) && (
+          <div
+            className="pt-2 border-t flex items-center justify-between gap-2 text-[11px]"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-muted)",
+            }}
+          >
+            <span className="truncate font-mono">
+              {footerTokens.join(" · ")}
+            </span>
+
+            {footerDateText && (
+              <span className="font-mono tabular-nums shrink-0">
+                {footerDateText}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Clickable Column Header for Quiet Ledger table
+  const renderLedgerTableHeader = () => {
+    const sortIcon = (key: AiVaultSortKey) => {
+      if (prefs.sortKey !== key) return null;
+      return prefs.sortDir === "asc" ? (
+        <ArrowUp className="w-3 h-3 inline ml-0.5" style={{ color: "var(--accent)" }} />
+      ) : (
+        <ArrowDown className="w-3 h-3 inline ml-0.5" style={{ color: "var(--accent)" }} />
+      );
+    };
+
+    const dateColumnKey: AiVaultSortKey = prefs.visibleProps.updatedAt
+      ? "updated"
+      : "chatDate";
+    const dateColumnLabel = prefs.visibleProps.updatedAt ? "Updated" : "Date";
+
+    return (
+      <div
+        className="h-8 px-3 border-b flex items-center justify-between gap-3 text-[11px] font-medium select-none"
+        style={{
+          borderColor: "var(--border-subtle)",
+          color: "var(--text-muted)",
+          backgroundColor: "var(--bg-surface-subtle)",
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => handleLedgerSortColumn("title")}
+          className="flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer text-left"
           style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-muted)",
+            color:
+              prefs.sortKey === "title"
+                ? "var(--accent)"
+                : "var(--text-muted)",
           }}
         >
-          <span className="truncate font-mono">
-            {[
-              chat.topic,
-              folderName,
-              ...chat.tags.slice(0, 3).map((t) => `#${t}`),
-            ]
-              .filter(Boolean)
-              .join(" · ") || pInfo.label}
-          </span>
+          <span>Title</span>
+          {sortIcon("title")}
+        </button>
 
-          <span className="font-mono tabular-nums shrink-0">
-            {formatAiChatDate(chat.chatDate || chat.createdAt)}
-          </span>
+        <div className="flex items-center gap-3 shrink-0">
+          {prefs.visibleProps.folder && (
+            <span className="hidden md:inline w-[120px] truncate text-right">
+              Folder
+            </span>
+          )}
+          {prefs.visibleProps.turns && (
+            <button
+              type="button"
+              onClick={() => handleLedgerSortColumn("turns")}
+              className="w-[46px] text-right hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+              style={{
+                color:
+                  prefs.sortKey === "turns"
+                    ? "var(--accent)"
+                    : "var(--text-muted)",
+              }}
+            >
+              <span>Turns</span>
+              {sortIcon("turns")}
+            </button>
+          )}
+          {(prefs.visibleProps.chatDate || prefs.visibleProps.updatedAt) && (
+            <button
+              type="button"
+              onClick={() => handleLedgerSortColumn(dateColumnKey)}
+              className="hidden sm:inline-block w-[78px] text-right hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+              style={{
+                color:
+                  prefs.sortKey === dateColumnKey
+                    ? "var(--accent)"
+                    : "var(--text-muted)",
+              }}
+            >
+              <span>{dateColumnLabel}</span>
+              {sortIcon(dateColumnKey)}
+            </button>
+          )}
         </div>
       </div>
     );
   };
 
-  // Compact 38px Quiet Ledger Row (matches Notes & Lists Quiet Ledger aesthetic; actions live in context menu)
+  // Compact 38px Quiet Ledger Row
   const renderQuietLedgerRow = (chat: AiChatRecord, flatIndex: number) => {
     const pInfo = AI_PLATFORM_META[chat.platform] || AI_PLATFORM_META.other;
     const folderName = chat.folderId ? folderById.get(chat.folderId)?.name : null;
     const isKeyboardFocused = focusedRowIndex === flatIndex;
     const isSelected = selectedIds.has(chat.id);
+    const isDraggingThis = draggingChatIds.has(chat.id);
+    const dropSide =
+      chatSiblingDropTarget?.chatId === chat.id
+        ? chatSiblingDropTarget.position
+        : null;
     const snippet = searchQuery.trim()
       ? extractSearchSnippet(bodiesById.get(chat.id), searchQuery, searchScope)
       : null;
+    const vp = prefs.visibleProps;
+    const dateValue = vp.updatedAt
+      ? formatAiChatDate(chat.updatedAt)
+      : vp.chatDate
+        ? formatAiChatDate(chat.chatDate || chat.createdAt)
+        : "";
 
     return (
       <div
@@ -2470,12 +3222,49 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         role="button"
         tabIndex={0}
         data-no-preview-promote="true"
-        draggable={!isMultiSelectActive}
-        onDragStart={(e) => {
-          if (isMultiSelectActive) return;
-          e.dataTransfer.setData(CHAT_DRAG_MIME, chat.id);
-          e.dataTransfer.effectAllowed = "move";
+        data-ai-chat-id={chat.id}
+        data-ai-chat-layout="row"
+        draggable
+        onDragStart={(e) => handleChatDragStart(e, chat)}
+        onDragEnd={clearChatDragState}
+        onDragOver={(e) => {
+          if (
+            !e.dataTransfer.types.includes(CHAT_DRAG_MIME) &&
+            !e.dataTransfer.types.includes(CHAT_MULTI_DRAG_MIME)
+          ) {
+            return;
+          }
+          if (activeDragChatIdsRef.current.includes(chat.id)) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pos: "before" | "after" =
+            e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          setChatSiblingDropTarget({ chatId: chat.id, position: pos });
         }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+            setChatSiblingDropTarget((prev) =>
+              prev?.chatId === chat.id ? null : prev,
+            );
+          }
+        }}
+        onDrop={(e) => {
+          const droppedIds = extractDroppedChatIds(e.dataTransfer);
+          if (droppedIds.length === 0 || droppedIds.includes(chat.id)) {
+            clearChatDragState();
+            return;
+          }
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const pos: "before" | "after" =
+            e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          clearChatDragState();
+          handleReorderSiblingChats(droppedIds, chat.id, pos);
+        }}
+        onTouchStart={(e) => handleCardTouchStart(chat, e)}
+        onTouchMove={handleCardTouchMove}
+        onTouchEnd={cancelTouchLongPress}
+        onTouchCancel={cancelTouchLongPress}
         onClick={(e) => {
           if (isMultiSelectActive || e.shiftKey) {
             e.preventDefault();
@@ -2507,7 +3296,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           onOpenContextMenu({ kind: "ai_chat", chat }, e);
         }}
         title={snippet ? `${chat.title}\n${snippet}` : chat.title || "Untitled AI Chat"}
-        className="h-[38px] px-3 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer select-none"
+        className={`relative group ${
+          vp.wrapTitle ? "min-h-[38px] py-2" : "h-[38px]"
+        } px-3 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer select-none`}
         style={{
           backgroundColor: isSelected
             ? "color-mix(in srgb, var(--accent-soft) 65%, transparent)"
@@ -2515,9 +3306,35 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               ? "var(--bg-surface-subtle)"
               : "transparent",
           outline: isKeyboardFocused ? "1px solid var(--accent)" : undefined,
+          opacity: isDraggingThis ? 0.5 : 1,
         }}
       >
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        {dropSide === "before" && (
+          <div
+            className="absolute left-2 right-2 top-0 h-0.5 rounded-full pointer-events-none z-20"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
+        {dropSide === "after" && (
+          <div
+            className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full pointer-events-none z-20"
+            style={{ backgroundColor: "var(--accent)" }}
+          />
+        )}
+
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            data-grip-handle="true"
+            onPointerDown={(e) => handleGripPointerDown(e, chat)}
+            onClick={(e) => e.stopPropagation()}
+            aria-label="Drag to reorder or move chat"
+            title="Drag to reorder or move"
+            className="lg:hidden -ml-1 h-7 w-5 flex items-center justify-center rounded touch-none cursor-grab active:cursor-grabbing shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <GripVertical className="w-3.5 h-3.5" />
+          </button>
           {isMultiSelectActive && (
             <button
               type="button"
@@ -2543,9 +3360,36 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             style={{ backgroundColor: pInfo.dotColor }}
             title={chat.model || pInfo.label}
           />
-          <span className="text-[13px] font-medium truncate">
-            {chat.title || "Untitled AI Chat"}
-          </span>
+          {vp.wrapTitle ? (
+            <span className="text-[13px] font-medium leading-snug break-words">
+              {chat.title || "Untitled AI Chat"}
+            </span>
+          ) : (
+            <TruncatedNoteTitle
+              as="span"
+              title={chat.title || "Untitled AI Chat"}
+              className="text-[13px] font-medium"
+            />
+          )}
+          {vp.model && chat.model && (
+            <span
+              className="hidden xl:inline text-[11px] truncate max-w-[120px] shrink-0"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {chat.model}
+            </span>
+          )}
+          {vp.tags && chat.tags.length > 0 && (
+            <span
+              className="hidden lg:inline font-mono text-[10.5px] truncate max-w-[140px] shrink-0"
+              style={{ color: "var(--accent)" }}
+            >
+              {chat.tags
+                .slice(0, 2)
+                .map((t) => `#${t}`)
+                .join(" ")}
+            </span>
+          )}
           {chat.sourceUrl && (
             <ExternalLink
               className="w-3 h-3 shrink-0 opacity-40"
@@ -2558,17 +3402,33 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           className="flex items-center gap-3 text-[11px] shrink-0"
           style={{ color: "var(--text-muted)" }}
         >
-          {folderName && (
-            <span className="hidden md:inline truncate max-w-[140px]">
-              {folderName}
+          {vp.folder && (
+            <span className="hidden md:inline truncate w-[120px] text-right">
+              {folderName || "—"}
             </span>
           )}
-          <span className="font-mono tabular-nums shrink-0">
-            {chat.turnCount}t
-          </span>
-          <span className="hidden sm:inline font-mono tabular-nums w-[72px] text-right shrink-0">
-            {formatAiChatDate(chat.chatDate || chat.createdAt)}
-          </span>
+          {vp.turns && (
+            <span className="font-mono tabular-nums w-[46px] text-right shrink-0">
+              {chat.turnCount}t
+            </span>
+          )}
+          {dateValue && (
+            <span className="hidden sm:inline font-mono tabular-nums w-[78px] text-right shrink-0">
+              {dateValue}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMobileActionChat(chat);
+            }}
+            aria-label="Conversation actions"
+            className="lg:hidden h-7 w-7 -mr-1 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface)] cursor-pointer shrink-0"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
     );
@@ -2621,13 +3481,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           setConfirmDelete({ kind: "folder", folder })
         }
         onReorderFolder={reorderAiChatFolders}
-        onMoveChatToFolder={(chatId, folderId) => {
-          updateAiChat(chatId, { folderId });
-          pushToast("Moved conversation", "success");
-        }}
+        onMoveChatToFolder={handleMoveChatsToFolder}
         onOpenContextMenu={onOpenContextMenu}
         onNewChat={() => void handleCreateBlankChat()}
         onOpenImport={() => openImportModal({ mode: "paste" })}
+        onOpenDisplaySettings={() => setGlobalDisplayOpen(true)}
       />
 
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
@@ -2696,6 +3554,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             void handleCreateBlankChat();
           }}
           onToggleSplitChat={(chatId) => handleToggleSplitChat(chatId)}
+          onDropChatsToFolder={(chatIds, folderId) =>
+            handleMoveChatsToFolder(chatIds, folderId)
+          }
         />
 
         {isWorkspaceTab ? (
@@ -2742,10 +3603,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               setConfirmDelete({ kind: "folder", folder })
             }
             onReorderFolder={reorderAiChatFolders}
-            onMoveChatToFolder={(chatId, folderId) => {
-              updateAiChat(chatId, { folderId });
-              pushToast("Moved conversation", "success");
-            }}
+            onMoveChatToFolder={handleMoveChatsToFolder}
             onOpenContextMenu={onOpenContextMenu}
             onNewChat={() => {
               setIsWorkspaceTab(false);
@@ -2755,6 +3613,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               setIsWorkspaceTab(false);
               openImportModal({ mode: "paste" });
             }}
+            onOpenDisplaySettings={() => setGlobalDisplayOpen(true)}
           />
         ) : activeChat ? (
           <div
@@ -2803,9 +3662,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                     outlineMode: p.outlineMode === "full" ? "compact" : "full",
                   }))
                 }
-                onDisplayPrefsChange={(displayPrefs) =>
-                  updatePrefs({ displayPrefs })
-                }
+                onDisplayPrefsChange={(displayPrefs) => {
+                  const saved = saveAiVaultDisplayPrefs(displayPrefs);
+                  updatePrefs({ displayPrefs: saved });
+                }}
                 onUpdateChatMeta={handleReaderUpdateChatMeta}
                 onToggleNoteLink={(noteId) =>
                   handleReaderToggleNoteLink(activeChat.id, noteId)
@@ -2815,6 +3675,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 }
                 onSendToNote={handleSendToNote}
                 onDeleteChat={(c) => setConfirmDelete({ kind: "chat", chat: c })}
+                onRequestMoveChat={(c) => setMoveModalChatIds([c.id])}
                 onRequestRepopulate={(c) => {
                   setAppendChat(null);
                   setReimportChat(c);
@@ -2864,9 +3725,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       outlineMode: p.outlineMode === "full" ? "compact" : "full",
                     }))
                   }
-                  onDisplayPrefsChange={(displayPrefs) =>
-                    updatePrefs({ displayPrefs })
-                  }
+                  onDisplayPrefsChange={(displayPrefs) => {
+                    const saved = saveAiVaultDisplayPrefs(displayPrefs);
+                    updatePrefs({ displayPrefs: saved });
+                  }}
                   onUpdateChatMeta={handleReaderUpdateChatMeta}
                   onToggleNoteLink={(noteId) =>
                     handleReaderToggleNoteLink(splitChat.id, noteId)
@@ -2878,6 +3740,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   onDeleteChat={(c) =>
                     setConfirmDelete({ kind: "chat", chat: c })
                   }
+                  onRequestMoveChat={(c) => setMoveModalChatIds([c.id])}
                   onRequestRepopulate={(c) => {
                     setAppendChat(null);
                     setReimportChat(c);
@@ -3095,6 +3958,39 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       >
                         <Pin className="w-3.5 h-3.5" />
                       </button>
+                      {displayScope.kind === "folder" && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={prefs.folderIncludeNested}
+                          data-no-preview-promote="true"
+                          onClick={() =>
+                            updatePrefs((prev) => ({
+                              ...prev,
+                              folderIncludeNested: !prev.folderIncludeNested,
+                            }))
+                          }
+                          title={
+                            prefs.folderIncludeNested
+                              ? "Showing direct chats and nested sub-folders"
+                              : "Showing direct folder chats only"
+                          }
+                          className="ml-1 h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0 whitespace-nowrap"
+                          style={{
+                            backgroundColor: prefs.folderIncludeNested
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                            borderColor: prefs.folderIncludeNested
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                            color: prefs.folderIncludeNested
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <span>Include Nested</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -3146,7 +4042,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 </div>
               </header>
 
-              {/* Streamlined Search Bar + Quick Switcher + Filter/Sort + Select + Display Switcher */}
+              {/* Streamlined Search Bar + Quick Switcher + Display Properties + Filter/Sort + Select + Display Switcher */}
               <div className="flex flex-wrap items-center gap-2">
                 <div
                   className="flex-1 min-w-[220px] h-8 pl-2.5 pr-1 rounded-lg border flex items-center gap-2"
@@ -3213,11 +4109,119 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   <kbd className="text-[10px] font-mono">⌘K</kbd>
                 </button>
 
+                {/* Display / Card Properties Popover */}
+                <div className="relative" ref={displayPopoverRef}>
+                  <button
+                    type="button"
+                    data-no-preview-promote="true"
+                    onClick={() => {
+                      setFilterPopoverOpen(false);
+                      setDisplayPopoverOpen((v) => !v);
+                    }}
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor:
+                        hiddenPropsCount > 0 || displayPopoverOpen
+                          ? "var(--accent-soft)"
+                          : "var(--bg-surface)",
+                      borderColor:
+                        hiddenPropsCount > 0
+                          ? "var(--accent)"
+                          : "var(--border-subtle)",
+                      color:
+                        hiddenPropsCount > 0
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                    }}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Display</span>
+                    {hiddenPropsCount > 0 && (
+                      <span className="text-[10.5px] font-mono tabular-nums">
+                        ({hiddenPropsCount})
+                      </span>
+                    )}
+                  </button>
+
+                  {displayPopoverOpen && (
+                    <div
+                      data-no-preview-promote="true"
+                      className="absolute right-0 top-full mt-1.5 z-40 w-60 rounded-xl border p-3 space-y-2.5"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span
+                          className="text-[11px] font-semibold uppercase tracking-wider"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Card &amp; Row Properties
+                        </span>
+                        {hiddenPropsCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={resetVisibleProps}
+                            className="text-[11px] hover:underline cursor-pointer"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        {(
+                          [
+                            { key: "model", label: "Model badge" },
+                            { key: "turns", label: "Turn count" },
+                            { key: "folder", label: "Folder" },
+                            { key: "tags", label: "Tags" },
+                            { key: "chatDate", label: "Chat date" },
+                            { key: "updatedAt", label: "Show Updated time" },
+                            { key: "snippet", label: "Snippet preview (Cards)" },
+                            { key: "wrapTitle", label: "Wrap long titles" },
+                          ] as Array<{ key: AiVaultVisiblePropKey; label: string }>
+                        ).map((prop) => {
+                          const on = prefs.visibleProps[prop.key];
+                          return (
+                            <button
+                              key={prop.key}
+                              type="button"
+                              onClick={() => toggleVisibleProp(prop.key)}
+                              className="w-full h-7 px-2 rounded-lg flex items-center justify-between text-xs hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{
+                                color: on
+                                  ? "var(--text-primary)"
+                                  : "var(--text-muted)",
+                              }}
+                            >
+                              <span>{prop.label}</span>
+                              {on && (
+                                <Check
+                                  className="w-3.5 h-3.5"
+                                  style={{ color: "var(--accent)" }}
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Filter, Group & Sort Popover */}
                 <div className="relative" ref={filterPopoverRef}>
                   <button
                     type="button"
-                    onClick={() => setFilterPopoverOpen((v) => !v)}
+                    data-no-preview-promote="true"
+                    onClick={() => {
+                      setDisplayPopoverOpen(false);
+                      setFilterPopoverOpen((v) => !v);
+                    }}
                     className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor:
@@ -3245,6 +4249,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
                   {filterPopoverOpen && (
                     <div
+                      data-no-preview-promote="true"
                       className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl border p-3 space-y-3"
                       style={{
                         backgroundColor: "var(--bg-elevated)",
@@ -3369,22 +4374,58 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         >
                           Sort By
                         </label>
-                        <select
-                          value={prefs.sortKey}
-                          onChange={(e) =>
-                            updatePrefs({ sortKey: e.target.value as AiVaultSortKey })
-                          }
-                          className="w-full h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-canvas)",
-                            borderColor: "var(--border-subtle)",
-                          }}
-                        >
-                          <option value="updated">Recently Updated</option>
-                          <option value="chatDate">Chat Date</option>
-                          <option value="turns">Most Turns</option>
-                          <option value="title">Title (A–Z)</option>
-                        </select>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={prefs.sortKey}
+                            onChange={(e) => {
+                              const nextKey = e.target.value as AiVaultSortKey;
+                              updatePrefs({
+                                sortKey: nextKey,
+                                sortDir:
+                                  nextKey === "title" || nextKey === "custom"
+                                    ? "asc"
+                                    : "desc",
+                              });
+                            }}
+                            className="flex-1 min-w-0 h-8 px-2 rounded-lg border text-xs outline-none cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <option value="updated">Recently Updated</option>
+                            <option value="chatDate">Chat Date</option>
+                            <option value="turns">Turn Count</option>
+                            <option value="title">Title</option>
+                            <option value="custom">Custom Order</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updatePrefs((prev) => ({
+                                ...prev,
+                                sortDir: prev.sortDir === "asc" ? "desc" : "asc",
+                              }))
+                            }
+                            title={
+                              prefs.sortDir === "asc"
+                                ? "Ascending (click to reverse)"
+                                : "Descending (click to reverse)"
+                            }
+                            className="h-8 w-8 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            {prefs.sortDir === "asc" ? (
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </div>
 
                       {activeFilterCount > 0 && (
@@ -3410,6 +4451,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 {prefs.displayMode !== "split" && filteredChats.length > 0 && (
                   <button
                     type="button"
+                    data-no-preview-promote="true"
                     onClick={() => {
                       if (isMultiSelectActive) {
                         setSelectionMode(false);
@@ -3512,160 +4554,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                   </button>
                 </div>
               </div>
-
-              {/* Multi-Select Bulk Action Bar */}
-              {isMultiSelectActive && (
-                <div
-                  className="rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-strong)",
-                  }}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-semibold tabular-nums">
-                      {selectedIds.size} selected
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedIds(
-                          new Set(orderedVisibleChats.map((c) => c.id)),
-                        )
-                      }
-                      className="text-[11px] font-medium hover:underline cursor-pointer"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      Select all ({orderedVisibleChats.length})
-                    </button>
-                    {selectedIds.size > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedIds(new Set())}
-                        className="text-[11px] hover:underline cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <select
-                      value=""
-                      disabled={selectedIds.size === 0}
-                      onChange={(e) => {
-                        const targetFolderId =
-                          e.target.value === "__unfiled__" ? null : e.target.value;
-                        selectedIds.forEach((id) =>
-                          updateAiChat(id, { folderId: targetFolderId }),
-                        );
-                        pushToast(
-                          `Moved ${selectedIds.size} thread${selectedIds.size === 1 ? "" : "s"}`,
-                          "success",
-                        );
-                        setSelectedIds(new Set());
-                        setSelectionMode(false);
-                      }}
-                      aria-label="Move selected threads to folder"
-                      className="h-7 px-2 rounded-lg border text-[11px] outline-none disabled:opacity-40 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <option value="" disabled>
-                        Move to folder...
-                      </option>
-                      <option value="__unfiled__">Unfiled</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {getAiFolderBreadcrumb(folders, f.id)
-                            .map((x) => x.name)
-                            .join(" / ")}
-                        </option>
-                      ))}
-                    </select>
-
-                    <button
-                      type="button"
-                      disabled={selectedIds.size === 0}
-                      onClick={() => {
-                        const nextFav = !allSelectedStarred;
-                        selectedIds.forEach((id) =>
-                          updateAiChat(id, { favorite: nextFav }),
-                        );
-                        pushToast(
-                          nextFav
-                            ? `Starred ${selectedIds.size} threads`
-                            : `Unstarred ${selectedIds.size} threads`,
-                          "success",
-                        );
-                      }}
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <Star
-                        className={`w-3 h-3 ${
-                          allSelectedStarred ? "fill-amber-400 text-amber-400" : ""
-                        }`}
-                      />
-                      <span>{allSelectedStarred ? "Unstar" : "Star"}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={selectedIds.size === 0}
-                      onClick={() => void handleBulkExportMarkdown()}
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--border-subtle)",
-                      }}
-                    >
-                      <Download className="w-3 h-3" />
-                      <span>Export .md</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={selectedIds.size === 0}
-                      onClick={() =>
-                        setConfirmDelete({
-                          kind: "bulk_chats",
-                          chatIds: Array.from(selectedIds),
-                        })
-                      }
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--danger)",
-                      }}
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Delete</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectionMode(false);
-                        setSelectedIds(new Set());
-                        lastSelectedIdRef.current = null;
-                      }}
-                      aria-label="Exit selection mode"
-                      className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
 
               {/* Active Filter Indicators (only shown when active) */}
               {activeFilterCount > 0 && (
@@ -3830,6 +4718,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                       <div
                         key={chat.id}
                         data-no-preview-promote="true"
+                        onTouchStart={(e) => handleCardTouchStart(chat, e)}
+                        onTouchMove={handleCardTouchMove}
+                        onTouchEnd={cancelTouchLongPress}
+                        onTouchCancel={cancelTouchLongPress}
                         onClick={() => setPreviewChatId(chat.id)}
                         onDoubleClick={() =>
                           openChatTab(chat.id, { activate: true, preview: false })
@@ -3839,7 +4731,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                           e.stopPropagation();
                           onOpenContextMenu({ kind: "ai_chat", chat }, e);
                         }}
-                        className="group px-4 py-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                        className="group px-4 py-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] select-none"
                         style={{
                           backgroundColor: isSelected
                             ? "var(--bg-surface)"
@@ -3866,21 +4758,28 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                         </div>
 
                         <div className="flex items-start justify-between gap-2">
-                          <h3
-                            className="text-xs font-semibold leading-snug line-clamp-1"
+                          <TruncatedNoteTitle
+                            as="h3"
+                            title={chat.title || "Untitled AI Chat"}
+                            className="text-xs font-semibold leading-snug"
                             style={{
                               color: isSelected
                                 ? "var(--accent)"
                                 : "var(--text-primary)",
                             }}
-                          >
-                            {chat.title || "Untitled AI Chat"}
-                          </h3>
+                          />
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (
+                                  typeof window !== "undefined" &&
+                                  window.innerWidth < 1024
+                                ) {
+                                  setMobileActionChat(chat);
+                                  return;
+                                }
                                 onOpenContextMenu({ kind: "ai_chat", chat }, e);
                               }}
                               aria-label="Conversation actions"
@@ -4247,21 +5146,230 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                             </div>
                           )}
                           <div
-                            className="border-y divide-y divide-[var(--border-subtle)]"
+                            className="border rounded-xl overflow-hidden"
                             style={{
                               borderColor: "var(--border-subtle)",
                               backgroundColor: "var(--bg-canvas)",
                             }}
                           >
-                            {section.items.map((chat) => {
-                              const idx = runningFlatIdx;
-                              runningFlatIdx += 1;
-                              return renderQuietLedgerRow(chat, idx);
-                            })}
+                            {renderLedgerTableHeader()}
+                            <div className="divide-y divide-[var(--border-subtle)]">
+                              {section.items.map((chat) => {
+                                const idx = runningFlatIdx;
+                                runningFlatIdx += 1;
+                                return renderQuietLedgerRow(chat, idx);
+                              })}
+                            </div>
                           </div>
                         </section>
                       ));
                     })()}
+                  </div>
+                )}
+
+                {/* Floating Sticky Bottom Bulk Action Bar */}
+                {isMultiSelectActive && (
+                  <div
+                    data-no-preview-promote="true"
+                    className="sticky bottom-3 z-30 mx-auto max-w-4xl rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    style={{
+                      backgroundColor: "var(--bg-elevated)",
+                      borderColor: "var(--border-strong)",
+                      boxShadow: "var(--shadow-popover)",
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-semibold tabular-nums">
+                        {selectedIds.size} selected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedIds(
+                            new Set(orderedVisibleChats.map((c) => c.id)),
+                          )
+                        }
+                        className="text-[11px] font-medium hover:underline cursor-pointer"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        Select all ({orderedVisibleChats.length})
+                      </button>
+                      {selectedIds.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedIds(new Set())}
+                          className="text-[11px] hover:underline cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {bulkAddTagOpen ? (
+                        <form
+                          onSubmit={handleBulkAddTag}
+                          className="inline-flex items-center gap-1"
+                        >
+                          <input
+                            type="text"
+                            value={bulkTagDraft}
+                            onChange={(e) => setBulkTagDraft(e.target.value)}
+                            placeholder="tag name..."
+                            autoFocus
+                            className="h-7 w-28 px-2 rounded-lg border text-[11px] outline-none focus:border-[var(--accent)]"
+                            style={{
+                              backgroundColor: "var(--bg-canvas)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          />
+                          <button
+                            type="submit"
+                            disabled={!bulkTagDraft.trim() || selectedIds.size === 0}
+                            className="h-7 px-2 rounded-lg text-[11px] font-semibold disabled:opacity-40 cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--accent)",
+                              color: "var(--accent-fg)",
+                            }}
+                          >
+                            Add
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBulkAddTagOpen(false);
+                              setBulkTagDraft("");
+                            }}
+                            className="h-7 w-6 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={selectedIds.size === 0}
+                          onClick={() => setBulkAddTagOpen(true)}
+                          className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--bg-canvas)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <Tag className="w-3 h-3" />
+                          <span>+ Tag</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={selectedIds.size === 0}
+                        onClick={() => void handleBulkSendToNote()}
+                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <FileText className="w-3 h-3" />
+                        <span>Send to Note</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={selectedIds.size === 0}
+                        onClick={() => {
+                          const nextFav = !allSelectedStarred;
+                          bulkUpdateAiChats(Array.from(selectedIds), {
+                            favorite: nextFav,
+                          });
+                          pushToast(
+                            nextFav
+                              ? `Starred ${selectedIds.size} threads`
+                              : `Unstarred ${selectedIds.size} threads`,
+                            "success",
+                          );
+                        }}
+                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <Star
+                          className={`w-3 h-3 ${
+                            allSelectedStarred ? "fill-amber-400 text-amber-400" : ""
+                          }`}
+                        />
+                        <span>{allSelectedStarred ? "Unstar" : "Star"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={selectedIds.size === 0}
+                        onClick={() => setMoveModalChatIds(Array.from(selectedIds))}
+                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <FolderInput className="w-3 h-3" style={{ color: "var(--accent)" }} />
+                        <span>Move</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={selectedIds.size === 0}
+                        onClick={() => void handleBulkExportMarkdown()}
+                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Export .md</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={selectedIds.size === 0}
+                        onClick={() =>
+                          setConfirmDelete({
+                            kind: "bulk_chats",
+                            chatIds: Array.from(selectedIds),
+                          })
+                        }
+                        className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 cursor-pointer"
+                        style={{
+                          backgroundColor: "var(--bg-canvas)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--danger)",
+                        }}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Delete</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectionMode(false);
+                          setSelectedIds(new Set());
+                          lastSelectedIdRef.current = null;
+                          setBulkAddTagOpen(false);
+                          setBulkTagDraft("");
+                        }}
+                        aria-label="Exit selection mode"
+                        className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -4597,6 +5705,73 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      <AiVaultMoveDestinationModal
+        open={Boolean(moveModalChatIds && moveModalChatIds.length > 0)}
+        chatIds={moveModalChatIds ?? []}
+        chats={chats}
+        folders={folders}
+        onClose={() => setMoveModalChatIds(null)}
+        onMoveToFolder={(ids, targetFolderId) =>
+          handleMoveChatsToFolder(ids, targetFolderId)
+        }
+        onCreateFolder={(name, parentId, icon) =>
+          addAiChatFolder(name, parentId ?? null, icon || "Folder")
+        }
+      />
+
+      <AiVaultMobileActionSheet
+        chat={mobileActionChat}
+        folderName={
+          mobileActionChat?.folderId
+            ? folderById.get(mobileActionChat.folderId)?.name ?? null
+            : null
+        }
+        isSelected={
+          mobileActionChat ? selectedIds.has(mobileActionChat.id) : false
+        }
+        onClose={() => setMobileActionChat(null)}
+        onOpenChat={(chat) =>
+          openChatTab(chat.id, { activate: true, preview: false })
+        }
+        onOpenInNewTab={(chat) =>
+          openChatTab(chat.id, { activate: false, preview: false })
+        }
+        onOpenInSplit={(chat) => handleToggleSplitChat(chat.id)}
+        onToggleStar={(chat) =>
+          updateAiChat(chat.id, { favorite: !chat.favorite })
+        }
+        onMoveChat={(chat) => setMoveModalChatIds([chat.id])}
+        onSendToNote={(chat) => void handleSendChatToNoteFromHome(chat)}
+        onExportMarkdown={(chat) => void handleExportChatMarkdownFromHome(chat)}
+        onToggleSelect={(chat) => {
+          setSelectionMode(true);
+          toggleChatSelection(chat.id, false);
+        }}
+        onDeleteChat={(chat) =>
+          setConfirmDelete({ kind: "chat", chat })
+        }
+      />
+
+      <AiVaultGlobalDisplayModal
+        open={globalDisplayOpen}
+        onClose={() => setGlobalDisplayOpen(false)}
+        initialDisplayPrefs={prefs.displayPrefs}
+        onUpdateDisplayPrefs={(next) => updatePrefs({ displayPrefs: next })}
+      />
+
+      {touchGripDragState && (
+        <div
+          className="fixed z-[100] pointer-events-none px-3 py-1.5 rounded-full text-xs font-semibold shadow-lg -translate-x-1/2 -translate-y-full"
+          style={{
+            left: `${touchGripDragState.clientX}px`,
+            top: `${Math.max(36, touchGripDragState.clientY - 12)}px`,
+            backgroundColor: "var(--accent)",
+            color: "var(--accent-fg)",
+          }}
+        >
+          {touchGripDragState.label}
         </div>
       )}
     </div>

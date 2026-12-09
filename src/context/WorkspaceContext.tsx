@@ -1616,6 +1616,8 @@ interface WorkspaceContextValue {
     },
   ) => AiChatRecord;
   updateAiChat: (id: string, patch: Partial<AiChatRecord>) => void;
+  bulkUpdateAiChats: (chatIds: string[], patch: Partial<AiChatRecord>) => void;
+  reorderAiChats: (sortOrderById: Record<string, number>) => void;
   deleteAiChat: (id: string) => void;
   addAiChatFolder: (
     name: string,
@@ -5052,6 +5054,38 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         aiChats: (prev.aiChats ?? []).map((c) =>
           c.id === id ? { ...c, ...patch, updatedAt: nowIso } : c,
         ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const bulkUpdateAiChats = useCallback(
+    (chatIds: string[], patch: Partial<AiChatRecord>) => {
+      if (chatIds.length === 0) return;
+      const idSet = new Set(chatIds);
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        aiChats: (prev.aiChats ?? []).map((c) =>
+          idSet.has(c.id) ? { ...c, ...patch, updatedAt: nowIso } : c,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const reorderAiChats = useCallback(
+    (sortOrderById: Record<string, number>) => {
+      if (Object.keys(sortOrderById).length === 0) return;
+      mutateWorkspace((prev) => ({
+        ...prev,
+        aiChats: (prev.aiChats ?? []).map((c) => {
+          const nextOrder = sortOrderById[c.id];
+          if (typeof nextOrder !== "number" || c.sortOrder === nextOrder) {
+            return c;
+          }
+          return { ...c, sortOrder: nextOrder };
+        }),
       }));
     },
     [mutateWorkspace],
@@ -11965,6 +11999,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       reorderNoteEntries,
       addAiChat,
       updateAiChat,
+      bulkUpdateAiChats,
+      reorderAiChats,
       deleteAiChat,
       addAiChatFolder,
       updateAiChatFolder,
@@ -12189,6 +12225,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       reorderNoteEntries,
       addAiChat,
       updateAiChat,
+      bulkUpdateAiChats,
+      reorderAiChats,
       deleteAiChat,
       addAiChatFolder,
       updateAiChatFolder,

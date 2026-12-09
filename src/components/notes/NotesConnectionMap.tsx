@@ -69,6 +69,7 @@ interface NotesConnectionMapProps {
   onJumpToCrossViewBacklink?: (backlink: CrossViewBacklink) => void;
   onCloseDesktop: () => void;
   onCloseMobile: () => void;
+  embedded?: boolean;
 }
 
 export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
@@ -91,6 +92,7 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
   onJumpToCrossViewBacklink,
   onCloseDesktop,
   onCloseMobile,
+  embedded = false,
 }) => {
   const { workspace } = useWorkspace();
   const [scope, setScope] = useState<ConnectionMapScope>("active");
@@ -436,21 +438,78 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
       className="h-full flex flex-col"
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
-      {/* Header */}
-      <div
-        className="h-12 px-3 flex items-center justify-between gap-2 border-b shrink-0"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <Network className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
-          <span className="text-xs font-semibold truncate">Connections</span>
-        </div>
+      {/* Header (omitted when embedded inside unified NotesReaderInspector) */}
+      {!embedded ? (
+        <div
+          className="h-12 px-3 flex items-center justify-between gap-2 border-b shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Network className="w-4 h-4 shrink-0" style={{ color: "var(--accent)" }} />
+            <span className="text-xs font-semibold truncate">Connections</span>
+          </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Mode Switcher */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Mode Switcher */}
+            <div
+              className="inline-flex items-center p-0.5 rounded-lg border"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => onModeChange("tree")}
+                className="px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: mode === "tree" ? "var(--bg-surface)" : "transparent",
+                  color: mode === "tree" ? "var(--text-primary)" : "var(--text-muted)",
+                }}
+              >
+                Tree
+              </button>
+              <button
+                type="button"
+                onClick={() => onModeChange("graph")}
+                className="px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: mode === "graph" ? "var(--bg-surface)" : "transparent",
+                  color: mode === "graph" ? "var(--text-primary)" : "var(--text-muted)",
+                }}
+              >
+                Graph
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={isMobile ? onCloseMobile : onCloseDesktop}
+              aria-label="Close connection map"
+              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <span
+            className="text-[11px] font-medium truncate"
+            style={{ color: "var(--text-muted)" }}
+          >
+            View
+          </span>
           <div
             className="inline-flex items-center p-0.5 rounded-lg border"
             style={{
@@ -461,7 +520,7 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
             <button
               type="button"
               onClick={() => onModeChange("tree")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+              className="px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
               style={{
                 backgroundColor: mode === "tree" ? "var(--bg-surface)" : "transparent",
                 color: mode === "tree" ? "var(--text-primary)" : "var(--text-muted)",
@@ -472,7 +531,7 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
             <button
               type="button"
               onClick={() => onModeChange("graph")}
-              className="px-2 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+              className="px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
               style={{
                 backgroundColor: mode === "graph" ? "var(--bg-surface)" : "transparent",
                 color: mode === "graph" ? "var(--text-primary)" : "var(--text-muted)",
@@ -481,18 +540,8 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
               Graph
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={isMobile ? onCloseMobile : onCloseDesktop}
-            aria-label="Close connection map"
-            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
-      </div>
+      )}
 
       {/* Controls Strip: Scope + Focus Picker + Relationship Layer Filters + Link Note */}
       <div
@@ -1225,6 +1274,10 @@ export const NotesConnectionMap: React.FC<NotesConnectionMapProps> = ({
       )}
     </div>
   );
+
+  if (embedded) {
+    return panelBody(false);
+  }
 
   return (
     <>

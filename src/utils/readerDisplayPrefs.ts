@@ -20,6 +20,10 @@ export interface ReaderDisplayPrefs {
 export const NOTES_DISPLAY_PREFS_STORAGE_KEY = "kanso_notes_display_prefs_v1";
 export const NOTES_DISPLAY_PREFS_SYNC_EVENT =
   "kanso:notes-display-prefs-change";
+export const AI_VAULT_DISPLAY_PREFS_STORAGE_KEY =
+  "kanso_ai_vault_display_prefs_v1";
+export const AI_VAULT_DISPLAY_PREFS_SYNC_EVENT =
+  "kanso:ai-vault-display-prefs-change";
 
 export const DEFAULT_AI_VAULT_DISPLAY_PREFS: ReaderDisplayPrefs = {
   fontFamily: "sans",
@@ -201,6 +205,99 @@ export function saveNotesDisplayPrefs(prefs: ReaderDisplayPrefs): ReaderDisplayP
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent<ReaderDisplayPrefs>(NOTES_DISPLAY_PREFS_SYNC_EVENT, {
+        detail: sanitized,
+      }),
+    );
+  }
+  return sanitized;
+}
+
+export function loadAiVaultDisplayPrefs(
+  fallback?: Partial<ReaderDisplayPrefs> | null,
+): ReaderDisplayPrefs {
+  const base = fallback
+    ? sanitizeReaderDisplayPrefs(fallback, DEFAULT_AI_VAULT_DISPLAY_PREFS)
+    : { ...DEFAULT_AI_VAULT_DISPLAY_PREFS };
+  try {
+    const raw = localStorage.getItem(AI_VAULT_DISPLAY_PREFS_STORAGE_KEY);
+    if (!raw) return base;
+    return sanitizeReaderDisplayPrefs(
+      JSON.parse(raw) as Partial<ReaderDisplayPrefs>,
+      base,
+    );
+  } catch {
+    return base;
+  }
+}
+
+export function saveAiVaultDisplayPrefs(
+  prefs: ReaderDisplayPrefs,
+): ReaderDisplayPrefs {
+  const sanitized = sanitizeReaderDisplayPrefs(
+    prefs,
+    DEFAULT_AI_VAULT_DISPLAY_PREFS,
+  );
+  try {
+    localStorage.setItem(
+      AI_VAULT_DISPLAY_PREFS_STORAGE_KEY,
+      JSON.stringify(sanitized),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<ReaderDisplayPrefs>(AI_VAULT_DISPLAY_PREFS_SYNC_EVENT, {
+        detail: sanitized,
+      }),
+    );
+  }
+  return sanitized;
+}
+
+export interface AiVaultLayoutPrefs {
+  centerThreadInViewport: boolean;
+}
+
+export const AI_VAULT_LAYOUT_PREFS_STORAGE_KEY =
+  "kanso_ai_vault_layout_prefs_v1";
+export const AI_VAULT_LAYOUT_PREFS_SYNC_EVENT =
+  "kanso:ai-vault-layout-prefs-change";
+
+export const DEFAULT_AI_VAULT_LAYOUT_PREFS: AiVaultLayoutPrefs = {
+  centerThreadInViewport: false,
+};
+
+export function loadAiVaultLayoutPrefs(): AiVaultLayoutPrefs {
+  try {
+    const raw = localStorage.getItem(AI_VAULT_LAYOUT_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_AI_VAULT_LAYOUT_PREFS };
+    const parsed = JSON.parse(raw) as Partial<AiVaultLayoutPrefs>;
+    return {
+      centerThreadInViewport: Boolean(parsed?.centerThreadInViewport),
+    };
+  } catch {
+    return { ...DEFAULT_AI_VAULT_LAYOUT_PREFS };
+  }
+}
+
+export function saveAiVaultLayoutPrefs(
+  prefs: AiVaultLayoutPrefs,
+): AiVaultLayoutPrefs {
+  const sanitized: AiVaultLayoutPrefs = {
+    centerThreadInViewport: Boolean(prefs.centerThreadInViewport),
+  };
+  try {
+    localStorage.setItem(
+      AI_VAULT_LAYOUT_PREFS_STORAGE_KEY,
+      JSON.stringify(sanitized),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<AiVaultLayoutPrefs>(AI_VAULT_LAYOUT_PREFS_SYNC_EVENT, {
         detail: sanitized,
       }),
     );

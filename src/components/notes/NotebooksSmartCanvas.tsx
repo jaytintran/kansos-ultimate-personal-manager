@@ -7,9 +7,13 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  ExternalLink,
+  FileText,
+  FolderInput,
   FolderPlus,
   FolderTree,
   LayoutGrid,
+  PanelRight,
   Pencil,
   Plus,
   Search,
@@ -17,12 +21,20 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { DynamicIcon } from "../IconLibrary";
+import { DynamicIcon, NotePageIcon } from "../IconLibrary";
+import { TruncatedNoteTitle } from "./TruncatedNoteTitle";
+import { resolveEntryContent } from "../../lib/bodyStore";
 import { getNotebookAncestorChain } from "../../lib/noteGraphUtils";
 import { formatShortDate } from "../../utils/date";
-import type { NoteNotebook } from "../../types";
+import {
+  buildReaderTypographyStyle,
+  loadNotesDisplayPrefs,
+  NOTES_DISPLAY_PREFS_SYNC_EVENT,
+  type ReaderDisplayPrefs,
+} from "../../utils/readerDisplayPrefs";
+import type { Entry, NoteBodyRecord, NoteNotebook } from "../../types";
 
-export type NotebooksSmartDisplayMode = "hierarchy" | "grid" | "table";
+export type NotebooksSmartDisplayMode = "hierarchy" | "grid" | "table" | "split";
 export type NotebooksSmartSortBy = "order" | "name" | "notes" | "subnotebooks";
 
 const DISPLAY_MODE_STORAGE_KEY = "kanso_notebooks_smart_view_mode_v1";
@@ -53,6 +65,14 @@ interface NotebooksSmartCanvasProps {
   notebookChildrenMap: Map<string, NoteNotebook[]>;
   directNoteCounts: Map<string, number>;
   notebookStatsMap: Map<string, NotebookComputedStats>;
+  allNotes?: Entry[];
+  noteBodiesMap?: Map<string, NoteBodyRecord>;
+  onOpenNote?: (
+    noteId: string,
+    options?: { newTab?: boolean; preview?: boolean },
+  ) => void;
+  onCreateNoteInNotebook?: (notebookId: string | null) => void;
+  onRequestMoveNote?: (note: Entry) => void;
   onOpenNotebook: (notebookId: string) => void;
   onCreateNotebook: (parentId: string | null) => void;
   onEditNotebook: (notebook: NoteNotebook) => void;
@@ -65,6 +85,11 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
   notebookChildrenMap,
   directNoteCounts,
   notebookStatsMap,
+  allNotes = [],
+  noteBodiesMap,
+  onOpenNote,
+  onCreateNoteInNotebook,
+  onRequestMoveNote,
   onOpenNotebook,
   onCreateNotebook,
   onEditNotebook,
@@ -74,7 +99,12 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
     () => {
       try {
         const saved = localStorage.getItem(DISPLAY_MODE_STORAGE_KEY);
-        if (saved === "hierarchy" || saved === "grid" || saved === "table") {
+        if (
+          saved === "hierarchy" ||
+          saved === "grid" ||
+          saved === "table" ||
+          saved === "split"
+        ) {
           return saved;
         }
       } catch {
@@ -104,6 +134,23 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [search, setSearch] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
+  const [splitNotebookId, setSplitNotebookId] = useState<string | null>(null);
+  const [splitNoteId, setSplitNoteId] = useState<string | null>(null);
+  const [splitPreviewHtml, setSplitPreviewHtml] = useState<string>("");
+  const [splitPreviewLoading, setSplitPreviewLoading] = useState(false);
+  const [notesTypoPrefs, setNotesTypoPrefs] = useState<ReaderDisplayPrefs>(
+    loadNotesDisplayPrefs,
+  );
+
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const detail = (e as CustomEvent<ReaderDisplayPrefs>).detail;
+      if (detail) setNotesTypoPrefs(detail);
+    };
+    window.addEventListener(NOTES_DISPLAY_PREFS_SYNC_EVENT, onSync);
+    return () =>
+      window.removeEventListener(NOTES_DISPLAY_PREFS_SYNC_EVENT, onSync);
+  }, []);
 
   useEffect(() => {
     try {
@@ -242,6 +289,98 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
 
   const rootCount = (notebookChildrenMap.get("__root__") || []).length;
   const nestedCount = Math.max(0, notebooks.length - rootCount);
+
+  const orderedTreeNotebooks = useMemo(() => {
+    const ordered: Array<{ nb: NoteNotebook; depth: number }> = [];
+    const seen = new Set<string>();
+    const walk = (items: NoteNotebook[], depth: number) => {
+      for (const nb of items) {
+        if (seen.has(nb.id)) continue;
+        seen.add(nb.id);
+        ordered.push({ nb, depth });
+        const children = sortNotebookList(
+          visibleTreeIds
+            ? (notebookChildrenMap.get(nb.id) || []).filter((c) =>
+                visibleTreeIds.has(c.id),
+              )
+            : notebookChildrenMap.get(nb.id) || [],
+        );
+        walk(children, depth + 1);
+      }
+    };
+    walk(rootNotebooks, 0);
+    return ordered;
+  }, [rootNotebooks, notebookChildrenMap, visibleTreeIds, sortNotebookList]);
+
+  const effectiveSplitNotebook = useMemo(() => {
+    if (splitNotebookId && notebookMap.has(splitNotebookId)) {
+      const found = notebookMap.get(splitNotebookId)!;
+      if (flatFilteredNotebooks.some((n) => n.id === found.id)) {
+        return found;
+      }
+    }
+    return orderedTreeNotebooks[0]?.nb ?? flatFilteredNotebooks[0] ?? null;
+  }, [
+    splitNotebookId,
+    notebookMap,
+    flatFilteredNotebooks,
+    orderedTreeNotebooks,
+  ]);
+
+  const effectiveSplitNotebookNotes = useMemo(() => {
+    if (!effectiveSplitNotebook) return [];
+    return allNotes
+      .filter(
+        (n) =>
+          !n.archived &&
+          n.type === "note" &&
+          n.notebookId === effectiveSplitNotebook.id,
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime(),
+      );
+  }, [allNotes, effectiveSplitNotebook]);
+
+  const effectiveSplitNote = useMemo(() => {
+    if (effectiveSplitNotebookNotes.length === 0) return null;
+    if (splitNoteId) {
+      const match = effectiveSplitNotebookNotes.find((n) => n.id === splitNoteId);
+      if (match) return match;
+    }
+    return effectiveSplitNotebookNotes[0];
+  }, [effectiveSplitNotebookNotes, splitNoteId]);
+
+  useEffect(() => {
+    if (displayMode !== "split" || !effectiveSplitNote) {
+      setSplitPreviewHtml("");
+      setSplitPreviewLoading(false);
+      return;
+    }
+    const cached = noteBodiesMap?.get(effectiveSplitNote.id)?.content;
+    if (typeof cached === "string") {
+      setSplitPreviewHtml(cached);
+      setSplitPreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSplitPreviewLoading(true);
+    void resolveEntryContent(effectiveSplitNote).then((html) => {
+      if (!cancelled) {
+        setSplitPreviewHtml(html);
+        setSplitPreviewLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [displayMode, effectiveSplitNote, noteBodiesMap]);
+
+  const splitTypographyStyle = useMemo(
+    () => buildReaderTypographyStyle(notesTypoPrefs, "notes"),
+    [notesTypoPrefs],
+  );
 
   const renderHierarchyBranch = (
     nb: NoteNotebook,
@@ -634,6 +773,11 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
                   label: "Table",
                   icon: Table2,
                 },
+                {
+                  id: "split",
+                  label: "Inspector",
+                  icon: PanelRight,
+                },
               ] as const
             ).map((mode) => {
               const Icon = mode.icon;
@@ -854,7 +998,7 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
             );
           })}
         </div>
-      ) : (
+      ) : displayMode === "table" ? (
         /* Mode 3: Structured Table View */
         <div
           className="rounded-xl border overflow-hidden"
@@ -1003,7 +1147,411 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
             </table>
           </div>
         </div>
-      )}
+      ) : displayMode === "split" ? (
+        /* Mode 4: Notebook & Reader Inspector Split View */
+        <div
+          className="rounded-xl border overflow-hidden flex flex-col md:flex-row min-h-[520px] h-[calc(100vh-14.5rem)]"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {/* Left Notebook Tree List */}
+          <div
+            className="w-full md:w-[250px] lg:w-[272px] shrink-0 border-b md:border-b-0 md:border-r overflow-y-auto p-2 space-y-0.5 max-h-[220px] md:max-h-none"
+            style={{
+              backgroundColor: "var(--bg-canvas)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {orderedTreeNotebooks.map(({ nb, depth }) => {
+              const isSelected = effectiveSplitNotebook?.id === nb.id;
+              const stats = notebookStatsMap.get(nb.id) ?? {
+                totalNotes: directNoteCounts.get(nb.id) || 0,
+                totalSubNotebooks: (notebookChildrenMap.get(nb.id) || []).length,
+                latestUpdatedMs: 0,
+              };
+              return (
+                <button
+                  key={nb.id}
+                  type="button"
+                  onClick={() => {
+                    setSplitNotebookId(nb.id);
+                    setSplitNoteId(null);
+                  }}
+                  onDoubleClick={() => onOpenNotebook(nb.id)}
+                  className="w-full h-7 pr-2 rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    paddingLeft: `${depth * 14 + 8}px`,
+                    color: isSelected
+                      ? "var(--accent)"
+                      : "var(--text-primary)",
+                  }}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <DynamicIcon
+                      name={resolveNotebookIconName(nb.icon)}
+                      className="w-3.5 h-3.5 shrink-0 opacity-85"
+                      style={{
+                        color: isSelected
+                          ? "var(--accent)"
+                          : "var(--text-muted)",
+                      }}
+                    />
+                    <span className="text-[12.5px] font-normal truncate">
+                      {nb.name}
+                    </span>
+                  </span>
+                  <span
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{
+                      color: isSelected
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                    }}
+                  >
+                    {stats.totalNotes}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right Notebook Inspector + Live Note Reader Preview */}
+          {effectiveSplitNotebook ? (
+            <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+              {/* Notebook Summary Header */}
+              <div
+                className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <DynamicIcon
+                      name={resolveNotebookIconName(effectiveSplitNotebook.icon)}
+                      className="w-4 h-4"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm font-semibold truncate">
+                      {effectiveSplitNotebook.name}
+                    </h2>
+                    <p
+                      className="text-[11px] truncate font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {ancestorPathMap.get(effectiveSplitNotebook.id)
+                        ? `${ancestorPathMap.get(effectiveSplitNotebook.id)} · `
+                        : ""}
+                      {effectiveSplitNotebookNotes.length}{" "}
+                      {effectiveSplitNotebookNotes.length === 1
+                        ? "direct note"
+                        : "direct notes"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onCreateNoteInNotebook && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onCreateNoteInNotebook(effectiveSplitNotebook.id)
+                      }
+                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>New Note</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onCreateNotebook(effectiveSplitNotebook.id)}
+                    title="New sub-notebook"
+                    className="h-7 w-7 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onEditNotebook(effectiveSplitNotebook)}
+                    title="Edit notebook"
+                    className="h-7 w-7 rounded-lg border inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--bg-canvas)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenNotebook(effectiveSplitNotebook.id)}
+                    className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <span>Open Notebook</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Sub-notebooks quick jump strip */}
+              {(notebookChildrenMap.get(effectiveSplitNotebook.id) || [])
+                .length > 0 && (
+                <div
+                  className="px-4 py-2 border-b flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <span
+                    className="text-[10px] font-semibold uppercase tracking-wider shrink-0 mr-1"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Sub-notebooks
+                  </span>
+                  {(notebookChildrenMap.get(effectiveSplitNotebook.id) || []).map(
+                    (child) => (
+                      <button
+                        key={child.id}
+                        type="button"
+                        onClick={() => {
+                          setSplitNotebookId(child.id);
+                          setSplitNoteId(null);
+                        }}
+                        className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 hover:border-[var(--accent)] cursor-pointer shrink-0"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <DynamicIcon
+                          name={resolveNotebookIconName(child.icon)}
+                          className="w-3 h-3 opacity-80"
+                          style={{ color: "var(--accent)" }}
+                        />
+                        <span>{child.name}</span>
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+
+              {/* Split Notes List + Live Note Reader */}
+              <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+                {/* Middle Column: Notes in selected notebook */}
+                <div
+                  className="w-full lg:w-[250px] xl:w-[275px] shrink-0 border-b lg:border-b-0 lg:border-r overflow-y-auto divide-y max-h-[190px] lg:max-h-none"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {effectiveSplitNotebookNotes.length === 0 ? (
+                    <div
+                      className="p-6 text-center space-y-2"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <FileText className="w-5 h-5 mx-auto opacity-45" />
+                      <p className="text-xs">No direct notes in this notebook.</p>
+                    </div>
+                  ) : (
+                    effectiveSplitNotebookNotes.map((n) => {
+                      const active = effectiveSplitNote?.id === n.id;
+                      return (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => setSplitNoteId(n.id)}
+                          onDoubleClick={() =>
+                            onOpenNote?.(n.id, { preview: false })
+                          }
+                          className="w-full px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-start justify-between gap-2"
+                          style={{
+                            borderColor: "var(--border-subtle)",
+                            backgroundColor: active
+                              ? "var(--bg-surface)"
+                              : "transparent",
+                          }}
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <NotePageIcon
+                                icon={n.icon}
+                                className="w-3.5 h-3.5 shrink-0 opacity-80"
+                                style={{
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                                }}
+                              />
+                              <TruncatedNoteTitle
+                                as="span"
+                                title={n.title || "Untitled Note"}
+                                className="text-xs font-medium"
+                                style={{
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                                }}
+                              />
+                            </div>
+                            <div
+                              className="text-[10.5px] font-mono tabular-nums truncate"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {formatShortDate(n.updatedAt || n.createdAt)}
+                              {n.tags && n.tags.length > 0
+                                ? ` · ${n.tags.slice(0, 2).map((t) => `#${t}`).join(" ")}`
+                                : ""}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Right Pane: Live Reader Preview */}
+                <div
+                  className="hidden lg:flex flex-1 min-w-0 flex-col overflow-hidden"
+                  style={{ backgroundColor: "var(--bg-canvas)" }}
+                >
+                  {effectiveSplitNote ? (
+                    <>
+                      <div
+                        className="px-5 py-2.5 border-b flex items-center justify-between gap-3 shrink-0"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <h3 className="font-display text-sm font-semibold truncate">
+                            {effectiveSplitNote.title || "Untitled Note"}
+                          </h3>
+                          <p
+                            className="text-[11px] font-mono tabular-nums truncate"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Updated{" "}
+                            {formatShortDate(
+                              effectiveSplitNote.updatedAt ||
+                                effectiveSplitNote.createdAt,
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onRequestMoveNote && (
+                            <button
+                              type="button"
+                              onClick={() => onRequestMoveNote(effectiveSplitNote)}
+                              className="h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-canvas)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-secondary)",
+                              }}
+                            >
+                              <FolderInput className="w-3 h-3" />
+                              <span>Move</span>
+                            </button>
+                          )}
+                          {onOpenNote && (
+                            <button
+                              type="button"
+                              onClick={(e) =>
+                                onOpenNote(effectiveSplitNote.id, {
+                                  newTab: e.ctrlKey || e.metaKey,
+                                  preview: false,
+                                })
+                              }
+                              className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--accent)",
+                                color: "var(--accent-fg)",
+                              }}
+                            >
+                              <span>Open in Tab</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        data-reader-font={notesTypoPrefs.fontFamily}
+                        style={splitTypographyStyle}
+                        className="kanso-note-canvas flex-1 min-h-0 overflow-y-auto px-6 py-5"
+                      >
+                        <div className="max-w-2xl mx-auto space-y-4">
+                          {splitPreviewLoading ? (
+                            <p
+                              className="text-xs"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Loading note content…
+                            </p>
+                          ) : splitPreviewHtml &&
+                            splitPreviewHtml !== "<p></p>" ? (
+                            <div
+                              className="ProseMirror"
+                              dangerouslySetInnerHTML={{
+                                __html: splitPreviewHtml,
+                              }}
+                            />
+                          ) : (
+                            <p
+                              className="text-xs italic"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Empty page — open in tab to start writing.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div
+                      className="flex-1 flex items-center justify-center p-6 text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Select a note to preview it here.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 };

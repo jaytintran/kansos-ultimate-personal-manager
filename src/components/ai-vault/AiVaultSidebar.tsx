@@ -10,6 +10,7 @@ import {
   PanelLeftClose,
   Pencil,
   Plus,
+  Settings2,
   Star,
   Tag,
   Trash2,
@@ -23,6 +24,7 @@ import type {
   AiVaultScope,
 } from "../../types/aiVault";
 import { NotePageIcon } from "../IconLibrary";
+import { TruncatedNoteTitle } from "../notes/TruncatedNoteTitle";
 import { AI_PLATFORM_META } from "./aiVaultUiUtils";
 
 export type { AiVaultScope };
@@ -72,14 +74,45 @@ interface AiVaultSidebarProps {
     targetId: string,
     position: "before" | "after" | "inside",
   ) => void;
-  onMoveChatToFolder: (chatId: string, folderId: string | null) => void;
+  onMoveChatToFolder: (
+    chatIds: string | string[],
+    folderId: string | null,
+  ) => void;
   onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
   onNewChat?: () => void;
   onOpenImport?: () => void;
+  onOpenDisplaySettings?: () => void;
 }
 
 const FOLDER_DRAG_MIME = "application/x-kanso-ai-folder-id";
 const CHAT_DRAG_MIME = "application/x-kanso-ai-chat-id";
+const CHAT_MULTI_DRAG_MIME = "application/x-kanso-ai-chat-ids";
+
+function extractDroppedChatIds(dt: DataTransfer): string[] {
+  const rawMulti = dt.getData(CHAT_MULTI_DRAG_MIME);
+  if (rawMulti) {
+    try {
+      const parsed = JSON.parse(rawMulti);
+      if (Array.isArray(parsed)) {
+        const clean = parsed.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        );
+        if (clean.length > 0) return clean;
+      }
+    } catch {
+      // fall through to single id
+    }
+  }
+  const single = dt.getData(CHAT_DRAG_MIME);
+  return single ? [single] : [];
+}
+
+function hasDraggedChats(dt: DataTransfer): boolean {
+  return (
+    dt.types.includes(CHAT_DRAG_MIME) ||
+    dt.types.includes(CHAT_MULTI_DRAG_MIME)
+  );
+}
 
 export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   chats,
@@ -103,6 +136,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   onOpenContextMenu,
   onNewChat,
   onOpenImport,
+  onOpenDisplaySettings,
 }) => {
   const [internalExpandedFolders, setInternalExpandedFolders] = useState<
     Record<string, boolean>
@@ -309,6 +343,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
           )}
           <div
             draggable={!isMobile}
+            data-ai-folder-drop-id={folder.id}
             onDragStart={(e) => {
               if (isMobile) return;
               e.dataTransfer.setData(FOLDER_DRAG_MIME, folder.id);
@@ -318,7 +353,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             onDragEnd={clearDrag}
             onDragOver={(e) => {
               if (isMobile) return;
-              const isChat = e.dataTransfer.types.includes(CHAT_DRAG_MIME);
+              const isChat = hasDraggedChats(e.dataTransfer);
               const isFolder = e.dataTransfer.types.includes(FOLDER_DRAG_MIME);
               if (!isChat && !isFolder) return;
               if (isFolder && draggingFolderId === folder.id) return;
@@ -342,11 +377,11 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             }}
             onDrop={(e) => {
               if (isMobile) return;
-              const droppedChatId = e.dataTransfer.getData(CHAT_DRAG_MIME);
-              if (droppedChatId) {
+              const droppedChatIds = extractDroppedChatIds(e.dataTransfer);
+              if (droppedChatIds.length > 0) {
                 e.preventDefault();
                 clearDrag();
-                onMoveChatToFolder(droppedChatId, folder.id);
+                onMoveChatToFolder(droppedChatIds, folder.id);
                 return;
               }
               const draggedFolder =
@@ -426,19 +461,19 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       : "var(--text-muted)",
                 }}
               />
-              <span
+              <TruncatedNoteTitle
+                as="span"
+                title={folder.name}
                 className={`${isMobile ? "text-[13px]" : "text-[12.5px]"} ${
                   active ? "font-normal" : "font-medium"
-                } truncate`}
+                }`}
                 style={{
                   color:
                     active || isDropInside
                       ? "var(--accent)"
                       : "var(--text-secondary)",
                 }}
-              >
-                {folder.name}
-              </span>
+              />
             </button>
 
             <span
@@ -502,6 +537,18 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
           AI Vault
         </span>
         <div className="flex items-center gap-0.5 shrink-0">
+          {onOpenDisplaySettings && (
+            <button
+              type="button"
+              onClick={onOpenDisplaySettings}
+              title="Global Reader Display settings"
+              aria-label="Global Reader Display settings"
+              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           {onOpenImport && (
             <button
               type="button"
@@ -580,18 +627,38 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
           ).map(({ scopeItem, label, count, icon: Icon, allowChatDrop }) => {
             const active =
               isScopeActiveOnCanvas && isSameAiVaultScope(scope, scopeItem);
+            const isDropUnfiled =
+              Boolean(allowChatDrop) &&
+              dropState?.targetId === "__unfiled__" &&
+              dropState.position === "chat-drop";
             return (
               <button
                 key={label}
                 type="button"
+                data-ai-folder-drop-id={allowChatDrop ? "__unfiled__" : undefined}
                 title={`${label} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
                 onClick={(e) => handleScopeClick(e, scopeItem)}
                 onDoubleClick={(e) => handleScopeDoubleClick(e, scopeItem, isMobile)}
                 onDragOver={
                   allowChatDrop && !isMobile
                     ? (e) => {
-                        if (e.dataTransfer.types.includes(CHAT_DRAG_MIME)) {
+                        if (hasDraggedChats(e.dataTransfer)) {
                           e.preventDefault();
+                          setDropState({
+                            targetId: "__unfiled__",
+                            position: "chat-drop",
+                          });
+                        }
+                      }
+                    : undefined
+                }
+                onDragLeave={
+                  allowChatDrop && !isMobile
+                    ? (e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                          setDropState((prev) =>
+                            prev?.targetId === "__unfiled__" ? null : prev,
+                          );
                         }
                       }
                     : undefined
@@ -599,10 +666,11 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                 onDrop={
                   allowChatDrop && !isMobile
                     ? (e) => {
-                        const chatId = e.dataTransfer.getData(CHAT_DRAG_MIME);
-                        if (chatId) {
+                        const droppedIds = extractDroppedChatIds(e.dataTransfer);
+                        if (droppedIds.length > 0) {
                           e.preventDefault();
-                          onMoveChatToFolder(chatId, null);
+                          clearDrag();
+                          onMoveChatToFolder(droppedIds, null);
                         }
                       }
                     : undefined
@@ -613,7 +681,14 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     : "min-h-[28px] px-2 py-1 text-[12.5px]"
                 }`}
                 style={{
-                  color: active ? "var(--accent)" : "var(--text-secondary)",
+                  color:
+                    active || isDropUnfiled
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                  backgroundColor: isDropUnfiled
+                    ? "var(--accent-soft)"
+                    : undefined,
+                  outline: isDropUnfiled ? "1px solid var(--accent)" : undefined,
                 }}
               >
                 <span className="flex items-center gap-2 min-w-0">
@@ -751,13 +826,11 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: dot }}
                         />
-                        <span
-                          className={`truncate ${
-                            active ? "font-normal" : "font-medium"
-                          }`}
-                        >
-                          {m.modelName}
-                        </span>
+                        <TruncatedNoteTitle
+                          as="span"
+                          title={m.modelName}
+                          className={active ? "font-normal" : "font-medium"}
+                        />
                       </span>
                       <span
                         className="text-[11px] font-mono tabular-nums shrink-0"
@@ -853,13 +926,11 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                             color: active ? "var(--accent)" : undefined,
                           }}
                         />
-                        <span
-                          className={`truncate ${
-                            active ? "font-normal" : "font-medium"
-                          }`}
-                        >
-                          {t.topic}
-                        </span>
+                        <TruncatedNoteTitle
+                          as="span"
+                          title={t.topic}
+                          className={active ? "font-normal" : "font-medium"}
+                        />
                       </span>
                       <span
                         className="text-[11px] font-mono tabular-nums shrink-0"
@@ -951,13 +1022,13 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                             color: active ? "var(--accent)" : undefined,
                           }}
                         />
-                        <span
-                          className={`truncate font-mono ${
+                        <TruncatedNoteTitle
+                          as="span"
+                          title={`#${t.tag}`}
+                          className={`font-mono ${
                             active ? "font-normal" : "font-medium"
                           }`}
-                        >
-                          #{t.tag}
-                        </span>
+                        />
                       </span>
                       <span
                         className="text-[11px] font-mono tabular-nums shrink-0"

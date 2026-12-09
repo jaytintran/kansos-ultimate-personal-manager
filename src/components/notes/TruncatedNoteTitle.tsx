@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 
 interface TruncatedNoteTitleProps {
   title: string;
-  as?: "h2" | "span";
+  as?: "h2" | "h3" | "span";
   className?: string;
   style?: React.CSSProperties;
 }

@@ -20,8 +20,8 @@ import {
   ListChecks,
   ListTree,
   MoveHorizontal,
-  Network,
   PanelLeftOpen,
+  PanelRight,
   Pin,
   Plus,
   RotateCcw,
@@ -78,6 +78,12 @@ import {
   type DesktopTocMode,
   type TocHeadingItem,
 } from "./NoteFloatingToc";
+import type { ConnectionMapMode } from "./NotesConnectionMap";
+import {
+  NotesReaderInspector,
+  type NotesInspectorTab,
+} from "./NotesReaderInspector";
+import type { AiChatRecord } from "../../types/aiVault";
 import { ReaderDisplayPopover } from "../ReaderDisplayPopover";
 import {
   buildReaderTypographyStyle,
@@ -165,6 +171,22 @@ interface NoteTabEditorProps {
   contactBodyMap?: Map<string, ContactBodyRecord>;
   sidebarCollapsedDesktop: boolean;
   connOpenDesktop: boolean;
+  connOpenMobile?: boolean;
+  connMode?: ConnectionMapMode;
+  onConnModeChange?: (mode: ConnectionMapMode) => void;
+  inspectorTab?: NotesInspectorTab;
+  onInspectorTabChange?: (tab: NotesInspectorTab) => void;
+  focusedNoteId?: string | null;
+  onFocusNote?: (noteId: string) => void;
+  onUpdateNoteContentById?: (
+    noteId: string,
+    nextHtml: string,
+    targetTitle: string,
+  ) => void;
+  aiChats?: AiChatRecord[];
+  onToggleAiChatLink?: (chatId: string, noteId: string) => void;
+  onJumpToAiChat?: (chatId: string) => void;
+  onRequestMoveNote?: (note: Entry) => void;
   isSplitView?: boolean;
   isSecondaryPane?: boolean;
   canSplit?: boolean;
@@ -178,6 +200,8 @@ interface NoteTabEditorProps {
   onExpandDesktopSidebar: () => void;
   onToggleDesktopConnections: () => void;
   onOpenMobileConnections: () => void;
+  onCloseDesktopConnections?: () => void;
+  onCloseMobileConnections?: () => void;
   onOpenNoteTab: (
     noteId: string,
     options?: { newTab?: boolean; preview?: boolean },
@@ -228,6 +252,18 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   contactBodyMap,
   sidebarCollapsedDesktop,
   connOpenDesktop,
+  connOpenMobile = false,
+  connMode = "tree",
+  onConnModeChange,
+  inspectorTab = "outline",
+  onInspectorTabChange,
+  focusedNoteId,
+  onFocusNote,
+  onUpdateNoteContentById,
+  aiChats = [],
+  onToggleAiChatLink,
+  onJumpToAiChat,
+  onRequestMoveNote,
   isSplitView = false,
   isSecondaryPane = false,
   canSplit = false,
@@ -241,6 +277,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onExpandDesktopSidebar,
   onToggleDesktopConnections,
   onOpenMobileConnections,
+  onCloseDesktopConnections,
+  onCloseMobileConnections,
   onOpenNoteTab,
   onJumpToBrowserScope,
   onCanvasInteract,
@@ -1058,7 +1096,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     };
   }, [syncScrollSpy]);
 
-  const hasDesktopTocRail = tocHeadings.length >= 3 && tocVisibleDesktop;
+  const hasDesktopTocRail =
+    tocHeadings.length >= 3 && tocVisibleDesktop && !connOpenDesktop;
 
   // Keep centered reading prose at max-w-3xl while wide (5+ col) tables smoothly break out into free side gutters
   useEffect(() => {
@@ -1296,7 +1335,11 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
 
   return (
     <div
-      className="flex-1 min-h-0 flex flex-col overflow-hidden"
+      className="flex-1 min-h-0 flex overflow-hidden"
+      style={{ backgroundColor: "var(--bg-canvas)" }}
+    >
+    <div
+      className="flex-1 min-w-0 flex flex-col overflow-hidden"
       style={{ backgroundColor: "var(--bg-canvas)" }}
       onCompositionStart={() => {
         isComposingRef.current = true;
@@ -1704,7 +1747,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             </button>
           )}
 
-          {/* Connection Map Toggle */}
+          {/* Unified Reader Inspector Toggle (Outline & Connections) */}
           {!isSecondaryPane && (
             <>
               <button
@@ -1713,8 +1756,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 aria-pressed={connOpenDesktop}
                 title={
                   connOpenDesktop
-                    ? "Hide connection map"
-                    : "Show connection map (Tree & Graph)"
+                    ? "Hide Reader Inspector"
+                    : "Show Reader Inspector (Outline & Connections)"
                 }
                 className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                 style={{
@@ -1729,15 +1772,15 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     : "var(--text-secondary)",
                 }}
               >
-                <Network className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">Connections</span>
+                <PanelRight className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">Inspector</span>
               </button>
 
               <button
                 type="button"
                 onClick={onOpenMobileConnections}
-                aria-label="Open connections map"
-                title="Connections map"
+                aria-label="Open Reader Inspector"
+                title="Reader Inspector"
                 className="lg:hidden h-7 w-7 flex items-center justify-center rounded-lg border cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
@@ -1745,7 +1788,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                   color: "var(--text-secondary)",
                 }}
               >
-                <Network className="w-3.5 h-3.5" />
+                <PanelRight className="w-3.5 h-3.5" />
               </button>
             </>
           )}
@@ -2895,7 +2938,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
 
           {pageDisplayPrefs.centerNoteInViewport ? (
             <div className="hidden lg:flex justify-end items-start">
-              {tocVisibleDesktop && (
+              {tocVisibleDesktop && !connOpenDesktop && (
                 <DesktopFloatingToc
                   headings={tocHeadings}
                   activeHeadingId={activeHeadingId}
@@ -2920,7 +2963,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               )}
             </div>
           ) : (
-            tocVisibleDesktop && (
+            tocVisibleDesktop &&
+            !connOpenDesktop && (
               <DesktopFloatingToc
                 headings={tocHeadings}
                 activeHeadingId={activeHeadingId}
@@ -3058,6 +3102,53 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           </div>
         </div>
       )}
+    </div>
+    {!isSecondaryPane && (
+      <NotesReaderInspector
+        isOpenDesktop={connOpenDesktop}
+        isOpenMobile={connOpenMobile}
+        activeTab={inspectorTab}
+        onTabChange={(tab) => onInspectorTabChange?.(tab)}
+        onCloseDesktop={() =>
+          onCloseDesktopConnections
+            ? onCloseDesktopConnections()
+            : onToggleDesktopConnections()
+        }
+        onCloseMobile={() => onCloseMobileConnections?.()}
+        headings={tocHeadings}
+        activeHeadingId={activeHeadingId}
+        isScrolledDown={isScrolledDown}
+        hasSubPagesSection={!note.archived && pageDisplayPrefs.showSubPages}
+        subPagesCount={childSubPages.length}
+        onJumpToHeading={handleJumpToHeading}
+        onJumpToTop={handleJumpToTop}
+        onJumpToSubPages={handleJumpToSubPages}
+        activeNote={note}
+        onRequestMoveNote={onRequestMoveNote}
+        allNotes={allActiveNotes}
+        notebooks={workspace.noteNotebooks || []}
+        focusedNoteId={focusedNoteId ?? note.id}
+        connMode={connMode}
+        onConnModeChange={(m) => onConnModeChange?.(m)}
+        onFocusNote={(nid) => onFocusNote?.(nid)}
+        onOpenNote={(nid, opts) => onOpenNoteTab(nid, opts)}
+        onUpdateNoteContent={(nid, nextHtml, targetTitle) => {
+          if (onUpdateNoteContentById) {
+            onUpdateNoteContentById(nid, nextHtml, targetTitle);
+          } else {
+            updateEntry(nid, { content: nextHtml });
+            pushToast(`Linked "${targetTitle}"`, "success");
+          }
+        }}
+        aiChats={aiChats}
+        onToggleAiChatLink={onToggleAiChatLink}
+        onJumpToAiChat={onJumpToAiChat}
+        entryBodyMap={entryBodyMap}
+        listItemBodyMap={listItemBodyMap}
+        contactBodyMap={contactBodyMap}
+        onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
+      />
+    )}
     </div>
   );
 };

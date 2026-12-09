@@ -14,6 +14,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FolderInput,
   FolderOpen,
   GripVertical,
   Highlighter,
@@ -76,8 +77,12 @@ import {
   wrapQuoteInHtmlWithMark,
 } from "./aiVaultUiUtils";
 import {
+  AI_VAULT_LAYOUT_PREFS_SYNC_EVENT,
   buildReaderTypographyStyle,
   DEFAULT_AI_VAULT_DISPLAY_PREFS,
+  loadAiVaultLayoutPrefs,
+  saveAiVaultLayoutPrefs,
+  type AiVaultLayoutPrefs,
   type ReaderDisplayPrefs,
 } from "../../utils/readerDisplayPrefs";
 import { ReaderDisplayPopover } from "../ReaderDisplayPopover";
@@ -112,6 +117,7 @@ interface AiVaultReaderProps {
     customHtml?: string,
   ) => void;
   onDeleteChat: (chat: AiChatRecord) => void;
+  onRequestMoveChat?: (chat: AiChatRecord) => void;
   onRequestRepopulate: (chat: AiChatRecord) => void;
   onRequestAppendModal: (chat: AiChatRecord) => void;
   onJumpToNote?: (noteId: string) => void;
@@ -169,6 +175,37 @@ function getSplitBlocks(html: string): string[] {
   return lines.map((l) => `<p>${l}</p>`);
 }
 
+const AiVaultReaderViewportWrapper: React.FC<{
+  centerThread: boolean;
+  pageWidth: number;
+  outlineVisible: boolean;
+  outlineMode: AiOutlineMode;
+  children: React.ReactNode;
+}> = ({ centerThread, pageWidth, outlineVisible, outlineMode, children }) => {
+  if (centerThread) {
+    const tocReserve = outlineVisible
+      ? outlineMode === "compact"
+        ? "44px"
+        : "224px"
+      : "0px";
+    return (
+      <div
+        className="kanso-note-center-grid flex flex-col gap-6 lg:gap-x-6 lg:gap-y-0"
+        style={
+          {
+            "--kanso-note-col-max": `${pageWidth}px`,
+            "--kanso-toc-reserve": tocReserve,
+          } as React.CSSProperties
+        }
+      >
+        <div className="hidden lg:block" aria-hidden="true" />
+        {children}
+      </div>
+    );
+  }
+  return <div className="flex items-start justify-center gap-6">{children}</div>;
+};
+
 export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   chat,
   folders,
@@ -191,6 +228,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onToggleBookLink,
   onSendToNote,
   onDeleteChat,
+  onRequestMoveChat,
   onRequestRepopulate,
   onRequestAppendModal,
   onJumpToNote,
@@ -211,6 +249,9 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onSelectScope,
   onCanvasInteract,
 }) => {
+  const onCanvasInteractRef = useRef(onCanvasInteract);
+  onCanvasInteractRef.current = onCanvasInteract;
+
   const [body, setBody] = useState<AiChatBodyRecord | null>(null);
   const [bodyLoaded, setBodyLoaded] = useState(false);
 
@@ -255,6 +296,71 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   const toolbarContainerRef = useRef<HTMLDivElement | null>(null);
   const [activeOutlineId, setActiveOutlineId] = useState<string | null>(null);
   const [isScrolledDown, setIsScrolledDown] = useState(false);
+
+  const [layoutPrefs, setLayoutPrefs] = useState<AiVaultLayoutPrefs>(
+    loadAiVaultLayoutPrefs,
+  );
+  const centerThreadInViewport = layoutPrefs.centerThreadInViewport;
+
+  useEffect(() => {
+    const onLayoutSync = (e: Event) => {
+      const detail = (e as CustomEvent<AiVaultLayoutPrefs>).detail;
+      if (detail) setLayoutPrefs(detail);
+    };
+    window.addEventListener(AI_VAULT_LAYOUT_PREFS_SYNC_EVENT, onLayoutSync);
+    return () =>
+      window.removeEventListener(
+        AI_VAULT_LAYOUT_PREFS_SYNC_EVENT,
+        onLayoutSync,
+      );
+  }, []);
+
+  const AiVaultCenterThreadToggle = () => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={centerThreadInViewport}
+      onClick={() => {
+        const saved = saveAiVaultLayoutPrefs({
+          centerThreadInViewport: !centerThreadInViewport,
+        });
+        setLayoutPrefs(saved);
+      }}
+      className="w-full flex items-center justify-between gap-2 py-1 px-1 rounded-md text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+    >
+      <div className="min-w-0">
+        <div
+          className="text-[11px] font-medium"
+          style={{ color: "var(--text-primary)" }}
+        >
+          Center thread in viewport
+        </div>
+        <div
+          className="text-[10px] leading-tight"
+          style={{ color: "var(--text-muted)" }}
+        >
+          Keep centered even with Outline open
+        </div>
+      </div>
+      <span
+        className="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors"
+        style={{
+          backgroundColor: centerThreadInViewport
+            ? "var(--accent)"
+            : "var(--bg-surface-subtle)",
+          borderColor: centerThreadInViewport
+            ? "var(--accent)"
+            : "var(--border-subtle)",
+        }}
+      >
+        <span
+          className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white shadow-xs transition-transform ${
+            centerThreadInViewport ? "translate-x-[14px]" : "translate-x-[2px]"
+          }`}
+        />
+      </span>
+    </button>
+  );
 
   const loadBody = useCallback(async () => {
     const rec = await aiVaultDb.getBody(chat.id);
@@ -366,6 +472,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       void aiVaultDb.saveBody(nextBody);
       emitSyncBodyDirty("ai", chat.id);
       if (syncMeta) {
+        onCanvasInteractRef.current?.();
         onUpdateChatMeta(chat.id, {
           turnCount: nextTurns.length,
           annotationCount: nextAnnotations.length,
@@ -1271,26 +1378,29 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 if (isOpen) setMoreMenuOpen(false);
               }}
               extraFooter={
-                turns.length > 0 ? (
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleAllCollapsed("collapse-prompts")}
-                      className="text-[11px] hover:underline cursor-pointer"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Collapse prompts
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleAllCollapsed("expand")}
-                      className="text-[11px] hover:underline cursor-pointer"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      Expand all
-                    </button>
-                  </div>
-                ) : undefined
+                <div className="space-y-2">
+                  <AiVaultCenterThreadToggle />
+                  {turns.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+                      <button
+                        type="button"
+                        onClick={() => toggleAllCollapsed("collapse-prompts")}
+                        className="text-[11px] hover:underline cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        Collapse prompts
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleAllCollapsed("expand")}
+                        className="text-[11px] hover:underline cursor-pointer"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        Expand all
+                      </button>
+                    </div>
+                  )}
+                </div>
               }
             />
 
@@ -1354,6 +1464,20 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                     boxShadow: "var(--shadow-popover)",
                   }}
                 >
+                  {onRequestMoveChat && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onRequestMoveChat(chat);
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                    >
+                      <FolderInput className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                      <span>Move to Folder…</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -1482,7 +1606,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         {/* Scrollable Editorial Reader Canvas + Floating Compact Outline */}
         <div
           ref={scrollContainerRef}
-          onMouseDownCapture={() => onCanvasInteract?.()}
+          onPointerDownCapture={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('[data-no-preview-promote="true"]')) return;
+            onCanvasInteract?.();
+          }}
           onClick={() => {
             if (activeTurnId) {
               clearActiveTurnEditor();
@@ -1490,9 +1618,16 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
           }}
           className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-10 py-6 relative"
         >
-          <div className="flex items-start justify-center gap-6">
+          <AiVaultReaderViewportWrapper
+            centerThread={centerThreadInViewport}
+            pageWidth={displayPrefs.pageWidth}
+            outlineVisible={!inspectorOpenDesktop && turns.length > 0}
+            outlineMode={outlineMode}
+          >
             <div
-              className="kanso-ai-reader-surface w-full transition-[max-width] duration-200"
+              className={`kanso-ai-reader-surface w-full transition-[max-width] duration-200 ${
+                centerThreadInViewport ? "min-w-0" : ""
+              }`}
               style={{
                 maxWidth: `${displayPrefs.pageWidth}px`,
                 ...readerTypographyStyle,
@@ -1607,27 +1742,44 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
 
                   <span aria-hidden="true">·</span>
 
-                  {/* Inline Folder Picker */}
-                  <label className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer">
-                    <FolderOpen className="w-3 h-3 opacity-70" />
-                    <select
-                      value={chat.folderId || ""}
-                      onChange={(e) =>
-                        onUpdateChatMeta(chat.id, {
-                          folderId: e.target.value || null,
-                        })
-                      }
-                      className="bg-transparent text-xs outline-none cursor-pointer"
+                  {/* Inline Folder Picker Button -> Move Destination Modal */}
+                  {onRequestMoveChat ? (
+                    <button
+                      type="button"
+                      onClick={() => onRequestMoveChat(chat)}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
                       style={{ color: "var(--text-secondary)" }}
+                      title="Move conversation to folder"
                     >
-                      <option value="">Unfiled</option>
-                      {folders.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      <FolderOpen className="w-3 h-3 opacity-75" />
+                      <span>
+                        {folderBreadcrumb.length > 0
+                          ? folderBreadcrumb.map((f) => f.name).join(" / ")
+                          : "Unfiled"}
+                      </span>
+                    </button>
+                  ) : (
+                    <label className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer">
+                      <FolderOpen className="w-3 h-3 opacity-70" />
+                      <select
+                        value={chat.folderId || ""}
+                        onChange={(e) =>
+                          onUpdateChatMeta(chat.id, {
+                            folderId: e.target.value || null,
+                          })
+                        }
+                        className="bg-transparent text-xs outline-none cursor-pointer"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <option value="">Unfiled</option>
+                        {folders.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
 
                   <span aria-hidden="true">·</span>
 
@@ -2531,7 +2683,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 onJumpToTop={jumpToTop}
               />
             )}
-          </div>
+          </AiVaultReaderViewportWrapper>
         </div>
 
         {/* Tiptap Floating Formatting Toolbar when a turn editor is focused */}

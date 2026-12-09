@@ -795,12 +795,19 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
 
               <button
                 type="button"
-                onClick={() => setSubPanel('ai_folder')}
+                onClick={() => {
+                  if (aiHandlers?.requestMoveChat) {
+                    aiHandlers.requestMoveChat(freshAiChat);
+                    onClose();
+                    return;
+                  }
+                  setSubPanel('ai_folder');
+                }}
                 className={btnCls}
                 style={{ color: 'var(--text-primary)' }}
               >
                 <FolderOpen className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
-                <span>Move to Folder</span>
+                <span>Move to Folder…</span>
               </button>
 
               <button

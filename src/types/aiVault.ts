@@ -115,6 +115,7 @@ export interface AiVaultContextHandlers {
   sendChatToNote: (chat: AiChatRecord) => void;
   exportChatMarkdown: (chat: AiChatRecord) => void;
   copyChatMarkdown: (chat: AiChatRecord) => void;
+  requestMoveChat?: (chat: AiChatRecord) => void;
   requestDeleteChat: (chat: AiChatRecord) => void;
   selectScope: (scope: AiVaultScope) => void;
   createFolder: (parentId: string | null) => void;

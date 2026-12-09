@@ -116,6 +116,7 @@ interface AiVaultTabStripProps {
   ) => void;
   onNewChat: () => void;
   onToggleSplitChat?: (chatId: string) => void;
+  onDropChatsToFolder?: (chatIds: string[], folderId: string | null) => void;
 }
 
 type OrderedAiTabItem =
@@ -161,6 +162,34 @@ function buildScopeEntry(
 }
 
 const TAB_DRAG_MIME = "application/x-kanso-ai-tab-id";
+const CHAT_DRAG_MIME = "application/x-kanso-ai-chat-id";
+const CHAT_MULTI_DRAG_MIME = "application/x-kanso-ai-chat-ids";
+
+function hasDraggedChats(dt: DataTransfer): boolean {
+  return (
+    dt.types.includes(CHAT_DRAG_MIME) ||
+    dt.types.includes(CHAT_MULTI_DRAG_MIME)
+  );
+}
+
+function extractDroppedChatIds(dt: DataTransfer): string[] {
+  const rawMulti = dt.getData(CHAT_MULTI_DRAG_MIME);
+  if (rawMulti) {
+    try {
+      const parsed = JSON.parse(rawMulti);
+      if (Array.isArray(parsed)) {
+        const clean = parsed.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        );
+        if (clean.length > 0) return clean;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  const single = dt.getData(CHAT_DRAG_MIME);
+  return single ? [single] : [];
+}
 
 export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
   pinnedScopeKeys,
@@ -181,6 +210,7 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
   onReorderTabs,
   onNewChat,
   onToggleSplitChat,
+  onDropChatsToFolder,
 }) => {
   const pinnedScopes = useMemo<PinnedScopeEntry[]>(() => {
     const entries: PinnedScopeEntry[] = [];
@@ -260,6 +290,7 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
     tabId: string;
     position: "before" | "after";
   } | null>(null);
+  const [chatDropTabKey, setChatDropTabKey] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<
     | { kind: "chat"; chatId: string; x: number; y: number }
     | { kind: "scope"; tabKey: string; label: string; x: number; y: number }
@@ -320,6 +351,7 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
     activeDragIdRef.current = null;
     setDraggingId(null);
     setDropTarget(null);
+    setChatDropTabKey(null);
   }, []);
 
   useEffect(() => {
@@ -496,6 +528,12 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                 const entry = item.scope;
                 const isPreview = item.isPreview;
                 const isActive = !isWorkspaceActive && activeTabKey === entry.tabKey;
+                const acceptsChatDrop =
+                  Boolean(onDropChatsToFolder) &&
+                  (entry.scope.kind === "folder" ||
+                    entry.scope.kind === "unfiled");
+                const isChatDropTarget =
+                  acceptsChatDrop && chatDropTabKey === entry.tabKey;
 
                 return (
                   <React.Fragment key={entry.tabKey}>
@@ -509,6 +547,47 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                       }}
                       role="tab"
                       aria-selected={isActive}
+                      onDragOver={
+                        acceptsChatDrop
+                          ? (e) => {
+                              if (!hasDraggedChats(e.dataTransfer)) return;
+                              e.preventDefault();
+                              setChatDropTabKey(entry.tabKey);
+                            }
+                          : undefined
+                      }
+                      onDragLeave={
+                        acceptsChatDrop
+                          ? (e) => {
+                              if (
+                                !e.currentTarget.contains(
+                                  e.relatedTarget as Node,
+                                )
+                              ) {
+                                setChatDropTabKey((prev) =>
+                                  prev === entry.tabKey ? null : prev,
+                                );
+                              }
+                            }
+                          : undefined
+                      }
+                      onDrop={
+                        acceptsChatDrop
+                          ? (e) => {
+                              const droppedIds = extractDroppedChatIds(
+                                e.dataTransfer,
+                              );
+                              setChatDropTabKey(null);
+                              if (droppedIds.length === 0) return;
+                              e.preventDefault();
+                              const targetFolderId =
+                                entry.scope.kind === "folder"
+                                  ? entry.scope.folderId
+                                  : null;
+                              onDropChatsToFolder?.(droppedIds, targetFolderId);
+                            }
+                          : undefined
+                      }
                       onContextMenu={(e) =>
                         openContextMenuAt(e, {
                           kind: "scope",
@@ -523,25 +602,30 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                         }
                       }}
                       className={`relative group h-9 lg:h-8 max-w-[180px] min-w-[96px] pl-2.5 pr-1.5 rounded-t-md inline-flex items-center gap-1.5 text-xs transition-colors shrink-0 border-t border-x ${
-                        isActive
-                          ? `bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
-                              isPreview ? "font-normal" : "font-medium"
-                            } border-[var(--border-subtle)] -mb-px`
-                          : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
+                        isChatDropTarget
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]"
+                          : isActive
+                            ? `bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
+                                isPreview ? "font-normal" : "font-medium"
+                              } border-[var(--border-subtle)] -mb-px`
+                            : "bg-transparent text-[var(--text-secondary)] border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]/70"
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => {
+                          if (isActive && isPreview) {
+                            onPromotePreviewTab?.(entry.tabKey);
+                            return;
+                          }
                           onSelectTab(entry.tabKey);
-                          if (isPreview) onPromotePreviewTab?.(entry.tabKey);
                         }}
                         onDoubleClick={() => {
                           if (isPreview) onPromotePreviewTab?.(entry.tabKey);
                         }}
                         title={
                           isPreview
-                            ? `Preview: ${entry.label} (Click to keep open)`
+                            ? `Preview: ${entry.label} (Click again or double-click to keep open)`
                             : `Pinned scope: ${entry.label}`
                         }
                         className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
@@ -682,8 +766,11 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        if (isActive && isPreview) {
+                          onPromotePreviewTab?.(chat.id);
+                          return;
+                        }
                         onSelectTab(chat.id);
-                        if (isPreview) onPromotePreviewTab?.(chat.id);
                       }}
                       onDoubleClick={() => {
                         if (isPreview) onPromotePreviewTab?.(chat.id);
@@ -691,7 +778,7 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                       className="flex-1 min-w-0 h-full inline-flex items-center gap-1.5 text-left cursor-pointer"
                       title={
                         isPreview
-                          ? `Preview: ${label} (Click to keep open)`
+                          ? `Preview: ${label} (Click again or double-click to keep open)`
                           : isSplit
                             ? `${label} (Split Pane)`
                             : `${label}${chat.model ? ` · ${chat.model}` : ""}`
