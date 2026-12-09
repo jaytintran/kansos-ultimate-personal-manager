@@ -1927,7 +1927,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           data-reader-font={displayPrefs.fontFamily}
           data-unify-content={pageDisplayPrefs.unifyPastedStyles ? "true" : "false"}
           data-page-style={pageDisplayPrefs.pageStyle}
-          onPointerDown={(e) => {
+          onPointerDownCapture={(e) => {
             const target = e.target as HTMLElement | null;
             if (
               target?.closest(

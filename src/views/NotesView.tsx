@@ -4145,6 +4145,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onOpenMobileConnections={() => setMobileConnOpen(true)}
                 onOpenNoteTab={handleOpenNoteById}
                 onJumpToBrowserScope={handleJumpToBrowserScope}
+                onCanvasInteract={() => promoteNotesPreviewTab(activeTabNote.id)}
                 onCreateNoteTab={handleCreateNoteDirect}
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}
@@ -4178,6 +4179,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onOpenMobileConnections={() => setMobileConnOpen(true)}
                 onOpenNoteTab={handleOpenNoteById}
                 onJumpToBrowserScope={handleJumpToBrowserScope}
+                onCanvasInteract={() => promoteNotesPreviewTab(splitTabNote.id)}
                 onCreateNoteTab={handleCreateNoteDirect}
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}
@@ -4217,6 +4219,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               onOpenMobileConnections={() => setMobileConnOpen(true)}
                 onOpenNoteTab={handleOpenNoteById}
                 onJumpToBrowserScope={handleJumpToBrowserScope}
+                onCanvasInteract={() => promoteNotesPreviewTab(activeTabNote.id)}
                 onCreateNoteTab={handleCreateNoteDirect}
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}

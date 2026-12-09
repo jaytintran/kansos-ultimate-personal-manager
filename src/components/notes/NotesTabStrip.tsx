@@ -632,6 +632,10 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                       <button
                         type="button"
                         onClick={() => {
+                          if (isActive && isPreview) {
+                            onPromotePreviewTab?.(item.tabKey);
+                            return;
+                          }
                           onSelectTab(item.tabKey);
                         }}
                         onDoubleClick={() => {
@@ -639,7 +643,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                         }}
                         title={
                           isPreview
-                            ? `Preview: ${item.label} (Double-click to keep open)`
+                            ? `Preview: ${item.label} (Click again to keep open)`
                             : `Pinned ${item.kind === "smart" ? "view" : "notebook"}: ${item.label}`
                         }
                         className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
@@ -798,6 +802,10 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        if (isActive && isPreview) {
+                          onPromotePreviewTab?.(note.id);
+                          return;
+                        }
                         onSelectTab(note.id);
                       }}
                       onDoubleClick={() => {
@@ -805,7 +813,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                       }}
                       title={
                         isPreview
-                          ? `Preview: ${label} (Double-click to keep open)`
+                          ? `Preview: ${label} (Click again to keep open)`
                           : isSplit
                             ? `${label} (Split Pane)`
                             : label
