@@ -4317,7 +4317,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             }}
                           >
                             <span>All statuses</span>
-                            <span className="font-mono text-[11px] opacity-70">
+                            <span className="tabular-nums text-[11px] opacity-70">
                               {scopeItemsAll.length}
                             </span>
                           </button>
@@ -4356,7 +4356,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   />
                                   <span className="truncate">{sm.label}</span>
                                 </span>
-                                <span className="font-mono text-[11px] opacity-70">
+                                <span className="tabular-nums text-[11px] opacity-70">
                                   {scopeStatusCounts[st]}
                                 </span>
                               </button>
@@ -4471,7 +4471,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                               }}
                             >
                               <span>All tags</span>
-                              <span className="font-mono text-[11px] opacity-70">
+                              <span className="tabular-nums text-[11px] opacity-70">
                                 {scopeUniqueTags.length}
                               </span>
                             </button>
@@ -4548,7 +4548,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <SlidersHorizontal className="w-3.5 h-3.5" />
                   <span>Display</span>
                   {activeMobileFilterCount > 0 && (
-                    <span className="font-mono text-[11px]">
+                    <span className="tabular-nums text-[11px]">
                       {activeMobileFilterCount}
                     </span>
                   )}
@@ -5280,7 +5280,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     }}
                   >
                     <span>Notes</span>
-                    <span className="font-mono text-[11px] opacity-75">
+                    <span className="tabular-nums text-[11px] opacity-75">
                       {linkedNotes.length}
                     </span>
                   </button>
@@ -5305,7 +5305,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     }}
                   >
                     <span>Events</span>
-                    <span className="font-mono text-[11px] opacity-75">
+                    <span className="tabular-nums text-[11px] opacity-75">
                       {linkedEvents.length}
                     </span>
                   </button>

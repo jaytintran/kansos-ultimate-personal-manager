@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import {
   Check,
   ChevronDown,
-  ChevronRight,
   FileText,
   Heading1,
+  LayoutGrid,
   RotateCcw,
   Terminal,
   Type,
@@ -30,101 +30,93 @@ interface TypographySettingsPanelProps {
   embedded?: boolean;
 }
 
-type SubSectionKey = "display" | "notes" | "mono";
-
-function FontOptionGrid<TId extends string>({
-  options,
-  activeId,
-  inheritedStack,
-  onSelect,
-}: {
+interface FontDropdownRowProps<TId extends string> {
+  id: string;
+  icon: React.ComponentType<{
+    className?: string;
+    style?: React.CSSProperties;
+  }>;
+  title: string;
+  description: string;
   options: FontOption<TId>[];
   activeId: TId;
-  inheritedStack?: string;
-  onSelect: (id: TId) => void;
-}) {
+  activeStack: string;
+  onChange: (id: TId) => void;
+}
+
+function FontDropdownRow<TId extends string>({
+  id,
+  icon: Icon,
+  title,
+  description,
+  options,
+  activeId,
+  activeStack,
+  onChange,
+}: FontDropdownRowProps<TId>) {
+  const activeOption = options.find((o) => o.id === activeId) ?? options[0];
+
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-      {options.map((opt) => {
-        const active = activeId === opt.id;
-        const previewFamily =
-          opt.cssStack === "inherit" && inheritedStack
-            ? inheritedStack
-            : opt.cssStack;
-        return (
-          <button
-            key={opt.id}
-            type="button"
-            onClick={() => onSelect(opt.id)}
-            className="min-h-[44px] flex items-start justify-between gap-2.5 p-3 sm:p-2.5 rounded-xl border text-left transition-colors cursor-pointer"
-            style={{
-              backgroundColor: active
-                ? "var(--accent-soft)"
-                : "var(--bg-surface)",
-              borderColor: active ? "var(--accent)" : "var(--border-subtle)",
-            }}
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-3">
+      <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+        <div
+          className="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 sm:mt-0"
+          style={{
+            backgroundColor: "var(--bg-surface-subtle)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <Icon className="w-4 h-4" style={{ color: "var(--accent)" }} />
+        </div>
+        <div className="min-w-0">
+          <label
+            htmlFor={id}
+            className="block text-xs font-semibold cursor-pointer"
+            style={{ color: "var(--text-primary)" }}
           >
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span
-                  className="text-[13px] font-semibold leading-tight"
-                  style={{
-                    fontFamily: previewFamily,
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {opt.label}
-                </span>
-                {opt.badge && (
-                  <span
-                    className="px-1.5 py-0.5 rounded text-[9px] font-medium leading-none"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      color: "var(--text-muted)",
-                    }}
-                  >
-                    {opt.badge}
-                  </span>
-                )}
-              </div>
-              <div
-                className="text-[10.5px] mt-0.5 line-clamp-1"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {opt.category} · {opt.description}
-              </div>
-              <div
-                className="text-[11.5px] mt-1.5 truncate"
-                style={{
-                  fontFamily: previewFamily,
-                  color: "var(--text-secondary)",
-                }}
-              >
-                {opt.sample}
-              </div>
-            </div>
-            <div className="shrink-0 flex flex-col items-end gap-1 pt-0.5">
-              <span
-                className="text-[11px] font-semibold px-1.5 py-0.5 rounded border"
-                style={{
-                  fontFamily: previewFamily,
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: active ? "var(--accent)" : "var(--text-secondary)",
-                }}
-              >
-                Aa
-              </span>
-              {active && (
-                <Check
-                  className="w-3.5 h-3.5"
-                  style={{ color: "var(--accent)" }}
-                />
-              )}
-            </div>
-          </button>
-        );
-      })}
+            {title}
+          </label>
+          <div
+            className="text-[11px] leading-snug truncate"
+            style={{ color: "var(--text-muted)" }}
+          >
+            {description}
+          </div>
+        </div>
+      </div>
+
+      <div className="relative shrink-0 sm:w-56">
+        <select
+          id={id}
+          value={activeId}
+          onChange={(e) => onChange(e.target.value as TId)}
+          className="w-full min-h-[38px] appearance-none rounded-lg border pl-3 pr-8 py-1.5 text-xs font-medium outline-none transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] focus:border-[var(--accent)]"
+          style={{
+            fontFamily: activeStack,
+            backgroundColor: "var(--bg-surface-subtle)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-primary)",
+          }}
+          title={`${activeOption.label} — ${activeOption.description}`}
+        >
+          {options.map((opt) => (
+            <option
+              key={opt.id}
+              value={opt.id}
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                color: "var(--text-primary)",
+              }}
+            >
+              {opt.label} ({opt.category})
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
+          style={{ color: "var(--text-muted)" }}
+        />
+      </div>
     </div>
   );
 }
@@ -132,10 +124,6 @@ function FontOptionGrid<TId extends string>({
 export const TypographySettingsPanel: React.FC<
   TypographySettingsPanelProps
 > = ({ settings, onUpdateSettings, embedded = false }) => {
-  const [openSection, setOpenSection] = useState<SubSectionKey | null>(
-    "display",
-  );
-
   const resolved = useMemo(
     () => resolveWorkspaceFontStacks(settings),
     [settings],
@@ -156,15 +144,9 @@ export const TypographySettingsPanel: React.FC<
     });
   };
 
-  const toggleSection = (key: SubSectionKey) => {
-    setOpenSection((prev) => (prev === key ? null : key));
-  };
-
   return (
     <div
-      className={
-        embedded ? "space-y-4" : "space-y-4 pt-4 border-t"
-      }
+      className={embedded ? "space-y-4" : "space-y-4 pt-4 border-t"}
       style={embedded ? undefined : { borderColor: "var(--border-subtle)" }}
     >
       {/* Header */}
@@ -172,11 +154,13 @@ export const TypographySettingsPanel: React.FC<
         <div>
           <div className="flex items-center gap-1.5">
             <Type className="w-4 h-4" style={{ color: "var(--accent)" }} />
-            <div className="text-sm font-semibold">Typography & Fonts</div>
+            <div className="font-display text-sm font-semibold">
+              Typography &amp; Fonts
+            </div>
           </div>
           <div className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-            Switch the primary font across the app, or tailor headings, notes,
-            and monospace numbers separately.
+            Choose a curated pairing or customize Interface, Headings, Notes,
+            and Code separately.
           </div>
         </div>
         {!isDefaultTypography && (
@@ -203,7 +187,7 @@ export const TypographySettingsPanel: React.FC<
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <span
             className="text-[10px] font-semibold uppercase tracking-wider"
             style={{ color: "var(--text-muted)" }}
@@ -211,15 +195,16 @@ export const TypographySettingsPanel: React.FC<
             Live Specimen
           </span>
           <span
-            className="text-[11px] tabular-nums"
+            className="text-[11px] font-medium tabular-nums"
             style={{
-              fontFamily: resolved.monoStack,
+              fontFamily: resolved.bodyStack,
               color: "var(--accent)",
             }}
           >
             08:30 AM · 14/20 · $1,240.50
           </span>
         </div>
+
         <div
           className="text-base font-bold leading-snug"
           style={{
@@ -227,8 +212,9 @@ export const TypographySettingsPanel: React.FC<
             color: "var(--text-primary)",
           }}
         >
-          Morning Review & Quiet Reading
+          Morning Review &amp; Quiet Reading
         </div>
+
         <div
           className="text-xs leading-relaxed"
           style={{
@@ -236,35 +222,48 @@ export const TypographySettingsPanel: React.FC<
             color: "var(--text-secondary)",
           }}
         >
-          App UI text across Focus, Timeline, Lists, Contacts, and Finance
-          renders in {resolved.bodyOption.label}.
+          UI text, counters, and finance figures render in{" "}
+          {resolved.bodyOption.label}.
         </div>
+
         <div
-          className="text-xs italic pt-1 border-t"
-          style={{
-            fontFamily: resolved.notesStack,
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
+          className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t"
+          style={{ borderColor: "var(--border-subtle)" }}
         >
-          “Notes & Journal canvas: write clearly without visual friction.”
+          <span
+            className="text-xs italic"
+            style={{
+              fontFamily: resolved.notesStack,
+              color: "var(--text-secondary)",
+            }}
+          >
+            “Notes canvas: write without friction.”
+          </span>
+          <code
+            className="text-[11px] px-1.5 py-0.5 rounded border"
+            style={{
+              fontFamily: resolved.monoStack,
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            const focus = calm();
+          </code>
         </div>
       </div>
 
-      {/* Recommended Pairings — Clean Visual Pairing Cards */}
+      {/* 4 Curated Pairing Presets */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div
             className="text-xs font-semibold"
             style={{ color: "var(--text-secondary)" }}
           >
-            Visual Font Pairings
+            Curated Pairings
           </div>
-          <span
-            className="text-[11px]"
-            style={{ color: "var(--text-muted)" }}
-          >
-            1-tap curated sets
+          <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            1-tap sets
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -304,10 +303,12 @@ export const TypographySettingsPanel: React.FC<
                 }}
               >
                 <div className="flex items-center justify-between gap-2 w-full">
-                  <span className="text-xs font-semibold">{preset.name}</span>
+                  <span className="font-display text-xs font-semibold">
+                    {preset.name}
+                  </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span
-                      className="text-[10px] px-1.5 py-0.5 rounded border tabular-nums"
+                      className="text-[10px] px-1.5 py-0.5 rounded border"
                       style={{
                         fontFamily: presetResolved.monoStack,
                         backgroundColor: "var(--bg-surface-subtle)",
@@ -317,7 +318,7 @@ export const TypographySettingsPanel: React.FC<
                           : "var(--text-secondary)",
                       }}
                     >
-                      08:30
+                      {"</>"}
                     </span>
                     {active && (
                       <Check
@@ -351,9 +352,14 @@ export const TypographySettingsPanel: React.FC<
                       color: "var(--text-secondary)",
                     }}
                   >
-                    {presetResolved.displayOption.label} ·{" "}
                     {presetResolved.bodyOption.label} ·{" "}
-                    {presetResolved.notesOption.label}
+                    {presetResolved.displayOption.id === "match"
+                      ? "Unified"
+                      : presetResolved.displayOption.label}{" "}
+                    ·{" "}
+                    {presetResolved.notesOption.id === "match"
+                      ? "Unified"
+                      : presetResolved.notesOption.label}
                   </div>
                 </div>
               </button>
@@ -362,265 +368,68 @@ export const TypographySettingsPanel: React.FC<
         </div>
       </div>
 
-      {/* Primary App Font */}
+      {/* 4 Compact Font Slot Dropdowns */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div
-            className="text-xs font-semibold"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            App Interface Font (Entire Workspace)
-          </div>
-          <span
-            className="text-[11px] font-medium"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {resolved.bodyOption.label}
-          </span>
-        </div>
-        <FontOptionGrid
-          options={APP_FONT_OPTIONS}
-          activeId={resolved.fontBody}
-          onSelect={(fontBody) => onUpdateSettings({ fontBody })}
-        />
-      </div>
-
-      {/* Dedicated Sub-Settings for Specialized Parts */}
-      <div className="space-y-2">
-        <div>
-          <div
-            className="text-xs font-semibold"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            Part-Specific Typography Overrides
-          </div>
-          <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-            Customize areas of Kanso that use distinct font families
-            independently from the main UI font.
-          </div>
-        </div>
-
-        {/* 1. Headings & Display */}
         <div
-          className="rounded-xl border overflow-hidden"
+          className="text-xs font-semibold"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          Custom Font Slots
+        </div>
+        <div
+          className="rounded-xl border divide-y overflow-hidden"
           style={{
             borderColor: "var(--border-subtle)",
             backgroundColor: "var(--bg-surface)",
           }}
         >
-          <button
-            type="button"
-            onClick={() => toggleSection("display")}
-            className="min-h-[48px] sm:min-h-0 w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Heading1
-                className="w-4 h-4 shrink-0"
-                style={{ color: "var(--accent)" }}
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold">Headings & Titles</div>
-                <div
-                  className="text-[10.5px] truncate"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  View headers, section headings (H1–H3), and note titles
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span
-                className="px-2 py-0.5 rounded-md text-[11px] font-medium border"
-                style={{
-                  fontFamily: resolved.displayStack,
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                {resolved.displayOption.label}
-              </span>
-              {openSection === "display" ? (
-                <ChevronDown
-                  className="w-4 h-4"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              ) : (
-                <ChevronRight
-                  className="w-4 h-4"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              )}
-            </div>
-          </button>
-          {openSection === "display" && (
-            <div
-              className="p-3 border-t"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-surface-subtle)",
-              }}
-            >
-              <FontOptionGrid
-                options={DISPLAY_FONT_OPTIONS}
-                activeId={resolved.fontDisplay}
-                inheritedStack={resolved.bodyStack}
-                onSelect={(fontDisplay) => onUpdateSettings({ fontDisplay })}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* 2. Notes & Writing Canvas */}
-        <div
-          className="rounded-xl border overflow-hidden"
-          style={{
-            borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--bg-surface)",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => toggleSection("notes")}
-            className="min-h-[48px] sm:min-h-0 w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <FileText
-                className="w-4 h-4 shrink-0"
-                style={{ color: "var(--accent)" }}
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold">
-                  Notes & Journal Canvas
-                </div>
-                <div
-                  className="text-[10.5px] truncate"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Long-form body font inside the rich Notes editor
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span
-                className="px-2 py-0.5 rounded-md text-[11px] font-medium border"
-                style={{
-                  fontFamily: resolved.notesStack,
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                {resolved.notesOption.label}
-              </span>
-              {openSection === "notes" ? (
-                <ChevronDown
-                  className="w-4 h-4"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              ) : (
-                <ChevronRight
-                  className="w-4 h-4"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              )}
-            </div>
-          </button>
-          {openSection === "notes" && (
-            <div
-              className="p-3 border-t"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-surface-subtle)",
-              }}
-            >
-              <FontOptionGrid
-                options={NOTES_FONT_OPTIONS}
-                activeId={resolved.fontNotes}
-                inheritedStack={resolved.bodyStack}
-                onSelect={(fontNotes) => onUpdateSettings({ fontNotes })}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* 3. Monospace, Timestamps & Numerals */}
-        <div
-          className="rounded-xl border overflow-hidden"
-          style={{
-            borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--bg-surface)",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => toggleSection("mono")}
-            className="min-h-[48px] sm:min-h-0 w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Terminal
-                className="w-4 h-4 shrink-0"
-                style={{ color: "var(--accent)" }}
-              />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold">
-                  Code, Timestamps & Numerals
-                </div>
-                <div
-                  className="text-[10.5px] truncate"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Timeline clocks, finance numbers, counters, and code blocks
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span
-                className="px-2 py-0.5 rounded-md text-[11px] font-medium border tabular-nums"
-                style={{
-                  fontFamily: resolved.monoStack,
-                  backgroundColor: "var(--bg-surface-subtle)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                {resolved.monoOption.label}
-              </span>
-              {openSection === "mono" ? (
-                <ChevronDown
-                  className="w-4 h-4"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              ) : (
-                <ChevronRight
-                  className="w-4 h-4"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              )}
-            </div>
-          </button>
-          {openSection === "mono" && (
-            <div
-              className="p-3 border-t"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-surface-subtle)",
-              }}
-            >
-              <FontOptionGrid
-                options={MONO_FONT_OPTIONS}
-                activeId={resolved.fontMono}
-                onSelect={(fontMono) => onUpdateSettings({ fontMono })}
-              />
-            </div>
-          )}
+          <FontDropdownRow
+            id="kanso-font-body-select"
+            icon={LayoutGrid}
+            title="App Interface"
+            description="Buttons, sidebars, lists, finance & tabular numbers"
+            options={APP_FONT_OPTIONS}
+            activeId={resolved.fontBody}
+            activeStack={resolved.bodyStack}
+            onChange={(fontBody) => onUpdateSettings({ fontBody })}
+          />
+          <FontDropdownRow
+            id="kanso-font-display-select"
+            icon={Heading1}
+            title="Headings & Titles"
+            description="View headers, modals, card titles & H1–H4"
+            options={DISPLAY_FONT_OPTIONS}
+            activeId={resolved.fontDisplay}
+            activeStack={resolved.displayStack}
+            onChange={(fontDisplay) => onUpdateSettings({ fontDisplay })}
+          />
+          <FontDropdownRow
+            id="kanso-font-notes-select"
+            icon={FileText}
+            title="Notes & Journal"
+            description="Default writing font inside the Notes canvas"
+            options={NOTES_FONT_OPTIONS}
+            activeId={resolved.fontNotes}
+            activeStack={resolved.notesStack}
+            onChange={(fontNotes) => onUpdateSettings({ fontNotes })}
+          />
+          <FontDropdownRow
+            id="kanso-font-mono-select"
+            icon={Terminal}
+            title="Code & Snippets"
+            description="Code blocks, inline code & math expressions"
+            options={MONO_FONT_OPTIONS}
+            activeId={resolved.fontMono}
+            activeStack={resolved.monoStack}
+            onChange={(fontMono) => onUpdateSettings({ fontMono })}
+          />
         </div>
       </div>
 
       <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-        Note: Inside Library Reader Studio, EPUB/book prose continues using your
-        per-book typography setting from the reader toolbar, while code snippets
-        follow your monospace font above.
+        EPUB Reader keeps its own per-book font picker inside the reader
+        toolbar, while Reader titles and code blocks follow your workspace
+        settings above.
       </div>
     </div>
   );

@@ -259,7 +259,8 @@
    ========================================================================== */
 
 @layer base {
-  html {
+  html,
+  body {
     font-family: var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif);
     background-color: var(--bg-canvas);
     color: var(--text-primary);
@@ -272,22 +273,26 @@
     letter-spacing: 0.006em;
   }
 
-  h1, h2, h3, .font-display {
+  h1, h2, h3, h4, .font-display {
     font-family: var(--kanso-font-display, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif);
     text-wrap: balance;
   }
 
-  .font-mono,
+  code,
+  kbd,
+  samp,
+  pre,
+  .font-mono {
+    font-family: var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
+  }
+
   time,
   .tabular-nums {
-    font-family: var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
     font-variant-numeric: tabular-nums;
   }
 
   body {
     margin: 0;
-    background-color: var(--bg-canvas);
-    color: var(--text-primary);
     min-height: 100dvh;
     overflow-x: hidden;
   }
@@ -349,7 +354,7 @@
 }
 
 .kanso-tiptap.font-serif-editorial .ProseMirror {
-  font-family: 'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif;
+  font-family: var(--kanso-font-serif, 'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif);
 }
 
 .kanso-tiptap.font-mono-tabular .ProseMirror {
@@ -392,6 +397,15 @@
   margin-top: 1.1rem;
   margin-bottom: 0.35rem;
   letter-spacing: -0.01em;
+}
+
+.kanso-tiptap .ProseMirror h4 {
+  font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+  margin-top: 0.95rem;
+  margin-bottom: 0.3rem;
 }
 
 .kanso-tiptap .ProseMirror > h1:first-child,
@@ -706,7 +720,8 @@
 
 .kanso-table-cards-meta {
   font-size: 0.7rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
@@ -772,7 +787,8 @@
 .kanso-table-card-index {
   font-size: 0.6875rem;
   font-weight: 600;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
@@ -1389,8 +1405,9 @@ div[data-type="column"]:focus-within,
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
-.font-mono-tabular {
-  font-family: var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
+.font-mono-tabular,
+.font-mono.tabular-nums {
+  font-family: var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2403,7 +2420,7 @@ mark[data-annotation-id].kanso-mark-active {
 
 .kanso-ai-reader-surface .kanso-ai-prose h1,
 .kanso-ai-reader-surface .kanso-tiptap .ProseMirror h1 {
-  font-family: var(--kanso-reader-font-family, inherit);
+  font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
   font-size: calc(var(--kanso-reader-font-size, 16px) * 1.35 * var(--kanso-reader-heading-scale, 1));
   font-weight: var(--kanso-reader-heading-weight, 700);
   margin-top: calc(1.25rem * var(--kanso-reader-heading-top, 1));
@@ -2412,7 +2429,7 @@ mark[data-annotation-id].kanso-mark-active {
 
 .kanso-ai-reader-surface .kanso-ai-prose h2,
 .kanso-ai-reader-surface .kanso-tiptap .ProseMirror h2 {
-  font-family: var(--kanso-reader-font-family, inherit);
+  font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
   font-size: calc(var(--kanso-reader-font-size, 16px) * 1.15 * var(--kanso-reader-heading-scale, 1));
   font-weight: var(--kanso-reader-heading-weight, 700);
   margin-top: calc(1.1rem * var(--kanso-reader-heading-top, 1));
@@ -2421,11 +2438,25 @@ mark[data-annotation-id].kanso-mark-active {
 
 .kanso-ai-reader-surface .kanso-ai-prose h3,
 .kanso-ai-reader-surface .kanso-tiptap .ProseMirror h3 {
-  font-family: var(--kanso-reader-font-family, inherit);
+  font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
   font-size: calc(var(--kanso-reader-font-size, 16px) * 1.03 * var(--kanso-reader-heading-scale, 1));
   font-weight: var(--kanso-reader-heading-weight, 600);
   margin-top: calc(0.9rem * var(--kanso-reader-heading-top, 1));
   margin-bottom: calc(0.35rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-ai-reader-surface .kanso-ai-prose h4,
+.kanso-ai-reader-surface .kanso-tiptap .ProseMirror h4 {
+  font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
+  font-size: calc(var(--kanso-reader-font-size, 16px) * 0.96 * var(--kanso-reader-heading-scale, 1));
+  font-weight: var(--kanso-reader-heading-weight, 600);
+  margin-top: calc(0.8rem * var(--kanso-reader-heading-top, 1));
+  margin-bottom: calc(0.3rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-ai-reader-surface[data-reader-font="mono"] .kanso-ai-prose :is(h1, h2, h3, h4),
+.kanso-ai-reader-surface[data-reader-font="mono"] .kanso-tiptap .ProseMirror :is(h1, h2, h3, h4) {
+  font-family: var(--kanso-reader-font-family, inherit);
 }
 
 .kanso-ai-reader-surface .kanso-ai-prose > h1:first-child,
@@ -2474,12 +2505,14 @@ mark[data-annotation-id].kanso-mark-active {
   letter-spacing: var(--kanso-reader-letter-spacing, 0em);
 }
 
-.kanso-note-editor-surface[data-reader-font="serif"] .kanso-notion-editor .ProseMirror h1,
-.kanso-note-editor-surface[data-reader-font="serif"] .kanso-notion-editor .ProseMirror h2,
-.kanso-note-editor-surface[data-reader-font="serif"] .kanso-notion-editor .ProseMirror h3,
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror :is(h1, h2, h3, h4) {
+  font-family: var(--kanso-font-display, 'Plus Jakarta Sans', sans-serif);
+}
+
 .kanso-note-editor-surface[data-reader-font="mono"] .kanso-notion-editor .ProseMirror h1,
 .kanso-note-editor-surface[data-reader-font="mono"] .kanso-notion-editor .ProseMirror h2,
-.kanso-note-editor-surface[data-reader-font="mono"] .kanso-notion-editor .ProseMirror h3 {
+.kanso-note-editor-surface[data-reader-font="mono"] .kanso-notion-editor .ProseMirror h3,
+.kanso-note-editor-surface[data-reader-font="mono"] .kanso-notion-editor .ProseMirror h4 {
   font-family: var(--kanso-reader-font-family, inherit);
 }
 
@@ -2499,6 +2532,12 @@ mark[data-annotation-id].kanso-mark-active {
   font-size: calc(var(--kanso-reader-font-size, 16px) * 1.225 * var(--kanso-reader-heading-scale, 1));
   font-weight: var(--kanso-reader-heading-weight, 700);
   margin-top: calc(1.35rem * var(--kanso-reader-heading-top, 1));
+}
+
+.kanso-note-editor-surface .kanso-notion-editor .ProseMirror h4 {
+  font-size: calc(var(--kanso-reader-font-size, 16px) * 1.08 * var(--kanso-reader-heading-scale, 1));
+  font-weight: var(--kanso-reader-heading-weight, 600);
+  margin-top: calc(1.1rem * var(--kanso-reader-heading-top, 1));
 }
 
 .kanso-note-editor-surface .kanso-notion-editor .ProseMirror > h1:first-child,
@@ -2522,8 +2561,13 @@ mark[data-annotation-id].kanso-mark-active {
   margin-bottom: var(--kanso-reader-para-gap, 0.65rem);
 }
 
-.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div, h1, h2, h3, h4, h5, h6, strong, em, u, s, td, th):not([data-wiki-link]):not(.kanso-note-link):not(.kanso-web-link):not(.kanso-search-hit):not(code):not(pre):not(code *):not(pre *) {
+.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div, strong, em, u, s, td, th):not([data-wiki-link]):not(.kanso-note-link):not(.kanso-web-link):not(.kanso-search-hit):not(h1 *):not(h2 *):not(h3 *):not(h4 *):not(code):not(pre):not(code *):not(pre *) {
   font-family: inherit !important;
+  line-height: inherit !important;
+  letter-spacing: inherit !important;
+}
+
+.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
   line-height: inherit !important;
   letter-spacing: inherit !important;
 }

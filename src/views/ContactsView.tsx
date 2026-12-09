@@ -711,7 +711,7 @@ export const ContactsView: React.FC = () => {
                 style={{ color: "var(--text-muted)" }}
               />
               <div>
-                <p className="text-sm font-semibold">
+                <p className="font-display text-sm font-semibold">
                   {contacts.length === 0
                     ? "Your personal CRM is ready"
                     : "No contacts match this view"}

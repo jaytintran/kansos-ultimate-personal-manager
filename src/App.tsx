@@ -3199,7 +3199,7 @@ const KansoShell: React.FC = () => {
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span
-                            className="text-sm font-semibold leading-tight"
+                            className="font-display text-sm font-semibold leading-tight"
                             style={{
                               color: active
                                 ? "var(--accent)"
@@ -3267,7 +3267,7 @@ const KansoShell: React.FC = () => {
                     </div>
                     <div>
                       <div
-                        className="text-sm font-semibold leading-tight"
+                        className="font-display text-sm font-semibold leading-tight"
                         style={{
                           color: active
                             ? "var(--accent)"
@@ -3499,7 +3499,7 @@ const KansoShell: React.FC = () => {
                     />
                   </span>
                   <span className="text-left min-w-0">
-                    <span className="block text-[15px] font-semibold leading-tight">
+                    <span className="block font-display text-[15px] font-semibold leading-tight">
                       Settings
                     </span>
                     <span

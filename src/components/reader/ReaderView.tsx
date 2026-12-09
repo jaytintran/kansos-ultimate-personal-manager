@@ -1542,7 +1542,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
           {/* Center: Book Title & Subtitle */}
           <div className="min-w-0 flex-1 text-center px-1">
-            <div className="font-serif-editorial text-sm font-semibold leading-tight text-[var(--text-primary)] truncate">
+            <div className="font-display text-sm font-semibold leading-tight text-[var(--text-primary)] truncate">
               {book.title}
             </div>
             {book.subtitle?.trim() && (
@@ -1875,7 +1875,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               ) : (
                 <AlertCircle className="w-6 h-6 text-[var(--danger)] mx-auto" />
               )}
-              <h2 className="font-serif-editorial text-lg font-semibold text-[var(--text-primary)]">
+              <h2 className="font-display text-lg font-semibold text-[var(--text-primary)]">
                 {missingReason === "not-on-device"
                   ? "Book file not downloaded on this device"
                   : "Unable to open book"}

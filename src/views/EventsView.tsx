@@ -668,7 +668,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
               <Filter className="w-3.5 h-3.5" />
               <span>Filter &amp; Sort</span>
               {activeFilterCount > 0 && (
-                <span className="font-mono text-[11px]">
+                <span className="tabular-nums text-[11px]">
                   ({activeFilterCount})
                 </span>
               )}

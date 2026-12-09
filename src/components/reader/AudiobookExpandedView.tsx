@@ -178,7 +178,7 @@ export const AudiobookExpandedView: React.FC<AudiobookExpandedViewProps> = ({
           </div>
 
           <div className="min-w-0 flex-1 lg:flex-none lg:text-center">
-            <h2 className="font-serif-editorial text-lg lg:text-2xl font-semibold text-[var(--text-primary)] leading-snug line-clamp-2">
+            <h2 className="font-display text-lg lg:text-2xl font-semibold text-[var(--text-primary)] leading-snug line-clamp-2">
               {book.title}
             </h2>
             <p className="text-xs lg:text-sm text-[var(--text-secondary)] truncate mt-1">

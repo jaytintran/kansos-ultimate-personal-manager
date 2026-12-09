@@ -57,7 +57,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
             <div className="min-w-0">
               {title && (
-                <h2 className="font-serif-editorial text-base font-semibold text-[var(--text-primary)] truncate">
+                <h2 className="font-display text-base font-semibold text-[var(--text-primary)] truncate">
                   {title}
                 </h2>
               )}

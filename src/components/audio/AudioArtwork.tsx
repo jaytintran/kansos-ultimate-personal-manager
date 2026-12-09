@@ -79,7 +79,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
             <>
               <div className="space-y-1">
                 <p
-                  className={`font-serif-editorial font-semibold leading-snug line-clamp-2 ${
+                  className={`font-display font-semibold leading-snug line-clamp-2 ${
                     size === "lg" ? "text-base" : "text-xs"
                   }`}
                 >
@@ -130,7 +130,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
                   {format}
                 </span>
                 <p
-                  className={`font-serif-editorial font-semibold leading-snug line-clamp-2 my-auto ${
+                  className={`font-display font-semibold leading-snug line-clamp-2 my-auto ${
                     size === "lg" ? "text-base" : "text-xs"
                   }`}
                 >
@@ -184,7 +184,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
             }`}
           >
             <p
-              className={`font-semibold tracking-tight leading-tight line-clamp-2 ${
+              className={`font-display font-semibold tracking-tight leading-tight line-clamp-2 ${
                 size === "lg" ? "text-base" : "text-xs"
               }`}
             >
@@ -233,7 +233,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
 
             <div className="my-auto py-1">
               <p
-                className={`font-serif-editorial font-semibold leading-snug line-clamp-2 ${
+                className={`font-display font-semibold leading-snug line-clamp-2 ${
                   size === "lg" ? "text-base" : "text-xs"
                 }`}
               >

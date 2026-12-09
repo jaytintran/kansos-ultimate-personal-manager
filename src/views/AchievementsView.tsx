@@ -587,7 +587,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
             <section key={dayKey} className="space-y-2">
               <div className="flex items-center justify-between px-1">
                 <h2
-                  className="text-xs font-semibold font-mono"
+                  className="text-xs font-semibold"
                   style={{ color: "var(--text-muted)" }}
                 >
                   {formatCompactDayHeading(dayKey)}

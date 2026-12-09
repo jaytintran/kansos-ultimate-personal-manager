@@ -1245,7 +1245,7 @@ export const LanguagesView: React.FC = () => {
                     borderColor: "var(--border-subtle)",
                   }}
                 >
-                  <div className="text-sm font-semibold">
+                  <div className="font-display text-sm font-semibold">
                     No matching language pickups
                   </div>
                   <p className="text-xs" style={{ color: "var(--text-muted)" }}>
@@ -1294,7 +1294,7 @@ export const LanguagesView: React.FC = () => {
                         {/* Top Headword Row */}
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-base font-bold tracking-tight truncate">
+                            <div className="font-display text-base font-bold tracking-tight truncate">
                               {item.term}
                             </div>
                             {item.reading && (

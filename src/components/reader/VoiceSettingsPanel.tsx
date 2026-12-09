@@ -56,7 +56,7 @@ export const VoiceSettingsPanel: React.FC<VoiceSettingsPanelProps> = ({
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="font-serif-editorial text-sm font-semibold text-[var(--text-primary)]">
+          <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
             Offline Narrator &amp; Voice
           </h3>
           <p className="text-[11px] text-[var(--text-muted)] mt-0.5">

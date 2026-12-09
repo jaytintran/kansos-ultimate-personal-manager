@@ -83,7 +83,7 @@ export const BookCover: React.FC<BookCoverProps> = React.memo(({
             <>
               <div className="space-y-2">
                 <p
-                  className={`font-serif-editorial font-semibold leading-snug line-clamp-3 ${
+                  className={`font-display font-semibold leading-snug line-clamp-3 ${
                     size === "lg" ? "text-lg" : "text-sm"
                   }`}
                 >
@@ -144,7 +144,7 @@ export const BookCover: React.FC<BookCoverProps> = React.memo(({
             )}
             {size !== "sm" && (
               <p
-                className={`font-serif-editorial font-semibold leading-snug line-clamp-4 my-auto ${
+                className={`font-display font-semibold leading-snug line-clamp-4 my-auto ${
                   size === "lg" ? "text-lg" : "text-[13px]"
                 }`}
               >
@@ -202,7 +202,7 @@ export const BookCover: React.FC<BookCoverProps> = React.memo(({
             }`}
           >
             <p
-              className={`font-semibold tracking-tight leading-tight line-clamp-4 ${
+              className={`font-display font-semibold tracking-tight leading-tight line-clamp-4 ${
                 size === "lg" ? "text-lg" : "text-[13px]"
               }`}
             >
@@ -255,7 +255,7 @@ export const BookCover: React.FC<BookCoverProps> = React.memo(({
 
         <div className={size === "sm" ? "hidden" : "my-auto py-2"}>
           <p
-            className={`font-serif-editorial font-semibold leading-snug line-clamp-4 ${
+            className={`font-display font-semibold leading-snug line-clamp-4 ${
               size === "lg" ? "text-lg" : "text-sm"
             }`}
           >

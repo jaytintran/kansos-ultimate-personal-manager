@@ -95,7 +95,7 @@ export const ReaderDrawer: React.FC<ReaderDrawerProps> = ({
       {/* Header & Tab Strip */}
       <div className="px-4 pt-3 pb-0 border-b border-[var(--border-subtle)] shrink-0">
         <div className="flex items-center justify-between gap-2 mb-2.5">
-          <span className="font-serif-editorial text-sm font-semibold text-[var(--text-primary)] truncate">
+          <span className="font-display text-sm font-semibold text-[var(--text-primary)] truncate">
             Navigate Book
           </span>
 

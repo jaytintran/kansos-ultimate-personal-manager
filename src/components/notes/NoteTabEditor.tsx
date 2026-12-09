@@ -2106,12 +2106,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               style={{
                 color: "var(--text-primary)",
                 fontFamily:
-                  displayPrefs.fontFamily === "sans"
-                    ? undefined
-                    : resolveReaderFontFamilyCss(
-                        displayPrefs.fontFamily,
-                        "notes",
-                      ),
+                  displayPrefs.fontFamily === "mono"
+                    ? resolveReaderFontFamilyCss("mono", "notes")
+                    : undefined,
               }}
             />
           </div>

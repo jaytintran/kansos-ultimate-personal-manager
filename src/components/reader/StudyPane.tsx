@@ -206,7 +206,7 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
       <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <StickyNote className="w-4 h-4 text-[var(--accent)] shrink-0" />
-          <h2 className="font-serif-editorial text-sm font-semibold text-[var(--text-primary)] truncate">
+          <h2 className="font-display text-sm font-semibold text-[var(--text-primary)] truncate">
             Study Studio
           </h2>
           <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
@@ -457,7 +457,7 @@ export const StudyPane: React.FC<StudyPaneProps> = ({
                       <button
                         type="button"
                         onClick={() => onExpandNoteToDetail(note.id)}
-                        className="block w-full text-left font-serif-editorial text-[13.5px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors cursor-pointer leading-snug"
+                        className="block w-full text-left font-display text-[13.5px] font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors cursor-pointer leading-snug"
                       >
                         {note.title || "Untitled Note"}
                       </button>

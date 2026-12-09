@@ -2159,7 +2159,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       {task.title}
                     </div>
                     <div
-                      className="text-[11px] font-mono"
+                      className="text-[11px] tabular-nums"
                       style={{ color: "var(--text-muted)" }}
                     >
                       From{" "}
@@ -2269,7 +2269,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                         title={`Open ${formatCompactDayHeading(dayKey)} in Day view`}
                       >
                         <span
-                          className="text-xs font-semibold font-mono"
+                          className="font-display text-xs font-semibold"
                           style={{
                             color: isToday
                               ? "var(--accent)"
@@ -2282,7 +2282,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                         </span>
                         {isFuture && (
                           <span
-                            className="text-[10px] font-mono uppercase tracking-wider"
+                            className="text-[10px] font-semibold uppercase tracking-wider"
                             style={{ color: "var(--color-entity-blue)" }}
                           >
                             Scheduled
@@ -2349,7 +2349,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   setSearchQuery("");
                   setSubview("day");
                 }}
-                className="text-xs font-semibold font-mono px-1 hover:underline cursor-pointer"
+                className="font-display text-xs font-semibold px-1 hover:underline cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
               >
                 {formatCompactDayHeading(dayKey)}

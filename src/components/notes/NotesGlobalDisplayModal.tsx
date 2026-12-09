@@ -453,7 +453,7 @@ export const NotesGlobalDisplayModal: React.FC<
                 Typeface
               </span>
               <div
-                className="grid grid-cols-3 gap-1 p-1 rounded-lg border"
+                className="grid grid-cols-4 gap-1 p-1 rounded-lg border"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
@@ -461,10 +461,27 @@ export const NotesGlobalDisplayModal: React.FC<
               >
                 {(
                   [
-                    { id: "sans", label: "Sans" },
-                    { id: "serif", label: "Serif" },
-                    { id: "mono", label: "Mono" },
-                  ] as { id: ReaderFontFamily; label: string }[]
+                    {
+                      id: "auto",
+                      label: "Auto",
+                      family: "var(--kanso-font-notes, var(--kanso-font-body))",
+                    },
+                    {
+                      id: "sans",
+                      label: "Sans",
+                      family: "var(--kanso-font-body)",
+                    },
+                    {
+                      id: "serif",
+                      label: "Serif",
+                      family: "var(--kanso-font-serif)",
+                    },
+                    {
+                      id: "mono",
+                      label: "Mono",
+                      family: "var(--kanso-font-mono)",
+                    },
+                  ] as { id: ReaderFontFamily; label: string; family: string }[]
                 ).map((item) => {
                   const active = typoPrefs.fontFamily === item.id;
                   return (
@@ -472,14 +489,9 @@ export const NotesGlobalDisplayModal: React.FC<
                       key={item.id}
                       type="button"
                       onClick={() => patchTypo({ fontFamily: item.id })}
-                      className={`h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                        item.id === "serif"
-                          ? "font-serif"
-                          : item.id === "mono"
-                            ? "font-mono"
-                            : ""
-                      }`}
+                      className="h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
                       style={{
+                        fontFamily: item.family,
                         backgroundColor: active
                           ? "var(--bg-surface)"
                           : "transparent",
@@ -493,6 +505,13 @@ export const NotesGlobalDisplayModal: React.FC<
                   );
                 })}
               </div>
+              <p
+                className="text-[10.5px]"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Auto follows Settings &gt; Notes; Sans, Serif &amp; Mono map
+                directly to your Settings fonts.
+              </p>
             </div>
 
             <SliderField

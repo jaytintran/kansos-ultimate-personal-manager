@@ -463,7 +463,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                   <span className="truncate">{bookColInfo.bookTitle}</span>
                   {bookColInfo.locationLabel && (
                     <span
-                      className="text-[11px] font-mono shrink-0"
+                      className="text-[11px] tabular-nums shrink-0"
                       style={{ color: "var(--text-muted)" }}
                     >
                       · {bookColInfo.locationLabel}
@@ -482,7 +482,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                   <span className="truncate">{bookColInfo.bookTitle}</span>
                   {bookColInfo.locationLabel && (
                     <span
-                      className="text-[11px] font-mono shrink-0"
+                      className="text-[11px] tabular-nums shrink-0"
                       style={{ color: "var(--text-muted)" }}
                     >
                       · {bookColInfo.locationLabel}
@@ -517,7 +517,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                   )}
                   {listColInfo.extraCount > 0 && (
                     <span
-                      className="text-[10px] font-mono shrink-0"
+                      className="text-[10px] tabular-nums shrink-0"
                       style={{ color: "var(--text-muted)" }}
                     >
                       +{listColInfo.extraCount}
@@ -547,7 +547,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
             ) : secondColMode === "book_location" &&
               note.bookLink?.locationLabel ? (
               <span
-                className="text-[11px] font-mono truncate"
+                className="text-[11px] tabular-nums truncate"
                 style={{ color: "var(--text-muted)" }}
               >
                 {note.bookLink.locationLabel}

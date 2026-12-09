@@ -3807,7 +3807,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 }}
               >
                 <Upload className="w-8 h-8" style={{ color: "var(--accent)" }} />
-                <p className="text-sm font-semibold">
+                <p className="font-display text-sm font-semibold">
                   Drop Markdown, Text, or JSON to import
                 </p>
                 <p className="text-xs" style={{ color: "var(--text-muted)" }}>

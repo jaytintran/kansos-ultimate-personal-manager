@@ -1625,6 +1625,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             outlineMode={outlineMode}
           >
             <div
+              data-reader-font={displayPrefs.fontFamily}
               className={`kanso-ai-reader-surface w-full transition-[max-width] duration-200 ${
                 centerThreadInViewport ? "min-w-0" : ""
               }`}

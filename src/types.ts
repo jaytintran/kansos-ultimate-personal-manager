@@ -486,47 +486,30 @@ export interface WorkspaceNavigationSettings {
 
 export type AppFontId =
   | "dm-sans"
-  | "plus-jakarta-sans"
   | "inter"
   | "manrope"
   | "ibm-plex-sans"
-  | "public-sans"
-  | "nunito-sans"
-  | "source-serif-4"
+  | "geist"
+  | "be-vietnam-pro"
   | "system";
 
 export type DisplayFontId =
   | "match"
   | "plus-jakarta-sans"
   | "bricolage-grotesque"
-  | "outfit"
-  | "manrope"
-  | "dm-sans"
-  | "inter"
-  | "newsreader"
   | "source-serif-4"
-  | "literata"
-  | "system";
+  | "newsreader";
 
 export type NotesFontId =
   | "match"
   | "source-serif-4"
   | "literata"
   | "newsreader"
-  | "lora"
-  | "dm-sans"
-  | "inter"
-  | "manrope"
-  | "ibm-plex-sans"
-  | "jetbrains-mono"
-  | "system";
+  | "ibm-plex-mono";
 
 export type MonoFontId =
   | "jetbrains-mono"
   | "ibm-plex-mono"
-  | "fira-code"
-  | "source-code-pro"
-  | "space-mono"
   | "system-mono";
 
 export type TimelineContentLength =

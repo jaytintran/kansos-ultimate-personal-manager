@@ -42,15 +42,6 @@ export const APP_FONT_OPTIONS: FontOption<AppFontId>[] = [
     badge: "Default",
   },
   {
-    id: "plus-jakarta-sans",
-    label: "Plus Jakarta Sans",
-    category: "Modern Geometric",
-    description: "Crisp open counters with friendly editorial clarity",
-    cssStack:
-      "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Focus on one meaningful task",
-  },
-  {
     id: "inter",
     label: "Inter",
     category: "UI Precision",
@@ -59,10 +50,18 @@ export const APP_FONT_OPTIONS: FontOption<AppFontId>[] = [
     sample: "Focus on one meaningful task",
   },
   {
+    id: "geist",
+    label: "Geist",
+    category: "Modern Neo-Grotesque",
+    description: "Razor-sharp modern UI proportions with crisp tabular numerals",
+    cssStack: "'Geist', -apple-system, BlinkMacSystemFont, sans-serif",
+    sample: "Focus on one meaningful task",
+  },
+  {
     id: "manrope",
     label: "Manrope",
-    category: "Modern Neo-Grotesque",
-    description: "Clean, refined proportions with airy Scandinavian poise",
+    category: "Clean Neo-Grotesque",
+    description: "Refined geometric proportions with airy Nordic poise",
     cssStack: "'Manrope', -apple-system, BlinkMacSystemFont, sans-serif",
     sample: "Focus on one meaningful task",
   },
@@ -75,27 +74,11 @@ export const APP_FONT_OPTIONS: FontOption<AppFontId>[] = [
     sample: "Focus on one meaningful task",
   },
   {
-    id: "public-sans",
-    label: "Public Sans",
-    category: "Neutral Sans",
-    description: "Steady, unhurried workhorse typeface for all-day use",
-    cssStack: "'Public Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Focus on one meaningful task",
-  },
-  {
-    id: "nunito-sans",
-    label: "Nunito Sans",
-    category: "Soft Humanist",
-    description: "Gentle, approachable rhythm for lighter personal spaces",
-    cssStack: "'Nunito Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Focus on one meaningful task",
-  },
-  {
-    id: "source-serif-4",
-    label: "Source Serif 4",
-    category: "Editorial Serif",
-    description: "Classic bookish warmth across the entire workspace",
-    cssStack: "'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif",
+    id: "be-vietnam-pro",
+    label: "Be Vietnam Pro",
+    category: "Multilingual Sans",
+    description: "Crisp humanist sans with balanced Latin & Vietnamese diacritics",
+    cssStack: "'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif",
     sample: "Focus on one meaningful task",
   },
   {
@@ -122,7 +105,7 @@ export const DISPLAY_FONT_OPTIONS: FontOption<DisplayFontId>[] = [
     id: "plus-jakarta-sans",
     label: "Plus Jakarta Sans",
     category: "Geometric Display",
-    description: "Kanso's crisp default for headings & view titles",
+    description: "Kanso's crisp default for headings, view titles & modals",
     cssStack:
       "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
     sample: "Today's Focus & Notes",
@@ -138,46 +121,6 @@ export const DISPLAY_FONT_OPTIONS: FontOption<DisplayFontId>[] = [
     sample: "Today's Focus & Notes",
   },
   {
-    id: "outfit",
-    label: "Outfit",
-    category: "Clean Geometric",
-    description: "Minimalist architectural titles with soft symmetry",
-    cssStack: "'Outfit', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Today's Focus & Notes",
-  },
-  {
-    id: "manrope",
-    label: "Manrope",
-    category: "Neo-Grotesque",
-    description: "Understated elegance for quiet, structured headers",
-    cssStack: "'Manrope', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Today's Focus & Notes",
-  },
-  {
-    id: "dm-sans",
-    label: "DM Sans",
-    category: "Geometric Sans",
-    description: "Cohesive low-contrast headings matching DM Sans UI",
-    cssStack: "'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Today's Focus & Notes",
-  },
-  {
-    id: "inter",
-    label: "Inter",
-    category: "UI Precision",
-    description: "Compact, authoritative headings",
-    cssStack: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Today's Focus & Notes",
-  },
-  {
-    id: "newsreader",
-    label: "Newsreader",
-    category: "Magazine Serif",
-    description: "High-craft editorial serif headers paired with sans UI",
-    cssStack: "'Newsreader', Georgia, Cambria, 'Times New Roman', serif",
-    sample: "Today's Focus & Notes",
-  },
-  {
     id: "source-serif-4",
     label: "Source Serif 4",
     category: "Editorial Serif",
@@ -186,20 +129,11 @@ export const DISPLAY_FONT_OPTIONS: FontOption<DisplayFontId>[] = [
     sample: "Today's Focus & Notes",
   },
   {
-    id: "literata",
-    label: "Literata",
-    category: "Book Serif",
-    description: "Measured literary serif built for long-form collections",
-    cssStack: "'Literata', Georgia, Cambria, 'Times New Roman', serif",
-    sample: "Today's Focus & Notes",
-  },
-  {
-    id: "system",
-    label: "System Default",
-    category: "Native OS",
-    description: "Native device heading font",
-    cssStack:
-      "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+    id: "newsreader",
+    label: "Newsreader",
+    category: "Magazine Serif",
+    description: "High-craft editorial serif headers paired with sans UI",
+    cssStack: "'Newsreader', Georgia, Cambria, 'Times New Roman', serif",
     sample: "Today's Focus & Notes",
   },
 ];
@@ -239,60 +173,11 @@ export const NOTES_FONT_OPTIONS: FontOption<NotesFontId>[] = [
     sample: "Write quietly without distractions.",
   },
   {
-    id: "lora",
-    label: "Lora",
-    category: "Calligraphic Serif",
-    description: "Expressive, softly curved serif for personal journals",
-    cssStack: "'Lora', Georgia, Cambria, 'Times New Roman', serif",
-    sample: "Write quietly without distractions.",
-  },
-  {
-    id: "dm-sans",
-    label: "DM Sans",
-    category: "Geometric Sans",
-    description: "Clean, effortless sans-serif canvas for structured notes",
-    cssStack: "'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Write quietly without distractions.",
-  },
-  {
-    id: "inter",
-    label: "Inter",
-    category: "UI Precision",
-    description: "Tight, scannable spacing for specs & outlines",
-    cssStack: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Write quietly without distractions.",
-  },
-  {
-    id: "manrope",
-    label: "Manrope",
-    category: "Neo-Grotesque",
-    description: "Airy modern prose for calm knowledge bases",
-    cssStack: "'Manrope', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Write quietly without distractions.",
-  },
-  {
-    id: "ibm-plex-sans",
-    label: "IBM Plex Sans",
-    category: "Humanist Technical",
-    description: "Technical clarity for engineering docs & study notes",
-    cssStack: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif",
-    sample: "Write quietly without distractions.",
-  },
-  {
-    id: "jetbrains-mono",
-    label: "JetBrains Mono",
+    id: "ibm-plex-mono",
+    label: "IBM Plex Mono",
     category: "Typewriter Mono",
-    description: "Plaintext markdown & distraction-free draftsman feel",
-    cssStack: "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
-    sample: "Write quietly without distractions.",
-  },
-  {
-    id: "system",
-    label: "System Default",
-    category: "Native OS",
-    description: "Native device prose font",
-    cssStack:
-      "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+    description: "Structured plaintext markdown & distraction-free draftsman feel",
+    cssStack: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace",
     sample: "Write quietly without distractions.",
   },
 ];
@@ -301,43 +186,19 @@ export const MONO_FONT_OPTIONS: FontOption<MonoFontId>[] = [
   {
     id: "jetbrains-mono",
     label: "JetBrains Mono",
-    category: "Tabular Mono",
-    description: "Tall x-height & crisp timestamps across timeline & code",
+    category: "Code Mono",
+    description: "Tall x-height & crisp syntax clarity for code & math",
     cssStack: "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace",
-    sample: "09:30 AM · $1,240.00",
+    sample: "const focus = calm(08);",
     badge: "Default",
   },
   {
     id: "ibm-plex-mono",
     label: "IBM Plex Mono",
     category: "Technical Mono",
-    description: "Precision monospace built for ledgers, clocks & snippets",
+    description: "Precision monospace built for code blocks, terminal & snippets",
     cssStack: "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace",
-    sample: "09:30 AM · $1,240.00",
-  },
-  {
-    id: "fira-code",
-    label: "Fira Code",
-    category: "Developer Mono",
-    description: "Clean code rhythm with balanced tabular numerals",
-    cssStack: "'Fira Code', ui-monospace, SFMono-Regular, monospace",
-    sample: "09:30 AM · $1,240.00",
-  },
-  {
-    id: "source-code-pro",
-    label: "Source Code Pro",
-    category: "Editorial Mono",
-    description: "Smooth, unobtrusive mono that pairs gently with serifs",
-    cssStack: "'Source Code Pro', ui-monospace, SFMono-Regular, monospace",
-    sample: "09:30 AM · $1,240.00",
-  },
-  {
-    id: "space-mono",
-    label: "Space Mono",
-    category: "Expressive Mono",
-    description: "Editorial retro-technical accent for dates & badges",
-    cssStack: "'Space Mono', ui-monospace, SFMono-Regular, monospace",
-    sample: "09:30 AM · $1,240.00",
+    sample: "const focus = calm(08);",
   },
   {
     id: "system-mono",
@@ -345,7 +206,7 @@ export const MONO_FONT_OPTIONS: FontOption<MonoFontId>[] = [
     category: "Native OS",
     description: "Uses SF Mono / Cascadia / Consolas from your OS",
     cssStack: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-    sample: "09:30 AM · $1,240.00",
+    sample: "const focus = calm(08);",
   },
 ];
 
@@ -366,34 +227,25 @@ export const FONT_PAIRING_PRESETS: FontPairingPreset[] = [
     fontBody: "inter",
     fontDisplay: "newsreader",
     fontNotes: "source-serif-4",
-    fontMono: "source-code-pro",
+    fontMono: "ibm-plex-mono",
   },
   {
     id: "modern-atelier",
     name: "Modern Atelier",
-    tagline: "Manrope + Bricolage Grotesque + IBM Plex Mono",
+    tagline: "Manrope + Bricolage Grotesque + Literata",
     fontBody: "manrope",
     fontDisplay: "bricolage-grotesque",
     fontNotes: "literata",
     fontMono: "ibm-plex-mono",
   },
   {
-    id: "system-precision",
+    id: "technical-focus",
     name: "Technical Focus",
-    tagline: "IBM Plex Sans + Unified Headings + IBM Plex Mono",
-    fontBody: "ibm-plex-sans",
+    tagline: "Geist UI + Unified Headings + JetBrains Mono",
+    fontBody: "geist",
     fontDisplay: "match",
     fontNotes: "match",
-    fontMono: "ibm-plex-mono",
-  },
-  {
-    id: "native-fast",
-    name: "Native System",
-    tagline: "Zero-latency OS typography everywhere",
-    fontBody: "system",
-    fontDisplay: "match",
-    fontNotes: "match",
-    fontMono: "system-mono",
+    fontMono: "jetbrains-mono",
   },
 ];
 
@@ -401,6 +253,13 @@ const APP_FONT_SET = new Set<string>(APP_FONT_OPTIONS.map((f) => f.id));
 const DISPLAY_FONT_SET = new Set<string>(DISPLAY_FONT_OPTIONS.map((f) => f.id));
 const NOTES_FONT_SET = new Set<string>(NOTES_FONT_OPTIONS.map((f) => f.id));
 const MONO_FONT_SET = new Set<string>(MONO_FONT_OPTIONS.map((f) => f.id));
+
+const SERIF_FONT_STACKS: Record<string, string> = {
+  "source-serif-4":
+    "'Source Serif 4', Georgia, Cambria, 'Times New Roman', serif",
+  literata: "'Literata', Georgia, Cambria, 'Times New Roman', serif",
+  newsreader: "'Newsreader', Georgia, Cambria, 'Times New Roman', serif",
+};
 
 export function normalizeFontSettings(
   settings?: Partial<WorkspaceSettings> | null,
@@ -452,6 +311,10 @@ export function resolveWorkspaceFontStacks(
   const notesStack =
     notesOption.id === "match" ? bodyStack : notesOption.cssStack;
   const monoStack = monoOption.cssStack;
+  const serifStack =
+    SERIF_FONT_STACKS[notesOption.id] ??
+    SERIF_FONT_STACKS[displayOption.id] ??
+    SERIF_FONT_STACKS["source-serif-4"];
 
   return {
     ...normalized,
@@ -462,6 +325,7 @@ export function resolveWorkspaceFontStacks(
     bodyStack,
     displayStack,
     notesStack,
+    serifStack,
     monoStack,
   };
 }
@@ -471,12 +335,14 @@ export function applyWorkspaceFonts(
 ) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
-  const { bodyStack, displayStack, notesStack, monoStack } =
+  const { bodyStack, displayStack, notesStack, serifStack, monoStack } =
     resolveWorkspaceFontStacks(settings);
   root.style.setProperty("--kanso-font-body", bodyStack);
   root.style.setProperty("--kanso-font-display", displayStack);
   root.style.setProperty("--kanso-font-notes", notesStack);
+  root.style.setProperty("--kanso-font-serif", serifStack);
   root.style.setProperty("--kanso-font-mono", monoStack);
   root.style.setProperty("--font-sans", bodyStack);
+  root.style.setProperty("--font-serif", serifStack);
   root.style.setProperty("--font-mono", monoStack);
 }

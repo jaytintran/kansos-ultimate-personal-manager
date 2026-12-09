@@ -487,7 +487,7 @@ export const FinanceView: React.FC = () => {
                       updateFinanceSettings({ activeCurrency: code });
                       setAccountFilter("all");
                     }}
-                    className="h-7 px-2.5 rounded-lg text-xs font-mono font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="h-7 px-2.5 rounded-lg text-xs tabular-nums font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     style={{
                       backgroundColor: active
                         ? "var(--accent-soft)"
@@ -658,7 +658,7 @@ export const FinanceView: React.FC = () => {
                           <span className="truncate">{acc.name}</span>
                         </span>
                         <span
-                          className="text-[10px] font-mono uppercase"
+                          className="text-[10px] tabular-nums uppercase"
                           style={{ color: "var(--text-muted)" }}
                         >
                           {acc.currency}
@@ -933,7 +933,7 @@ export const FinanceView: React.FC = () => {
                   className="w-8 h-8 mx-auto"
                   style={{ color: "var(--text-muted)" }}
                 />
-                <p className="text-sm font-semibold">
+                <p className="font-display text-sm font-semibold">
                   No {activeCurrency} transactions in {periodBounds.label}
                 </p>
                 <p className="text-xs" style={{ color: "var(--text-muted)" }}>
@@ -964,7 +964,7 @@ export const FinanceView: React.FC = () => {
                           {formatCompactDayHeading(group.dateKey)}
                         </span>
                         <span
-                          className="text-[11px] font-mono"
+                          className="text-[11px] tabular-nums"
                           style={{ color: "var(--text-muted)" }}
                         >
                           {group.dateKey} · {group.items.length}{" "}
@@ -1056,7 +1056,7 @@ export const FinanceView: React.FC = () => {
                                   )}
                                   {cat && <span>· {cat.name}</span>}
                                   {tx.timeHHMM && (
-                                    <span className="font-mono">
+                                    <span className="tabular-nums">
                                       · {tx.timeHHMM}
                                     </span>
                                   )}

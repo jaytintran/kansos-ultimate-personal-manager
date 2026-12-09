@@ -1,6 +1,6 @@
 import type React from "react";
 
-export type ReaderFontFamily = "sans" | "serif" | "mono";
+export type ReaderFontFamily = "auto" | "sans" | "serif" | "mono";
 export type ReaderHeadingWeight = 500 | 600 | 700;
 export type ReaderDisplayPresetId = "compact" | "balanced" | "editorial";
 
@@ -26,7 +26,7 @@ export const AI_VAULT_DISPLAY_PREFS_SYNC_EVENT =
   "kanso:ai-vault-display-prefs-change";
 
 export const DEFAULT_AI_VAULT_DISPLAY_PREFS: ReaderDisplayPrefs = {
-  fontFamily: "sans",
+  fontFamily: "auto",
   fontSize: 16,
   lineHeight: 1.72,
   letterSpacing: 0,
@@ -39,7 +39,7 @@ export const DEFAULT_AI_VAULT_DISPLAY_PREFS: ReaderDisplayPrefs = {
 };
 
 export const DEFAULT_NOTES_DISPLAY_PREFS: ReaderDisplayPrefs = {
-  fontFamily: "sans",
+  fontFamily: "auto",
   fontSize: 16,
   lineHeight: 1.72,
   letterSpacing: 0,
@@ -113,7 +113,10 @@ export function sanitizeReaderDisplayPrefs(
 ): ReaderDisplayPrefs {
   if (!raw || typeof raw !== "object") return { ...defaults };
   const fontFamily: ReaderFontFamily =
-    raw.fontFamily === "serif" || raw.fontFamily === "mono" || raw.fontFamily === "sans"
+    raw.fontFamily === "auto" ||
+    raw.fontFamily === "serif" ||
+    raw.fontFamily === "mono" ||
+    raw.fontFamily === "sans"
       ? raw.fontFamily
       : defaults.fontFamily;
   const headingWeight: ReaderHeadingWeight =
@@ -314,6 +317,9 @@ export function resolveReaderFontFamilyCss(
   }
   if (fontFamily === "mono") {
     return "var(--kanso-font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace)";
+  }
+  if (fontFamily === "sans") {
+    return "var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif)";
   }
   if (mode === "notes") {
     return "var(--kanso-font-notes, var(--kanso-font-body, 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif))";

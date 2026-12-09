@@ -16,6 +16,7 @@ import {
   loadNotesPageDisplayPrefs,
   NOTES_DISPLAY_PREFS_SYNC_EVENT,
   NOTES_PAGE_DISPLAY_PREFS_SYNC_EVENT,
+  resolveReaderFontFamilyCss,
   type NotesPageDisplayPrefs,
   type ReaderDisplayPrefs,
 } from "../../utils/readerDisplayPrefs";
@@ -459,7 +460,13 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
             placeholder="Untitled Note"
             aria-label="Note title"
             className="w-full resize-none overflow-hidden bg-transparent font-display text-2xl sm:text-[26px] font-bold tracking-tight leading-tight outline-none placeholder:opacity-40"
-            style={{ color: "var(--text-primary)" }}
+            style={{
+              color: "var(--text-primary)",
+              fontFamily:
+                notesTypoPrefs.fontFamily === "mono"
+                  ? resolveReaderFontFamilyCss("mono", "notes")
+                  : undefined,
+            }}
           />
 
           {/* Tags Strip */}

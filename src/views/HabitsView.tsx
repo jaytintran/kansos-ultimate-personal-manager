@@ -266,7 +266,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                   key={opt.id}
                   type="button"
                   onClick={() => setRange(opt.id)}
-                  className="h-full px-2 rounded-md text-xs font-mono font-semibold transition-colors"
+                  className="h-full px-2 rounded-md text-xs tabular-nums font-semibold transition-colors"
                   style={{
                     backgroundColor: active
                       ? "var(--accent-soft)"
