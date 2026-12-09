@@ -395,6 +395,7 @@ export interface StreamPlaylistFolder {
   name: string;
   parentId: string | null;
   icon?: string;
+  color?: string;
   sortOrder?: number;
   createdAt: string;
 }

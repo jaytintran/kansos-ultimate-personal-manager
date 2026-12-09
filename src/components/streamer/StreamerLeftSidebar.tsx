@@ -60,6 +60,17 @@ const PLAYLIST_DRAG_MIME = "application/x-kanso-stream-playlist-id";
 const FOLDER_DRAG_MIME = "application/x-kanso-stream-playlist-folder-id";
 const VAULT_SIDEBAR_BATCH_SIZE = 48;
 
+const STREAMER_FOLDER_PALETTE: { id: string; label: string; color: string }[] = [
+  { id: "teal", label: "Teal", color: "#0D9488" },
+  { id: "indigo", label: "Indigo", color: "#6366F1" },
+  { id: "amber", label: "Amber", color: "#D97706" },
+  { id: "sage", label: "Sage", color: "#16A34A" },
+  { id: "rose", label: "Rose", color: "#E11D48" },
+  { id: "cobalt", label: "Cobalt", color: "#2563EB" },
+  { id: "plum", label: "Plum", color: "#8B5CF6" },
+  { id: "stone", label: "Stone", color: "#78716C" },
+];
+
 type SidebarSectionTab = "pinned" | "playlists" | "vault";
 
 interface StreamerLeftSidebarProps {
@@ -105,6 +116,7 @@ interface StreamerLeftSidebarProps {
     name: string,
     parentId?: string | null,
     icon?: string,
+    color?: string,
   ) => StreamPlaylistFolder;
   onUpdatePlaylistFolder: (
     id: string,
@@ -643,6 +655,36 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     return map;
   }, [playlistFolders, presetsByFolder, foldersByParent]);
 
+  const resolvedFolderColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    const rootFolders = foldersByParent.get(null) ?? [];
+    const visit = (
+      folder: StreamPlaylistFolder,
+      inheritedColor: string,
+      visited: Set<string>,
+    ) => {
+      if (visited.has(folder.id)) return;
+      visited.add(folder.id);
+      const resolved = folder.color?.trim() || inheritedColor;
+      map.set(folder.id, resolved);
+      for (const child of foldersByParent.get(folder.id) ?? []) {
+        visit(child, resolved, visited);
+      }
+    };
+    const visited = new Set<string>();
+    rootFolders.forEach((rootFolder, idx) => {
+      const autoColor =
+        STREAMER_FOLDER_PALETTE[idx % STREAMER_FOLDER_PALETTE.length].color;
+      visit(rootFolder, autoColor, visited);
+    });
+    for (const f of playlistFolders) {
+      if (!map.has(f.id)) {
+        map.set(f.id, f.color?.trim() || STREAMER_FOLDER_PALETTE[0].color);
+      }
+    }
+    return map;
+  }, [foldersByParent, playlistFolders]);
+
   useEffect(() => {
     if (focusedFolderId && !folderById.has(focusedFolderId)) {
       setFocusedFolderId(null);
@@ -800,7 +842,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     const y = Math.max(
       8,
       Math.min(
-        window.innerHeight - 280,
+        window.innerHeight - (payload.kind === "folder" ? 340 : 290),
         e.clientY ? e.clientY : rect.bottom + 4,
       ),
     );
@@ -1001,14 +1043,17 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           openPortalMenu(e, { kind: "playlist", presetId: preset.id })
         }
         style={{
-          paddingLeft: `${(isMobileDrawer ? 10 : 6) + depth * (isMobileDrawer ? 16 : 13)}px`,
-          backgroundColor: isSlotDropTarget ? "var(--accent-soft)" : undefined,
+          backgroundColor: isSlotDropTarget
+            ? "var(--accent-soft)"
+            : isActiveTab
+              ? "color-mix(in srgb, var(--accent) 11%, transparent)"
+              : undefined,
         }}
-        className={`relative group flex items-center gap-1.5 pr-2 ${
-          isMobileDrawer ? "min-h-[36px] py-1.5" : "min-h-[28px] py-0.5"
-        } rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
-          isSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""
-        }`}
+        className={`relative group flex items-center gap-1.5 ${
+          isMobileDrawer ? "min-h-[38px] px-2.5 py-1.5" : "min-h-[30px] px-2 py-1"
+        } rounded-lg transition-colors ${
+          isActiveTab ? "" : "hover:bg-[var(--bg-surface-hover)]"
+        } ${isSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""}`}
       >
         {rowDropPos === "before" && (
           <div
@@ -1159,18 +1204,28 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             <span
               className={`${
                 isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
-              } ${isActiveTab ? "font-normal" : "font-medium"} truncate`}
+              } ${
+                isActiveTab
+                  ? "font-semibold"
+                  : "font-medium group-hover:text-[var(--text-primary)]"
+              } truncate`}
               style={{
                 color: isActiveTab ? "var(--accent)" : "var(--text-secondary)",
               }}
             >
               {preset.name}
             </span>
-            {(isOpenTab || isActiveTab) && playingCount > 0 && (
+            {(isActiveTab || ((isOpenTab || isActiveTab) && playingCount > 0)) && (
               <span
-                className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  playingCount > 0 ? "animate-pulse" : ""
+                }`}
                 style={{ backgroundColor: "var(--accent)" }}
-                title={`${playingCount} playing`}
+                title={
+                  playingCount > 0
+                    ? `${playingCount} playing`
+                    : "Active playlist tab"
+                }
               />
             )}
           </div>
@@ -1215,7 +1270,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             </button>
 
             <span
-              className="text-[11px] font-mono tabular-nums shrink-0"
+              className="text-[11px] tabular-nums shrink-0"
               style={{
                 color: isActiveTab ? "var(--accent)" : "var(--text-muted)",
               }}
@@ -1247,20 +1302,30 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
       childFolders.length > 0 ||
       childPlaylists.length > 0 ||
       creatingSubfolderParentId === folder.id;
+    const folderColor =
+      resolvedFolderColorMap.get(folder.id) ?? STREAMER_FOLDER_PALETTE[0].color;
+    const isRootCard = depth === 0;
+    const isDropHighlighted = dropMode === "inside" || isPlaylistDrop;
 
     return (
       <div
         key={folder.id}
-        className={`space-y-0.5 rounded-lg transition-colors ${
-          dropMode === "inside" || isPlaylistDrop
-            ? "ring-1 ring-[var(--accent)]"
-            : ""
-        }`}
+        className={`transition-colors ${
+          isRootCard
+            ? "rounded-xl border p-1.5 space-y-1"
+            : "rounded-lg space-y-0.5"
+        } ${isDropHighlighted ? "ring-1 ring-[var(--accent)]" : ""}`}
         style={{
-          backgroundColor:
-            dropMode === "inside" || isPlaylistDrop
-              ? "var(--accent-soft)"
+          backgroundColor: isDropHighlighted
+            ? "var(--accent-soft)"
+            : isRootCard
+              ? `color-mix(in srgb, ${folderColor} 4.5%, var(--bg-surface-subtle))`
               : undefined,
+          borderColor: isRootCard
+            ? isDropHighlighted
+              ? "var(--accent)"
+              : `color-mix(in srgb, ${folderColor} 18%, var(--border-subtle))`
+            : undefined,
         }}
       >
         <div
@@ -1363,12 +1428,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           onContextMenu={(e) =>
             openPortalMenu(e, { kind: "folder", folderId: folder.id })
           }
-          className={`relative group flex items-center gap-1 pr-2 ${
-            isMobileDrawer ? "min-h-[36px] py-1.5" : "min-h-[28px] py-0.5"
+          className={`relative group flex items-center gap-1.5 ${
+            isMobileDrawer ? "min-h-[38px] px-1.5 py-1.5" : "min-h-[30px] px-1.5 py-1"
           } rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors`}
-          style={{
-            paddingLeft: `${(isMobileDrawer ? 10 : 6) + depth * (isMobileDrawer ? 16 : 13)}px`,
-          }}
         >
           {dropMode === "before" && (
             <div
@@ -1410,9 +1472,11 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               }}
               title="Change folder icon"
               aria-label={`Change icon for ${folder.name}`}
-              className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
+              className="h-6 w-6 rounded-lg border flex items-center justify-center transition-colors cursor-pointer"
               style={{
-                color: folder.icon ? "var(--accent)" : "var(--text-muted)",
+                backgroundColor: `color-mix(in srgb, ${folderColor} 14%, transparent)`,
+                borderColor: `color-mix(in srgb, ${folderColor} 26%, transparent)`,
+                color: folderColor,
               }}
             >
               {folder.icon && folder.icon !== "Folder" ? (
@@ -1494,10 +1558,16 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               title={`${folder.name} · Click to toggle, double-click to rename`}
             >
               <span
-                className={`${
-                  isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
-                } font-medium truncate`}
-                style={{ color: "var(--text-secondary)" }}
+                className={`font-display ${
+                  isRootCard
+                    ? isMobileDrawer
+                      ? "text-[13.5px]"
+                      : "text-[13px]"
+                    : isMobileDrawer
+                      ? "text-[13px]"
+                      : "text-[12.5px]"
+                } font-semibold truncate`}
+                style={{ color: "var(--text-primary)" }}
               >
                 {folder.name}
               </span>
@@ -1505,23 +1575,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           )}
 
           {!isRenaming && (
-            <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setInfoPreview(null);
-                  setOpenMenu(null);
-                  setFocusedFolderId(folder.id);
-                }}
-                title={`Open folder "${folder.name}"`}
-                aria-label={`Open folder ${folder.name}`}
-                className="h-5 w-5 rounded inline-flex items-center justify-center opacity-70 hover:opacity-100 hover:bg-[var(--bg-surface)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 data-streamer-sidebar-menu-trigger="true"
@@ -1540,7 +1594,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
 
               {totalHere > 0 && (
                 <span
-                  className="text-[11px] font-mono tabular-nums shrink-0"
+                  className="text-[11px] tabular-nums shrink-0"
                   style={{
                     color: "var(--text-muted)",
                   }}
@@ -1552,10 +1606,17 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           )}
         </div>
 
-        {/* Seamless Tree Children for Nested Subfolders & Playlists */}
+        {/* Stepped Tree Guide Children for Nested Subfolders & Playlists */}
         {((isExpanded && hasNestedContent) ||
           creatingSubfolderParentId === folder.id) && (
-          <div className="mt-0.5 space-y-0.5">
+          <div
+            className={`${
+              isMobileDrawer ? "ml-3.5 pl-3" : "ml-3.5 pl-2.5"
+            } mt-0.5 space-y-0.5 border-l`}
+            style={{
+              borderColor: `color-mix(in srgb, ${folderColor} 30%, var(--border-subtle))`,
+            }}
+          >
             {/* Inline Subfolder Creation Input */}
             {creatingSubfolderParentId === folder.id && (
               <form
@@ -2392,7 +2453,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                       </form>
                     )}
 
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       {/* Nested Playlist Folders */}
                       {(foldersByParent.get(null) ?? []).map((folder) =>
                         renderFolderNode(folder, 0),
@@ -3040,6 +3101,59 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     />
                     <span>Change Icon</span>
                   </button>
+                  <div
+                    className="px-2.5 py-1.5 space-y-1.5 border-y my-0.5"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[11px] font-medium"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Folder Color
+                      </span>
+                      {folder.color && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdatePlaylistFolder(folder.id, {
+                              color: undefined,
+                            });
+                            setOpenMenu(null);
+                          }}
+                          className="text-[10px] font-medium hover:underline cursor-pointer"
+                          style={{ color: "var(--accent)" }}
+                        >
+                          Auto
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      {STREAMER_FOLDER_PALETTE.map((swatch) => {
+                        const isSelected = folder.color === swatch.color;
+                        return (
+                          <button
+                            key={swatch.id}
+                            type="button"
+                            title={swatch.label}
+                            aria-label={`Set folder color to ${swatch.label}`}
+                            onClick={() => {
+                              onUpdatePlaylistFolder(folder.id, {
+                                color: swatch.color,
+                              });
+                              setOpenMenu(null);
+                            }}
+                            className={`w-4 h-4 rounded-full transition-transform cursor-pointer ${
+                              isSelected
+                                ? "scale-115 ring-2 ring-[var(--text-primary)] ring-offset-1 ring-offset-[var(--bg-elevated)]"
+                                : "opacity-80 hover:opacity-100 hover:scale-110"
+                            }`}
+                            style={{ backgroundColor: swatch.color }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {

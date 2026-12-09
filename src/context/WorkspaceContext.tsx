@@ -704,6 +704,10 @@ function normalizeStreamerWorkspace(params: {
           name: (f.name || "Untitled Folder").trim() || "Untitled Folder",
           parentId: typeof f.parentId === "string" ? f.parentId : null,
           icon: typeof f.icon === "string" && f.icon.trim() ? f.icon.trim() : undefined,
+          color:
+            typeof f.color === "string" && f.color.trim()
+              ? f.color.trim()
+              : undefined,
           sortOrder:
             typeof f.sortOrder === "number" && Number.isFinite(f.sortOrder)
               ? f.sortOrder
@@ -1799,6 +1803,7 @@ interface WorkspaceContextValue {
     name: string,
     parentId?: string | null,
     icon?: string,
+    color?: string,
   ) => StreamPlaylistFolder;
   updateStreamPlaylistFolder: (
     id: string,
@@ -7760,6 +7765,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       name: string,
       parentId: string | null = null,
       icon?: string,
+      color?: string,
     ): StreamPlaylistFolder => {
       const trimmed = name.trim() || "Untitled Folder";
       const created: StreamPlaylistFolder = {
@@ -7767,6 +7773,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         name: trimmed,
         parentId,
         icon: icon?.trim() || undefined,
+        color: color?.trim() || undefined,
         createdAt: new Date().toISOString(),
       };
       mutateWorkspace((prev) => {
