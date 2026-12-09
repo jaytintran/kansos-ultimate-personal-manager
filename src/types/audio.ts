@@ -86,6 +86,8 @@ export interface AudioTrackRecord {
   trackNumber?: number | null;
   year?: string;
   genre?: string;
+  /** Optional external source or reference URL (e.g. YouTube or original release link). */
+  sourceUrl?: string;
   notes?: string;
   durationSeconds: number;
   /** Exact saved playback position in seconds, persisted across sessions for every track. */

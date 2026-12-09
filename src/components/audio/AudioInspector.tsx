@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
   Headphones,
   Layers,
   Link2,
@@ -31,6 +32,10 @@ import type {
   AudioTrackRecord,
 } from "../../types/audio";
 import type { CoverStyle } from "../../types/library";
+import {
+  formatSourceUrlDisplay,
+  normalizeSafeExternalUrl,
+} from "../../utils/audioCoverUrl";
 import { ensureRichHtml, isEmptyRichHtml } from "../../utils/noteMarkdown";
 import { CoverCustomizer } from "../library/CoverCustomizer";
 import { RichContent } from "../RichContent";
@@ -283,6 +288,7 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
         {showCoverEditor && (
           <div className="pt-4 border-t border-[var(--border-subtle)]">
             <CoverCustomizer
+              key={track.id}
               title={track.title}
               author={track.artist}
               format="epub"
@@ -290,6 +296,15 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
               coverPaletteIndex={track.coverPaletteIndex}
               coverStyle={track.coverStyle ?? "editorial"}
               onChange={handleCoverPatch}
+              allowUrlInput
+              onApplyYouTubeInfo={(patch) => {
+                onUpdateTrack({
+                  ...track,
+                  ...(patch.title ? { title: patch.title } : {}),
+                  ...(patch.artist ? { artist: patch.artist } : {}),
+                  ...(patch.sourceUrl ? { sourceUrl: patch.sourceUrl } : {}),
+                });
+              }}
               compact
             />
           </div>
@@ -342,6 +357,39 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
           <span className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
             Audio Details
           </span>
+          {(() => {
+            const safeSourceUrl = track.sourceUrl
+              ? normalizeSafeExternalUrl(track.sourceUrl)
+              : null;
+            if (!safeSourceUrl) return null;
+            return (
+              <div className="pb-2 mb-2 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <span className="block text-[11px] text-[var(--text-muted)]">
+                    Source URL
+                  </span>
+                  <a
+                    href={safeSourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={safeSourceUrl}
+                    className="text-xs font-medium text-[var(--accent)] hover:underline truncate block"
+                  >
+                    {formatSourceUrlDisplay(safeSourceUrl)}
+                  </a>
+                </div>
+                <a
+                  href={safeSourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors shrink-0 whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span>Open Link</span>
+                </a>
+              </div>
+            );
+          })()}
           <dl className="space-y-1.5">
             {(() => {
               const assignedFolders = getAudioFolderIds(track)

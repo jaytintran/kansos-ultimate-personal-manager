@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Check,
+  ExternalLink,
   FileUp,
   Folder,
   Link2,
@@ -30,7 +31,12 @@ import type {
 } from "../../types/audio";
 import type { CoverStyle } from "../../types/library";
 import { isAndroidCapacitor } from "../../utils/androidSaf";
+import {
+  normalizeSafeExternalUrl,
+  resolveAudioCoverFromUrlInput,
+} from "../../utils/audioCoverUrl";
 import { ensureRichHtml, isEmptyRichHtml } from "../../utils/noteMarkdown";
+import { parseYouTubeUrl } from "../../utils/youtube";
 import { CoverCustomizer } from "../library/CoverCustomizer";
 import { TiptapEditor } from "../TiptapEditor";
 import { AudioArtwork } from "./AudioArtwork";
@@ -93,6 +99,9 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
   );
   const [year, setYear] = useState(track.year ?? "");
   const [genre, setGenre] = useState(track.genre ?? "");
+  const [sourceUrl, setSourceUrl] = useState(track.sourceUrl ?? "");
+  const [sourceUrlError, setSourceUrlError] = useState<string | null>(null);
+  const [isExtractingSourceCover, setIsExtractingSourceCover] = useState(false);
   const [notes, setNotes] = useState(() => ensureRichHtml(track.notes ?? ""));
   const [folderIds, setFolderIds] = useState<string[]>(() =>
     getAudioFolderIds(track),
@@ -161,6 +170,16 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
         )
       : tags;
 
+    const trimmedSource = sourceUrl.trim();
+    const normalizedSourceUrl = trimmedSource
+      ? normalizeSafeExternalUrl(trimmedSource)
+      : null;
+    if (trimmedSource && !normalizedSourceUrl) {
+      setSourceUrlError("Enter a valid http(s) URL or clear this field.");
+      return;
+    }
+    setSourceUrlError(null);
+
     const cleanBaseName =
       sanitizeAudioFileBaseName(fileBaseName) || initialFileParts.baseName;
     const nextFileName = `${cleanBaseName}${initialFileParts.extension}`;
@@ -178,6 +197,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
             Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : null,
           year: year.trim(),
           genre: genre.trim(),
+          sourceUrl: normalizedSourceUrl ?? undefined,
           notes: isEmptyRichHtml(notes) ? "" : notes,
           isFavorite,
           tags: finalTags,
@@ -190,6 +210,9 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
       playlistIds,
     );
   };
+
+  const safeSourceLink = normalizeSafeExternalUrl(sourceUrl);
+  const sourceYouTubeMatch = parseYouTubeUrl(sourceUrl);
 
   const suggestedTags = existingTags.filter(
     (t) =>
@@ -335,6 +358,15 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
               coverPaletteIndex={coverPaletteIndex}
               coverStyle={coverStyle}
               collapsibleGenerated
+              allowUrlInput
+              onApplyYouTubeInfo={(patch) => {
+                if (patch.title) setTitle(patch.title);
+                if (patch.artist) setArtist(patch.artist);
+                if (patch.sourceUrl) {
+                  setSourceUrl(patch.sourceUrl);
+                  setSourceUrlError(null);
+                }
+              }}
               onChange={(patch) => {
                 if ("coverDataUrl" in patch)
                   setCoverDataUrl(patch.coverDataUrl ?? null);
@@ -425,6 +457,97 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                   className="w-full px-3 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
                 />
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="audio-source-url"
+                className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+              >
+                Source URL
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Link2 className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="audio-source-url"
+                    type="text"
+                    value={sourceUrl}
+                    onChange={(e) => {
+                      setSourceUrl(e.target.value);
+                      if (sourceUrlError) setSourceUrlError(null);
+                    }}
+                    placeholder="Optional — https://youtube.com/watch?v=... or reference link"
+                    className="w-full pl-8 pr-8 py-2 text-sm rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                  {sourceUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSourceUrl("");
+                        setSourceUrlError(null);
+                      }}
+                      aria-label="Clear Source URL"
+                      className="h-6 w-6 rounded flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                {safeSourceLink ? (
+                  <a
+                    href={safeSourceLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--accent)] transition-colors shrink-0 whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Open Link</span>
+                  </a>
+                ) : (
+                  <span
+                    aria-disabled="true"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] opacity-55 select-none shrink-0 whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Link</span>
+                  </span>
+                )}
+              </div>
+              {sourceUrlError && (
+                <p className="mt-1 text-[11px] text-[var(--danger)]">
+                  {sourceUrlError}
+                </p>
+              )}
+              {sourceYouTubeMatch && !sourceUrlError && (
+                <div className="mt-1.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isExtractingSourceCover}
+                    onClick={async () => {
+                      setIsExtractingSourceCover(true);
+                      setSourceUrlError(null);
+                      try {
+                        const res = await resolveAudioCoverFromUrlInput(
+                          sourceYouTubeMatch.normalizedUrl,
+                        );
+                        setCoverDataUrl(res.coverDataUrl);
+                      } catch {
+                        setSourceUrlError(
+                          "Could not fetch thumbnail from that YouTube URL.",
+                        );
+                      } finally {
+                        setIsExtractingSourceCover(false);
+                      }
+                    }}
+                    className="text-[11px] font-medium text-[var(--accent)] hover:underline disabled:opacity-55 cursor-pointer"
+                  >
+                    {isExtractingSourceCover
+                      ? "Extracting YouTube thumbnail..."
+                      : "Use YouTube thumbnail as cover"}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
