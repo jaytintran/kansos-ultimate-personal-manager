@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Calendar,
   Check,
   CheckCircle2,
@@ -22,7 +24,9 @@ import {
   Leaf,
   Link2,
   List as ListIcon,
+  Lock,
   MoreHorizontal,
+  MoreVertical,
   PanelLeftOpen,
   PanelRight,
   PauseCircle,
@@ -53,7 +57,6 @@ import {
 } from "../components/lists/ListItemVisuals";
 import {
   ListsCardStyle,
-  ListsCardStyleMenu,
   ListsCardStylePicker,
   normalizeListsCardStyle,
 } from "../components/lists/ListsCardStylePicker";
@@ -263,19 +266,60 @@ function getScopeStorageKey(scope: ListsScope): string {
 }
 
 function normalizeListsViewMode(mode: unknown): ListsViewMode {
-  if (mode === "grid" || mode === "compact" || mode === "board") return mode;
+  if (mode === "grid" || mode === "board") return mode;
+  if (mode === "compact" || mode === "table") return "table";
   return "stacked";
 }
+
+function normalizeVisibilityRecord(
+  raw?: Partial<ListsItemVisibility> | null,
+): ListsItemVisibility {
+  return {
+    ...DEFAULT_LISTS_ITEM_VISIBILITY,
+    ...(raw || {}),
+  };
+}
+
+const ALL_SHOWN_ITEM_VISIBILITY: ListsItemVisibility = {
+  checkbox: true,
+  dragHandle: true,
+  status: true,
+  subtitle: true,
+  dueDate: true,
+  tags: true,
+  link: true,
+  cover: true,
+  resourceBadge: true,
+  moreActions: true,
+  hideGridFooter: false,
+};
+
+type ListsTableColumnKey = "title" | "status" | "dueDate";
 
 function loadGlobalPrefs(): LayoutConfig & {
   splitOpen: boolean;
   inspectorEnabled: boolean;
   itemVisibility: ListsItemVisibility;
+  perListVisibility: Record<string, ListsItemVisibility>;
 } {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const rawPerList =
+        parsed?.perListVisibility &&
+        typeof parsed.perListVisibility === "object"
+          ? (parsed.perListVisibility as Record<
+              string,
+              Partial<ListsItemVisibility>
+            >)
+          : {};
+      const perListVisibility: Record<string, ListsItemVisibility> = {};
+      for (const [lid, vis] of Object.entries(rawPerList)) {
+        if (vis && typeof vis === "object") {
+          perListVisibility[lid] = normalizeVisibilityRecord(vis);
+        }
+      }
       return {
         groupBy: "status",
         thenBy: "none",
@@ -285,10 +329,8 @@ function loadGlobalPrefs(): LayoutConfig & {
         ...parsed,
         viewMode: normalizeListsViewMode(parsed?.viewMode),
         cardStyle: normalizeListsCardStyle(parsed?.cardStyle),
-        itemVisibility: {
-          ...DEFAULT_LISTS_ITEM_VISIBILITY,
-          ...(parsed?.itemVisibility || {}),
-        },
+        itemVisibility: normalizeVisibilityRecord(parsed?.itemVisibility),
+        perListVisibility,
       };
     }
   } catch {
@@ -303,6 +345,7 @@ function loadGlobalPrefs(): LayoutConfig & {
     splitOpen: true,
     inspectorEnabled: true,
     itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
+    perListVisibility: {},
   };
 }
 
@@ -496,6 +539,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       splitOpen: boolean;
       inspectorEnabled: boolean;
       itemVisibility: ListsItemVisibility;
+      perListVisibility: Record<string, ListsItemVisibility>;
     }
   >(loadGlobalPrefs);
 
@@ -519,6 +563,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [tagDropdownOpen, setTagDropdownOpen] = useState(false);
   const [tagDropdownQuery, setTagDropdownQuery] = useState("");
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [openTableColMenu, setOpenTableColMenu] = useState<{
+    tableKey: string;
+    col: ListsTableColumnKey;
+  } | null>(null);
+  const [openTablePropsMenuKey, setOpenTablePropsMenuKey] = useState<
+    string | null
+  >(null);
   const [addingGroupKey, setAddingGroupKey] = useState<string | null>(null);
   const [groupDraftText, setGroupDraftText] = useState("");
 
@@ -632,22 +683,65 @@ export const ListsView: React.FC<ListsViewProps> = ({
     };
   }, []);
 
-  const toggleItemVisibility = useCallback((key: keyof ListsItemVisibility) => {
-    setPrefs((prev) => ({
-      ...prev,
-      itemVisibility: {
-        ...prev.itemVisibility,
-        [key]: !prev.itemVisibility[key],
-      },
-    }));
-  }, []);
+  const activeListIdForVisibility =
+    localState.scope.kind === "list" ? localState.scope.listId : null;
+
+  const activeItemVisibility: ListsItemVisibility = useMemo(() => {
+    if (activeListIdForVisibility) {
+      return normalizeVisibilityRecord(
+        prefs.perListVisibility?.[activeListIdForVisibility],
+      );
+    }
+    return normalizeVisibilityRecord(prefs.itemVisibility);
+  }, [activeListIdForVisibility, prefs.perListVisibility, prefs.itemVisibility]);
+
+  const toggleItemVisibility = useCallback(
+    (key: keyof ListsItemVisibility) => {
+      setPrefs((prev) => {
+        if (activeListIdForVisibility) {
+          const current = normalizeVisibilityRecord(
+            prev.perListVisibility?.[activeListIdForVisibility],
+          );
+          return {
+            ...prev,
+            perListVisibility: {
+              ...(prev.perListVisibility || {}),
+              [activeListIdForVisibility]: {
+                ...current,
+                [key]: !current[key],
+              },
+            },
+          };
+        }
+        return {
+          ...prev,
+          itemVisibility: {
+            ...prev.itemVisibility,
+            [key]: !prev.itemVisibility[key],
+          },
+        };
+      });
+    },
+    [activeListIdForVisibility],
+  );
 
   const resetItemVisibility = useCallback(() => {
-    setPrefs((prev) => ({
-      ...prev,
-      itemVisibility: { ...DEFAULT_LISTS_ITEM_VISIBILITY },
-    }));
-  }, []);
+    setPrefs((prev) => {
+      if (activeListIdForVisibility) {
+        return {
+          ...prev,
+          perListVisibility: {
+            ...(prev.perListVisibility || {}),
+            [activeListIdForVisibility]: { ...ALL_SHOWN_ITEM_VISIBILITY },
+          },
+        };
+      }
+      return {
+        ...prev,
+        itemVisibility: { ...ALL_SHOWN_ITEM_VISIBILITY },
+      };
+    });
+  }, [activeListIdForVisibility]);
 
   // Persist local workspace state on device only
   useEffect(() => {
@@ -1188,6 +1282,41 @@ export const ListsView: React.FC<ListsViewProps> = ({
           );
         }
         if (activeLayout.sortBy === "title") {
+          return a.title.localeCompare(b.title);
+        }
+        if (activeLayout.sortBy === "title-desc") {
+          return b.title.localeCompare(a.title);
+        }
+        if (
+          activeLayout.sortBy === "status" ||
+          activeLayout.sortBy === "status-desc"
+        ) {
+          const dir = activeLayout.sortBy === "status-desc" ? -1 : 1;
+          if (isResourcesScope) {
+            const ta = (a.resourceType || "").trim();
+            const tb = (b.resourceType || "").trim();
+            if (ta !== tb) return ta.localeCompare(tb) * dir;
+            return a.title.localeCompare(b.title);
+          }
+          const ia = STATUS_ORDER.indexOf(a.status);
+          const ib = STATUS_ORDER.indexOf(b.status);
+          if (ia !== ib) return (ia - ib) * dir;
+          return a.title.localeCompare(b.title);
+        }
+        if (
+          activeLayout.sortBy === "dueDate" ||
+          activeLayout.sortBy === "dueDate-desc"
+        ) {
+          const da = a.scheduledAt ? a.scheduledAt.slice(0, 10) : "";
+          const db = b.scheduledAt ? b.scheduledAt.slice(0, 10) : "";
+          if (!da && !db) return a.title.localeCompare(b.title);
+          if (!da) return 1;
+          if (!db) return -1;
+          if (da !== db) {
+            return activeLayout.sortBy === "dueDate-desc"
+              ? db.localeCompare(da)
+              : da.localeCompare(db);
+          }
           return a.title.localeCompare(b.title);
         }
         return (
@@ -1799,12 +1928,38 @@ export const ListsView: React.FC<ListsViewProps> = ({
   useBackHandler(displayMenuOpen, BACK_PRIORITY.POPOVER, () => {
     setDisplayMenuOpen(false);
   });
+  useBackHandler(
+    Boolean(openTableColMenu || openTablePropsMenuKey),
+    BACK_PRIORITY.POPOVER,
+    () => {
+      setOpenTableColMenu(null);
+      setOpenTablePropsMenuKey(null);
+    },
+  );
   useBackHandler(Boolean(statusPickerItemId), BACK_PRIORITY.POPOVER, () => {
     setStatusPickerItemId(null);
   });
   useBackHandler(bulkTagOpen, BACK_PRIORITY.POPOVER, () => {
     setBulkTagOpen(false);
   });
+
+  useEffect(() => {
+    if (!openTableColMenu && !openTablePropsMenuKey) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest("[data-lists-table-menu]")) {
+        setOpenTableColMenu(null);
+        setOpenTablePropsMenuKey(null);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [openTableColMenu, openTablePropsMenuKey]);
+
+  useEffect(() => {
+    setOpenTableColMenu(null);
+    setOpenTablePropsMenuKey(null);
+  }, [scopeKey, activeLayout.viewMode]);
 
   useBackHandler(Boolean(deleteTargetList), BACK_PRIORITY.CONFIRM, () => {
     setDeleteTargetList(null);
@@ -2685,7 +2840,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   });
 
   const makeDragHandle = (item: ListItem) =>
-    isCustomSort && prefs.itemVisibility.dragHandle ? (
+    isCustomSort && activeItemVisibility.dragHandle ? (
       <div
         role="button"
         tabIndex={0}
@@ -2774,7 +2929,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isSelectedForEdit={isSelectedForEdit}
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
-        visibility={prefs.itemVisibility}
+        visibility={activeItemVisibility}
         cardStyle={activeCardStyle}
         snippet={getItemSnippet(item)}
         linkedNotesCount={linkedNotesCountByItemId.get(item.id) || 0}
@@ -2799,7 +2954,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     );
   };
 
-  // Stacked List / Compact Table Row Renderer
+  // Stacked Rows / Table Row Renderer
   const renderItemRow = (item: ListItem) => {
     if (activeLayout.viewMode === "grid") {
       return renderCard(item, false);
@@ -2829,7 +2984,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const statusMeta = STATUS_META[item.status] || STATUS_META.inbox;
 
     const RowComp =
-      activeLayout.viewMode === "compact" ? TableListRow : StackedListRow;
+      activeLayout.viewMode === "table" ? TableListRow : StackedListRow;
 
     return (
       <RowComp
@@ -2846,7 +3001,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isKeyboardFocused={isKeyboardFocused}
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
-        visibility={prefs.itemVisibility}
+        visibility={activeItemVisibility}
         snippet={getItemSnippet(item)}
         linkedNotesCount={linkedNotesCountByItemId.get(item.id) || 0}
         resumeLabel={resumeLabel}
@@ -3199,6 +3354,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
         setStatusDropdownOpen(false);
         setTagDropdownOpen(false);
         setDisplayMenuOpen(false);
+        setOpenTableColMenu(null);
+        setOpenTablePropsMenuKey(null);
       }
 
       if (
@@ -3211,7 +3368,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isWorkspaceTab ||
         activeTabItem ||
         (activeLayout.viewMode !== "stacked" &&
-          activeLayout.viewMode !== "compact") ||
+          activeLayout.viewMode !== "table") ||
         renderedItemOrder.length === 0
       ) {
         return;
@@ -4397,60 +4554,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   )}
                 </button>
 
-                {/* Inline View Mode Switcher (List | Cards | Table | Board) */}
-                <div
-                  className="inline-flex items-center h-9 lg:h-8 p-0.5 rounded-xl lg:rounded-lg border shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  {(
-                    [
-                      { id: "stacked", icon: ListIcon, label: "List view" },
-                      { id: "grid", icon: LayoutGrid, label: "Card grid" },
-                      { id: "compact", icon: Table2, label: "Ledger table" },
-                      { id: "board", icon: Columns3, label: "Kanban board" },
-                    ] as {
-                      id: ListsViewMode;
-                      icon: React.ComponentType<{ className?: string }>;
-                      label: string;
-                    }[]
-                  ).map((vm) => {
-                    const Icon = vm.icon;
-                    const active = activeLayout.viewMode === vm.id;
-                    return (
-                      <button
-                        key={vm.id}
-                        type="button"
-                        onClick={() => updateActiveLayout({ viewMode: vm.id })}
-                        title={vm.label}
-                        aria-label={vm.label}
-                        className="h-7.5 lg:h-6.5 w-8 lg:w-7 flex items-center justify-center rounded-lg lg:rounded-md cursor-pointer"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: active
-                            ? "var(--accent)"
-                            : "var(--text-muted)",
-                        }}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Card Design Style Switcher (visible in Cards layout) */}
-                {activeLayout.viewMode === "grid" && (
-                  <ListsCardStyleMenu
-                    value={activeCardStyle}
-                    onChange={(cs) => updateActiveLayout({ cardStyle: cs })}
-                  />
-                )}
-
-                {/* Desktop Compact Display Popover (Card Design, Group By, Then By, Sort, Board Columns, Custom Order) */}
+                {/* Desktop Compact Display Popover (Layout, Card Design, Group By, Then By, Sort, Board Columns, Custom Order, Show on Items) */}
                 <div className="hidden lg:block relative">
                   <button
                     type="button"
@@ -4495,7 +4599,66 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           boxShadow: "var(--shadow-popover)",
                         }}
                       >
+                        {/* Layout Switcher: Rows | Grid | Table | Kanban */}
                         <div className="space-y-1.5">
+                          <span
+                            className="text-xs font-semibold block"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            Layout
+                          </span>
+                          <div className="grid grid-cols-4 gap-1">
+                            {(
+                              [
+                                { id: "stacked", icon: ListIcon, label: "Rows" },
+                                { id: "grid", icon: LayoutGrid, label: "Grid" },
+                                { id: "table", icon: Table2, label: "Table" },
+                                { id: "board", icon: Columns3, label: "Kanban" },
+                              ] as {
+                                id: ListsViewMode;
+                                icon: React.ComponentType<{
+                                  className?: string;
+                                }>;
+                                label: string;
+                              }[]
+                            ).map((vm) => {
+                              const Icon = vm.icon;
+                              const active = activeLayout.viewMode === vm.id;
+                              return (
+                                <button
+                                  key={vm.id}
+                                  type="button"
+                                  onClick={() =>
+                                    updateActiveLayout({ viewMode: vm.id })
+                                  }
+                                  aria-pressed={active}
+                                  className="h-11 px-1 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                  style={{
+                                    backgroundColor: active
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface)",
+                                    borderColor: active
+                                      ? "var(--accent)"
+                                      : "var(--border-subtle)",
+                                    color: active
+                                      ? "var(--accent)"
+                                      : "var(--text-secondary)",
+                                  }}
+                                >
+                                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="text-[11px] font-medium leading-none">
+                                    {vm.label}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div
+                          className="pt-2.5 border-t space-y-1.5"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
                           <div className="flex items-center justify-between gap-2">
                             <span
                               className="text-xs font-semibold"
@@ -4508,7 +4671,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 className="text-[11px]"
                                 style={{ color: "var(--text-muted)" }}
                               >
-                                Switches to Cards
+                                Switches to Grid
                               </span>
                             )}
                           </div>
@@ -4674,6 +4837,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             <option value="newest">Recently Added</option>
                             <option value="oldest">Oldest First</option>
                             <option value="title">Title A–Z</option>
+                            <option value="title-desc">Title Z–A</option>
+                            {!isResourcesScope && (
+                              <>
+                                <option value="status">Status</option>
+                                <option value="status-desc">
+                                  Status (Reversed)
+                                </option>
+                              </>
+                            )}
+                            <option value="dueDate">Due Date (Soonest)</option>
+                            <option value="dueDate-desc">
+                              Due Date (Latest)
+                            </option>
                           </select>
                         </div>
 
@@ -4718,7 +4894,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             >
                               Show on Items
                             </span>
-                            {Object.entries(prefs.itemVisibility).some(
+                            {Object.entries(activeItemVisibility).some(
                               ([k, v]) =>
                                 k === "hideGridFooter"
                                   ? v === true
@@ -4747,12 +4923,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 { key: "tags", label: "Tags" },
                                 { key: "link", label: "Links" },
                                 { key: "resourceBadge", label: "Type label" },
+                                { key: "moreActions", label: "More actions" },
                               ] as {
                                 key: keyof ListsItemVisibility;
                                 label: string;
                               }[]
                             ).map(({ key, label }) => {
-                              const shown = prefs.itemVisibility[key];
+                              const shown = activeItemVisibility[key];
                               return (
                                 <button
                                   key={key}
@@ -4791,24 +4968,25 @@ export const ListsView: React.FC<ListsViewProps> = ({
                               onClick={() =>
                                 toggleItemVisibility("hideGridFooter")
                               }
-                              aria-pressed={prefs.itemVisibility.hideGridFooter}
+                              aria-pressed={activeItemVisibility.hideGridFooter}
                               className="w-full h-7 px-2.5 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                               style={{
-                                backgroundColor: prefs.itemVisibility
-                                  .hideGridFooter
-                                  ? "var(--accent-soft)"
-                                  : "var(--bg-surface)",
-                                borderColor: prefs.itemVisibility.hideGridFooter
-                                  ? "var(--accent)"
-                                  : "var(--border-subtle)",
-                                color: prefs.itemVisibility.hideGridFooter
+                                backgroundColor:
+                                  activeItemVisibility.hideGridFooter
+                                    ? "var(--accent-soft)"
+                                    : "var(--bg-surface)",
+                                borderColor:
+                                  activeItemVisibility.hideGridFooter
+                                    ? "var(--accent)"
+                                    : "var(--border-subtle)",
+                                color: activeItemVisibility.hideGridFooter
                                   ? "var(--accent)"
                                   : "var(--text-secondary)",
                               }}
                             >
                               <span>Hide card footer</span>
                               <span className="font-mono text-[10px]">
-                                {prefs.itemVisibility.hideGridFooter
+                                {activeItemVisibility.hideGridFooter
                                   ? "On"
                                   : "Off"}
                               </span>
@@ -5326,8 +5504,507 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                           const isAddingHere = addingGroupKey === group.key;
 
+                          const renderTableHeader = (tableKey: string) => {
+                            const getColSortDir = (
+                              colKey: ListsTableColumnKey,
+                            ): "asc" | "desc" | null => {
+                              if (colKey === "title") {
+                                if (activeLayout.sortBy === "title") return "asc";
+                                if (activeLayout.sortBy === "title-desc")
+                                  return "desc";
+                                return null;
+                              }
+                              if (colKey === "status") {
+                                if (activeLayout.sortBy === "status")
+                                  return "asc";
+                                if (activeLayout.sortBy === "status-desc")
+                                  return "desc";
+                                return null;
+                              }
+                              if (colKey === "dueDate") {
+                                if (activeLayout.sortBy === "dueDate")
+                                  return "asc";
+                                if (activeLayout.sortBy === "dueDate-desc")
+                                  return "desc";
+                                return null;
+                              }
+                              return null;
+                            };
+
+                            const setColSort = (
+                              colKey: ListsTableColumnKey,
+                              dir: "asc" | "desc",
+                            ) => {
+                              const modeMap: Record<
+                                ListsTableColumnKey,
+                                { asc: ListsSortMode; desc: ListsSortMode }
+                              > = {
+                                title: { asc: "title", desc: "title-desc" },
+                                status: { asc: "status", desc: "status-desc" },
+                                dueDate: {
+                                  asc: "dueDate",
+                                  desc: "dueDate-desc",
+                                },
+                              };
+                              updateActiveLayout({
+                                sortBy: modeMap[colKey][dir],
+                              });
+                            };
+
+                            const cycleColSort = (
+                              colKey: ListsTableColumnKey,
+                            ) => {
+                              const cur = getColSortDir(colKey);
+                              if (cur === "asc") setColSort(colKey, "desc");
+                              else if (cur === "desc")
+                                updateActiveLayout({ sortBy: "custom" });
+                              else setColSort(colKey, "asc");
+                            };
+
+                            const showStatusCol = isResourcesScope
+                              ? activeItemVisibility.resourceBadge
+                              : activeItemVisibility.status;
+                            const hiddenPropsCount = (
+                              [
+                                "checkbox",
+                                "dragHandle",
+                                "status",
+                                "subtitle",
+                                "dueDate",
+                                "moreActions",
+                              ] as (keyof ListsItemVisibility)[]
+                            ).filter((k) => !activeItemVisibility[k]).length;
+                            const hasAnyHidden = Object.entries(
+                              activeItemVisibility,
+                            ).some(([k, v]) =>
+                              k === "hideGridFooter" ? v === true : v === false,
+                            );
+
+                            const renderSortableCol = (
+                              colKey: ListsTableColumnKey,
+                              label: string,
+                              wrapperClass: string,
+                              align: "left" | "right" = "left",
+                            ) => {
+                              const colDir = getColSortDir(colKey);
+                              const isSorted = colDir !== null;
+                              const isMenuOpen =
+                                openTableColMenu?.tableKey === tableKey &&
+                                openTableColMenu.col === colKey;
+                              const hideable = colKey !== "title";
+
+                              return (
+                                <div
+                                  data-lists-table-menu
+                                  className={`relative ${wrapperClass}`}
+                                >
+                                  <div
+                                    className={`inline-flex items-center gap-1 max-w-full ${
+                                      align === "right"
+                                        ? "justify-end w-full"
+                                        : ""
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenTablePropsMenuKey(null);
+                                        setOpenTableColMenu((prev) =>
+                                          prev?.tableKey === tableKey &&
+                                          prev.col === colKey
+                                            ? null
+                                            : { tableKey, col: colKey },
+                                        );
+                                      }}
+                                      aria-expanded={isMenuOpen}
+                                      title={`Sort or manage ${label} column`}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 -mx-1.5 rounded hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer truncate"
+                                      style={{
+                                        color:
+                                          isSorted || isMenuOpen
+                                            ? "var(--text-primary)"
+                                            : "var(--text-muted)",
+                                      }}
+                                    >
+                                      <span className="truncate">{label}</span>
+                                    </button>
+                                    {isSorted && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          cycleColSort(colKey);
+                                        }}
+                                        title="Click to cycle sort (Asc → Desc → Custom)"
+                                        aria-label={`Cycle sort for ${label}`}
+                                        className="h-4 w-4 inline-flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                                        style={{ color: "var(--accent)" }}
+                                      >
+                                        {colDir === "asc" ? (
+                                          <ArrowUp className="w-3 h-3" />
+                                        ) : (
+                                          <ArrowDown className="w-3 h-3" />
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  {isMenuOpen && (
+                                    <div
+                                      className={`absolute top-full mt-1.5 w-48 rounded-xl border p-1 z-40 ${
+                                        align === "right"
+                                          ? "right-0"
+                                          : "left-0"
+                                      }`}
+                                      style={{
+                                        backgroundColor: "var(--bg-elevated)",
+                                        borderColor: "var(--border-strong)",
+                                        boxShadow: "var(--shadow-popover)",
+                                      }}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setColSort(colKey, "asc");
+                                          setOpenTableColMenu(null);
+                                        }}
+                                        className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                                        style={{
+                                          color:
+                                            colDir === "asc"
+                                              ? "var(--accent)"
+                                              : "var(--text-primary)",
+                                        }}
+                                      >
+                                        <span className="inline-flex items-center gap-2">
+                                          <ArrowUp className="w-3.5 h-3.5" />
+                                          <span>Sort ascending</span>
+                                        </span>
+                                        {colDir === "asc" && (
+                                          <Check className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setColSort(colKey, "desc");
+                                          setOpenTableColMenu(null);
+                                        }}
+                                        className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                                        style={{
+                                          color:
+                                            colDir === "desc"
+                                              ? "var(--accent)"
+                                              : "var(--text-primary)",
+                                        }}
+                                      >
+                                        <span className="inline-flex items-center gap-2">
+                                          <ArrowDown className="w-3.5 h-3.5" />
+                                          <span>Sort descending</span>
+                                        </span>
+                                        {colDir === "desc" && (
+                                          <Check className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                      {isSorted && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            updateActiveLayout({
+                                              sortBy: "custom",
+                                            });
+                                            setOpenTableColMenu(null);
+                                          }}
+                                          className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                                          style={{
+                                            color: "var(--text-secondary)",
+                                          }}
+                                        >
+                                          <GripVertical className="w-3.5 h-3.5" />
+                                          <span>Reset to Custom Order</span>
+                                        </button>
+                                      )}
+                                      {hideable && (
+                                        <>
+                                          <div
+                                            className="my-1 border-t"
+                                            style={{
+                                              borderColor:
+                                                "var(--border-subtle)",
+                                            }}
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              toggleItemVisibility(
+                                                colKey === "status" &&
+                                                  isResourcesScope
+                                                  ? "resourceBadge"
+                                                  : colKey === "status"
+                                                    ? "status"
+                                                    : "dueDate",
+                                              );
+                                              setOpenTableColMenu(null);
+                                            }}
+                                            className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                                            style={{
+                                              color: "var(--text-secondary)",
+                                            }}
+                                          >
+                                            <EyeOff className="w-3.5 h-3.5" />
+                                            <span>Hide column</span>
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            };
+
+                            const isPropsMenuOpen =
+                              openTablePropsMenuKey === tableKey;
+
+                            return (
+                              <div
+                                className="h-8 px-3 rounded-t-[11px] border-b flex items-center gap-3 text-[11px] font-medium select-none"
+                                style={{
+                                  backgroundColor: "var(--bg-surface-subtle)",
+                                  borderColor: "var(--border-subtle)",
+                                  color: "var(--text-muted)",
+                                }}
+                              >
+                                {renderSortableCol(
+                                  "title",
+                                  "Item",
+                                  "flex-1 min-w-0",
+                                  "left",
+                                )}
+                                {showStatusCol &&
+                                  renderSortableCol(
+                                    "status",
+                                    isResourcesScope ? "Type" : "Status",
+                                    "hidden md:flex items-center w-[124px] shrink-0",
+                                    "left",
+                                  )}
+                                {activeItemVisibility.dueDate &&
+                                  renderSortableCol(
+                                    "dueDate",
+                                    "Due Date",
+                                    "hidden sm:flex items-center justify-end w-[108px] shrink-0",
+                                    "right",
+                                  )}
+                                <div
+                                  data-lists-table-menu
+                                  className="relative w-[56px] shrink-0 flex items-center justify-end"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenTableColMenu(null);
+                                      setOpenTablePropsMenuKey((prev) =>
+                                        prev === tableKey ? null : tableKey,
+                                      );
+                                    }}
+                                    aria-expanded={isPropsMenuOpen}
+                                    aria-label="Manage properties"
+                                    title="Show or hide properties"
+                                    className="h-6 w-6 inline-flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+                                    style={{
+                                      color:
+                                        isPropsMenuOpen || hiddenPropsCount > 0
+                                          ? "var(--accent)"
+                                          : "var(--text-muted)",
+                                      backgroundColor: isPropsMenuOpen
+                                        ? "var(--accent-soft)"
+                                        : "transparent",
+                                    }}
+                                  >
+                                    <Columns3 className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  {isPropsMenuOpen && (
+                                    <div
+                                      className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border p-2.5 space-y-1.5 z-40"
+                                      style={{
+                                        backgroundColor: "var(--bg-elevated)",
+                                        borderColor: "var(--border-strong)",
+                                        boxShadow: "var(--shadow-popover)",
+                                      }}
+                                    >
+                                      <div className="flex items-center justify-between gap-2 px-1">
+                                        <span
+                                          className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                                          style={{ color: "var(--text-muted)" }}
+                                        >
+                                          Properties
+                                        </span>
+                                        {hasAnyHidden && (
+                                          <button
+                                            type="button"
+                                            onClick={resetItemVisibility}
+                                            className="text-[11px] font-medium hover:underline cursor-pointer"
+                                            style={{ color: "var(--accent)" }}
+                                          >
+                                            Show all
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="space-y-0.5 max-h-72 overflow-y-auto">
+                                        <div
+                                          className="h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs opacity-65 select-none"
+                                          style={{
+                                            color: "var(--text-secondary)",
+                                          }}
+                                        >
+                                          <span className="inline-flex items-center gap-2 min-w-0">
+                                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                                            <span className="truncate">
+                                              Item Title
+                                            </span>
+                                          </span>
+                                          <Lock
+                                            className="w-3 h-3 shrink-0"
+                                            style={{
+                                              color: "var(--text-muted)",
+                                            }}
+                                          />
+                                        </div>
+                                        {(
+                                          [
+                                            {
+                                              key: "status",
+                                              label: "Status",
+                                              icon: CheckCircle2,
+                                            },
+                                            {
+                                              key: "dueDate",
+                                              label: "Due date",
+                                              icon: Calendar,
+                                            },
+                                            {
+                                              key: "moreActions",
+                                              label: "More actions",
+                                              icon: MoreVertical,
+                                            },
+                                            {
+                                              key: "checkbox",
+                                              label: "Checkbox",
+                                              icon: CheckSquare,
+                                            },
+                                            {
+                                              key: "dragHandle",
+                                              label: "Drag handle",
+                                              icon: GripVertical,
+                                            },
+                                            {
+                                              key: "subtitle",
+                                              label: "Subtitle",
+                                              icon: FileText,
+                                            },
+                                            {
+                                              key: "resourceBadge",
+                                              label: "Type label",
+                                              icon: Tag,
+                                            },
+                                            {
+                                              key: "tags",
+                                              label: "Tags",
+                                              icon: Hash,
+                                              hint: "Rows / Grid",
+                                            },
+                                            {
+                                              key: "link",
+                                              label: "Links",
+                                              icon: Link2,
+                                              hint: "Rows / Grid",
+                                            },
+                                            {
+                                              key: "cover",
+                                              label: "Cover",
+                                              icon: LayoutGrid,
+                                              hint: "Rows / Grid",
+                                            },
+                                          ] as Array<{
+                                            key: keyof ListsItemVisibility;
+                                            label: string;
+                                            icon: React.ComponentType<{
+                                              className?: string;
+                                            }>;
+                                            hint?: string;
+                                          }>
+                                        ).map(
+                                          ({
+                                            key,
+                                            label,
+                                            icon: PropIcon,
+                                            hint,
+                                          }) => {
+                                            const isShown =
+                                              activeItemVisibility[key];
+                                            return (
+                                              <button
+                                                key={key}
+                                                type="button"
+                                                onClick={() =>
+                                                  toggleItemVisibility(key)
+                                                }
+                                                aria-pressed={isShown}
+                                                className="w-full h-7 px-2 rounded-md flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                                style={{
+                                                  color: isShown
+                                                    ? "var(--text-primary)"
+                                                    : "var(--text-muted)",
+                                                }}
+                                              >
+                                                <span className="inline-flex items-center gap-2 min-w-0">
+                                                  <PropIcon className="w-3.5 h-3.5 shrink-0" />
+                                                  <span className="truncate">
+                                                    {label}
+                                                  </span>
+                                                  {hint && (
+                                                    <span
+                                                      className="text-[10px] shrink-0"
+                                                      style={{
+                                                        color:
+                                                          "var(--text-muted)",
+                                                      }}
+                                                    >
+                                                      {hint}
+                                                    </span>
+                                                  )}
+                                                </span>
+                                                {isShown ? (
+                                                  <Eye
+                                                    className="w-3.5 h-3.5 shrink-0"
+                                                    style={{
+                                                      color: "var(--accent)",
+                                                    }}
+                                                  />
+                                                ) : (
+                                                  <EyeOff
+                                                    className="w-3.5 h-3.5 shrink-0 opacity-55"
+                                                    style={{
+                                                      color:
+                                                        "var(--text-muted)",
+                                                    }}
+                                                  />
+                                                )}
+                                              </button>
+                                            );
+                                          },
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          };
+
                           const renderItemsContainer = (
                             groupItems: ListItem[],
+                            tableKeyOverride?: string,
                           ) => {
                             if (activeLayout.viewMode === "grid") {
                               return (
@@ -5336,33 +6013,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 </div>
                               );
                             }
-                            if (activeLayout.viewMode === "compact") {
+                            if (activeLayout.viewMode === "table") {
                               return (
                                 <div
-                                  className="rounded-xl border overflow-hidden"
+                                  className="rounded-xl border"
                                   style={{
                                     backgroundColor: "var(--bg-surface)",
                                     borderColor: "var(--border-subtle)",
                                   }}
                                 >
-                                  <div
-                                    className="hidden md:grid grid-cols-[minmax(0,2.2fr)_110px_110px_130px_76px] items-center gap-3 px-4 h-8 border-b text-[11px] font-medium"
-                                    style={{
-                                      backgroundColor:
-                                        "var(--bg-surface-subtle)",
-                                      borderColor: "var(--border-subtle)",
-                                      color: "var(--text-muted)",
-                                    }}
-                                  >
-                                    <span>Item</span>
-                                    <span>
-                                      {isResourcesScope ? "Type" : "Status"}
-                                    </span>
-                                    <span>Due</span>
-                                    <span>Source / Tags</span>
-                                    <span className="text-right">Actions</span>
-                                  </div>
-                                  <div className="divide-y divide-[var(--border-subtle)]">
+                                  {renderTableHeader(tableKeyOverride || groupKey)}
+                                  <div className="divide-y divide-[var(--border-subtle)] [&>*:last-child]:rounded-b-[11px]">
                                     {groupItems.map(renderItemRow)}
                                   </div>
                                 </div>
@@ -5657,7 +6318,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                         >
                                           {sub.label} · {sub.items.length}
                                         </div>
-                                        {renderItemsContainer(sub.items)}
+                                        {renderItemsContainer(
+                                          sub.items,
+                                          `${groupKey}:${sub.key}`,
+                                        )}
                                       </div>
                                     ))}
                                   </div>
@@ -6339,7 +7003,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           label: STATUS_META[st].label,
           count: scopeStatusCounts[st],
         }))}
-        visibility={prefs.itemVisibility}
+        visibility={activeItemVisibility}
         onChangeViewMode={(vm) => updateActiveLayout({ viewMode: vm })}
         onChangeCardStyle={(cs) =>
           updateActiveLayout({ cardStyle: cs, viewMode: "grid" })

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ArrowUpRight,
   BookOpen,
   Calendar,
   CheckSquare,
@@ -86,6 +85,7 @@ export interface ListsItemVisibility {
   link: boolean;
   cover: boolean;
   resourceBadge: boolean;
+  moreActions: boolean;
   hideGridFooter: boolean;
 }
 
@@ -99,6 +99,7 @@ export const DEFAULT_LISTS_ITEM_VISIBILITY: ListsItemVisibility = {
   link: true,
   cover: true,
   resourceBadge: true,
+  moreActions: false,
   hideGridFooter: false,
 };
 
@@ -600,33 +601,21 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenTab(true);
-          }}
-          title="Open in tab"
-          aria-label="Open item in tab"
-          className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          <ArrowUpRight className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenContextMenu(e);
-          }}
-          title="More actions"
-          aria-label="Item actions"
-          className="h-9 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-45 sm:group-hover:opacity-100"
-          style={{ color: "var(--text-muted)" }}
-        >
-          <MoreVertical className="w-3.5 h-3.5" />
-        </button>
+        {visibility.moreActions && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenContextMenu(e);
+            }}
+            title="More actions"
+            aria-label="Item actions"
+            className="h-9 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-55 sm:group-hover:opacity-100"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <MoreVertical className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -644,9 +633,6 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   isKeyboardFocused = false,
   isChecked,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
-  resumeLabel,
-  bookLink,
-  linkedBookTitle,
   statusMeta,
   renderStatusButton,
   dragHandle,
@@ -655,12 +641,9 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   onOpenTab,
   onToggleSelection,
   onOpenContextMenu,
-  onPlayYouTube,
-  onJumpToBook,
+  onInlineUpdateDueDate,
 }) => {
   const isResourceItem = itemList?.listType === "resources";
-  const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
-  const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
   const isDone = item.status === "done";
   const dueKey = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
   const isOverdue =
@@ -669,6 +652,22 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
     item.status !== "done" &&
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
+  const showStatusCol = isResourceItem
+    ? visibility.resourceBadge
+    : visibility.status;
+  const [duePopoverOpen, setDuePopoverOpen] = useState(false);
+
+  useEffect(() => {
+    if (!duePopoverOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setDuePopoverOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [duePopoverOpen]);
 
   return (
     <div
@@ -697,11 +696,11 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
             ? "var(--bg-surface-subtle)"
             : "transparent",
       }}
-      className={`group relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,2.2fr)_110px_110px_130px_76px] items-center gap-3 px-3 sm:px-4 h-11 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]/75 ${
+      className={`group relative flex items-center gap-3 px-3 min-h-[38px] py-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${isDragging ? "opacity-45" : isDone ? "opacity-65" : ""} ${
+      } ${isDragging ? "opacity-45 bg-[var(--accent-soft)]" : isDone ? "opacity-65" : ""} ${
         isKeyboardFocused
-          ? "ring-2 ring-inset ring-[var(--accent)]/60"
+          ? "ring-1 ring-inset ring-[var(--accent)]/60"
           : isDropTarget
             ? "ring-1 ring-inset ring-[var(--accent)]"
             : ""
@@ -716,8 +715,8 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
         />
       )}
 
-      {/* Col 1: Drag + Checkbox + Status + Title */}
-      <div className="flex items-center gap-2 min-w-0">
+      {/* Col 1: Drag + Checkbox + Status icon + Item Title (+ optional Subtitle) */}
+      <div className="flex items-center gap-2 min-w-0 flex-1">
         {visibility.dragHandle ? dragHandle : null}
         {visibility.checkbox && (
           <button
@@ -730,7 +729,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
             className={`h-6 w-6 flex items-center justify-center rounded transition-opacity cursor-pointer shrink-0 ${
               isChecked
                 ? "opacity-100"
-                : "opacity-55 md:opacity-25 group-hover:opacity-100"
+                : "opacity-60 md:opacity-25 group-hover:opacity-100"
             }`}
             style={{
               color: isChecked ? "var(--accent)" : "var(--text-muted)",
@@ -757,7 +756,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
         </span>
         {visibility.subtitle && item.subtitle && (
           <span
-            className="hidden xl:inline text-xs truncate max-w-[180px]"
+            className="hidden xl:inline text-xs truncate max-w-[200px]"
             style={{ color: "var(--text-muted)" }}
           >
             · {item.subtitle}
@@ -766,115 +765,105 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
       </div>
 
       {/* Col 2: Status / Type Label (Desktop) */}
-      <div
-        className="hidden md:flex items-center text-xs truncate"
-        style={{
-          color: isResourceItem ? "var(--text-secondary)" : statusMeta.color,
-        }}
-      >
-        <span className="truncate">
-          {isResourceItem
-            ? item.resourceType?.trim() || "Resource"
-            : statusMeta.label}
-        </span>
-      </div>
-
-      {/* Col 3: Due Date (Desktop) */}
-      <div
-        className="hidden md:flex items-center text-xs font-mono tabular-nums truncate"
-        style={{
-          color: isOverdue ? "var(--danger)" : "var(--text-muted)",
-        }}
-      >
-        <span>{dueLabel || "—"}</span>
-      </div>
-
-      {/* Col 4: Tags / Source (Desktop) */}
-      <div
-        className="hidden md:flex items-center gap-1.5 text-xs min-w-0 truncate"
-        style={{ color: "var(--text-muted)" }}
-      >
-        {visibility.link && ytCourseInfo ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onPlayYouTube();
-            }}
-            className="inline-flex items-center gap-1 font-mono tabular-nums hover:underline cursor-pointer truncate"
-            style={{ color: "var(--accent)" }}
-          >
-            <Play className="w-2.5 h-2.5 fill-current shrink-0" />
-            <span className="truncate">{resumeLabel || "Watch"}</span>
-          </button>
-        ) : visibility.link && bookLink && linkedBookTitle && onJumpToBook ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onJumpToBook(bookLink);
-            }}
-            className="inline-flex items-center gap-1 hover:underline cursor-pointer truncate"
-            style={{ color: "var(--accent)" }}
-          >
-            <BookOpen className="w-3 h-3 shrink-0" />
-            <span className="truncate">{linkedBookTitle}</span>
-          </button>
-        ) : visibility.link && validUrl ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openExternalUrlSafely(item.url!);
-            }}
-            className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer truncate"
-          >
-            <Globe className="w-3 h-3 shrink-0 opacity-70" />
-            <span className="truncate">{formatUrlDisplayLabel(item.url!)}</span>
-          </button>
-        ) : visibility.tags && item.tags && item.tags.length > 0 ? (
-          <span
-            className="font-mono truncate"
-            style={{ color: "var(--accent)" }}
-          >
-            {item.tags
-              .slice(0, 2)
-              .map((t) => `#${t}`)
-              .join(" ")}
+      {showStatusCol && (
+        <div
+          className="hidden md:flex items-center w-[124px] shrink-0 text-xs truncate"
+          style={{
+            color: isResourceItem ? "var(--text-secondary)" : statusMeta.color,
+          }}
+        >
+          <span className="truncate">
+            {isResourceItem
+              ? item.resourceType?.trim() || "Resource"
+              : statusMeta.label}
           </span>
-        ) : (
-          <span>—</span>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Col 5: Actions */}
-      <div className="flex items-center justify-end gap-0.5 shrink-0">
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenTab(true);
-          }}
-          title="Open in tab"
-          aria-label="Open item in tab"
-          className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          <ArrowUpRight className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenContextMenu(e);
-          }}
-          title="Item actions"
-          aria-label="Item actions"
-          className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-50 md:group-hover:opacity-100"
-          style={{ color: "var(--text-muted)" }}
-        >
-          <MoreVertical className="w-3.5 h-3.5" />
-        </button>
+      {/* Col 3: Due Date */}
+      {visibility.dueDate && (
+        <div className="relative hidden sm:flex items-center justify-end w-[108px] shrink-0">
+          {onInlineUpdateDueDate ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setDuePopoverOpen((o) => !o);
+              }}
+              title={dueLabel ? "Click to edit due date" : "Set due date"}
+              className="h-6 px-1.5 -mr-1.5 rounded text-xs font-mono tabular-nums inline-flex items-center justify-end gap-1 hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer truncate"
+              style={{
+                color: isOverdue
+                  ? "var(--danger)"
+                  : dueLabel
+                    ? "var(--text-secondary)"
+                    : "var(--text-muted)",
+              }}
+            >
+              <span>{dueLabel || "—"}</span>
+            </button>
+          ) : (
+            <span
+              className="text-xs font-mono tabular-nums truncate"
+              style={{
+                color: isOverdue ? "var(--danger)" : "var(--text-muted)",
+              }}
+            >
+              {dueLabel || "—"}
+            </span>
+          )}
+
+          {duePopoverOpen && onInlineUpdateDueDate && (
+            <>
+              <div
+                className="fixed inset-0 z-40"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDuePopoverOpen(false);
+                }}
+              />
+              <div
+                role="dialog"
+                aria-label="Set due date"
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-full mt-1.5 z-50 w-[280px] sm:w-[296px] p-3 rounded-xl border"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-strong)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
+              >
+                <KansoCalendarPanel
+                  value={dueKey}
+                  compact
+                  onSelectDate={(nextKey) => {
+                    onInlineUpdateDueDate(nextKey ?? "");
+                    setDuePopoverOpen(false);
+                  }}
+                />
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Col 4: Actions */}
+      <div className="w-[56px] shrink-0 flex items-center justify-end">
+        {visibility.moreActions && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenContextMenu(e);
+            }}
+            title="More actions"
+            aria-label="Item actions"
+            className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-55 md:group-hover:opacity-100"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <MoreVertical className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -986,84 +975,71 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       />
     ) : null;
 
-  const renderHoverControls = (overlay = false) => (
-    <div
-      className={`flex items-center gap-0.5 shrink-0 transition-opacity ${
-        overlay
-          ? "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100"
-          : isChecked || selectionActive
-            ? "opacity-100"
-            : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100"
-      }`}
-    >
-      {visibility.checkbox && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleSelection();
-          }}
-          aria-label={isChecked ? "Deselect item" : "Select item"}
-          className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-          style={{
-            backgroundColor: overlay
-              ? isChecked
-                ? "var(--accent)"
-                : "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
-              : "transparent",
-            color:
-              overlay && isChecked
-                ? "var(--accent-fg)"
-                : isChecked
+  const renderHoverControls = (overlay = false) => {
+    if (!visibility.checkbox && !visibility.moreActions) return null;
+    return (
+      <div
+        className={`flex items-center gap-0.5 shrink-0 transition-opacity ${
+          overlay
+            ? "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100"
+            : isChecked || selectionActive
+              ? "opacity-100"
+              : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100"
+        }`}
+      >
+        {visibility.checkbox && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSelection();
+            }}
+            aria-label={isChecked ? "Deselect item" : "Select item"}
+            className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{
+              backgroundColor: overlay
+                ? isChecked
                   ? "var(--accent)"
-                  : "var(--text-muted)",
-          }}
-        >
-          {isChecked ? (
-            <CheckSquare className="w-3.5 h-3.5" />
-          ) : (
-            <Square className="w-3.5 h-3.5" />
-          )}
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpenTab(true);
-        }}
-        title="Open in tab"
-        aria-label="Open in tab"
-        className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-        style={{
-          backgroundColor: overlay
-            ? "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
-            : "transparent",
-          color: "var(--text-secondary)",
-        }}
-      >
-        <ArrowUpRight className="w-3.5 h-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpenContextMenu(e);
-        }}
-        title="Item actions"
-        aria-label="Item actions"
-        className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-        style={{
-          backgroundColor: overlay
-            ? "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
-            : "transparent",
-          color: "var(--text-muted)",
-        }}
-      >
-        <MoreVertical className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
+                  : "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
+                : "transparent",
+              color:
+                overlay && isChecked
+                  ? "var(--accent-fg)"
+                  : isChecked
+                    ? "var(--accent)"
+                    : "var(--text-muted)",
+            }}
+          >
+            {isChecked ? (
+              <CheckSquare className="w-3.5 h-3.5" />
+            ) : (
+              <Square className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
+        {visibility.moreActions && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenContextMenu(e);
+            }}
+            title="Item actions"
+            aria-label="Item actions"
+            className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{
+              backgroundColor: overlay
+                ? "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
+                : "transparent",
+              color: "var(--text-muted)",
+            }}
+          >
+            <MoreVertical className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  };
 
   const renderCleanMetadataFooter = (withBorder = true) => {
     if (!hasFooterMeta) return null;
@@ -1654,98 +1630,107 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
         />
       )}
 
-      {/* Header Row */}
-      <div className="flex items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1 min-w-0">
-          {visibility.dragHandle ? dragHandle : null}
-          {visibility.status && !isResourceItem && renderStatusButton()}
+      {/* Primary Row: Status + Title (left) & Checkbox + Grip + More Actions (right) */}
+      <div className="flex items-start justify-between gap-1.5">
+        <div className="flex items-start gap-1.5 min-w-0 flex-1">
+          {visibility.status && !isResourceItem && (
+            <div className="shrink-0 -ml-0.5 mt-[1px]">
+              {renderStatusButton()}
+            </div>
+          )}
+          <div className="min-w-0 flex-1 pt-[2px]">
+            <div
+              title={item.title}
+              className={`text-sm font-semibold leading-snug line-clamp-2 ${
+                isDone ? "line-through" : ""
+              }`}
+              style={{
+                color: isSelectedForEdit
+                  ? "var(--accent)"
+                  : "var(--text-primary)",
+              }}
+            >
+              {item.title}
+            </div>
+          </div>
+        </div>
+
+        {(visibility.checkbox ||
+          (visibility.dragHandle && dragHandle) ||
+          visibility.moreActions) && (
+          <div className="flex items-center gap-0.5 shrink-0">
+            {visibility.checkbox && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleSelection();
+                }}
+                aria-label={isChecked ? "Deselect item" : "Select item"}
+                className={`h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer ${
+                  isChecked || selectionActive
+                    ? "opacity-100"
+                    : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                }`}
+                style={{
+                  color: isChecked ? "var(--accent)" : "var(--text-muted)",
+                }}
+              >
+                {isChecked ? (
+                  <CheckSquare className="w-3.5 h-3.5" />
+                ) : (
+                  <Square className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+            {visibility.dragHandle && dragHandle ? (
+              <div className="shrink-0 [&>div]:ml-0">{dragHandle}</div>
+            ) : null}
+            {visibility.moreActions && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenContextMenu(e);
+                }}
+                title="More actions"
+                aria-label="Item actions"
+                className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <MoreVertical className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Resource type label or subtitle */}
+      {((visibility.resourceBadge &&
+        isResourceItem &&
+        item.resourceType?.trim()) ||
+        (visibility.subtitle && item.subtitle)) && (
+        <div className="min-w-0 space-y-0.5">
           {visibility.resourceBadge &&
             isResourceItem &&
             item.resourceType?.trim() && (
-              <span
+              <div
                 className="text-[11px] font-medium truncate"
                 style={{ color: "var(--text-muted)" }}
               >
                 {item.resourceType.trim()}
-              </span>
+              </div>
             )}
-        </div>
-
-        <div className="flex items-center gap-0.5">
-          {visibility.checkbox && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleSelection();
-              }}
-              aria-label={isChecked ? "Deselect item" : "Select item"}
-              className={`h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer ${
-                isChecked || selectionActive
-                  ? "opacity-100"
-                  : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-              }`}
-              style={{
-                color: isChecked ? "var(--accent)" : "var(--text-muted)",
-              }}
+          {visibility.subtitle && item.subtitle && (
+            <div
+              className="text-xs line-clamp-1"
+              style={{ color: "var(--text-muted)" }}
             >
-              {isChecked ? (
-                <CheckSquare className="w-3.5 h-3.5" />
-              ) : (
-                <Square className="w-3.5 h-3.5" />
-              )}
-            </button>
+              {item.subtitle}
+            </div>
           )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenTab(true);
-            }}
-            title="Open in tab"
-            aria-label="Open in tab"
-            className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <ArrowUpRight className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenContextMenu(e);
-            }}
-            aria-label="Item actions"
-            className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <MoreVertical className="w-3.5 h-3.5" />
-          </button>
         </div>
-      </div>
-
-      {/* Title + Optional Subtitle */}
-      <div className="min-w-0 space-y-0.5">
-        <div
-          title={item.title}
-          className={`text-sm font-semibold leading-snug line-clamp-2 ${
-            isDone ? "line-through" : ""
-          }`}
-          style={{
-            color: isSelectedForEdit ? "var(--accent)" : "var(--text-primary)",
-          }}
-        >
-          {item.title}
-        </div>
-        {visibility.subtitle && item.subtitle && (
-          <div
-            className="text-xs line-clamp-1"
-            style={{ color: "var(--text-muted)" }}
-          >
-            {item.subtitle}
-          </div>
-        )}
-      </div>
+      )}
 
       {/* Zero-Pill Unboxed Footer Metadata */}
       {hasFooter && (

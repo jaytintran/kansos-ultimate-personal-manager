@@ -22,9 +22,18 @@ import {
 } from "./ListsCardStylePicker";
 import { formatCompactDayHeading, getEntryDayKey, toLocalDateKey } from "../../utils/date";
 
-export type ListsViewMode = "stacked" | "grid" | "compact" | "board";
+export type ListsViewMode = "stacked" | "grid" | "table" | "board";
 export type ListsGroupBy = "tag" | "status" | "sublist" | "date" | "none";
-export type ListsSortMode = "custom" | "newest" | "oldest" | "title";
+export type ListsSortMode =
+  | "custom"
+  | "newest"
+  | "oldest"
+  | "title"
+  | "title-desc"
+  | "status"
+  | "status-desc"
+  | "dueDate"
+  | "dueDate-desc";
 
 /* ================= 1. SAFE DELETE LIST MODAL ================= */
 interface DeleteListConfirmModalProps {
@@ -585,10 +594,10 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           <div className="grid grid-cols-4 gap-1.5">
             {(
               [
-                { id: "stacked", label: "List" },
-                { id: "grid", label: "Cards" },
-                { id: "compact", label: "Table" },
-                { id: "board", label: "Board" },
+                { id: "stacked", label: "Rows" },
+                { id: "grid", label: "Grid" },
+                { id: "table", label: "Table" },
+                { id: "board", label: "Kanban" },
               ] as { id: ListsViewMode; label: string }[]
             ).map((opt) => {
               const active = viewMode === opt.id;
@@ -632,7 +641,7 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
                   className="text-[11px] font-medium hover:underline cursor-pointer"
                   style={{ color: "var(--accent)" }}
                 >
-                  Switch to Cards
+                  Switch to Grid
                 </button>
               )}
             </div>
@@ -790,6 +799,15 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
             <option value="newest">Recently Added</option>
             <option value="oldest">Oldest First</option>
             <option value="title">Title A–Z</option>
+            <option value="title-desc">Title Z–A</option>
+            {!hideStatusControls && (
+              <>
+                <option value="status">Status</option>
+                <option value="status-desc">Status (Reversed)</option>
+              </>
+            )}
+            <option value="dueDate">Due Date (Soonest)</option>
+            <option value="dueDate-desc">Due Date (Latest)</option>
           </select>
         </div>
 
@@ -889,7 +907,8 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
                 { key: "dueDate", label: "Due date" },
                 { key: "tags", label: "Tags" },
                 { key: "link", label: "Links" },
-                { key: "resourceBadge", label: "Type badge" },
+                { key: "resourceBadge", label: "Type label" },
+                { key: "moreActions", label: "More actions" },
               ] as { key: keyof ListsItemVisibility; label: string }[]
             ).map(({ key, label }) => {
               const shown = visibility[key];
