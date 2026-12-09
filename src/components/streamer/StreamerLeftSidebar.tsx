@@ -1050,7 +1050,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               : undefined,
         }}
         className={`relative group flex items-center gap-1.5 ${
-          isMobileDrawer ? "min-h-[38px] px-2.5 py-1.5" : "min-h-[30px] px-2 py-1"
+          isMobileDrawer ? "min-h-[34px] px-2 py-1" : "min-h-[26px] px-1.5 py-0.5"
         } rounded-lg transition-colors ${
           isActiveTab ? "" : "hover:bg-[var(--bg-surface-hover)]"
         } ${isSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""}`}
@@ -1203,7 +1203,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           >
             <span
               className={`${
-                isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
+                isMobileDrawer ? "text-[12px]" : "text-[11.5px]"
               } ${
                 isActiveTab
                   ? "font-semibold"
@@ -1215,19 +1215,6 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             >
               {preset.name}
             </span>
-            {(isActiveTab || ((isOpenTab || isActiveTab) && playingCount > 0)) && (
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  playingCount > 0 ? "animate-pulse" : ""
-                }`}
-                style={{ backgroundColor: "var(--accent)" }}
-                title={
-                  playingCount > 0
-                    ? `${playingCount} playing`
-                    : "Active playlist tab"
-                }
-              />
-            )}
           </div>
         )}
 
@@ -1269,15 +1256,34 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               <MoreHorizontal className="w-3.5 h-3.5" />
             </button>
 
-            <span
-              className="text-[11px] tabular-nums shrink-0"
-              style={{
-                color: isActiveTab ? "var(--accent)" : "var(--text-muted)",
-              }}
-              title={`${trackCount} ${trackCount === 1 ? "track" : "tracks"}${isOpenTab ? " · Open tab" : ""}`}
-            >
-              {trackCount}
-            </span>
+            {isActiveTab ? (
+              <span
+                className="w-3.5 h-3.5 inline-flex items-center justify-center shrink-0"
+                title={
+                  playingCount > 0
+                    ? `Active tab · ${playingCount} playing`
+                    : `Active tab · ${trackCount} ${trackCount === 1 ? "track" : "tracks"}`
+                }
+                aria-label="Active playlist"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    playingCount > 0 ? "animate-pulse" : ""
+                  }`}
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              </span>
+            ) : (
+              <span
+                className="text-[10.5px] tabular-nums shrink-0"
+                style={{
+                  color: "var(--text-muted)",
+                }}
+                title={`${trackCount} ${trackCount === 1 ? "track" : "tracks"}${isOpenTab ? " · Open tab" : ""}`}
+              >
+                {trackCount}
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -1312,7 +1318,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
         key={folder.id}
         className={`transition-colors ${
           isRootCard
-            ? "rounded-xl border p-1.5 space-y-1"
+            ? "rounded-xl border p-1.5 space-y-0.5"
             : "rounded-lg space-y-0.5"
         } ${isDropHighlighted ? "ring-1 ring-[var(--accent)]" : ""}`}
         style={{
@@ -1429,7 +1435,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             openPortalMenu(e, { kind: "folder", folderId: folder.id })
           }
           className={`relative group flex items-center gap-1.5 ${
-            isMobileDrawer ? "min-h-[38px] px-1.5 py-1.5" : "min-h-[30px] px-1.5 py-1"
+            isMobileDrawer ? "min-h-[34px] px-1.5 py-1" : "min-h-[28px] px-1 py-0.5"
           } rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors`}
         >
           {dropMode === "before" && (
@@ -1472,10 +1478,11 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               }}
               title="Change folder icon"
               aria-label={`Change icon for ${folder.name}`}
-              className="h-6 w-6 rounded-lg border flex items-center justify-center transition-colors cursor-pointer"
+              className={`h-5 w-5 rounded flex items-center justify-center transition-colors hover:bg-[var(--bg-surface)] cursor-pointer ${
+                iconPickerFolderId === folder.id ? "ring-1 ring-[var(--accent)]" : ""
+              }`}
               style={{
-                backgroundColor: `color-mix(in srgb, ${folderColor} 14%, transparent)`,
-                borderColor: `color-mix(in srgb, ${folderColor} 26%, transparent)`,
+                backgroundColor: "transparent",
                 color: folderColor,
               }}
             >
@@ -1558,15 +1565,15 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               title={`${folder.name} · Click to toggle, double-click to rename`}
             >
               <span
-                className={`font-display ${
+                className={`${
                   isRootCard
                     ? isMobileDrawer
-                      ? "text-[13.5px]"
-                      : "text-[13px]"
+                      ? "text-[12.5px]"
+                      : "text-[12px]"
                     : isMobileDrawer
-                      ? "text-[13px]"
-                      : "text-[12.5px]"
-                } font-semibold truncate`}
+                      ? "text-[12px]"
+                      : "text-[11.5px]"
+                } font-bold truncate`}
                 style={{ color: "var(--text-primary)" }}
               >
                 {folder.name}
@@ -1594,7 +1601,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
 
               {totalHere > 0 && (
                 <span
-                  className="text-[11px] tabular-nums shrink-0"
+                  className="text-[10.5px] tabular-nums shrink-0"
                   style={{
                     color: "var(--text-muted)",
                   }}
@@ -1606,16 +1613,13 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           )}
         </div>
 
-        {/* Stepped Tree Guide Children for Nested Subfolders & Playlists */}
+        {/* Stepped Children for Nested Subfolders & Playlists (no vertical guide line) */}
         {((isExpanded && hasNestedContent) ||
           creatingSubfolderParentId === folder.id) && (
           <div
             className={`${
-              isMobileDrawer ? "ml-3.5 pl-3" : "ml-3.5 pl-2.5"
-            } mt-0.5 space-y-0.5 border-l`}
-            style={{
-              borderColor: `color-mix(in srgb, ${folderColor} 30%, var(--border-subtle))`,
-            }}
+              isMobileDrawer ? "pl-4" : "pl-3.5"
+            } mt-0.5 space-y-0.5`}
           >
             {/* Inline Subfolder Creation Input */}
             {creatingSubfolderParentId === folder.id && (
