@@ -248,6 +248,12 @@ const ListsWorkspaceTreeBody: React.FC<
     const totalCount = listItemCounts.get(list.id) || 0;
     const directCount = directListItemCounts?.get(list.id) ?? totalCount;
     const accentHex = list.color || "#4f46e5";
+    const selectedColor = list.color || "var(--accent)";
+    const isDefaultFolderIcon = !list.icon || list.icon === "Folder";
+    const resolvedListIcon =
+      isDefaultFolderIcon && (active || (hasChildren && isExpanded))
+        ? "FolderOpen"
+        : list.icon;
     const isBeingDragged = draggingListRowId === list.id;
     const dropKey = `list:${list.id}`;
     const isItemDropHover = itemDropHighlightKey === dropKey;
@@ -343,7 +349,9 @@ const ListsWorkspaceTreeBody: React.FC<
             });
           }}
           className={`group relative flex items-center gap-1.5 pr-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
-            isTab ? "py-1.5 text-[13px]" : "py-1 text-xs"
+            isTab
+              ? "min-h-[36px] py-1.5 text-[13px]"
+              : "min-h-[28px] py-0.5 text-[12.5px]"
           } ${isBeingDragged ? "opacity-45" : ""} ${
             isItemDropHover || dropPos === "inside"
               ? "ring-1 ring-[var(--accent)]"
@@ -412,16 +420,22 @@ const ListsWorkspaceTreeBody: React.FC<
                   } rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer`}
                 >
                   <CollectionIcon
-                    name={list.icon}
+                    name={resolvedListIcon}
                     className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-                    style={{ color: accentHex }}
+                    style={{
+                      color:
+                        active || isItemDropHover ? selectedColor : accentHex,
+                    }}
                   />
                 </button>
               ) : (
                 <CollectionIcon
-                  name={list.icon}
+                  name={resolvedListIcon}
                   className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-                  style={{ color: accentHex }}
+                  style={{
+                    color:
+                      active || isItemDropHover ? selectedColor : accentHex,
+                  }}
                 />
               )}
               {onUpdateListAppearance && (
@@ -520,9 +534,12 @@ const ListsWorkspaceTreeBody: React.FC<
                 }
               >
                 <span
-                  className="truncate font-medium"
+                  className="truncate font-normal"
                   style={{
-                    color: "var(--text-secondary)",
+                    color:
+                      active || isItemDropHover
+                        ? selectedColor
+                        : "var(--text-secondary)",
                   }}
                 >
                   {list.title}
@@ -576,7 +593,10 @@ const ListsWorkspaceTreeBody: React.FC<
             <span
               className="font-mono tabular-nums text-[11px] min-w-[20px] text-right"
               style={{
-                color: "var(--text-muted)",
+                color:
+                  active || isItemDropHover
+                    ? selectedColor
+                    : "var(--text-muted)",
               }}
             >
               {totalCount}
@@ -735,10 +755,10 @@ const ListsWorkspaceTreeBody: React.FC<
                         }
                         onSelectScope({ kind: "smart", status: st });
                       }}
-                      className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                      className={`flex items-center justify-between gap-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                         isTab
-                          ? "px-2.5 py-2 rounded-lg text-xs"
-                          : "min-h-[28px] px-2 py-1 rounded-[5px] text-[12px]"
+                          ? "min-h-[36px] px-2.5 py-2 text-xs"
+                          : "min-h-[28px] px-2 py-1 text-[12px]"
                       } ${isItemDropHover ? "ring-1 ring-[var(--accent)]" : ""}`}
                       style={{
                         backgroundColor: isItemDropHover
@@ -761,15 +781,19 @@ const ListsWorkspaceTreeBody: React.FC<
                                 : sm.color,
                           }}
                         />
-                        <span
-                          className={`truncate ${
-                            active ? "font-semibold" : "font-medium"
-                          }`}
-                        >
+                        <span className="truncate font-normal">
                           {sm.chipLabel}
                         </span>
                       </span>
-                      <span className="font-mono tabular-nums text-[10.5px] opacity-75 shrink-0">
+                      <span
+                        className="font-mono tabular-nums text-[11px] shrink-0"
+                        style={{
+                          color:
+                            active || isItemDropHover
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                        }}
+                      >
                         {globalStatusCounts[st]}
                       </span>
                     </button>

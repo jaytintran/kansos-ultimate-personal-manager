@@ -85,6 +85,7 @@ import {
   type TableSecondColMode,
 } from "../components/notes/NoteListRow";
 import { NoteTabEditor } from "../components/notes/NoteTabEditor";
+import { NotesGlobalDisplayModal } from "../components/notes/NotesGlobalDisplayModal";
 import { NoteTemplateModal } from "../components/notes/NoteTemplateModal";
 import type { TimestampFieldFocus } from "../components/TimestampsModal";
 import type { NoteTemplateDef } from "../utils/noteTemplates";
@@ -725,6 +726,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     anchorKey: string;
   } | null>(null);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [globalDisplayOpen, setGlobalDisplayOpen] = useState(false);
   const [templateModalNotebookId, setTemplateModalNotebookId] = useState<
     string | null | undefined
   >(undefined);
@@ -2159,6 +2161,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
   useBackHandler(templateModalOpen, BACK_PRIORITY.MODAL, () => {
     setTemplateModalOpen(false);
   });
+  useBackHandler(globalDisplayOpen, BACK_PRIORITY.MODAL, () => {
+    setGlobalDisplayOpen(false);
+  });
   useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
     setQuickSwitcherOpen(false);
   });
@@ -3549,6 +3554,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       quickSwitcherOpen ||
       notebookModal ||
       templateModalOpen ||
+      globalDisplayOpen ||
       branchPrompt
     ) {
       return;
@@ -3619,6 +3625,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     quickSwitcherOpen,
     notebookModal,
     templateModalOpen,
+    globalDisplayOpen,
     branchPrompt,
     orderedListNoteIds,
     focusedRowIndex,
@@ -3791,6 +3798,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           setTemplateModalNotebookId(nbId);
           setTemplateModalOpen(true);
         }}
+        onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
         onRenameNote={(noteId, newTitle) => updateEntry(noteId, { title: newTitle })}
         onUpdateNoteIcon={(noteId, icon) => updateEntry(noteId, { icon })}
         onDuplicateNote={handleDuplicateNote}
@@ -3923,6 +3931,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               setTemplateModalNotebookId(nbId);
               setTemplateModalOpen(true);
             }}
+            onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
             onRenameNote={(noteId, newTitle) => updateEntry(noteId, { title: newTitle })}
             onUpdateNoteIcon={(noteId, icon) => updateEntry(noteId, { icon })}
             onDuplicateNote={handleDuplicateNote}
@@ -3997,6 +4006,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   archiveNotePage(noteId, false, "promote");
                   pushToast("Note restored", "success");
                 }}
+                onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
                 searchHighlightRequest={searchHighlightRequest}
                 onClearSearchHighlight={handleClearSearchHighlight}
               />
@@ -4029,6 +4039,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   archiveNotePage(noteId, false, "promote");
                   pushToast("Note restored", "success");
                 }}
+                onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
                 searchHighlightRequest={searchHighlightRequest}
                 onClearSearchHighlight={handleClearSearchHighlight}
               />
@@ -4067,6 +4078,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   archiveNotePage(noteId, false, "promote");
                   pushToast("Note restored", "success");
                 }}
+                onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
                 searchHighlightRequest={searchHighlightRequest}
                 onClearSearchHighlight={handleClearSearchHighlight}
               />
@@ -8335,6 +8347,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 ? activeNotebook.name
                 : null
         }
+      />
+
+      <NotesGlobalDisplayModal
+        open={globalDisplayOpen}
+        onClose={() => setGlobalDisplayOpen(false)}
       />
     </div>
   );

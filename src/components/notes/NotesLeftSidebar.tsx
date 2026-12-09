@@ -21,6 +21,7 @@ import {
   Pin,
   Plus,
   Search,
+  Settings,
   Sparkles,
   Trash2,
 } from "lucide-react";
@@ -85,6 +86,7 @@ export interface NotesWorkspaceTreeProps {
     parentId?: string | null;
   }) => void;
   onOpenTemplateModal?: (notebookId?: string | null) => void;
+  onOpenGlobalDisplay?: () => void;
   onRenameNote?: (noteId: string, newTitle: string) => void;
   onUpdateNoteIcon?: (noteId: string, icon: string) => void;
   onDuplicateNote?: (note: Entry) => void;
@@ -1267,7 +1269,7 @@ const NotesWorkspaceTreeBody: React.FC<
                         title={item.label}
                         className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                           isTab
-                            ? "px-2.5 py-2 rounded-lg text-xs"
+                            ? "min-h-[36px] px-2.5 py-2 rounded-lg text-xs"
                             : "min-h-[28px] px-2 py-1 rounded-lg text-[12px]"
                         } ${
                           isUnfiledHover ? "ring-1 ring-[var(--accent)]" : ""
@@ -1286,7 +1288,7 @@ const NotesWorkspaceTreeBody: React.FC<
                           <Icon className="w-3.5 h-3.5 shrink-0" />
                           <span
                             className={`truncate ${
-                              active ? "font-semibold" : "font-medium"
+                              active ? "font-normal" : "font-medium"
                             }`}
                           >
                             {item.label}
@@ -1499,7 +1501,7 @@ const NotesWorkspaceTreeBody: React.FC<
           title="Archive"
           className={`w-full flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] rounded-lg ${
             isTab
-              ? "px-2.5 py-2 text-[13px]"
+              ? "min-h-[36px] px-2.5 py-2 text-[13px]"
               : "min-h-[28px] px-2 py-1 text-[12.5px]"
           }`}
           style={{
@@ -1509,7 +1511,7 @@ const NotesWorkspaceTreeBody: React.FC<
           <span className="flex items-center gap-2 min-w-0">
             <Archive className="w-3.5 h-3.5 shrink-0" />
             <span
-              className={isArchiveActive ? "font-semibold" : "font-medium"}
+              className={isArchiveActive ? "font-normal" : "font-medium"}
               style={{
                 color: isArchiveActive
                   ? "var(--accent)"
@@ -2032,7 +2034,13 @@ const NotesWorkspaceTreeBody: React.FC<
 };
 
 export const NotesWorkspaceTab: React.FC<NotesWorkspaceTreeProps> = (props) => {
-  const { scope, onCreateNote, onOpenTemplateModal, onCreateNotebook } = props;
+  const {
+    scope,
+    onCreateNote,
+    onOpenTemplateModal,
+    onOpenGlobalDisplay,
+    onCreateNotebook,
+  } = props;
 
   return (
     <div
@@ -2049,6 +2057,22 @@ export const NotesWorkspaceTab: React.FC<NotesWorkspaceTreeProps> = (props) => {
         </h1>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenGlobalDisplay && (
+            <button
+              type="button"
+              onClick={onOpenGlobalDisplay}
+              title="Global page display"
+              aria-label="Global page display"
+              className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          )}
           {onOpenTemplateModal && (
             <button
               type="button"
@@ -2158,6 +2182,18 @@ export const NotesLeftSidebar: React.FC<NotesLeftSidebarProps> = ({
             Workspace
           </span>
           <div className="flex items-center gap-1">
+            {treeProps.onOpenGlobalDisplay && (
+              <button
+                type="button"
+                onClick={treeProps.onOpenGlobalDisplay}
+                title="Global page display"
+                aria-label="Global page display"
+                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            )}
             {treeProps.onOpenTemplateModal && (
               <button
                 type="button"

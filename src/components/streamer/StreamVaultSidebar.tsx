@@ -519,7 +519,7 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                       target: { kind: 'folder', folder },
                     });
                   }}
-                  className={`relative group flex items-center gap-1 rounded-lg transition-colors pr-1 ${
+                  className={`relative group flex items-center gap-1 rounded-lg pr-2 transition-colors hover:bg-[var(--bg-surface-hover)] ${
                     isFolderBeingDragged ? 'opacity-45' : ''
                   } ${
                     isStreamDropHover || folderDropPos === 'inside'
@@ -527,13 +527,11 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                       : ''
                   }`}
                   style={{
-                    paddingLeft: `${4 + depth * 14}px`,
+                    paddingLeft: `${(isMobileDrawer ? 10 : 6) + depth * (isMobileDrawer ? 16 : 13)}px`,
                     backgroundColor:
                       isStreamDropHover || folderDropPos === 'inside'
                         ? 'var(--accent-soft)'
-                        : isSelected
-                          ? 'var(--accent-soft)'
-                          : 'transparent',
+                        : undefined,
                     color:
                       isStreamDropHover || folderDropPos === 'inside' || isSelected
                         ? 'var(--accent)'
@@ -556,37 +554,57 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                           }))
                         : handleSelectAndClose({ kind: 'folder', folderId: folder.id })
                     }
-                    className="h-7 w-5 flex items-center justify-center shrink-0 opacity-70 hover:opacity-100"
+                    className="h-5 w-4 flex items-center justify-center shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
                     aria-label={hasChildren ? 'Toggle subfolder' : 'Open folder'}
                   >
                     {hasChildren ? (
                       isExpanded ? (
-                        <ChevronDown className="w-3.5 h-3.5" />
+                        <ChevronDown className="w-3 h-3" />
                       ) : (
-                        <ChevronRight className="w-3.5 h-3.5" />
+                        <ChevronRight className="w-3 h-3" />
                       )
                     ) : (
-                      <span className="w-3.5" />
+                      <span className="w-3" />
                     )}
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleSelectAndClose({ kind: 'folder', folderId: folder.id })}
-                    className="flex-1 min-w-0 h-8 flex items-center gap-2 text-left text-xs font-medium"
+                    className={`flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer ${
+                      isMobileDrawer
+                        ? 'min-h-[36px] py-1.5 text-[13px]'
+                        : 'min-h-[28px] py-0.5 text-[12.5px]'
+                    } ${isSelected ? 'font-normal' : 'font-medium'}`}
                   >
-                    {folder.icon ? (
-                      <DynamicIcon name={folder.icon} className="w-3.5 h-3.5 shrink-0" />
+                    {folder.icon && folder.icon !== 'Folder' ? (
+                      <DynamicIcon
+                        name={folder.icon}
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{
+                          color: isSelected ? 'var(--accent)' : 'var(--text-muted)',
+                        }}
+                      />
                     ) : isSelected || (hasChildren && isExpanded) ? (
-                      <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                      <FolderOpen
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{
+                          color: isSelected ? 'var(--accent)' : 'var(--text-muted)',
+                        }}
+                      />
                     ) : (
-                      <Folder className="w-3.5 h-3.5 shrink-0" />
+                      <Folder
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{
+                          color: isSelected ? 'var(--accent)' : 'var(--text-muted)',
+                        }}
+                      />
                     )}
                     <span className="truncate">{folder.name}</span>
                   </button>
 
                   <span
-                    className="lg:group-hover:hidden text-[11px] font-mono tabular-nums px-1 shrink-0"
+                    className="lg:group-hover:hidden text-[11px] font-mono tabular-nums shrink-0"
                     style={{ color: isSelected ? 'var(--accent)' : 'var(--text-muted)' }}
                   >
                     {itemCount}
@@ -701,12 +719,15 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                 data-vault-drop-kind={item.id === 'favorites' ? 'sidebar-favorites' : undefined}
                 data-vault-drop-label={item.id === 'favorites' ? 'Favorites' : undefined}
                 onClick={() => handleSelectAndClose({ kind: item.id })}
-                className={`w-full h-8 px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium transition-colors ${
+                className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                  isMobileDrawer
+                    ? 'min-h-[36px] px-2.5 py-2 text-[13px]'
+                    : 'min-h-[28px] px-2 py-1 text-[12.5px]'
+                } ${active ? 'font-normal' : 'font-medium'} ${
                   isFavDropOver ? 'ring-1 ring-[var(--accent)]' : ''
                 }`}
                 style={{
-                  backgroundColor:
-                    isFavDropOver || active ? 'var(--accent-soft)' : 'transparent',
+                  backgroundColor: isFavDropOver ? 'var(--accent-soft)' : undefined,
                   color:
                     isFavDropOver || active ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
@@ -716,6 +737,10 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                     className={`w-3.5 h-3.5 shrink-0 ${
                       item.id === 'favorites' && active ? 'fill-current' : ''
                     }`}
+                    style={{
+                      color:
+                        isFavDropOver || active ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
@@ -961,12 +986,11 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                         target: { kind: 'topic', topicName: t.name },
                       });
                     }}
-                    className={`relative group flex items-center justify-between gap-1 rounded-lg px-2.5 transition-colors ${
+                    className={`relative group flex items-center justify-between gap-1 rounded-lg px-2 transition-colors hover:bg-[var(--bg-surface-hover)] ${
                       isTopicBeingDragged ? 'opacity-45' : ''
                     } ${isTopicDropOver ? 'ring-1 ring-[var(--accent)]' : ''}`}
                     style={{
-                      backgroundColor:
-                        isTopicDropOver || active ? 'var(--accent-soft)' : 'transparent',
+                      backgroundColor: isTopicDropOver ? 'var(--accent-soft)' : undefined,
                       color:
                         isTopicDropOver || active
                           ? 'var(--accent)'
@@ -982,12 +1006,33 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => handleSelectAndClose({ kind: 'topic', topic: t.name })}
-                      className="flex-1 min-w-0 h-8 flex items-center gap-2 text-left text-xs font-medium cursor-pointer"
+                      className={`flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer ${
+                        isMobileDrawer
+                          ? 'min-h-[36px] py-1.5 text-[13px]'
+                          : 'min-h-[28px] py-0.5 text-[12px]'
+                      } ${active ? 'font-normal' : 'font-medium'}`}
                     >
                       {customIcon ? (
-                        <DynamicIcon name={customIcon} className="w-3.5 h-3.5 shrink-0" />
+                        <DynamicIcon
+                          name={customIcon}
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{
+                            color:
+                              isTopicDropOver || active
+                                ? 'var(--accent)'
+                                : 'var(--text-muted)',
+                          }}
+                        />
                       ) : (
-                        <Tag className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                        <Tag
+                          className={`w-3.5 h-3.5 shrink-0 ${active ? '' : 'opacity-75'}`}
+                          style={{
+                            color:
+                              isTopicDropOver || active
+                                ? 'var(--accent)'
+                                : 'var(--text-muted)',
+                          }}
+                        />
                       )}
                       <span className="truncate">{t.name}</span>
                     </button>
@@ -1056,7 +1101,7 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
             </button>
 
             {sectionsOpen.tags && (
-              <div className="flex flex-wrap gap-1 px-1">
+              <div className="space-y-0.5">
                 {allTags.map((tag) => {
                   const active = selectedTags.includes(tag.name);
                   return (
@@ -1064,16 +1109,38 @@ export const StreamVaultSidebar: React.FC<StreamVaultSidebarProps> = ({
                       key={tag.name}
                       type="button"
                       onClick={() => onToggleTag(tag.name)}
-                      className="h-6 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors"
+                      className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                        isMobileDrawer
+                          ? 'min-h-[36px] px-2.5 py-1.5 text-[13px]'
+                          : 'min-h-[28px] px-2 py-1 text-[12px]'
+                      }`}
                       style={{
-                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                        borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
                         color: active ? 'var(--accent)' : 'var(--text-secondary)',
                       }}
                     >
-                      <Hash className="w-2.5 h-2.5 opacity-70" />
-                      <span>{tag.name}</span>
-                      <span className="font-mono tabular-nums opacity-65">{tag.count}</span>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Hash
+                          className={`w-3 h-3 shrink-0 ${active ? '' : 'opacity-65'}`}
+                          style={{
+                            color: active ? 'var(--accent)' : 'var(--text-muted)',
+                          }}
+                        />
+                        <span
+                          className={`truncate font-mono ${
+                            active ? 'font-normal' : 'font-medium'
+                          }`}
+                        >
+                          #{tag.name}
+                        </span>
+                      </span>
+                      <span
+                        className="text-[11px] font-mono tabular-nums shrink-0"
+                        style={{
+                          color: active ? 'var(--accent)' : 'var(--text-muted)',
+                        }}
+                      >
+                        {tag.count}
+                      </span>
                     </button>
                   );
                 })}

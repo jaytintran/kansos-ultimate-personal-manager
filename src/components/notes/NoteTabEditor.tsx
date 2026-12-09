@@ -83,9 +83,13 @@ import {
   buildReaderTypographyStyle,
   DEFAULT_NOTES_DISPLAY_PREFS,
   loadNotesDisplayPrefs,
+  loadNotesPageDisplayPrefs,
   NOTES_DISPLAY_PREFS_SYNC_EVENT,
+  NOTES_PAGE_DISPLAY_PREFS_SYNC_EVENT,
   resolveReaderFontFamilyCss,
   saveNotesDisplayPrefs,
+  saveNotesPageDisplayPrefs,
+  type NotesPageDisplayPrefs,
   type ReaderDisplayPrefs,
 } from "../../utils/readerDisplayPrefs";
 import {
@@ -95,8 +99,6 @@ import {
 } from "./NoteLocationPickers";
 
 const PROPS_OPEN_STORAGE_KEY = "kanso_note_tab_props_open_v1";
-const TOC_VISIBLE_DESKTOP_STORAGE_KEY = "kanso_note_tab_toc_visible_v1";
-const TOC_MODE_DESKTOP_STORAGE_KEY = "kanso_note_tab_toc_mode_v1";
 const FULL_WIDTH_MAP_STORAGE_KEY = "kanso_note_tab_full_width_map_v1";
 
 const LEGACY_EMOJI_ICON_MAP: Record<string, string> = {
@@ -117,24 +119,6 @@ function loadPropsOpenPref(): boolean {
     return localStorage.getItem(PROPS_OPEN_STORAGE_KEY) === "true";
   } catch {
     return false;
-  }
-}
-
-function loadTocVisibleDesktopPref(): boolean {
-  try {
-    return localStorage.getItem(TOC_VISIBLE_DESKTOP_STORAGE_KEY) !== "false";
-  } catch {
-    return true;
-  }
-}
-
-function loadTocModeDesktopPref(): DesktopTocMode {
-  try {
-    return localStorage.getItem(TOC_MODE_DESKTOP_STORAGE_KEY) === "compact"
-      ? "compact"
-      : "full";
-  } catch {
-    return "full";
   }
 }
 
@@ -216,6 +200,7 @@ interface NoteTabEditorProps {
   onRequestDelete: (note: Entry) => void;
   onDuplicateNote?: (note: Entry) => void;
   onRestoreNote: (noteId: string) => void;
+  onOpenGlobalDisplay?: () => void;
   searchHighlightRequest?: NoteSearchHighlightRequest | null;
   onClearSearchHighlight?: (nonce: number) => void;
 }
@@ -268,6 +253,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onRequestDelete,
   onDuplicateNote,
   onRestoreNote,
+  onOpenGlobalDisplay,
   searchHighlightRequest = null,
   onClearSearchHighlight,
 }) => {
@@ -366,19 +352,25 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     normalizeListItemNoteLinks(note.listItemLinks),
   );
 
-  const [propsExpanded, setPropsExpanded] = useState<boolean>(loadPropsOpenPref);
-  const [tocVisibleDesktop, setTocVisibleDesktop] = useState<boolean>(
-    loadTocVisibleDesktopPref,
-  );
-  const [tocModeDesktop, setTocModeDesktop] = useState<DesktopTocMode>(
-    loadTocModeDesktopPref,
-  );
+  const [pageDisplayPrefs, setPageDisplayPrefs] =
+    useState<NotesPageDisplayPrefs>(loadNotesPageDisplayPrefs);
+  const [propsExpanded, setPropsExpanded] = useState<boolean>(() => {
+    const initialMode = loadNotesPageDisplayPrefs().propertiesMode;
+    if (initialMode === "collapsed") return false;
+    if (initialMode === "expanded") return true;
+    return loadPropsOpenPref();
+  });
+  const tocVisibleDesktop = pageDisplayPrefs.desktopTocVisible;
+  const tocModeDesktop = pageDisplayPrefs.desktopTocMode;
   const [fullWidth, setFullWidth] = useState<boolean>(() =>
     loadNoteFullWidthPref(note.id),
   );
   const [displayPrefs, setDisplayPrefs] = useState<ReaderDisplayPrefs>(
     loadNotesDisplayPrefs,
   );
+  const effectiveFullWidth = pageDisplayPrefs.unifyWidthGlobally
+    ? pageDisplayPrefs.widthMode === "full"
+    : fullWidth;
   const [tableBreakoutPx, setTableBreakoutPx] = useState<number>(0);
   const [mobileTocOpen, setMobileTocOpen] = useState(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
@@ -499,34 +491,23 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     onClearSearchHighlight,
   ]);
 
-  // Persist properties open/collapsed preference locally
+  // Persist properties open/collapsed preference locally when in auto/remember mode
   useEffect(() => {
+    if (pageDisplayPrefs.propertiesMode !== "remember") return;
     try {
       localStorage.setItem(PROPS_OPEN_STORAGE_KEY, String(propsExpanded));
     } catch {
       // Ignore
     }
-  }, [propsExpanded]);
-
-  // Persist desktop TOC visibility and mode preferences locally
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        TOC_VISIBLE_DESKTOP_STORAGE_KEY,
-        String(tocVisibleDesktop),
-      );
-    } catch {
-      // Ignore
-    }
-  }, [tocVisibleDesktop]);
+  }, [propsExpanded, pageDisplayPrefs.propertiesMode]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(TOC_MODE_DESKTOP_STORAGE_KEY, tocModeDesktop);
-    } catch {
-      // Ignore
+    if (pageDisplayPrefs.propertiesMode === "collapsed") {
+      setPropsExpanded(false);
+    } else if (pageDisplayPrefs.propertiesMode === "expanded") {
+      setPropsExpanded(true);
     }
-  }, [tocModeDesktop]);
+  }, [pageDisplayPrefs.propertiesMode]);
 
   useEffect(() => {
     try {
@@ -1082,7 +1063,12 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   // Keep centered reading prose at max-w-3xl while wide (5+ col) tables smoothly break out into free side gutters
   useEffect(() => {
     const container = canvasScrollRef.current;
-    if (!container || fullWidth || hasDesktopTocRail) {
+    if (
+      !container ||
+      effectiveFullWidth ||
+      hasDesktopTocRail ||
+      pageDisplayPrefs.pageStyle === "paper"
+    ) {
       setTableBreakoutPx(0);
       return;
     }
@@ -1094,7 +1080,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         return;
       }
       const horizontalPad = 80; // lg:px-10
-      const rightReserve = 44;
+      const rightReserve = pageDisplayPrefs.centerNoteInViewport ? 0 : 44;
       const available = Math.max(0, w - horizontalPad - rightReserve);
       const extraPerSide = Math.max(
         0,
@@ -1123,22 +1109,48 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       if (ro) ro.disconnect();
       window.removeEventListener("resize", scheduleBreakout);
     };
-  }, [fullWidth, hasDesktopTocRail, displayPrefs.pageWidth]);
+  }, [
+    effectiveFullWidth,
+    hasDesktopTocRail,
+    displayPrefs.pageWidth,
+    pageDisplayPrefs.pageStyle,
+    pageDisplayPrefs.centerNoteInViewport,
+  ]);
 
   useEffect(() => {
     const handleSync = (e: Event) => {
       const next = (e as CustomEvent<ReaderDisplayPrefs>).detail;
       if (next) setDisplayPrefs(next);
     };
+    const handlePageSync = (e: Event) => {
+      const next = (e as CustomEvent<NotesPageDisplayPrefs>).detail;
+      if (next) setPageDisplayPrefs(next);
+    };
     window.addEventListener(NOTES_DISPLAY_PREFS_SYNC_EVENT, handleSync);
-    return () =>
+    window.addEventListener(
+      NOTES_PAGE_DISPLAY_PREFS_SYNC_EVENT,
+      handlePageSync,
+    );
+    return () => {
       window.removeEventListener(NOTES_DISPLAY_PREFS_SYNC_EVENT, handleSync);
+      window.removeEventListener(
+        NOTES_PAGE_DISPLAY_PREFS_SYNC_EVENT,
+        handlePageSync,
+      );
+    };
   }, []);
 
   const handleDisplayPrefsChange = useCallback((next: ReaderDisplayPrefs) => {
     const saved = saveNotesDisplayPrefs(next);
     setDisplayPrefs(saved);
   }, []);
+
+  const handlePageDisplayPrefsChange = useCallback(
+    (partial: Partial<NotesPageDisplayPrefs>) => {
+      setPageDisplayPrefs((prev) => saveNotesPageDisplayPrefs({ ...prev, ...partial }));
+    },
+    [],
+  );
 
   const noteTypographyStyle = useMemo(
     () => buildReaderTypographyStyle(displayPrefs, "notes"),
@@ -1579,7 +1591,11 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => setTocVisibleDesktop((v) => !v)}
+                onClick={() =>
+                  handlePageDisplayPrefsChange({
+                    desktopTocVisible: !tocVisibleDesktop,
+                  })
+                }
                 aria-pressed={tocVisibleDesktop}
                 title={
                   tocVisibleDesktop
@@ -1741,36 +1757,86 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             onReset={() =>
               handleDisplayPrefsChange({ ...DEFAULT_NOTES_DISPLAY_PREFS })
             }
-            widthOverriddenLabel={fullWidth ? "Full width" : undefined}
+            widthOverriddenLabel={effectiveFullWidth ? "Full width" : undefined}
             buttonHeightClass="h-7"
+            extraFooter={
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handlePageDisplayPrefsChange({
+                      centerNoteInViewport:
+                        !pageDisplayPrefs.centerNoteInViewport,
+                    })
+                  }
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <span>Center whole note in viewport</span>
+                  <span
+                    className="font-mono text-[10px] uppercase"
+                    style={{
+                      color: pageDisplayPrefs.centerNoteInViewport
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                    }}
+                  >
+                    {pageDisplayPrefs.centerNoteInViewport ? "On" : "Off"}
+                  </span>
+                </button>
+                {onOpenGlobalDisplay && (
+                  <button
+                    type="button"
+                    onClick={onOpenGlobalDisplay}
+                    className="w-full px-2 py-1.5 rounded-lg text-[11px] font-medium text-center border transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    All global page settings…
+                  </button>
+                )}
+              </div>
+            }
           />
 
           <button
             type="button"
-            onClick={() => setFullWidth((w) => !w)}
-            aria-pressed={fullWidth}
+            onClick={() => {
+              if (pageDisplayPrefs.unifyWidthGlobally) {
+                handlePageDisplayPrefsChange({
+                  widthMode: effectiveFullWidth ? "reading" : "full",
+                });
+              } else {
+                setFullWidth((w) => !w);
+              }
+            }}
+            aria-pressed={effectiveFullWidth}
             title={
-              fullWidth
+              effectiveFullWidth
                 ? "Switch to centered reading width"
                 : "Full width page (great for wide tables)"
             }
-            aria-label={fullWidth ? "Switch to centered width" : "Full width page"}
+            aria-label={
+              effectiveFullWidth ? "Switch to centered width" : "Full width page"
+            }
             className="hidden md:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
             style={{
-              backgroundColor: fullWidth
+              backgroundColor: effectiveFullWidth
                 ? "var(--accent-soft)"
                 : "var(--bg-surface)",
-              borderColor: fullWidth
+              borderColor: effectiveFullWidth
                 ? "var(--accent)"
                 : "var(--border-subtle)",
-              color: fullWidth
+              color: effectiveFullWidth
                 ? "var(--accent)"
                 : "var(--text-secondary)",
             }}
           >
             <MoveHorizontal className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">
-              {fullWidth ? "Full width" : "Width"}
+              {effectiveFullWidth ? "Full width" : "Width"}
             </span>
           </button>
 
@@ -1859,6 +1925,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         <div
           ref={canvasScrollRef}
           data-reader-font={displayPrefs.fontFamily}
+          data-unify-content={pageDisplayPrefs.unifyPastedStyles ? "true" : "false"}
+          data-page-style={pageDisplayPrefs.pageStyle}
           onPointerDown={(e) => {
             const target = e.target as HTMLElement | null;
             if (
@@ -1877,51 +1945,99 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             } as React.CSSProperties
           }
           className={`kanso-note-canvas kanso-note-editor-surface ${
-            fullWidth ? "kanso-note-full-width" : ""
+            effectiveFullWidth ? "kanso-note-full-width" : ""
           } flex-1 min-h-0 overflow-y-auto overscroll-none px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24 lg:pb-12`}
         >
-          <div className="flex items-start justify-center gap-6">
+          <div
+            style={
+              pageDisplayPrefs.centerNoteInViewport
+                ? ({
+                    "--kanso-note-col-max": effectiveFullWidth
+                      ? "72rem"
+                      : `${displayPrefs.pageWidth}px`,
+                    "--kanso-toc-reserve": !hasDesktopTocRail
+                      ? "0px"
+                      : connOpenDesktop || tocModeDesktop === "compact"
+                        ? "44px"
+                        : "224px",
+                  } as React.CSSProperties)
+                : undefined
+            }
+            className={
+              pageDisplayPrefs.centerNoteInViewport
+                ? `kanso-note-center-grid ${hasDesktopTocRail ? "lg:gap-6" : ""}`
+                : "flex items-start justify-center gap-6"
+            }
+          >
+            {pageDisplayPrefs.centerNoteInViewport && (
+              <div className="hidden lg:block" aria-hidden="true" />
+            )}
             <div
               style={
-                fullWidth
-                  ? undefined
-                  : { maxWidth: `${displayPrefs.pageWidth}px` }
+                pageDisplayPrefs.centerNoteInViewport
+                  ? pageDisplayPrefs.pageStyle === "paper"
+                    ? {
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }
+                    : undefined
+                  : {
+                      ...(effectiveFullWidth
+                        ? undefined
+                        : { maxWidth: `${displayPrefs.pageWidth}px` }),
+                      ...(pageDisplayPrefs.pageStyle === "paper"
+                        ? {
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                          }
+                        : undefined),
+                    }
               }
               className={`${
-                fullWidth ? "w-full min-w-0 max-w-6xl" : "w-full min-w-0"
+                pageDisplayPrefs.centerNoteInViewport
+                  ? "w-full min-w-0"
+                  : effectiveFullWidth
+                    ? "w-full min-w-0 max-w-6xl"
+                    : "w-full min-w-0"
+              } ${
+                pageDisplayPrefs.pageStyle === "paper"
+                  ? "rounded-2xl border px-5 sm:px-9 py-6 sm:py-8 shadow-sm"
+                  : ""
               } space-y-5 transition-[max-width] duration-150`}
             >
           {/* Stacked Editorial Page Icon + Full-Width Auto-Growing Display Title */}
           <div className="space-y-1.5">
-            <div className="relative inline-block">
-              <button
-                type="button"
-                onClick={() => setIconPickerOpen((prev) => !prev)}
-                title={icon ? "Change page icon" : "Add page icon"}
-                aria-label={icon ? "Change page icon" : "Add page icon"}
-                aria-expanded={iconPickerOpen}
-                className={`-ml-1.5 w-10 h-10 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
-                  iconPickerOpen ? "bg-[var(--bg-surface-hover)]" : ""
-                }`}
-                style={{
-                  color: icon ? "var(--accent)" : "var(--text-muted)",
-                }}
-              >
-                <NotePageIcon icon={icon} className="w-7 h-7" />
-              </button>
+            {pageDisplayPrefs.showPageIcon && (
+              <div className="relative inline-block">
+                <button
+                  type="button"
+                  onClick={() => setIconPickerOpen((prev) => !prev)}
+                  title={icon ? "Change page icon" : "Add page icon"}
+                  aria-label={icon ? "Change page icon" : "Add page icon"}
+                  aria-expanded={iconPickerOpen}
+                  className={`-ml-1.5 w-10 h-10 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                    iconPickerOpen ? "bg-[var(--bg-surface-hover)]" : ""
+                  }`}
+                  style={{
+                    color: icon ? "var(--accent)" : "var(--text-muted)",
+                  }}
+                >
+                  <NotePageIcon icon={icon} className="w-7 h-7" />
+                </button>
 
-              <IconPickerPopover
-                open={iconPickerOpen}
-                onClose={() => setIconPickerOpen(false)}
-                value={icon}
-                onChange={(nextIcon) => setIcon(nextIcon)}
-                onClear={() => setIcon("")}
-                allowClear
-                clearLabel="Default"
-                title="Page Icon"
-                align="left"
-              />
-            </div>
+                <IconPickerPopover
+                  open={iconPickerOpen}
+                  onClose={() => setIconPickerOpen(false)}
+                  value={icon}
+                  onChange={(nextIcon) => setIcon(nextIcon)}
+                  onClear={() => setIcon("")}
+                  allowClear
+                  clearLabel="Default"
+                  title="Page Icon"
+                  align="left"
+                />
+              </div>
+            )}
 
             <textarea
               ref={titleRef}
@@ -1937,7 +2053,13 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 }
               }}
               placeholder="Untitled Note"
-              className="w-full bg-transparent font-display text-2xl sm:text-[1.85rem] font-bold tracking-tight leading-snug resize-none outline-none overflow-hidden placeholder:opacity-35"
+              className={`w-full bg-transparent font-display ${
+                pageDisplayPrefs.titleSize === "compact"
+                  ? "text-xl sm:text-[1.45rem]"
+                  : pageDisplayPrefs.titleSize === "large"
+                    ? "text-[1.75rem] sm:text-[2.3rem]"
+                    : "text-2xl sm:text-[1.85rem]"
+              } font-bold tracking-tight leading-snug resize-none outline-none overflow-hidden placeholder:opacity-35`}
               style={{
                 color: "var(--text-primary)",
                 fontFamily:
@@ -1952,8 +2074,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           </div>
 
           {/* Collapsible Properties Section */}
+          {pageDisplayPrefs.propertiesMode !== "hidden" && (
           <section
-            className="border-y py-2"
+            className="kanso-note-props-band border-y py-2"
             style={{ borderColor: "var(--border-subtle)" }}
           >
             <button
@@ -2423,6 +2546,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               </div>
             )}
           </section>
+          )}
 
           {/* Borderless Tiptap Editor Canvas */}
           <div className="pt-1">
@@ -2452,7 +2576,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           </div>
 
           {/* Collapsible Sub-Pages Section */}
-          {!note.archived && (
+          {!note.archived && pageDisplayPrefs.showSubPages && (
             <section
               ref={subPagesSectionRef}
               className="pt-3 border-t space-y-2"
@@ -2622,7 +2746,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           )}
 
           {/* Collapsible Backlinks & Cross-View References */}
-          {totalBacklinkCount > 0 && (
+          {totalBacklinkCount > 0 && pageDisplayPrefs.showBacklinks && (
             <section
               className="pt-3 border-t space-y-2"
               style={{ borderColor: "var(--border-subtle)" }}
@@ -2769,22 +2893,55 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           )}
           </div>
 
-          {tocVisibleDesktop && (
-            <DesktopFloatingToc
-              headings={tocHeadings}
-              activeHeadingId={activeHeadingId}
-              isScrolledDown={isScrolledDown}
-              hasSubPagesSection={!note.archived}
-              subPagesCount={childSubPages.length}
-              connOpenDesktop={connOpenDesktop}
-              preferredMode={tocModeDesktop}
-              onTogglePreferredMode={() =>
-                setTocModeDesktop((m) => (m === "full" ? "compact" : "full"))
-              }
-              onJumpToHeading={handleJumpToHeading}
-              onJumpToTop={handleJumpToTop}
-              onJumpToSubPages={handleJumpToSubPages}
-            />
+          {pageDisplayPrefs.centerNoteInViewport ? (
+            <div className="hidden lg:flex justify-end items-start">
+              {tocVisibleDesktop && (
+                <DesktopFloatingToc
+                  headings={tocHeadings}
+                  activeHeadingId={activeHeadingId}
+                  isScrolledDown={isScrolledDown}
+                  hasSubPagesSection={
+                    !note.archived && pageDisplayPrefs.showSubPages
+                  }
+                  subPagesCount={childSubPages.length}
+                  connOpenDesktop={connOpenDesktop}
+                  preferredMode={tocModeDesktop}
+                  disableAutoMargin
+                  onTogglePreferredMode={() =>
+                    handlePageDisplayPrefsChange({
+                      desktopTocMode:
+                        tocModeDesktop === "full" ? "compact" : "full",
+                    })
+                  }
+                  onJumpToHeading={handleJumpToHeading}
+                  onJumpToTop={handleJumpToTop}
+                  onJumpToSubPages={handleJumpToSubPages}
+                />
+              )}
+            </div>
+          ) : (
+            tocVisibleDesktop && (
+              <DesktopFloatingToc
+                headings={tocHeadings}
+                activeHeadingId={activeHeadingId}
+                isScrolledDown={isScrolledDown}
+                hasSubPagesSection={
+                  !note.archived && pageDisplayPrefs.showSubPages
+                }
+                subPagesCount={childSubPages.length}
+                connOpenDesktop={connOpenDesktop}
+                preferredMode={tocModeDesktop}
+                onTogglePreferredMode={() =>
+                  handlePageDisplayPrefsChange({
+                    desktopTocMode:
+                      tocModeDesktop === "full" ? "compact" : "full",
+                  })
+                }
+                onJumpToHeading={handleJumpToHeading}
+                onJumpToTop={handleJumpToTop}
+                onJumpToSubPages={handleJumpToSubPages}
+              />
+            )
           )}
           </div>
         </div>

@@ -368,9 +368,11 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               e.stopPropagation();
               onOpenContextMenu({ kind: "ai_chat_folder", folder }, e);
             }}
-            className="group flex items-center gap-1 rounded-lg pr-1.5 py-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className={`group flex items-center gap-1 rounded-lg pr-2 ${
+              isMobile ? "min-h-[36px] py-1.5" : "min-h-[28px] py-0.5"
+            } transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
             style={{
-              paddingLeft: `${depth * 14 + 6}px`,
+              paddingLeft: `${depth * (isMobile ? 16 : 13) + (isMobile ? 10 : 6)}px`,
               backgroundColor: isDropInside ? "var(--accent-soft)" : undefined,
               outline: isDropInside ? "1px solid var(--accent)" : undefined,
               opacity: draggingFolderId === folder.id ? 0.5 : 1,
@@ -406,17 +408,33 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
             >
               <NotePageIcon
-                icon={folder.icon}
-                fallback="Folder"
+                icon={
+                  folder.icon && folder.icon !== "Folder"
+                    ? folder.icon
+                    : active || (hasKids && isExpanded)
+                      ? "FolderOpen"
+                      : "Folder"
+                }
+                fallback={
+                  active || (hasKids && isExpanded) ? "FolderOpen" : "Folder"
+                }
                 className="w-3.5 h-3.5 shrink-0"
                 style={{
-                  color: isDropInside ? "var(--accent)" : "var(--text-muted)",
+                  color:
+                    active || isDropInside
+                      ? "var(--accent)"
+                      : "var(--text-muted)",
                 }}
               />
               <span
-                className="text-xs font-medium truncate"
+                className={`${isMobile ? "text-[13px]" : "text-[12.5px]"} ${
+                  active ? "font-normal" : "font-medium"
+                } truncate`}
                 style={{
-                  color: isDropInside ? "var(--accent)" : "var(--text-primary)",
+                  color:
+                    active || isDropInside
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
                 }}
               >
                 {folder.name}
@@ -426,7 +444,10 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             <span
               className="text-[11px] font-mono tabular-nums shrink-0"
               style={{
-                color: isDropInside ? "var(--accent)" : "var(--text-muted)",
+                color:
+                  active || isDropInside
+                    ? "var(--accent)"
+                    : "var(--text-muted)",
               }}
             >
               {count}
@@ -586,10 +607,13 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       }
                     : undefined
                 }
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                  isMobile
+                    ? "min-h-[36px] px-2.5 py-2 text-[13px]"
+                    : "min-h-[28px] px-2 py-1 text-[12.5px]"
+                }`}
                 style={{
-                  backgroundColor: active ? "var(--accent-soft)" : undefined,
-                  color: active ? "var(--accent)" : "var(--text-primary)",
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
                 }}
               >
                 <span className="flex items-center gap-2 min-w-0">
@@ -599,10 +623,16 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       color: active ? "var(--accent)" : "var(--text-muted)",
                     }}
                   />
-                  <span className="truncate">{label}</span>
+                  <span
+                    className={`truncate ${
+                      active ? "font-normal" : "font-medium"
+                    }`}
+                  >
+                    {label}
+                  </span>
                 </span>
                 <span
-                  className="text-[11px] font-mono tabular-nums"
+                  className="text-[11px] font-mono tabular-nums shrink-0"
                   style={{
                     color: active ? "var(--accent)" : "var(--text-muted)",
                   }}
@@ -695,6 +725,8 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     platform: m.platform,
                     modelName: m.modelName,
                   };
+                  const active =
+                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   const dot = AI_PLATFORM_META[m.platform].dotColor;
                   return (
                     <button
@@ -703,9 +735,15 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                       title={`${m.modelName} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
                       onClick={(e) => handleScopeClick(e, s)}
                       onDoubleClick={(e) => handleScopeDoubleClick(e, s, isMobile)}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                        isMobile
+                          ? "min-h-[36px] px-2.5 py-2 text-[13px]"
+                          : "min-h-[28px] px-2 py-1 text-[12px]"
+                      }`}
                       style={{
-                        color: "var(--text-secondary)",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
                       }}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -713,14 +751,18 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: dot }}
                         />
-                        <span className="truncate font-medium">
+                        <span
+                          className={`truncate ${
+                            active ? "font-normal" : "font-medium"
+                          }`}
+                        >
                           {m.modelName}
                         </span>
                       </span>
                       <span
-                        className="text-[11px] font-mono tabular-nums"
+                        className="text-[11px] font-mono tabular-nums shrink-0"
                         style={{
-                          color: "var(--text-muted)",
+                          color: active ? "var(--accent)" : "var(--text-muted)",
                         }}
                       >
                         {m.count}
@@ -770,6 +812,8 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <div className="space-y-0.5">
                 {topicGroups.map((t) => {
                   const s: AiVaultScope = { kind: "topic", topic: t.topic };
+                  const active =
+                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   return (
                     <button
                       key={t.topic}
@@ -789,19 +833,38 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                           e,
                         );
                       }}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                        isMobile
+                          ? "min-h-[36px] px-2.5 py-2 text-[13px]"
+                          : "min-h-[28px] px-2 py-1 text-[12px]"
+                      }`}
                       style={{
-                        color: "var(--text-secondary)",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
                       }}
                     >
                       <span className="flex items-center gap-2 min-w-0">
-                        <Hash className="w-3 h-3 shrink-0 opacity-65" />
-                        <span className="truncate font-medium">{t.topic}</span>
+                        <Hash
+                          className={`w-3 h-3 shrink-0 ${
+                            active ? "" : "opacity-65"
+                          }`}
+                          style={{
+                            color: active ? "var(--accent)" : undefined,
+                          }}
+                        />
+                        <span
+                          className={`truncate ${
+                            active ? "font-normal" : "font-medium"
+                          }`}
+                        >
+                          {t.topic}
+                        </span>
                       </span>
                       <span
-                        className="text-[11px] font-mono tabular-nums"
+                        className="text-[11px] font-mono tabular-nums shrink-0"
                         style={{
-                          color: "var(--text-muted)",
+                          color: active ? "var(--accent)" : "var(--text-muted)",
                         }}
                       >
                         {t.count}
@@ -851,6 +914,8 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               <div className="space-y-0.5">
                 {tagGroups.map((t) => {
                   const s: AiVaultScope = { kind: "tag", tag: t.tag };
+                  const active =
+                    isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
                   return (
                     <button
                       key={t.tag}
@@ -866,19 +931,38 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                           e,
                         );
                       }}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                        isMobile
+                          ? "min-h-[36px] px-2.5 py-2 text-[13px]"
+                          : "min-h-[28px] px-2 py-1 text-[12px]"
+                      }`}
                       style={{
-                        color: "var(--text-secondary)",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
                       }}
                     >
                       <span className="flex items-center gap-2 min-w-0">
-                        <Tag className="w-3 h-3 shrink-0 opacity-65" />
-                        <span className="truncate font-mono">#{t.tag}</span>
+                        <Tag
+                          className={`w-3 h-3 shrink-0 ${
+                            active ? "" : "opacity-65"
+                          }`}
+                          style={{
+                            color: active ? "var(--accent)" : undefined,
+                          }}
+                        />
+                        <span
+                          className={`truncate font-mono ${
+                            active ? "font-normal" : "font-medium"
+                          }`}
+                        >
+                          #{t.tag}
+                        </span>
                       </span>
                       <span
-                        className="text-[11px] font-mono tabular-nums"
+                        className="text-[11px] font-mono tabular-nums shrink-0"
                         style={{
-                          color: "var(--text-muted)",
+                          color: active ? "var(--accent)" : "var(--text-muted)",
                         }}
                       >
                         {t.count}

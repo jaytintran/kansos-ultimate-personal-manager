@@ -1001,20 +1001,13 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           openPortalMenu(e, { kind: "playlist", presetId: preset.id })
         }
         style={{
-          paddingLeft: `${6 + depth * 12}px`,
-          backgroundColor:
-            isSlotDropTarget || isActiveTab
-              ? "var(--accent-soft)"
-              : "transparent",
-          borderColor:
-            isSlotDropTarget || isActiveTab ? "var(--accent)" : "transparent",
+          paddingLeft: `${(isMobileDrawer ? 10 : 6) + depth * (isMobileDrawer ? 16 : 13)}px`,
+          backgroundColor: isSlotDropTarget ? "var(--accent-soft)" : undefined,
         }}
-        className={`relative group flex items-center gap-1.5 pr-1.5 h-8 rounded-lg border transition-colors ${
-          isSlotDropTarget
-            ? "ring-1 ring-[var(--accent)]"
-            : isActiveTab
-              ? ""
-              : "hover:bg-[var(--bg-surface-hover)]"
+        className={`relative group flex items-center gap-1.5 pr-2 ${
+          isMobileDrawer ? "min-h-[36px] py-1.5" : "min-h-[28px] py-0.5"
+        } rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] ${
+          isSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""
         }`}
       >
         {rowDropPos === "before" && (
@@ -1045,15 +1038,13 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             }}
             title="Change playlist icon"
             aria-label={`Change icon for ${preset.name}`}
-            className={`relative h-6 w-6 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface)] cursor-pointer ${
+            className={`relative h-5 w-5 rounded flex items-center justify-center transition-colors hover:bg-[var(--bg-surface)] cursor-pointer ${
               isIconPickerOpenHere ? "ring-1 ring-[var(--accent)]" : ""
             }`}
             style={{
               backgroundColor: isIconPickerOpenHere
                 ? "var(--accent-soft)"
-                : isActiveTab
-                  ? "var(--bg-surface)"
-                  : "transparent",
+                : "transparent",
               color:
                 preset.icon || isActiveTab || preset.pinned
                   ? "var(--accent)"
@@ -1166,14 +1157,16 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             }
           >
             <span
-              className="text-xs font-medium truncate"
+              className={`${
+                isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
+              } ${isActiveTab ? "font-normal" : "font-medium"} truncate`}
               style={{
-                color: isActiveTab ? "var(--accent)" : "var(--text-primary)",
+                color: isActiveTab ? "var(--accent)" : "var(--text-secondary)",
               }}
             >
               {preset.name}
             </span>
-            {playingCount > 0 && (
+            {(isOpenTab || isActiveTab) && playingCount > 0 && (
               <span
                 className="w-1.5 h-1.5 rounded-full shrink-0 animate-pulse"
                 style={{ backgroundColor: "var(--accent)" }}
@@ -1222,11 +1215,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             </button>
 
             <span
-              className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tabular-nums shrink-0"
+              className="text-[11px] font-mono tabular-nums shrink-0"
               style={{
-                backgroundColor: isActiveTab
-                  ? "var(--bg-surface)"
-                  : "var(--bg-surface-subtle)",
                 color: isActiveTab ? "var(--accent)" : "var(--text-muted)",
               }}
               title={`${trackCount} ${trackCount === 1 ? "track" : "tracks"}${isOpenTab ? " · Open tab" : ""}`}
@@ -1261,20 +1251,16 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
     return (
       <div
         key={folder.id}
-        className={
-          depth === 0
-            ? "rounded-xl border p-1 space-y-0.5 transition-colors"
-            : "rounded-lg border py-0.5 pr-0.5 space-y-0.5 transition-colors"
-        }
+        className={`space-y-0.5 rounded-lg transition-colors ${
+          dropMode === "inside" || isPlaylistDrop
+            ? "ring-1 ring-[var(--accent)]"
+            : ""
+        }`}
         style={{
           backgroundColor:
             dropMode === "inside" || isPlaylistDrop
               ? "var(--accent-soft)"
-              : "transparent",
-          borderColor:
-            dropMode === "inside" || isPlaylistDrop
-              ? "var(--accent)"
-              : "var(--border-subtle)",
+              : undefined,
         }}
       >
         <div
@@ -1377,7 +1363,12 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           onContextMenu={(e) =>
             openPortalMenu(e, { kind: "folder", folderId: folder.id })
           }
-          className="relative group flex items-center gap-1 px-1 py-1 rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors"
+          className={`relative group flex items-center gap-1 pr-2 ${
+            isMobileDrawer ? "min-h-[36px] py-1.5" : "min-h-[28px] py-0.5"
+          } rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors`}
+          style={{
+            paddingLeft: `${(isMobileDrawer ? 10 : 6) + depth * (isMobileDrawer ? 16 : 13)}px`,
+          }}
         >
           {dropMode === "before" && (
             <div
@@ -1395,7 +1386,7 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           <button
             type="button"
             onClick={() => toggleFolderExpand(folder.id)}
-            className="h-5 w-5 rounded flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
+            className="h-4 w-4 rounded flex items-center justify-center shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer opacity-75 hover:opacity-100"
             style={{ color: "var(--text-muted)" }}
             aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
           >
@@ -1420,11 +1411,13 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               title="Change folder icon"
               aria-label={`Change icon for ${folder.name}`}
               className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
-              style={{ color: "var(--accent)" }}
+              style={{
+                color: folder.icon ? "var(--accent)" : "var(--text-muted)",
+              }}
             >
-              {folder.icon ? (
+              {folder.icon && folder.icon !== "Folder" ? (
                 <DynamicIcon name={folder.icon} className="w-3.5 h-3.5" />
-              ) : isExpanded ? (
+              ) : isExpanded && hasNestedContent ? (
                 <FolderOpen className="w-3.5 h-3.5" />
               ) : (
                 <Folder className="w-3.5 h-3.5" />
@@ -1501,8 +1494,10 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
               title={`${folder.name} · Click to toggle, double-click to rename`}
             >
               <span
-                className="text-xs font-semibold truncate"
-                style={{ color: "var(--text-primary)" }}
+                className={`${
+                  isMobileDrawer ? "text-[13px]" : "text-[12.5px]"
+                } font-medium truncate`}
+                style={{ color: "var(--text-secondary)" }}
               >
                 {folder.name}
               </span>
@@ -1545,9 +1540,8 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
 
               {totalHere > 0 && (
                 <span
-                  className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold tabular-nums shrink-0"
+                  className="text-[11px] font-mono tabular-nums shrink-0"
                   style={{
-                    backgroundColor: "var(--bg-surface)",
                     color: "var(--text-muted)",
                   }}
                 >
@@ -1558,13 +1552,10 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
           )}
         </div>
 
-        {/* Vertical Tree Guide Rail for Nested Subfolders & Playlists */}
+        {/* Seamless Tree Children for Nested Subfolders & Playlists */}
         {((isExpanded && hasNestedContent) ||
           creatingSubfolderParentId === folder.id) && (
-          <div
-            className="ml-3 pl-2 mt-0.5 border-l space-y-1"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
+          <div className="mt-0.5 space-y-0.5">
             {/* Inline Subfolder Creation Input */}
             {creatingSubfolderParentId === folder.id && (
               <form
@@ -1617,7 +1608,9 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
             {isExpanded && (
               <div className="space-y-0.5">
                 {childFolders.map((sub) => renderFolderNode(sub, depth + 1))}
-                {childPlaylists.map((preset) => renderPlaylistRow(preset, 0))}
+                {childPlaylists.map((preset) =>
+                  renderPlaylistRow(preset, depth + 1),
+                )}
               </div>
             )}
           </div>
@@ -1949,31 +1942,39 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                     onOpenScratchMixTab();
                     if (isMobileDrawer) onCloseMobile();
                   }}
-                  className={`w-full px-2 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-xs transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                  className={`w-full rounded-lg flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                    isMobileDrawer
+                      ? "min-h-[36px] px-2.5 py-1.5 text-[13px]"
+                      : "min-h-[28px] px-2 py-1 text-[12.5px]"
+                  } ${
                     isScratchSlotDropTarget ? "ring-1 ring-[var(--accent)]" : ""
                   }`}
                   style={{
-                    backgroundColor:
-                      isScratchSlotDropTarget || activeTabKey === "scratch"
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface-subtle)",
-                    borderColor:
-                      isScratchSlotDropTarget || activeTabKey === "scratch"
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
+                    backgroundColor: isScratchSlotDropTarget
+                      ? "var(--accent-soft)"
+                      : undefined,
                     color:
                       isScratchSlotDropTarget || activeTabKey === "scratch"
                         ? "var(--accent)"
                         : "var(--text-secondary)",
                   }}
                 >
-                  <span className="inline-flex items-center gap-1.5 font-medium truncate">
+                  <span
+                    className={`inline-flex items-center gap-1.5 truncate ${
+                      activeTabKey === "scratch" ? "font-normal" : "font-medium"
+                    }`}
+                  >
                     <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">Scratch Mix</span>
                   </span>
                   <span
-                    className="text-[10px] font-mono tabular-nums shrink-0"
-                    style={{ color: "var(--text-muted)" }}
+                    className="text-[11px] font-mono tabular-nums shrink-0"
+                    style={{
+                      color:
+                        activeTabKey === "scratch"
+                          ? "var(--accent)"
+                          : "var(--text-muted)",
+                    }}
                   >
                     {scratchTabOpen ? "Open" : "Temp"}
                   </span>
@@ -2227,14 +2228,13 @@ const StreamerSidebarBody: React.FC<SidebarContentProps> = ({
                           }
                         }
                       }}
-                      className="rounded-xl border p-1.5 space-y-1 transition-colors"
+                      className={`rounded-lg space-y-0.5 transition-colors ${
+                        isFocusedDrop ? "p-1 ring-1 ring-[var(--accent)]" : ""
+                      }`}
                       style={{
                         backgroundColor: isFocusedDrop
                           ? "var(--accent-soft)"
                           : "transparent",
-                        borderColor: isFocusedDrop
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
                       }}
                     >
                       {directSubfolders.map((sub) => renderFolderNode(sub, 0))}

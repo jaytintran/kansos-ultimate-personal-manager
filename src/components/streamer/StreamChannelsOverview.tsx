@@ -126,8 +126,12 @@ interface StreamChannelsOverviewProps {
 
 const CHANNEL_BATCH_SIZE = 48;
 
-function renderChannelGlyph(ch: ChannelSummaryEntry, sizeClass = 'w-4 h-4') {
-  const iconColor = ch.meta.color || 'var(--accent)';
+function renderChannelGlyph(
+  ch: ChannelSummaryEntry,
+  sizeClass = 'w-4 h-4',
+  fallbackColor = 'var(--accent)',
+) {
+  const iconColor = ch.meta.color || fallbackColor;
   if (ch.meta.icon) {
     return (
       <DynamicIcon
@@ -2108,11 +2112,10 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
             if (shouldSuppressChannelClick()) return;
             setSelectedSplitChannel(ch.name);
           }}
-          className={`relative group flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer transition-colors ${
+          className={`relative group flex items-center gap-2 min-h-[28px] px-2 py-1 rounded-lg cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)] ${
             isDraggingThis ? 'opacity-45' : ''
           }`}
           style={{
-            backgroundColor: isSelectedDetail ? 'var(--accent-soft)' : undefined,
             boxShadow: dropTarget
               ? dropTarget.position === 'before'
                 ? 'inset 0 2px 0 var(--accent)'
@@ -2163,20 +2166,28 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 className="w-full h-full object-cover pointer-events-none select-none"
               />
             ) : (
-              renderChannelIcon(ch, 'w-3.5 h-3.5')
+              renderChannelIcon(
+                ch,
+                'w-3.5 h-3.5',
+                isSelectedDetail ? 'var(--accent)' : 'var(--text-muted)',
+              )
             )}
           </div>
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              {renderChannelIcon(ch, 'w-3 h-3')}
+              {renderChannelIcon(
+                ch,
+                'w-3 h-3',
+                isSelectedDetail ? 'var(--accent)' : 'var(--text-muted)',
+              )}
               <span
-                className={`text-xs truncate ${
-                  isSelectedDetail ? 'font-semibold' : 'font-medium'
+                className={`text-[12.5px] truncate ${
+                  isSelectedDetail ? 'font-normal' : 'font-medium'
                 }`}
                 style={{
                   color: isSelectedDetail
-                    ? 'var(--text-primary)'
+                    ? 'var(--accent)'
                     : 'var(--text-secondary)',
                 }}
               >

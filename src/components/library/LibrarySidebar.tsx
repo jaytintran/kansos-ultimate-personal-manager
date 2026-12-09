@@ -766,6 +766,12 @@ const LibraryWorkspaceTreeBody: React.FC<
       const reorderTarget =
         folderDropTarget?.id === folder.id ? folderDropTarget.mode : null;
       const accentHex = getFolderColorHex(folder.color);
+      const selectedColor = accentHex || "var(--accent)";
+      const isDefaultFolderIcon = !folder.icon || folder.icon === "Folder";
+      const resolvedFolderIcon =
+        isDefaultFolderIcon && (active || (hasChildren && isExpanded))
+          ? "FolderOpen"
+          : folder.icon || "Folder";
       const editingHex = getFolderColorHex(editingFolderColor) ?? undefined;
 
       return (
@@ -930,8 +936,12 @@ const LibraryWorkspaceTreeBody: React.FC<
               }}
               style={{
                 contentVisibility: "auto",
-                containIntrinsicSize: isTab ? "auto 42px" : "auto 32px",
-                paddingLeft: `${(isTab ? 4 : 6) + Math.min(depth, 3) * 12}px`,
+                containIntrinsicSize: isTab ? "auto 36px" : "auto 28px",
+                paddingLeft: `${(isTab ? 6 : 8) + Math.min(depth, 3) * 12}px`,
+                color:
+                  active || isBookDragOver
+                    ? selectedColor
+                    : undefined,
                 boxShadow:
                   reorderTarget === "before"
                     ? "inset 0 2px 0 var(--accent)"
@@ -939,16 +949,18 @@ const LibraryWorkspaceTreeBody: React.FC<
                       ? "inset 0 -2px 0 var(--accent)"
                       : undefined,
               }}
-              className={`group flex items-center justify-between gap-1 pr-2 ${
-                isTab ? "py-1.5 min-h-[42px] rounded-lg" : "py-1.5 rounded-md"
-              } text-xs ${draggingFolderId ? "" : "transition-colors"} ${
+              className={`group flex items-center justify-between gap-1 pr-2 rounded-lg ${
+                isTab
+                  ? "py-1.5 min-h-[36px] text-[13px]"
+                  : "min-h-[28px] py-0.5 text-[12.5px]"
+              } ${draggingFolderId ? "" : "transition-colors"} ${
                 isFolderBeingDragged
-                  ? "opacity-55 bg-[var(--bg-accent-subtle)]"
+                  ? "opacity-55 bg-[var(--accent-soft)]"
                   : isBookDragOver || reorderTarget === "inside"
-                    ? "ring-1 ring-[var(--accent)] bg-[var(--bg-accent-subtle)]"
+                    ? "ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]"
                     : active
-                      ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)] font-medium"
-                      : "text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                      ? "font-normal hover:bg-[var(--bg-surface-hover)]"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
               }`}
             >
               <div className="flex items-center gap-1 min-w-0 flex-1">
@@ -1076,19 +1088,29 @@ const LibraryWorkspaceTreeBody: React.FC<
                   title={folder.name}
                 >
                   <DynamicIcon
-                    name={folder.icon || "Folder"}
+                    name={resolvedFolderIcon}
                     className="w-3.5 h-3.5 shrink-0"
                     style={
                       accentHex
                         ? { color: accentHex }
                         : {
-                            color: active
-                              ? "var(--accent)"
-                              : "var(--text-secondary)",
+                            color:
+                              active || isBookDragOver
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
                           }
                     }
                   />
-                  <span className="truncate">{folder.name}</span>
+                  <span
+                    className="truncate font-normal"
+                    style={
+                      active || isBookDragOver
+                        ? { color: selectedColor }
+                        : undefined
+                    }
+                  >
+                    {folder.name}
+                  </span>
                 </button>
               </div>
 
@@ -1142,7 +1164,15 @@ const LibraryWorkspaceTreeBody: React.FC<
                     </button>
                   </>
                 )}
-                <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] w-4 text-right">
+                <span
+                  className="font-mono-tabular text-[11px] w-4 text-right"
+                  style={{
+                    color:
+                      active || isBookDragOver
+                        ? selectedColor
+                        : "var(--text-muted)",
+                  }}
+                >
                   {count}
                 </span>
               </div>
@@ -1291,16 +1321,16 @@ const LibraryWorkspaceTreeBody: React.FC<
                         }
                         setDragOverKey(null);
                       }}
-                      className={`min-w-0 flex items-center justify-between gap-1.5 border transition-colors cursor-pointer ${
+                      className={`min-w-0 flex items-center justify-between gap-1.5 rounded-lg transition-colors cursor-pointer ${
                         isTab
-                          ? "min-h-[42px] px-2.5 py-2 rounded-lg text-xs"
-                          : "px-2 py-1.5 rounded-md text-[11.5px]"
+                          ? "min-h-[36px] px-2.5 py-2 text-xs"
+                          : "min-h-[28px] px-2 py-1 text-[12px]"
                       } ${
                         isDragOver
-                          ? "ring-1 ring-[var(--accent)] border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                          ? "ring-1 ring-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                           : active
-                            ? "border-[var(--accent)]/40 bg-[var(--bg-accent-subtle)] text-[var(--accent)] font-medium"
-                            : "border-[var(--border-subtle)]/75 bg-[var(--bg-surface)]/55 text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-subtle)]"
+                            ? "text-[var(--accent)] font-normal hover:bg-[var(--bg-surface-hover)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                       }`}
                     >
                       <span className="flex items-center gap-1.5 min-w-0">
@@ -1313,9 +1343,19 @@ const LibraryWorkspaceTreeBody: React.FC<
                         >
                           {item.icon}
                         </span>
-                        <span className="truncate">{item.label}</span>
+                        <span className="truncate font-normal">
+                          {item.label}
+                        </span>
                       </span>
-                      <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] shrink-0">
+                      <span
+                        className="font-mono-tabular text-[11px] shrink-0"
+                        style={{
+                          color:
+                            active || isDragOver
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                        }}
+                      >
                         {smartCounts[item.id]}
                       </span>
                     </button>
@@ -1670,7 +1710,7 @@ const LibraryWorkspaceTreeBody: React.FC<
                         }}
                         style={{
                           contentVisibility: "auto",
-                          containIntrinsicSize: isTab ? "auto 42px" : "auto 32px",
+                          containIntrinsicSize: isTab ? "auto 36px" : "auto 28px",
                           ...(dropPos
                             ? {
                                 boxShadow:
@@ -1680,18 +1720,18 @@ const LibraryWorkspaceTreeBody: React.FC<
                               }
                             : undefined),
                         }}
-                        className={`group flex items-center justify-between gap-1 ${
+                        className={`group flex items-center justify-between gap-1 rounded-lg ${
                           isTab
-                            ? "px-1.5 py-1.5 min-h-[42px] rounded-lg"
-                            : "px-2 py-1.5 rounded-md"
-                        } text-xs ${draggingCategoryId ? "" : "transition-colors"} ${
+                            ? "px-2 py-1.5 min-h-[36px] text-[13px]"
+                            : "min-h-[28px] px-2 py-0.5 text-[12.5px]"
+                        } ${draggingCategoryId ? "" : "transition-colors"} ${
                           isBeingDragged
-                            ? "opacity-55 bg-[var(--bg-accent-subtle)]"
+                            ? "opacity-55 bg-[var(--accent-soft)]"
                             : isBookDragOver
-                              ? "ring-1 ring-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                              ? "ring-1 ring-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                               : active
-                                ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)] font-medium"
-                                : "text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                                ? "text-[var(--accent)] font-normal hover:bg-[var(--bg-surface-hover)]"
+                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                         }`}
                       >
                         <div className="flex items-center gap-1 min-w-0 flex-1">
@@ -1832,7 +1872,15 @@ const LibraryWorkspaceTreeBody: React.FC<
                               </button>
                             </>
                           )}
-                          <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] w-4 text-right">
+                          <span
+                            className="font-mono-tabular text-[11px] w-4 text-right"
+                            style={{
+                              color:
+                                active || isBookDragOver
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                            }}
+                          >
                             {count}
                           </span>
                         </div>

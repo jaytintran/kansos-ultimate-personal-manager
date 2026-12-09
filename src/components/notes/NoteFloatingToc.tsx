@@ -198,6 +198,7 @@ interface DesktopFloatingTocProps {
   subPagesCount: number;
   connOpenDesktop: boolean;
   preferredMode: DesktopTocMode;
+  disableAutoMargin?: boolean;
   onTogglePreferredMode: () => void;
   onJumpToHeading: (item: TocHeadingItem) => void;
   onJumpToTop: () => void;
@@ -212,6 +213,7 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
   subPagesCount,
   connOpenDesktop,
   preferredMode,
+  disableAutoMargin = false,
   onTogglePreferredMode,
   onJumpToHeading,
   onJumpToTop,
@@ -254,7 +256,9 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
   if (effectiveMode === "compact") {
     return (
       <div
-        className="hidden lg:block sticky top-4 z-20 self-start ml-auto shrink-0 select-none"
+        className={`hidden lg:block sticky top-4 z-20 self-start ${
+          disableAutoMargin ? "" : "ml-auto"
+        } shrink-0 select-none`}
         onMouseEnter={openHoverCard}
         onMouseLeave={scheduleCloseHoverCard}
         onKeyDown={(e) => {
@@ -374,7 +378,9 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
   return (
     <aside
       aria-label="Table of Contents"
-      className="hidden lg:flex flex-col sticky top-4 z-10 self-start ml-auto shrink-0 w-[204px] xl:w-[224px] max-h-[min(82vh,calc(100dvh-10rem))] rounded-xl border backdrop-blur-md shadow-sm overflow-hidden"
+      className={`hidden lg:flex flex-col sticky top-4 z-10 self-start ${
+        disableAutoMargin ? "" : "ml-auto"
+      } shrink-0 w-[204px] xl:w-[224px] max-h-[min(82vh,calc(100dvh-10rem))] rounded-xl border backdrop-blur-md shadow-sm overflow-hidden`}
       style={{
         backgroundColor:
           "color-mix(in srgb, var(--bg-surface) 92%, transparent)",

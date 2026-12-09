@@ -242,3 +242,198 @@ export function buildReaderTypographyStyle(
     "--kanso-reader-heading-top": String(prefs.headingTopSpacing),
   } as React.CSSProperties;
 }
+
+export type NotesPageStyle = "clean" | "paper" | "minimal";
+export type NotesWidthMode = "reading" | "full";
+export type NotesTitleSize = "compact" | "standard" | "large";
+export type NotesPropertiesDisplayMode =
+  | "remember"
+  | "collapsed"
+  | "expanded"
+  | "hidden";
+
+export interface NotesPageDisplayPrefs {
+  pageStyle: NotesPageStyle;
+  centerNoteInViewport: boolean;
+  widthMode: NotesWidthMode;
+  unifyWidthGlobally: boolean;
+  unifyPastedStyles: boolean;
+  showPageIcon: boolean;
+  titleSize: NotesTitleSize;
+  propertiesMode: NotesPropertiesDisplayMode;
+  showSubPages: boolean;
+  showBacklinks: boolean;
+  desktopTocVisible: boolean;
+  desktopTocMode: "full" | "compact";
+}
+
+export const NOTES_PAGE_DISPLAY_PREFS_STORAGE_KEY =
+  "kanso_notes_page_display_prefs_v1";
+export const NOTES_PAGE_DISPLAY_PREFS_SYNC_EVENT =
+  "kanso:notes-page-display-prefs-change";
+const LEGACY_TOC_VISIBLE_STORAGE_KEY = "kanso_note_tab_toc_visible_v1";
+const LEGACY_TOC_MODE_STORAGE_KEY = "kanso_note_tab_toc_mode_v1";
+export const NOTES_FULL_WIDTH_MAP_STORAGE_KEY =
+  "kanso_note_tab_full_width_map_v1";
+
+export const DEFAULT_NOTES_PAGE_DISPLAY_PREFS: NotesPageDisplayPrefs = {
+  pageStyle: "clean",
+  centerNoteInViewport: true,
+  widthMode: "reading",
+  unifyWidthGlobally: true,
+  unifyPastedStyles: true,
+  showPageIcon: true,
+  titleSize: "standard",
+  propertiesMode: "remember",
+  showSubPages: true,
+  showBacklinks: true,
+  desktopTocVisible: true,
+  desktopTocMode: "full",
+};
+
+function readLegacyTocDefaults(): {
+  desktopTocVisible: boolean;
+  desktopTocMode: "full" | "compact";
+} {
+  try {
+    const visibleRaw = localStorage.getItem(LEGACY_TOC_VISIBLE_STORAGE_KEY);
+    const modeRaw = localStorage.getItem(LEGACY_TOC_MODE_STORAGE_KEY);
+    return {
+      desktopTocVisible: visibleRaw !== "false",
+      desktopTocMode: modeRaw === "compact" ? "compact" : "full",
+    };
+  } catch {
+    return { desktopTocVisible: true, desktopTocMode: "full" };
+  }
+}
+
+export function sanitizeNotesPageDisplayPrefs(
+  raw: Partial<NotesPageDisplayPrefs> | null | undefined,
+  defaults: NotesPageDisplayPrefs = DEFAULT_NOTES_PAGE_DISPLAY_PREFS,
+): NotesPageDisplayPrefs {
+  if (!raw || typeof raw !== "object") {
+    return { ...defaults };
+  }
+  const pageStyle: NotesPageStyle =
+    raw.pageStyle === "paper" ||
+    raw.pageStyle === "minimal" ||
+    raw.pageStyle === "clean"
+      ? raw.pageStyle
+      : defaults.pageStyle;
+  const widthMode: NotesWidthMode =
+    raw.widthMode === "full" || raw.widthMode === "reading"
+      ? raw.widthMode
+      : defaults.widthMode;
+  const titleSize: NotesTitleSize =
+    raw.titleSize === "compact" ||
+    raw.titleSize === "large" ||
+    raw.titleSize === "standard"
+      ? raw.titleSize
+      : defaults.titleSize;
+  const propertiesMode: NotesPropertiesDisplayMode =
+    raw.propertiesMode === "collapsed" ||
+    raw.propertiesMode === "expanded" ||
+    raw.propertiesMode === "hidden" ||
+    raw.propertiesMode === "remember"
+      ? raw.propertiesMode
+      : defaults.propertiesMode;
+  const desktopTocMode: "full" | "compact" =
+    raw.desktopTocMode === "compact" || raw.desktopTocMode === "full"
+      ? raw.desktopTocMode
+      : defaults.desktopTocMode;
+
+  return {
+    pageStyle,
+    centerNoteInViewport:
+      typeof raw.centerNoteInViewport === "boolean"
+        ? raw.centerNoteInViewport
+        : defaults.centerNoteInViewport,
+    widthMode,
+    unifyWidthGlobally:
+      typeof raw.unifyWidthGlobally === "boolean"
+        ? raw.unifyWidthGlobally
+        : defaults.unifyWidthGlobally,
+    unifyPastedStyles:
+      typeof raw.unifyPastedStyles === "boolean"
+        ? raw.unifyPastedStyles
+        : defaults.unifyPastedStyles,
+    showPageIcon:
+      typeof raw.showPageIcon === "boolean"
+        ? raw.showPageIcon
+        : defaults.showPageIcon,
+    titleSize,
+    propertiesMode,
+    showSubPages:
+      typeof raw.showSubPages === "boolean"
+        ? raw.showSubPages
+        : defaults.showSubPages,
+    showBacklinks:
+      typeof raw.showBacklinks === "boolean"
+        ? raw.showBacklinks
+        : defaults.showBacklinks,
+    desktopTocVisible:
+      typeof raw.desktopTocVisible === "boolean"
+        ? raw.desktopTocVisible
+        : defaults.desktopTocVisible,
+    desktopTocMode,
+  };
+}
+
+export function loadNotesPageDisplayPrefs(): NotesPageDisplayPrefs {
+  const legacyToc = readLegacyTocDefaults();
+  const baseDefaults: NotesPageDisplayPrefs = {
+    ...DEFAULT_NOTES_PAGE_DISPLAY_PREFS,
+    desktopTocVisible: legacyToc.desktopTocVisible,
+    desktopTocMode: legacyToc.desktopTocMode,
+  };
+  try {
+    const raw = localStorage.getItem(NOTES_PAGE_DISPLAY_PREFS_STORAGE_KEY);
+    if (!raw) return baseDefaults;
+    return sanitizeNotesPageDisplayPrefs(
+      JSON.parse(raw) as Partial<NotesPageDisplayPrefs>,
+      baseDefaults,
+    );
+  } catch {
+    return baseDefaults;
+  }
+}
+
+export function saveNotesPageDisplayPrefs(
+  prefs: NotesPageDisplayPrefs,
+): NotesPageDisplayPrefs {
+  const sanitized = sanitizeNotesPageDisplayPrefs(
+    prefs,
+    DEFAULT_NOTES_PAGE_DISPLAY_PREFS,
+  );
+  try {
+    localStorage.setItem(
+      NOTES_PAGE_DISPLAY_PREFS_STORAGE_KEY,
+      JSON.stringify(sanitized),
+    );
+    localStorage.setItem(
+      LEGACY_TOC_VISIBLE_STORAGE_KEY,
+      String(sanitized.desktopTocVisible),
+    );
+    localStorage.setItem(LEGACY_TOC_MODE_STORAGE_KEY, sanitized.desktopTocMode);
+  } catch {
+    // ignore storage quota errors
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<NotesPageDisplayPrefs>(
+        NOTES_PAGE_DISPLAY_PREFS_SYNC_EVENT,
+        { detail: sanitized },
+      ),
+    );
+  }
+  return sanitized;
+}
+
+export function clearNoteWidthOverrides(): void {
+  try {
+    localStorage.removeItem(NOTES_FULL_WIDTH_MAP_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+

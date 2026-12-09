@@ -2522,6 +2522,41 @@ mark[data-annotation-id].kanso-mark-active {
   margin-bottom: var(--kanso-reader-para-gap, 0.65rem);
 }
 
+.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div, h1, h2, h3, h4, h5, h6, strong, em, u, s, td, th):not([data-wiki-link]):not(.kanso-note-link):not(.kanso-web-link):not(.kanso-search-hit):not(code):not(pre):not(code *):not(pre *) {
+  font-family: inherit !important;
+  line-height: inherit !important;
+  letter-spacing: inherit !important;
+}
+
+.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div, strong, em, u, s):not([data-wiki-link]):not(.kanso-note-link):not(.kanso-web-link):not(.kanso-search-hit):not(h1 *):not(h2 *):not(h3 *):not(code):not(code *) {
+  font-size: inherit !important;
+}
+
+.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div)[style*="color"]:not(a):not(.kanso-note-link):not(.kanso-web-link):not(mark):not([data-highlight-color]):not(.kanso-callout):not(.kanso-callout *):not(code):not(pre) {
+  color: inherit !important;
+}
+
+.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div)[style*="background"]:not(mark):not([data-highlight-color]):not(.kanso-search-hit):not(.kanso-callout):not(.kanso-callout *):not(.kanso-table-shell *):not(code):not(pre) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+.kanso-note-editor-surface[data-page-style="minimal"] .kanso-note-props-band {
+  border-top-color: transparent !important;
+  border-bottom-color: color-mix(in srgb, var(--border-subtle) 55%, transparent) !important;
+}
+
+@media (min-width: 1024px) {
+  .kanso-note-center-grid {
+    display: grid;
+    grid-template-columns:
+      minmax(0, 1fr)
+      minmax(0, min(100%, var(--kanso-note-col-max, 768px)))
+      minmax(var(--kanso-toc-reserve, 0px), 1fr);
+    align-items: start;
+  }
+}
+
 /* Pause non-essential CSS animations & transitions while Android app is backgrounded/locked */
 html.kanso-android-backgrounded *,
 html.kanso-android-backgrounded *::before,
