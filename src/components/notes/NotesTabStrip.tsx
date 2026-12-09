@@ -122,7 +122,10 @@ interface NotesTabStripProps {
   ) => void;
   onCreateNoteTab: () => void;
   onToggleSplitNote?: (noteId: string) => void;
-  onDropNoteToNotebook?: (noteId: string, notebookId: string | null) => void;
+  onDropNoteToNotebook?: (
+    noteId: string | string[],
+    notebookId: string | null,
+  ) => void;
 }
 
 type OrderedTabItem =
@@ -521,6 +524,9 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                         if (
                           !e.dataTransfer.types.includes(
                             "application/x-kanso-note-id",
+                          ) &&
+                          !e.dataTransfer.types.includes(
+                            "application/x-kanso-note-ids",
                           )
                         ) {
                           return;
@@ -541,23 +547,48 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                         if (
                           !e.dataTransfer.types.includes(
                             "application/x-kanso-note-id",
+                          ) &&
+                          !e.dataTransfer.types.includes(
+                            "application/x-kanso-note-ids",
                           )
                         ) {
                           return;
                         }
-                        const noteId = e.dataTransfer.getData(
-                          "application/x-kanso-note-id",
+                        let noteIds: string[] = [];
+                        const rawMulti = e.dataTransfer.getData(
+                          "application/x-kanso-note-ids",
                         );
+                        if (rawMulti) {
+                          try {
+                            const parsed = JSON.parse(rawMulti);
+                            if (Array.isArray(parsed)) {
+                              noteIds = parsed.filter(
+                                (id): id is string =>
+                                  typeof id === "string" && id.length > 0,
+                              );
+                            }
+                          } catch {
+                            // Ignore malformed JSON
+                          }
+                        }
+                        if (noteIds.length === 0) {
+                          const single = e.dataTransfer.getData(
+                            "application/x-kanso-note-id",
+                          );
+                          if (single) noteIds = [single];
+                        }
                         clearDragState();
-                        if (!noteId) return;
+                        if (noteIds.length === 0) return;
+                        const payload =
+                          noteIds.length === 1 ? noteIds[0] : noteIds;
                         e.preventDefault();
                         if (item.kind === "notebook" && item.notebook) {
-                          onDropNoteToNotebook?.(noteId, item.notebook.id);
+                          onDropNoteToNotebook?.(payload, item.notebook.id);
                         } else if (
                           item.kind === "smart" &&
                           item.smartKind === "unfiled"
                         ) {
-                          onDropNoteToNotebook?.(noteId, null);
+                          onDropNoteToNotebook?.(payload, null);
                         }
                       }}
                       onContextMenu={(e) =>

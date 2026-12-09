@@ -21,6 +21,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   FolderTree,
@@ -86,6 +87,8 @@ import {
 } from "../components/notes/NoteListRow";
 import { NoteTabEditor } from "../components/notes/NoteTabEditor";
 import { NotesGlobalDisplayModal } from "../components/notes/NotesGlobalDisplayModal";
+import { NotesMobileActionSheet } from "../components/notes/NotesMobileActionSheet";
+import { NoteMoveDestinationModal } from "../components/notes/NoteMoveDestinationModal";
 import { NoteTemplateModal } from "../components/notes/NoteTemplateModal";
 import type { TimestampFieldFocus } from "../components/TimestampsModal";
 import type { NoteTemplateDef } from "../utils/noteTemplates";
@@ -359,6 +362,42 @@ function getDateBucketLabel(isoDate: string): string {
   return "Older";
 }
 
+function hasNotesDragMime(types: readonly string[]): boolean {
+  return (
+    types.includes("application/x-kanso-note-id") ||
+    types.includes("application/x-kanso-note-ids")
+  );
+}
+
+function extractNotesDragIds(
+  e: React.DragEvent,
+  fallbackId?: string | null,
+  fallbackIds?: string[],
+): string[] {
+  const rawMulti = e.dataTransfer.getData("application/x-kanso-note-ids");
+  if (rawMulti) {
+    try {
+      const parsed = JSON.parse(rawMulti);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        );
+        if (cleaned.length > 0) return cleaned;
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  const single = e.dataTransfer.getData("application/x-kanso-note-id") || fallbackId;
+  if (single) {
+    if (fallbackIds && fallbackIds.length > 1 && fallbackIds.includes(single)) {
+      return fallbackIds;
+    }
+    return [single];
+  }
+  return [];
+}
+
 interface NotesViewProps {
   onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
   onJumpToBookLocation?: (bookLink: BookNoteLink) => void;
@@ -370,6 +409,7 @@ interface NotesViewProps {
   openTabHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
   selectNoteHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
   isSelectedNoteRef?: React.MutableRefObject<((noteId: string) => boolean) | null>;
+  moveNoteHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
 }
 
 export const NotesView: React.FC<NotesViewProps> = ({
@@ -383,6 +423,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   openTabHandlerRef,
   selectNoteHandlerRef,
   isSelectedNoteRef,
+  moveNoteHandlerRef,
 }) => {
   const {
     workspace,
@@ -727,6 +768,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   } | null>(null);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [globalDisplayOpen, setGlobalDisplayOpen] = useState(false);
+  const [moveModalNoteIds, setMoveModalNoteIds] = useState<string[] | null>(null);
+  const [mobileActionNoteId, setMobileActionNoteId] = useState<string | null>(null);
   const [templateModalNotebookId, setTemplateModalNotebookId] = useState<
     string | null | undefined
   >(undefined);
@@ -738,6 +781,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   // Drag & drop state (Note reordering, Note -> Notebook filing on mobile tab strip)
   const activeDragNoteIdRef = useRef<string | null>(null);
+  const activeDragNoteIdsRef = useRef<string[]>([]);
   const activeDragNotebookIdRef = useRef<string | null>(null);
   const noteElRefs = useRef<Map<string, HTMLElement>>(new Map());
   const notebookTabRefs = useRef<Map<string, HTMLElement>>(new Map());
@@ -762,6 +806,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const clearAllDragStates = useCallback(() => {
     activeDragNoteIdRef.current = null;
+    activeDragNoteIdsRef.current = [];
     activeDragNotebookIdRef.current = null;
     setDraggingNoteId(null);
     setNoteDropTarget(null);
@@ -2167,9 +2212,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
   useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
     setQuickSwitcherOpen(false);
   });
+  useBackHandler(Boolean(moveModalNoteIds), BACK_PRIORITY.MODAL, () => {
+    setMoveModalNoteIds(null);
+  });
 
   useBackHandler(mobileConnOpen, BACK_PRIORITY.SHEET, () => {
     setMobileConnOpen(false);
+  });
+  useBackHandler(Boolean(mobileActionNoteId), BACK_PRIORITY.SHEET, () => {
+    setMobileActionNoteId(null);
   });
 
   useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
@@ -2265,22 +2316,66 @@ export const NotesView: React.FC<NotesViewProps> = ({
   );
 
   const handleNestNoteUnderParent = useCallback(
-    (draggedNoteId: string, newParentId: string | null) => {
-      if (newParentId && wouldCreateParentCycle(draggedNoteId, newParentId, allNotes)) {
+    (draggedNoteIdsInput: string | string[], newParentId: string | null) => {
+      const requestedIds = Array.from(
+        new Set(
+          Array.isArray(draggedNoteIdsInput)
+            ? draggedNoteIdsInput
+            : [draggedNoteIdsInput],
+        ),
+      ).filter(Boolean);
+      if (requestedIds.length === 0) return;
+
+      const validRoots = requestedIds.filter(
+        (id) => !newParentId || !wouldCreateParentCycle(id, newParentId, allNotes),
+      );
+      if (validRoots.length === 0) {
         pushToast("Cannot move a note inside its own sub-page", "neutral");
         return;
       }
+
       const parentNote = newParentId ? noteById.get(newParentId) : null;
-      updateEntry(draggedNoteId, {
-        parentId: newParentId,
-        ...(parentNote ? { notebookId: parentNote.notebookId ?? null } : {}),
+      const targetNotebookPatch = parentNote
+        ? { notebookId: parentNote.notebookId ?? null }
+        : {};
+
+      const allDescendantIds = new Set<string>();
+      for (const rootId of validRoots) {
+        for (const descId of getNoteDescendantIds(rootId, allNotes)) {
+          if (!validRoots.includes(descId)) {
+            allDescendantIds.add(descId);
+          }
+        }
+      }
+
+      validRoots.forEach((id) => {
+        updateEntry(id, {
+          parentId: newParentId,
+          ...targetNotebookPatch,
+        });
       });
-      pushToast(
-        parentNote
-          ? `Nested under "${parentNote.title || "Untitled Note"}"`
-          : "Moved to top level",
-        "success",
-      );
+
+      if (parentNote) {
+        allDescendantIds.forEach((descId) => {
+          updateEntry(descId, targetNotebookPatch);
+        });
+      }
+
+      if (validRoots.length === 1) {
+        pushToast(
+          parentNote
+            ? `Nested under "${parentNote.title || "Untitled Note"}"`
+            : "Moved to top level",
+          "success",
+        );
+      } else {
+        pushToast(
+          parentNote
+            ? `Nested ${validRoots.length} notes under "${parentNote.title || "Untitled Note"}"`
+            : `Moved ${validRoots.length} notes to top level`,
+          "success",
+        );
+      }
     },
     [allNotes, noteById, updateEntry, pushToast],
   );
@@ -2305,33 +2400,76 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleMoveNoteToNotebook = useCallback(
     (
-      noteId: string,
+      noteIdsInput: string | string[],
       targetNotebookId: string | null,
       options?: { clearParent?: boolean },
     ) => {
-      const note = allNotes.find((n) => n.id === noteId);
-      if (!note) return;
-      const patch: Partial<Entry> = { notebookId: targetNotebookId };
-      if (options?.clearParent) {
-        patch.parentId = null;
-      } else if (note.parentId) {
-        const parent = noteById.get(note.parentId);
-        if (!parent || (parent.notebookId ?? null) !== targetNotebookId) {
-          patch.parentId = null;
+      const requestedIds = Array.from(
+        new Set(Array.isArray(noteIdsInput) ? noteIdsInput : [noteIdsInput]),
+      ).filter(Boolean);
+      if (requestedIds.length === 0) return;
+
+      const rootNotes = requestedIds
+        .map((id) => anyNoteById.get(id))
+        .filter((n): n is Entry => Boolean(n));
+      if (rootNotes.length === 0) return;
+
+      const movedSubtreeIds = new Set<string>();
+      for (const root of rootNotes) {
+        movedSubtreeIds.add(root.id);
+        for (const descId of getNoteDescendantIds(root.id, allNotes)) {
+          movedSubtreeIds.add(descId);
         }
       }
-      updateEntry(noteId, patch);
-      if (targetNotebookId === null) {
-        pushToast("Moved note to Unfiled", "success");
-      } else {
-        const nb = notebookMap.get(targetNotebookId);
+
+      let updatedSubPagesCount = 0;
+      for (const noteId of movedSubtreeIds) {
+        const note = anyNoteById.get(noteId);
+        if (!note) continue;
+        const parentAlsoMoved = Boolean(
+          note.parentId && movedSubtreeIds.has(note.parentId),
+        );
+        const patch: Partial<Entry> = { notebookId: targetNotebookId };
+        if (!parentAlsoMoved) {
+          if (options?.clearParent) {
+            patch.parentId = null;
+          } else if (note.parentId) {
+            const parent = noteById.get(note.parentId);
+            if (!parent || (parent.notebookId ?? null) !== targetNotebookId) {
+              patch.parentId = null;
+            }
+          }
+        } else {
+          updatedSubPagesCount += 1;
+        }
+        updateEntry(noteId, patch);
+      }
+
+      const targetLabel =
+        targetNotebookId === null
+          ? "Unfiled"
+          : notebookMap.get(targetNotebookId)?.name || "notebook";
+      if (rootNotes.length === 1) {
+        const subSuffix =
+          updatedSubPagesCount > 0
+            ? ` (with ${updatedSubPagesCount} sub-page${updatedSubPagesCount === 1 ? "" : "s"})`
+            : "";
         pushToast(
-          nb ? `Moved to "${nb.name}"` : "Moved note to notebook",
+          targetNotebookId === null
+            ? `Moved note to Unfiled${subSuffix}`
+            : `Moved to "${targetLabel}"${subSuffix}`,
+          "success",
+        );
+      } else {
+        pushToast(
+          targetNotebookId === null
+            ? `Moved ${rootNotes.length} notes to Unfiled`
+            : `Moved ${rootNotes.length} notes to "${targetLabel}"`,
           "success",
         );
       }
     },
-    [allNotes, noteById, notebookMap, updateEntry, pushToast],
+    [allNotes, anyNoteById, noteById, notebookMap, updateEntry, pushToast],
   );
 
   const handleReorderNotes = useCallback(
@@ -2381,9 +2519,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
       reorderNoteEntries(sortOrderById);
       if (sortBy !== "custom") {
         setSortBy("custom");
+        pushToast("Switched to Manual order", "neutral");
       }
     },
-    [filteredNotes, allNotes, customNoteOrderCompare, reorderNoteEntries, sortBy],
+    [filteredNotes, allNotes, customNoteOrderCompare, reorderNoteEntries, sortBy, pushToast],
   );
 
   const handleReorderNoteSibling = useCallback(
@@ -2656,11 +2795,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
       isSelectedNoteRef.current = (noteId: string) =>
         selectedNoteIds.has(noteId);
     }
+    if (moveNoteHandlerRef) {
+      moveNoteHandlerRef.current = (noteId: string) => {
+        setMoveModalNoteIds([noteId]);
+      };
+    }
     return () => {
       if (selectNoteHandlerRef) selectNoteHandlerRef.current = null;
       if (isSelectedNoteRef) isSelectedNoteRef.current = null;
+      if (moveNoteHandlerRef) moveNoteHandlerRef.current = null;
     };
-  }, [selectNoteHandlerRef, isSelectedNoteRef, selectedNoteIds]);
+  }, [selectNoteHandlerRef, isSelectedNoteRef, moveNoteHandlerRef, selectedNoteIds]);
 
   const isBulkIconTarget = useCallback(
     (noteId: string) =>
@@ -2684,31 +2829,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
       updateEntry(noteId, { icon: nextIcon });
     },
     [selectedNoteIds, updateEntry, pushToast],
-  );
-
-  const handleBulkMoveToNotebook = useCallback(
-    (targetNotebookId: string | null) => {
-      const ids = Array.from(selectedNoteIds);
-      if (ids.length === 0) return;
-      ids.forEach((id) => {
-        const note = anyNoteById.get(id);
-        if (!note) return;
-        const patch: Partial<Entry> = { notebookId: targetNotebookId };
-        if (note.parentId) {
-          const parent = noteById.get(note.parentId);
-          if (!parent || (parent.notebookId ?? null) !== targetNotebookId) {
-            patch.parentId = null;
-          }
-        }
-        updateEntry(id, patch);
-      });
-      const label = targetNotebookId
-        ? notebookMap.get(targetNotebookId)?.name || "notebook"
-        : "Unfiled";
-      pushToast(`Moved ${ids.length} notes to ${label}`, "success");
-      clearSelection();
-    },
-    [selectedNoteIds, anyNoteById, noteById, notebookMap, updateEntry, pushToast, clearSelection],
   );
 
   const handleBulkAddTag = useCallback(
@@ -3160,6 +3280,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   anyNoteByIdRef.current = anyNoteById;
   const selectionModeRef = useRef(selectionMode);
   selectionModeRef.current = selectionMode;
+  const selectedNoteIdsRef = useRef(selectedNoteIds);
+  selectedNoteIdsRef.current = selectedNoteIds;
   const isSingleColumnGridRef = useRef(isSingleColumnGrid);
   isSingleColumnGridRef.current = isSingleColumnGrid;
   const handleReorderNotesRef = useRef(handleReorderNotes);
@@ -3196,10 +3318,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
     (noteId: string, e: React.DragEvent) => {
       const note = anyNoteByIdRef.current.get(noteId);
       if (note?.archived) return;
+      const selectedSet = selectedNoteIdsRef.current;
+      const dragIds =
+        selectedSet.has(noteId) && selectedSet.size > 1
+          ? Array.from(selectedSet)
+          : [noteId];
       activeDragNoteIdRef.current = noteId;
+      activeDragNoteIdsRef.current = dragIds;
       setDraggingNoteId(noteId);
       e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("application/x-kanso-note-id", noteId);
       e.dataTransfer.setData("text/plain", noteId);
+      if (dragIds.length > 1) {
+        e.dataTransfer.setData(
+          "application/x-kanso-note-ids",
+          JSON.stringify(dragIds),
+        );
+      }
     },
     [],
   );
@@ -3329,6 +3464,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [onOpenContextMenu],
   );
 
+  const handleOpenMobileNoteSheet = useCallback((note: Entry) => {
+    setFocusedNoteId(note.id);
+    setMobileActionNoteId(note.id);
+  }, []);
+
   const handleToggleItemIconPicker = useCallback(
     (noteId: string, anchorKey: string) => {
       setIconPickerTarget((prev) =>
@@ -3422,9 +3562,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
           noteId,
         );
         if (resolved.notebookTargetId) {
+          const selectedSet = selectedNoteIdsRef.current;
+          const targetNotes =
+            selectedSet.has(noteId) && selectedSet.size > 1
+              ? Array.from(selectedSet)
+              : noteId;
           handleMoveNoteToNotebookRef.current(
-            noteId,
-            resolved.notebookTargetId,
+            targetNotes,
+            resolved.notebookTargetId === "__unfiled__"
+              ? null
+              : resolved.notebookTargetId,
             { clearParent: true },
           );
         } else if (resolved.noteTarget) {
@@ -3827,6 +3974,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onRenameNotebook={(nbId, name) => updateNoteNotebook(nbId, { name })}
         onUpdateNotebookIcon={(nbId, icon) => updateNoteNotebook(nbId, { icon })}
         onDeleteNotebook={handleDeleteNotebook}
+        externalDraggedNoteId={draggingNoteId}
+        onRequestMoveNote={(noteId) => setMoveModalNoteIds([noteId])}
         onNestNotebookUnderParent={handleNestNotebookUnderParent}
         onNestNoteUnderParent={handleNestNoteUnderParent}
         onMoveNoteToNotebook={handleMoveNoteToNotebook}
@@ -3960,6 +4109,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
             onRenameNotebook={(nbId, name) => updateNoteNotebook(nbId, { name })}
             onUpdateNotebookIcon={(nbId, icon) => updateNoteNotebook(nbId, { icon })}
             onDeleteNotebook={handleDeleteNotebook}
+            externalDraggedNoteId={draggingNoteId}
+            onRequestMoveNote={(noteId) => setMoveModalNoteIds([noteId])}
             onNestNotebookUnderParent={handleNestNotebookUnderParent}
             onNestNoteUnderParent={handleNestNoteUnderParent}
             onMoveNoteToNotebook={handleMoveNoteToNotebook}
@@ -4668,7 +4819,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   onDragEnd={clearAllDragStates}
                   onDragOver={(e) => {
                     const types = e.dataTransfer.types;
-                    if (types.includes("application/x-kanso-note-id")) {
+                    if (hasNotesDragMime(types)) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = "move";
                       setNoteFileDropTargetId(nb.id);
@@ -4700,14 +4851,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   }}
                   onDrop={(e) => {
                     const types = e.dataTransfer.types;
-                    if (types.includes("application/x-kanso-note-id")) {
-                      const noteId =
-                        e.dataTransfer.getData("application/x-kanso-note-id") ||
-                        activeDragNoteIdRef.current;
+                    if (hasNotesDragMime(types)) {
+                      const noteIds = extractNotesDragIds(
+                        e,
+                        activeDragNoteIdRef.current,
+                        activeDragNoteIdsRef.current,
+                      );
                       clearAllDragStates();
-                      if (!noteId) return;
+                      if (noteIds.length === 0) return;
                       e.preventDefault();
-                      handleMoveNoteToNotebook(noteId, nb.id);
+                      handleMoveNoteToNotebook(
+                        noteIds.length === 1 ? noteIds[0] : noteIds,
+                        nb.id,
+                      );
                       return;
                     }
                     if (types.includes("application/x-kanso-notebook-id")) {
@@ -4779,7 +4935,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 }}
                 type="button"
                 onDragOver={(e) => {
-                  if (!e.dataTransfer.types.includes("application/x-kanso-note-id")) {
+                  if (!hasNotesDragMime(e.dataTransfer.types)) {
                     return;
                   }
                   e.preventDefault();
@@ -4794,16 +4950,22 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   }
                 }}
                 onDrop={(e) => {
-                  if (!e.dataTransfer.types.includes("application/x-kanso-note-id")) {
+                  if (!hasNotesDragMime(e.dataTransfer.types)) {
                     return;
                   }
-                  const noteId =
-                    e.dataTransfer.getData("application/x-kanso-note-id") ||
-                    activeDragNoteIdRef.current;
+                  const noteIds = extractNotesDragIds(
+                    e,
+                    activeDragNoteIdRef.current,
+                    activeDragNoteIdsRef.current,
+                  );
                   clearAllDragStates();
-                  if (!noteId) return;
+                  if (noteIds.length === 0) return;
                   e.preventDefault();
-                  handleMoveNoteToNotebook(noteId, null, { clearParent: true });
+                  handleMoveNoteToNotebook(
+                    noteIds.length === 1 ? noteIds[0] : noteIds,
+                    null,
+                    { clearParent: true },
+                  );
                 }}
                 onClick={() => handleSelectScope({ kind: "unfiled" })}
                 className={`h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap cursor-pointer ${
@@ -5930,6 +6092,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   onClickNote={handleItemClick}
                   onDoubleClickNote={handleItemDoubleClick}
                   onContextMenuNote={handleItemContextMenu}
+                  onLongPressNote={handleOpenMobileNoteSheet}
+                  onGripPointerDown={handleGripPointerDown}
+                  onGripPointerMove={handleGripPointerMove}
+                  onGripPointerUp={handleGripPointerUp}
+                  onGripPointerCancel={clearAllDragStates}
                   onToggleSelect={toggleNoteSelection}
                   onToggleIconPicker={handleToggleItemIconPicker}
                   onCloseIconPicker={handleCloseItemIconPicker}
@@ -6404,6 +6571,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   onClickNote={handleItemClick}
                   onDoubleClickNote={handleItemDoubleClick}
                   onContextMenuNote={handleItemContextMenu}
+                  onLongPressNote={handleOpenMobileNoteSheet}
                   onToggleSelect={toggleNoteSelection}
                   onGripPointerDown={handleGripPointerDown}
                   onGripPointerMove={handleGripPointerMove}
@@ -6622,7 +6790,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             }}
                             onDragOver={(e) => {
                               const types = e.dataTransfer.types;
-                              if (types.includes("application/x-kanso-note-id")) {
+                              if (hasNotesDragMime(types)) {
                                 e.preventDefault();
                                 e.dataTransfer.dropEffect = "move";
                                 setNoteFileDropTargetId(nb.id);
@@ -6665,17 +6833,20 @@ export const NotesView: React.FC<NotesViewProps> = ({
                             }}
                             onDrop={(e) => {
                               const types = e.dataTransfer.types;
-                              if (types.includes("application/x-kanso-note-id")) {
-                                const noteId =
-                                  e.dataTransfer.getData(
-                                    "application/x-kanso-note-id",
-                                  ) || activeDragNoteIdRef.current;
+                              if (hasNotesDragMime(types)) {
+                                const noteIds = extractNotesDragIds(
+                                  e,
+                                  activeDragNoteIdRef.current,
+                                  activeDragNoteIdsRef.current,
+                                );
                                 clearAllDragStates();
-                                if (!noteId) return;
+                                if (noteIds.length === 0) return;
                                 e.preventDefault();
-                                handleMoveNoteToNotebook(noteId, nb.id, {
-                                  clearParent: true,
-                                });
+                                handleMoveNoteToNotebook(
+                                  noteIds.length === 1 ? noteIds[0] : noteIds,
+                                  nb.id,
+                                  { clearParent: true },
+                                );
                                 return;
                               }
                               if (
@@ -7885,37 +8056,25 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  defaultValue=""
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (!val) return;
-                    handleBulkMoveToNotebook(val === "__unfiled__" ? null : val);
-                    e.target.value = "";
-                  }}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMoveModalNoteIds(Array.from(selectedNoteIds))
+                  }
                   aria-label="Move selected notes to notebook"
-                  className="h-7 px-2 rounded-md border text-xs outline-none cursor-pointer"
+                  className="h-7 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
+                    color: "var(--text-primary)",
                   }}
                 >
-                  <option value="" disabled>
-                    Move to notebook...
-                  </option>
-                  <option value="__unfiled__">Unfiled</option>
-                  {notebooks.map((nb) => {
-                    const path = [...getNotebookAncestorChain(nb.id, notebookMap), nb]
-                      .map((x) => x.name)
-                      .join(" / ");
-                    return (
-                      <option key={nb.id} value={nb.id}>
-                        {path}
-                      </option>
-                    );
-                  })}
-                </select>
+                  <FolderInput
+                    className="w-3.5 h-3.5"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <span>Move</span>
+                </button>
 
                 <form
                   onSubmit={(e) => {
@@ -8353,6 +8512,76 @@ export const NotesView: React.FC<NotesViewProps> = ({
         open={globalDisplayOpen}
         onClose={() => setGlobalDisplayOpen(false)}
       />
+
+      <NoteMoveDestinationModal
+        open={Boolean(moveModalNoteIds && moveModalNoteIds.length > 0)}
+        noteIds={moveModalNoteIds || []}
+        notes={[...allNotes, ...archivedNotes]}
+        notebooks={notebooks}
+        onClose={() => setMoveModalNoteIds(null)}
+        onMoveToNotebook={(ids, targetNotebookId) => {
+          handleMoveNoteToNotebook(
+            ids.length === 1 ? ids[0] : ids,
+            targetNotebookId,
+          );
+          if (selectedNoteIds.size > 0 && ids.some((id) => selectedNoteIds.has(id))) {
+            clearSelection();
+          }
+        }}
+        onCreateNotebook={(name, icon, parentId) =>
+          addNoteNotebook(name, icon || "BookOpen", parentId ?? null)
+        }
+      />
+
+      {(() => {
+        const mobileNote = mobileActionNoteId
+          ? anyNoteById.get(mobileActionNoteId) || null
+          : null;
+        if (!mobileNote) return null;
+        const meta = getNoteEffectiveMeta(mobileNote, noteBodiesMap);
+        const mobileNb = mobileNote.notebookId
+          ? notebookMap.get(mobileNote.notebookId)
+          : null;
+        const mobileParent = mobileNote.parentId
+          ? noteById.get(mobileNote.parentId)
+          : null;
+        return (
+          <NotesMobileActionSheet
+            note={mobileNote}
+            notebookName={mobileNb?.name ?? null}
+            parentTitle={mobileParent ? mobileParent.title || "Untitled Note" : null}
+            updatedDay={meta.updatedDay}
+            wordCount={meta.wordCount}
+            subCount={directChildCounts.get(mobileNote.id) || 0}
+            isSelected={selectedNoteIds.has(mobileNote.id)}
+            onClose={() => setMobileActionNoteId(null)}
+            onOpenNote={(n) => handleOpenNoteById(n.id, { preview: false })}
+            onOpenInNewTab={(n) => {
+              handleOpenNoteById(n.id, { newTab: true, activate: false });
+              pushToast("Opened in background tab", "success");
+            }}
+            onOpenInSplit={(n) => handleToggleSplitNote(n.id)}
+            onTogglePin={(n) => {
+              updateEntry(n.id, { pinned: !n.pinned });
+              pushToast(n.pinned ? "Note unpinned" : "Note pinned", "success");
+            }}
+            onMoveNote={(n) => setMoveModalNoteIds([n.id])}
+            onDuplicateNote={(n) => handleDuplicateNote(n)}
+            onToggleSelect={(n) => {
+              setSelectionMode(true);
+              toggleNoteSelection(n.id);
+            }}
+            onArchiveOrRestoreNote={(n) => {
+              if (n.archived) {
+                archiveNotePage(n.id, false, "promote");
+              } else {
+                requestDeleteOrArchiveNote(n, "archive");
+              }
+            }}
+            onDeleteNote={(n) => requestDeleteOrArchiveNote(n, "delete")}
+          />
+        );
+      })()}
     </div>
   );
 };

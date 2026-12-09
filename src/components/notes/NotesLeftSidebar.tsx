@@ -9,6 +9,7 @@ import {
   Copy,
   CornerLeftUp,
   ExternalLink,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   FolderTree,
@@ -97,16 +98,18 @@ export interface NotesWorkspaceTreeProps {
   onRenameNotebook?: (notebookId: string, newName: string) => void;
   onUpdateNotebookIcon?: (notebookId: string, icon: string) => void;
   onDeleteNotebook: (notebook: NoteNotebook) => void;
+  externalDraggedNoteId?: string | null;
+  onRequestMoveNote?: (noteId: string) => void;
   onNestNotebookUnderParent: (
     draggedNotebookId: string,
     newParentId: string | null,
   ) => void;
   onNestNoteUnderParent: (
-    draggedNoteId: string,
+    draggedNoteId: string | string[],
     newParentId: string | null,
   ) => void;
   onMoveNoteToNotebook: (
-    noteId: string,
+    noteId: string | string[],
     notebookId: string | null,
     options?: { clearParent?: boolean },
   ) => void;
@@ -181,6 +184,36 @@ function formatPeekTimestamp(iso?: string): string {
   })}`;
 }
 
+function hasDraggedNoteType(types: readonly string[]): boolean {
+  return (
+    types.includes("application/x-kanso-note-id") ||
+    types.includes("application/x-kanso-note-ids")
+  );
+}
+
+function extractDraggedNoteIds(
+  e: React.DragEvent,
+  fallbackNoteId?: string | null,
+): string[] {
+  const rawMulti = e.dataTransfer.getData("application/x-kanso-note-ids");
+  if (rawMulti) {
+    try {
+      const parsed = JSON.parse(rawMulti);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed.filter(
+          (id): id is string => typeof id === "string" && id.length > 0,
+        );
+        if (cleaned.length > 0) return cleaned;
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  const single =
+    e.dataTransfer.getData("application/x-kanso-note-id") || fallbackNoteId;
+  return single ? [single] : [];
+}
+
 const NotesWorkspaceTreeBody: React.FC<
   NotesWorkspaceTreeProps & { variant: "sidebar" | "tab" }
 > = ({
@@ -213,6 +246,8 @@ const NotesWorkspaceTreeBody: React.FC<
   onRenameNotebook,
   onUpdateNotebookIcon,
   onDeleteNotebook,
+  externalDraggedNoteId = null,
+  onRequestMoveNote,
   onNestNotebookUnderParent,
   onNestNoteUnderParent,
   onMoveNoteToNotebook,
@@ -267,6 +302,8 @@ const NotesWorkspaceTreeBody: React.FC<
 
   const dragNoteIdRef = useRef<string | null>(null);
   const dragNotebookIdRef = useRef<string | null>(null);
+  const externalDraggedNoteIdRef = useRef<string | null>(externalDraggedNoteId);
+  externalDraggedNoteIdRef.current = externalDraggedNoteId;
   const springExpandRef = useRef<{ key: string; timer: number } | null>(null);
   const peekTimerRef = useRef<number | null>(null);
 
@@ -515,8 +552,8 @@ const NotesWorkspaceTreeBody: React.FC<
       hasChildren: boolean,
       e: React.DragEvent<HTMLDivElement>,
     ) => {
-      if (!e.dataTransfer.types.includes("application/x-kanso-note-id")) return;
-      const draggedId = dragNoteIdRef.current;
+      if (!hasDraggedNoteType(e.dataTransfer.types)) return;
+      const draggedId = dragNoteIdRef.current || externalDraggedNoteIdRef.current;
       if (draggedId && draggedId === note.id) return;
       const rect = e.currentTarget.getBoundingClientRect();
       const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
@@ -565,32 +602,41 @@ const NotesWorkspaceTreeBody: React.FC<
 
   const handlePageDrop = useCallback(
     (note: Entry, e: React.DragEvent<HTMLDivElement>) => {
-      if (!e.dataTransfer.types.includes("application/x-kanso-note-id")) return;
-      const draggedId =
-        e.dataTransfer.getData("application/x-kanso-note-id") ||
-        dragNoteIdRef.current;
+      if (!hasDraggedNoteType(e.dataTransfer.types)) return;
+      const draggedIds = extractDraggedNoteIds(
+        e,
+        dragNoteIdRef.current || externalDraggedNoteIdRef.current,
+      );
+      const primaryDraggedId = draggedIds[0] || null;
       const rect = e.currentTarget.getBoundingClientRect();
       const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
       let mode: "before" | "after" | "nest" =
         ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "nest";
       const notes = allNotesRef.current;
       if (
-        draggedId &&
+        primaryDraggedId &&
         mode === "nest" &&
-        wouldCreateParentCycle(draggedId, note.id, notes)
+        wouldCreateParentCycle(primaryDraggedId, note.id, notes)
       ) {
         mode = ratio < 0.5 ? "before" : "after";
       }
       clearDragLocal();
-      if (!draggedId || draggedId === note.id) return;
+      if (draggedIds.length === 0) return;
+      if (draggedIds.length === 1 && primaryDraggedId === note.id) return;
       e.preventDefault();
       e.stopPropagation();
-      if (mode === "nest") {
-        if (wouldCreateParentCycle(draggedId, note.id, notes)) return;
+      if (mode === "nest" || draggedIds.length > 1) {
+        const validIds = draggedIds.filter(
+          (id) => id !== note.id && !wouldCreateParentCycle(id, note.id, notes),
+        );
+        if (validIds.length === 0) return;
         setExpandedKeysTrue([`note:${note.id}`]);
-        callbacksRef.current.onNestNoteUnderParent(draggedId, note.id);
-      } else if (callbacksRef.current.onReorderNoteSibling) {
-        callbacksRef.current.onReorderNoteSibling(draggedId, note.id, mode);
+        callbacksRef.current.onNestNoteUnderParent(
+          validIds.length === 1 ? validIds[0] : validIds,
+          note.id,
+        );
+      } else if (callbacksRef.current.onReorderNoteSibling && primaryDraggedId) {
+        callbacksRef.current.onReorderNoteSibling(primaryDraggedId, note.id, mode);
       }
     },
     [clearDragLocal, setExpandedKeysTrue],
@@ -675,7 +721,7 @@ const NotesWorkspaceTreeBody: React.FC<
     ) => {
       const types = e.dataTransfer.types;
       const dropKey = `nb:${nb.id}`;
-      if (types.includes("application/x-kanso-note-id")) {
+      if (hasDraggedNoteType(types)) {
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = "move";
@@ -729,18 +775,21 @@ const NotesWorkspaceTreeBody: React.FC<
   const handleNotebookDrop = useCallback(
     (nb: NoteNotebook, e: React.DragEvent<HTMLDivElement>) => {
       const types = e.dataTransfer.types;
-      if (types.includes("application/x-kanso-note-id")) {
-        const noteId =
-          e.dataTransfer.getData("application/x-kanso-note-id") ||
-          dragNoteIdRef.current;
+      if (hasDraggedNoteType(types)) {
+        const noteIds = extractDraggedNoteIds(
+          e,
+          dragNoteIdRef.current || externalDraggedNoteIdRef.current,
+        );
         clearDragLocal();
-        if (!noteId) return;
+        if (noteIds.length === 0) return;
         e.preventDefault();
         e.stopPropagation();
         setExpandedKeysTrue([`nb:${nb.id}`]);
-        callbacksRef.current.onMoveNoteToNotebook(noteId, nb.id, {
-          clearParent: true,
-        });
+        callbacksRef.current.onMoveNoteToNotebook(
+          noteIds.length === 1 ? noteIds[0] : noteIds,
+          nb.id,
+          { clearParent: true },
+        );
         return;
       }
       if (types.includes("application/x-kanso-notebook-id")) {
@@ -1232,12 +1281,7 @@ const NotesWorkspaceTreeBody: React.FC<
                         onClick={() => onSelectScope({ kind: item.kind })}
                         onDragOver={(e) => {
                           if (!("isDropUnfiled" in item)) return;
-                          if (
-                            !e.dataTransfer.types.includes(
-                              "application/x-kanso-note-id",
-                            )
-                          )
-                            return;
+                          if (!hasDraggedNoteType(e.dataTransfer.types)) return;
                           e.preventDefault();
                           e.dataTransfer.dropEffect = "move";
                           setDropHighlightKey(dropKey);
@@ -1249,22 +1293,19 @@ const NotesWorkspaceTreeBody: React.FC<
                         }}
                         onDrop={(e) => {
                           if (!("isDropUnfiled" in item)) return;
-                          if (
-                            !e.dataTransfer.types.includes(
-                              "application/x-kanso-note-id",
-                            )
-                          )
-                            return;
-                          const noteId =
-                            e.dataTransfer.getData(
-                              "application/x-kanso-note-id",
-                            ) || dragNoteIdRef.current;
+                          if (!hasDraggedNoteType(e.dataTransfer.types)) return;
+                          const noteIds = extractDraggedNoteIds(
+                            e,
+                            dragNoteIdRef.current || externalDraggedNoteId,
+                          );
                           clearDragLocal();
-                          if (!noteId) return;
+                          if (noteIds.length === 0) return;
                           e.preventDefault();
-                          onMoveNoteToNotebook(noteId, null, {
-                            clearParent: true,
-                          });
+                          onMoveNoteToNotebook(
+                            noteIds.length === 1 ? noteIds[0] : noteIds,
+                            null,
+                            { clearParent: true },
+                          );
                         }}
                         title={item.label}
                         className={`flex items-center justify-between gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
@@ -1413,12 +1454,7 @@ const NotesWorkspaceTreeBody: React.FC<
               <div className="space-y-1">
                 <div
                   onDragOver={(e) => {
-                    if (
-                      !e.dataTransfer.types.includes(
-                        "application/x-kanso-note-id",
-                      )
-                    )
-                      return;
+                    if (!hasDraggedNoteType(e.dataTransfer.types)) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
                     setDropHighlightKey("unfiled:header");
@@ -1429,19 +1465,19 @@ const NotesWorkspaceTreeBody: React.FC<
                     );
                   }}
                   onDrop={(e) => {
-                    if (
-                      !e.dataTransfer.types.includes(
-                        "application/x-kanso-note-id",
-                      )
-                    )
-                      return;
-                    const noteId =
-                      e.dataTransfer.getData("application/x-kanso-note-id") ||
-                      dragNoteIdRef.current;
+                    if (!hasDraggedNoteType(e.dataTransfer.types)) return;
+                    const noteIds = extractDraggedNoteIds(
+                      e,
+                      dragNoteIdRef.current || externalDraggedNoteId,
+                    );
                     clearDragLocal();
-                    if (!noteId) return;
+                    if (noteIds.length === 0) return;
                     e.preventDefault();
-                    onMoveNoteToNotebook(noteId, null, { clearParent: true });
+                    onMoveNoteToNotebook(
+                      noteIds.length === 1 ? noteIds[0] : noteIds,
+                      null,
+                      { clearParent: true },
+                    );
                   }}
                   className={`px-1.5 py-0.5 rounded-md transition-colors ${
                     dropHighlightKey === "unfiled:header"
@@ -1669,6 +1705,21 @@ const NotesWorkspaceTreeBody: React.FC<
                   >
                     <CornerLeftUp className="w-3.5 h-3.5 opacity-75" />
                     <span>Move Out to Top Level</span>
+                  </button>
+                )}
+                {onRequestMoveNote && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = rowContextMenu.note;
+                      setRowContextMenu(null);
+                      onRequestMoveNote(target.id);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <FolderInput className="w-3.5 h-3.5 opacity-75" />
+                    <span>Move to Notebook...</span>
                   </button>
                 )}
                 {onTogglePinNote && (
@@ -1990,6 +2041,22 @@ const NotesWorkspaceTreeBody: React.FC<
                     <Plus className="w-3.5 h-3.5 opacity-75" />
                     <span>Add Sub-page</span>
                   </button>
+                  {onRequestMoveNote && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const target = mobileActionMenu.note;
+                        setMobileActionMenu(null);
+                        onRequestMoveNote(target.id);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <FolderInput className="w-3.5 h-3.5 opacity-75" />
+                      <span>Move to Notebook...</span>
+                    </button>
+                  )}
                   {onRenameNote && (
                     <button
                       type="button"

@@ -16,6 +16,7 @@ import {
   Download,
   Edit3,
   FileText,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   Globe,
@@ -83,6 +84,7 @@ interface UniversalContextMenuProps {
   isNoteSelected?: (noteId: string) => boolean;
   onOpenListItemAsTab?: (itemId: string) => void;
   onOpenNoteInTab?: (noteId: string) => void;
+  onMoveNote?: (noteId: string) => void;
   aiVaultHandlersRef?: React.MutableRefObject<AiVaultContextHandlers | null>;
 }
 
@@ -97,6 +99,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
   isNoteSelected,
   onOpenListItemAsTab,
   onOpenNoteInTab,
+  onMoveNote,
   aiVaultHandlersRef,
 }) => {
   const {
@@ -466,6 +469,27 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
                   }}
                 />
                 <span>{freshEntry.pinned ? 'Unpin' : 'Pin'}</span>
+              </button>
+            )}
+
+          {freshEntry &&
+            freshEntry.type === 'note' &&
+            !freshEntry.archived &&
+            onMoveNote && (
+              <button
+                type="button"
+                onClick={() => {
+                  onMoveNote(freshEntry.id);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <FolderInput
+                  className="w-3.5 h-3.5"
+                  style={{ color: 'var(--text-secondary)' }}
+                />
+                <span>Move to Notebook...</span>
               </button>
             )}
 

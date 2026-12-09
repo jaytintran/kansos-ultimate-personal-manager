@@ -1,5 +1,5 @@
-import React from "react";
-import { Check, GitBranch, Link2, RotateCcw, Trash2 } from "lucide-react";
+import React, { useCallback, useEffect, useRef } from "react";
+import { Check, GitBranch, GripVertical, Link2, RotateCcw, Trash2 } from "lucide-react";
 import type { Entry } from "../../types";
 import { NotePageIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
@@ -47,6 +47,11 @@ export interface NoteGridCardProps {
   onClickNote: (noteId: string, e: React.MouseEvent) => void;
   onDoubleClickNote: (noteId: string, e: React.MouseEvent) => void;
   onContextMenuNote: (note: Entry, e: React.MouseEvent) => void;
+  onLongPressNote?: (note: Entry) => void;
+  onGripPointerDown?: (noteId: string, e: React.PointerEvent<HTMLDivElement>) => void;
+  onGripPointerMove?: (noteId: string, e: React.PointerEvent<HTMLDivElement>) => void;
+  onGripPointerUp?: (noteId: string, e: React.PointerEvent<HTMLDivElement>) => void;
+  onGripPointerCancel?: () => void;
   onToggleSelect: (noteId: string) => void;
   onToggleIconPicker: (noteId: string, anchorKey: string) => void;
   onCloseIconPicker: () => void;
@@ -88,6 +93,11 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
     onClickNote,
     onDoubleClickNote,
     onContextMenuNote,
+    onLongPressNote,
+    onGripPointerDown,
+    onGripPointerMove,
+    onGripPointerUp,
+    onGripPointerCancel,
     onToggleSelect,
     onToggleIconPicker,
     onCloseIconPicker,
@@ -97,6 +107,60 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
     onDeleteNotePermanently,
   }) => {
     const isDropTarget = dropPosition !== null;
+
+    const longPressTimerRef = useRef<number | null>(null);
+    const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+    const suppressClickRef = useRef(false);
+
+    const cancelLongPress = useCallback(() => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      longPressOriginRef.current = null;
+    }, []);
+
+    useEffect(() => cancelLongPress, [cancelLongPress]);
+
+    const handlePointerDown = useCallback(
+      (e: React.PointerEvent<HTMLElement>) => {
+        if (!onLongPressNote || e.pointerType === "mouse") return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, a, input, [role="button"], [data-drag-grip="true"]')) {
+          return;
+        }
+        cancelLongPress();
+        longPressOriginRef.current = { x: e.clientX, y: e.clientY };
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          longPressOriginRef.current = null;
+          suppressClickRef.current = true;
+          if (typeof window !== "undefined") {
+            window.getSelection?.()?.removeAllRanges();
+          }
+          if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+            navigator.vibrate(12);
+          }
+          onLongPressNote(note);
+        }, 450);
+      },
+      [cancelLongPress, note, onLongPressNote],
+    );
+
+    const handlePointerMove = useCallback(
+      (e: React.PointerEvent<HTMLElement>) => {
+        if (!longPressOriginRef.current || e.pointerType === "mouse") return;
+        if (
+          Math.hypot(
+            e.clientX - longPressOriginRef.current.x,
+            e.clientY - longPressOriginRef.current.y,
+          ) > 8
+        ) {
+          cancelLongPress();
+        }
+      },
+      [cancelLongPress],
+    );
 
     const footerItems: React.ReactNode[] = [];
     if (visibleProps.updated) {
@@ -132,10 +196,35 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
         onDragOver={(e) => onDragOverNote(note.id, e)}
         onDragLeave={(e) => onDragLeaveNote(note.id, e)}
         onDrop={(e) => onDropNote(note.id, e)}
-        onClick={(e) => onClickNote(note.id, e)}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress}
+        onClick={(e) => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          onClickNote(note.id, e);
+        }}
         onDoubleClick={(e) => onDoubleClickNote(note.id, e)}
-        onContextMenu={(e) => onContextMenuNote(note, e)}
-        className={`group relative rounded-xl border flex flex-col cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] ${
+        onContextMenu={(e) => {
+          cancelLongPress();
+          if (
+            onLongPressNote &&
+            typeof window !== "undefined" &&
+            window.innerWidth < 1024
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            onLongPressNote(note);
+            return;
+          }
+          onContextMenuNote(note, e);
+        }}
+        className={`group relative rounded-xl border flex flex-col cursor-pointer select-none lg:select-text transition-all duration-150 hover:border-[var(--border-strong)] ${
           visibleProps.preview ? "min-h-[164px]" : ""
         } ${
           !note.archived ? "cursor-grab active:cursor-grabbing" : ""
@@ -147,6 +236,7 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
         style={{
           contentVisibility: "auto",
           containIntrinsicSize: visibleProps.preview ? "auto 184px" : "auto 52px",
+          WebkitTouchCallout: "none",
           backgroundColor: isSelected
             ? "var(--accent-soft)"
             : "var(--bg-surface)",
@@ -183,6 +273,23 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
           }}
         >
           <div className="flex items-start gap-1.5 min-w-0 flex-1">
+            {!note.archived && onGripPointerDown && (
+              <div
+                role="button"
+                tabIndex={0}
+                data-drag-grip="true"
+                aria-label={`Reorder ${note.title || "Untitled Note"}`}
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => onGripPointerDown(note.id, e)}
+                onPointerMove={(e) => onGripPointerMove?.(note.id, e)}
+                onPointerUp={(e) => onGripPointerUp?.(note.id, e)}
+                onPointerCancel={onGripPointerCancel}
+                className="touch-none select-none w-7 h-7 lg:hidden -ml-1.5 -mt-0.5 flex items-center justify-center rounded text-[var(--text-muted)] active:bg-[var(--bg-surface-hover)] shrink-0"
+              >
+                <GripVertical className="w-4 h-4" />
+              </div>
+            )}
+
             {showCheckbox && !note.archived && (
               <button
                 type="button"

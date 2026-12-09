@@ -534,6 +534,9 @@ const KansoShell: React.FC = () => {
     null,
   );
   const notesIsSelectedRef = useRef<((noteId: string) => boolean) | null>(null);
+  const notesMoveNoteHandlerRef = useRef<((noteId: string) => void) | null>(
+    null,
+  );
   const aiVaultContextHandlersRef = useRef<AiVaultContextHandlers | null>(null);
 
   useEffect(() => {
@@ -2755,6 +2758,7 @@ const KansoShell: React.FC = () => {
                 openTabHandlerRef={notesOpenTabHandlerRef}
                 selectNoteHandlerRef={notesSelectNoteHandlerRef}
                 isSelectedNoteRef={notesIsSelectedRef}
+                moveNoteHandlerRef={notesMoveNoteHandlerRef}
               />
             )}
             {activeView === "ai-vault" && (
@@ -3548,6 +3552,11 @@ const KansoShell: React.FC = () => {
         isNoteSelected={
           activeView === "notes"
             ? (noteId) => Boolean(notesIsSelectedRef.current?.(noteId))
+            : undefined
+        }
+        onMoveNote={
+          activeView === "notes"
+            ? (noteId) => notesMoveNoteHandlerRef.current?.(noteId)
             : undefined
         }
         onOpenNoteInTab={(noteId) => {

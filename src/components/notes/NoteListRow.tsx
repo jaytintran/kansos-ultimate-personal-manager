@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import {
   BookOpen,
   Check,
@@ -91,6 +91,7 @@ export interface NoteListRowProps {
   onClickNote: (noteId: string, e: React.MouseEvent) => void;
   onDoubleClickNote: (noteId: string, e: React.MouseEvent) => void;
   onContextMenuNote: (note: Entry, e: React.MouseEvent) => void;
+  onLongPressNote?: (note: Entry) => void;
   onToggleSelect: (noteId: string) => void;
   onGripPointerDown: (noteId: string, e: React.PointerEvent<HTMLDivElement>) => void;
   onGripPointerMove: (noteId: string, e: React.PointerEvent<HTMLDivElement>) => void;
@@ -143,6 +144,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
     onClickNote,
     onDoubleClickNote,
     onContextMenuNote,
+    onLongPressNote,
     onToggleSelect,
     onGripPointerDown,
     onGripPointerMove,
@@ -160,6 +162,60 @@ export const NoteListRow = React.memo<NoteListRowProps>(
     onRestoreNote,
     onDeleteNotePermanently,
   }) => {
+    const longPressTimerRef = useRef<number | null>(null);
+    const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+    const suppressClickRef = useRef(false);
+
+    const cancelLongPress = useCallback(() => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      longPressOriginRef.current = null;
+    }, []);
+
+    useEffect(() => cancelLongPress, [cancelLongPress]);
+
+    const handlePointerDown = useCallback(
+      (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!onLongPressNote || e.pointerType === "mouse") return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, a, input, [role="button"], [data-drag-grip="true"]')) {
+          return;
+        }
+        cancelLongPress();
+        longPressOriginRef.current = { x: e.clientX, y: e.clientY };
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          longPressOriginRef.current = null;
+          suppressClickRef.current = true;
+          if (typeof window !== "undefined") {
+            window.getSelection?.()?.removeAllRanges();
+          }
+          if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+            navigator.vibrate(12);
+          }
+          onLongPressNote(note);
+        }, 450);
+      },
+      [cancelLongPress, note, onLongPressNote],
+    );
+
+    const handlePointerMove = useCallback(
+      (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!longPressOriginRef.current || e.pointerType === "mouse") return;
+        if (
+          Math.hypot(
+            e.clientX - longPressOriginRef.current.x,
+            e.clientY - longPressOriginRef.current.y,
+          ) > 8
+        ) {
+          cancelLongPress();
+        }
+      },
+      [cancelLongPress],
+    );
+
     return (
       <div
         data-no-preview-promote="true"
@@ -170,12 +226,38 @@ export const NoteListRow = React.memo<NoteListRowProps>(
         onDragOver={(e) => onDragOverRow(note.id, e)}
         onDragLeave={(e) => onDragLeaveNote(note.id, e)}
         onDrop={(e) => onDropRow(note.id, e)}
-        onClick={(e) => onClickNote(note.id, e)}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress}
+        onClick={(e) => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          onClickNote(note.id, e);
+        }}
         onDoubleClick={(e) => onDoubleClickNote(note.id, e)}
-        onContextMenu={(e) => onContextMenuNote(note, e)}
+        onContextMenu={(e) => {
+          cancelLongPress();
+          if (
+            onLongPressNote &&
+            typeof window !== "undefined" &&
+            window.innerWidth < 1024
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            onLongPressNote(note);
+            return;
+          }
+          onContextMenuNote(note, e);
+        }}
         style={{
           contentVisibility: "auto",
           containIntrinsicSize: visibleProps.wrapTitle ? "auto 48px" : "auto 38px",
+          WebkitTouchCallout: "none",
           backgroundColor:
             isSelected || isKeyboardFocused ? "var(--accent-soft)" : undefined,
           ...(dropPosition
@@ -189,7 +271,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
         }}
         className={`group min-h-[38px] px-3 py-1.5 flex ${
           visibleProps.wrapTitle ? "items-start" : "items-center"
-        } gap-3 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+        } gap-3 cursor-pointer select-none lg:select-text transition-colors hover:bg-[var(--bg-surface-subtle)] ${
           !note.archived ? "cursor-grab active:cursor-grabbing" : ""
         } ${isBeingDragged ? "opacity-45 bg-[var(--accent-soft)]" : ""} ${
           isKeyboardFocused
@@ -232,15 +314,16 @@ export const NoteListRow = React.memo<NoteListRowProps>(
             <div
               role="button"
               tabIndex={0}
+              data-drag-grip="true"
               aria-label={`Reorder ${note.title || "Untitled Note"}`}
               onClick={(e) => e.stopPropagation()}
               onPointerDown={(e) => onGripPointerDown(note.id, e)}
               onPointerMove={(e) => onGripPointerMove(note.id, e)}
               onPointerUp={(e) => onGripPointerUp(note.id, e)}
               onPointerCancel={onGripPointerCancel}
-              className="touch-none select-none w-5 h-6 -ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
+              className="touch-none select-none w-7 h-8 lg:w-5 lg:h-6 -ml-1.5 lg:-ml-1 flex items-center justify-center rounded text-[var(--text-muted)] cursor-grab active:cursor-grabbing shrink-0"
             >
-              <GripVertical className="w-3.5 h-3.5" />
+              <GripVertical className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
             </div>
           )}
 
@@ -624,10 +707,18 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (
+                    onLongPressNote &&
+                    typeof window !== "undefined" &&
+                    window.innerWidth < 1024
+                  ) {
+                    onLongPressNote(note);
+                    return;
+                  }
                   onContextMenuNote(note, e);
                 }}
                 aria-label="Note actions"
-                className="w-6 h-6 flex items-center justify-center rounded opacity-60 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="w-7 h-7 lg:w-6 lg:h-6 flex items-center justify-center rounded opacity-70 lg:opacity-60 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
               >
                 <MoreVertical className="w-3.5 h-3.5" />
