@@ -1121,13 +1121,13 @@ const KansoShell: React.FC = () => {
 
   const handleOpenDetail = useCallback(
     (target: DetailSheetTarget) => {
-      if (target.mode === "list_item") {
+      if (target.mode === "list_item" && activeView !== "achievements") {
         if (target.id) handleJumpToListItem(target.id);
         return;
       }
       setDetailTarget(target);
     },
-    [handleJumpToListItem],
+    [handleJumpToListItem, activeView],
   );
 
   const allActiveNotes = useMemo(

@@ -563,6 +563,64 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
             </button>
           )}
 
+          {freshEntry &&
+            freshEntry.isAchievement &&
+            (freshEntry.type !== 'task' || freshEntry.completed) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !freshEntry.coreProof;
+                  updateEntry(freshEntry.id, { coreProof: next });
+                  pushToast(
+                    next ? 'Pinned as Core Proof' : 'Removed from Core Proof',
+                    'success',
+                  );
+                  onClose();
+                }}
+                className={btnCls}
+                style={{
+                  color: freshEntry.coreProof ? 'var(--warning)' : 'var(--text-primary)',
+                }}
+              >
+                <Star
+                  className="w-3.5 h-3.5"
+                  style={{ color: 'var(--warning)' }}
+                  fill={freshEntry.coreProof ? 'currentColor' : 'none'}
+                />
+                <span>
+                  {freshEntry.coreProof ? 'Unpin Core Proof' : 'Pin as Core Proof'}
+                </span>
+              </button>
+            )}
+
+          {freshListItem && freshListItem.status === 'done' && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !freshListItem.coreProof;
+                updateListItem(freshListItem.id, { coreProof: next });
+                pushToast(
+                  next ? 'Pinned as Core Proof' : 'Removed from Core Proof',
+                  'success',
+                );
+                onClose();
+              }}
+              className={btnCls}
+              style={{
+                color: freshListItem.coreProof ? 'var(--warning)' : 'var(--text-primary)',
+              }}
+            >
+              <Star
+                className="w-3.5 h-3.5"
+                style={{ color: 'var(--warning)' }}
+                fill={freshListItem.coreProof ? 'currentColor' : 'none'}
+              />
+              <span>
+                {freshListItem.coreProof ? 'Unpin Core Proof' : 'Pin as Core Proof'}
+              </span>
+            </button>
+          )}
+
           {canTimestamps && freshEntry && (
             <button
               type="button"

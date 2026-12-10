@@ -89,6 +89,7 @@ import {
 import { pruneBookVoicePreferences, pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
 import { getContactDisplayName, getDeterministicAvatarColor, getNextOccurrenceInfo } from "../lib/contactUtils";
 import { normalizeTimelineDisplayMode } from "../lib/timelineDisplayModes";
+import { normalizeIdentityKey } from "../utils/achievementEvidence";
 import {
   aiVaultDb,
   audioDb,
@@ -1534,7 +1535,17 @@ interface WorkspaceContextValue {
     extra?: Partial<Entry>,
   ) => Entry | null;
   createEntry: (draft: Partial<Entry>) => Entry;
-  addAchievementEntry: (rawText: string, defaultType?: EntryType) => Entry | null;
+  addAchievementEntry: (
+    rawText: string,
+    defaultType?: EntryType,
+    extra?: {
+      proofTakeaway?: string;
+      coreProof?: boolean;
+      identityLabels?: string[];
+    },
+  ) => Entry | null;
+  addAchievementIdentity: (rawLabel: string) => string | null;
+  removeAchievementIdentity: (key: string) => void;
   updateEntry: (id: string, patch: Partial<Entry>) => void;
   toggleEntryCompleted: (id: string) => void;
   toggleEntryAchievement: (id: string) => void;
@@ -3907,7 +3918,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const addAchievementEntry = useCallback(
-    (rawText: string, defaultType: EntryType = "log"): Entry | null => {
+    (
+      rawText: string,
+      defaultType: EntryType = "log",
+      extra?: {
+        proofTakeaway?: string;
+        coreProof?: boolean;
+        identityLabels?: string[];
+      },
+    ): Entry | null => {
       const trimmed = rawText.trim();
       if (!trimmed) return null;
       const nowIso = new Date().toISOString();
@@ -3923,6 +3942,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           : defaultType !== "note"
             ? defaultType
             : "log";
+      const cleanTakeaway = extra?.proofTakeaway?.trim() || undefined;
       const entry: Entry = {
         id: uid("ent"),
         type: resolvedType,
@@ -3937,6 +3957,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         focusBucket: null,
         source: "achievement",
         isAchievement: true,
+        coreProof: extra?.coreProof ?? false,
+        ...(cleanTakeaway ? { proofTakeaway: cleanTakeaway } : {}),
+        ...(extra?.identityLabels?.length
+          ? { identityLabels: extra.identityLabels }
+          : {}),
         eventCategory: resolvedType === "event" ? "personal" : undefined,
         attendance: resolvedType === "event" ? "attended" : undefined,
         tags: parsed.tags,
@@ -3950,6 +3975,57 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       return entry;
     },
     [mutateWorkspace, pushToast],
+  );
+
+  const addAchievementIdentity = useCallback(
+    (rawLabel: string): string | null => {
+      const key = normalizeIdentityKey(rawLabel);
+      if (!key) return null;
+      mutateWorkspace((prev) => {
+        const current = prev.achievementIdentities ?? [];
+        if (current.includes(key)) return prev;
+        return {
+          ...prev,
+          achievementIdentities: [...current, key],
+        };
+      });
+      return key;
+    },
+    [mutateWorkspace],
+  );
+
+  const removeAchievementIdentity = useCallback(
+    (key: string) => {
+      const cleanKey = normalizeIdentityKey(key);
+      if (!cleanKey) return;
+      mutateWorkspace((prev) => ({
+        ...prev,
+        achievementIdentities: (prev.achievementIdentities ?? []).filter(
+          (item) => normalizeIdentityKey(item) !== cleanKey,
+        ),
+        entries: prev.entries.map((entry) =>
+          entry.identityLabels?.some((k) => normalizeIdentityKey(k) === cleanKey)
+            ? {
+                ...entry,
+                identityLabels: entry.identityLabels.filter(
+                  (k) => normalizeIdentityKey(k) !== cleanKey,
+                ),
+              }
+            : entry,
+        ),
+        listItems: prev.listItems.map((item) =>
+          item.identityLabels?.some((k) => normalizeIdentityKey(k) === cleanKey)
+            ? {
+                ...item,
+                identityLabels: item.identityLabels.filter(
+                  (k) => normalizeIdentityKey(k) !== cleanKey,
+                ),
+              }
+            : item,
+        ),
+      }));
+    },
+    [mutateWorkspace],
   );
 
   const updateEntry = useCallback(
@@ -11975,6 +12051,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addTimelineEntry,
       createEntry,
       addAchievementEntry,
+      addAchievementIdentity,
+      removeAchievementIdentity,
       updateEntry,
       toggleEntryCompleted,
       toggleEntryAchievement,
@@ -12201,6 +12279,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addTimelineEntry,
       createEntry,
       addAchievementEntry,
+      addAchievementIdentity,
+      removeAchievementIdentity,
       updateEntry,
       toggleEntryCompleted,
       toggleEntryAchievement,

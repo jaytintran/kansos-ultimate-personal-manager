@@ -91,6 +91,7 @@ interface NlpInputBarProps {
   availableTags?: string[];
   showTimeblockTip?: boolean;
   parseUrls?: boolean;
+  composerFooterSlot?: React.ReactNode;
 }
 
 export const NlpInputBar: React.FC<NlpInputBarProps> = ({
@@ -109,6 +110,7 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
   availableTags = [],
   showTimeblockTip = true,
   parseUrls = false,
+  composerFooterSlot,
 }) => {
   const { workspace } = useWorkspace();
   const [value, setValue] = useState('');
@@ -564,6 +566,8 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
             <CornerDownLeft className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        {composerFooterSlot}
       </div>
 
       {previewPosition === 'bottom' && previewNode}

@@ -2,6 +2,8 @@ import {
   aiVaultDb,
   computeSha256Hex,
   contactBodiesDb,
+  extractNoteImageId,
+  isLocalNoteImageUri,
   listItemBodiesDb,
   noteBodiesDb,
   noteImageDb,
@@ -1004,8 +1006,17 @@ export async function buildGistPayloadBundle(
       referencedImageIds.add(id);
     }
   };
+  const collectDirectImageUri = (uri: string | undefined | null) => {
+    if (isLocalNoteImageUri(uri)) {
+      const id = extractNoteImageId(uri!).trim();
+      if (id) referencedImageIds.add(id);
+    }
+  };
 
   const slimEntries: Entry[] = workspace.entries.map((entry) => {
+    if (syncNoteBodies && entry.proofImageUrl) {
+      collectDirectImageUri(entry.proofImageUrl);
+    }
     const inlineHtml = entry.content || "";
     const dbRec = existingNoteBodiesMap.get(entry.id);
     const effectiveHtml =
@@ -1050,6 +1061,9 @@ export async function buildGistPayloadBundle(
   });
 
   const slimListItems = workspace.listItems.map((item) => {
+    if (syncNoteBodies && item.proofImageUrl) {
+      collectDirectImageUri(item.proofImageUrl);
+    }
     const inlineHtml = item.content || "";
     const dbRec = existingListBodiesMap.get(item.id);
     const effectiveHtml =

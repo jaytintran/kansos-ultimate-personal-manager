@@ -148,6 +148,11 @@ export interface Entry {
   wordCount?: number;
   wikilinkIds?: string[];
   wikilinkTitles?: string[];
+  coreProof?: boolean;
+  proofTakeaway?: string;
+  proofImageUrl?: string;
+  proofUrl?: string;
+  identityLabels?: string[];
   updatedAt?: string;
 }
 
@@ -246,6 +251,11 @@ export interface ListItem {
   scheduledAt: string | null;
   completedAt?: string | null;
   sortOrder?: number;
+  coreProof?: boolean;
+  proofTakeaway?: string;
+  proofImageUrl?: string;
+  proofUrl?: string;
+  identityLabels?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -988,8 +998,27 @@ export interface KansoWorkspace {
   dossierBio?: DossierBio;
   dossierFolders?: DossierFolder[];
   dossierResumes?: DossierResume[];
+  achievementIdentities?: string[];
   settings: WorkspaceSettings;
   viewPreferences?: Record<string, string>;
+}
+
+export type AchievementViewMode =
+  | "evidence-wall"
+  | "identity-pillars"
+  | "timeline"
+  | "calendar"
+  | "trophy-shelf"
+  | "monthly-digest"
+  | "table";
+
+export interface EvidenceCardFieldVisibility {
+  takeaway: boolean;
+  image: boolean;
+  sourceUrl: boolean;
+  identitiesAndTags: boolean;
+  sourceAndTime: boolean;
+  notesPreview: boolean;
 }
 
 export interface ToastMessage {

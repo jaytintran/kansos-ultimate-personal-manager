@@ -2,6 +2,8 @@ import {
   aiVaultDb,
   computeSha256Hex,
   contactBodiesDb,
+  extractNoteImageId,
+  isLocalNoteImageUri,
   listItemBodiesDb,
   noteBodiesDb,
   noteImageDb,
@@ -544,6 +546,12 @@ async function prepareR2WorkspaceSnapshot(
       referencedImageIds.add(id);
     }
   };
+  const collectDirectImageUri = (uri: string | undefined | null) => {
+    if (isLocalNoteImageUri(uri)) {
+      const id = extractNoteImageId(uri!).trim();
+      if (id) referencedImageIds.add(id);
+    }
+  };
 
   interface PendingObjInput {
     key: string;
@@ -557,6 +565,9 @@ async function prepareR2WorkspaceSnapshot(
   const pendingObjects: PendingObjInput[] = [];
 
   const slimEntries: Entry[] = workspace.entries.map((entry) => {
+    if (syncNoteBodies && entry.proofImageUrl) {
+      collectDirectImageUri(entry.proofImageUrl);
+    }
     const inlineHtml = entry.content || "";
     const dbRec = existingNoteBodiesMap.get(entry.id);
     const effectiveHtml =
@@ -604,6 +615,9 @@ async function prepareR2WorkspaceSnapshot(
   });
 
   const slimListItems = workspace.listItems.map((item) => {
+    if (syncNoteBodies && item.proofImageUrl) {
+      collectDirectImageUri(item.proofImageUrl);
+    }
     const inlineHtml = item.content || "";
     const dbRec = existingListBodiesMap.get(item.id);
     const effectiveHtml =

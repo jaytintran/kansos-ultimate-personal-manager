@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Calendar,
   Clock,
@@ -6,6 +6,7 @@ import {
   Hash,
   Maximize2,
   RotateCcw,
+  Star,
   Trash2,
   Trophy,
   X,
@@ -15,11 +16,16 @@ import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useEntryContent, useListItemContent } from "../../lib/bodyStore";
 import type { DetailSheetTarget, Entry, ListItem } from "../../types";
 import {
+  getAchievementIdentities,
+  normalizeIdentityKey,
+} from "../../utils/achievementEvidence";
+import {
   combineLocalDateAndTime,
   toLocalDateKey,
   toTimeInputValue,
 } from "../../utils/date";
 import { TiptapEditor } from "../TiptapEditor";
+import { AchievementEvidenceEditorBlock } from "./AchievementEvidenceEditorBlock";
 
 export type AchievementInspectorTarget =
   | {
@@ -39,6 +45,7 @@ export type AchievementInspectorTarget =
 interface AchievementInspectorProps {
   target: AchievementInspectorTarget;
   allTags: string[];
+  allIdentities?: string[];
   onClose: () => void;
   onOpenModal: (detailTarget: DetailSheetTarget) => void;
 }
@@ -70,14 +77,17 @@ const InspectorRow: React.FC<{
 export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
   target,
   allTags,
+  allIdentities,
   onClose,
   onOpenModal,
 }) => {
   const {
+    workspace,
     updateEntry,
     deleteEntry,
     updateListItem,
     deleteListItem,
+    addAchievementIdentity,
     pushToast,
   } = useWorkspace();
 
@@ -89,6 +99,33 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
     target.kind === "entry" ? isEntryBodyLoading : isListBodyLoading;
   const resolvedBodyContent =
     target.kind === "entry" ? resolvedEntryContent : resolvedListContent;
+
+  const availableIdentities = useMemo(() => {
+    if (allIdentities && allIdentities.length > 0) return allIdentities;
+    const set = new Set<string>();
+    for (const k of workspace.achievementIdentities ?? []) {
+      const n = normalizeIdentityKey(k);
+      if (n) set.add(n);
+    }
+    for (const e of workspace.entries) {
+      if (!e.isAchievement) continue;
+      for (const idKey of getAchievementIdentities(e.tags, e.identityLabels)) {
+        set.add(idKey);
+      }
+    }
+    for (const i of workspace.listItems) {
+      if (i.status !== "done") continue;
+      for (const idKey of getAchievementIdentities(i.tags, i.identityLabels)) {
+        set.add(idKey);
+      }
+    }
+    return Array.from(set).sort();
+  }, [
+    allIdentities,
+    workspace.achievementIdentities,
+    workspace.entries,
+    workspace.listItems,
+  ]);
 
   const initialRecordId =
     target.kind === "entry" ? `ent-${target.entry.id}` : `li-${target.item.id}`;
@@ -118,16 +155,20 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
     onCommit: commitAchievementBody,
   });
 
-  const initialTitle =
-    target.kind === "entry" ? target.entry.title : target.item.title;
-  const initialTags =
-    target.kind === "entry" ? target.entry.tags || [] : target.item.tags || [];
+  const srcRecord = target.kind === "entry" ? target.entry : target.item;
+  const initialTitle = srcRecord.title;
+  const initialTags = srcRecord.tags || [];
   const initialAchievedIso =
     target.kind === "entry"
       ? target.entry.completedAt ||
         target.entry.scheduledAt ||
         target.entry.createdAt
       : target.item.completedAt || target.item.updatedAt || target.item.createdAt;
+  const initialCoreProof = Boolean(srcRecord.coreProof);
+  const initialProofTakeaway = srcRecord.proofTakeaway ?? "";
+  const initialProofUrl = srcRecord.proofUrl ?? "";
+  const initialProofImageUrl = srcRecord.proofImageUrl ?? "";
+  const initialIdentityLabels = srcRecord.identityLabels ?? [];
 
   const [title, setTitle] = useState(initialTitle);
   const [tags, setTags] = useState<string[]>(initialTags);
@@ -138,6 +179,13 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
   const [achievedTimeStr, setAchievedTimeStr] = useState(() =>
     toTimeInputValue(initialAchievedIso),
   );
+  const [coreProof, setCoreProof] = useState(initialCoreProof);
+  const [proofTakeaway, setProofTakeaway] = useState(initialProofTakeaway);
+  const [proofUrl, setProofUrl] = useState(initialProofUrl);
+  const [proofImageUrl, setProofImageUrl] = useState(initialProofImageUrl);
+  const [identityLabels, setIdentityLabels] = useState<string[]>(
+    initialIdentityLabels,
+  );
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const lastSavedRef = useRef(
@@ -146,11 +194,17 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
       tags: initialTags,
       dateKey: toLocalDateKey(initialAchievedIso),
       timeStr: toTimeInputValue(initialAchievedIso),
+      coreProof: initialCoreProof,
+      proofTakeaway: initialProofTakeaway,
+      proofUrl: initialProofUrl,
+      proofImageUrl: initialProofImageUrl,
+      identityLabels: initialIdentityLabels,
     }),
   );
 
   // Sync local metadata state if external updates occur
   useEffect(() => {
+    const nextRec = target.kind === "entry" ? target.entry : target.item;
     const nextIso =
       target.kind === "entry"
         ? target.entry.completedAt ||
@@ -159,20 +213,26 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
         : target.item.completedAt ||
           target.item.updatedAt ||
           target.item.createdAt;
-    const nextTitle =
-      target.kind === "entry" ? target.entry.title : target.item.title;
-    const nextTags =
-      target.kind === "entry"
-        ? target.entry.tags || []
-        : target.item.tags || [];
+    const nextTitle = nextRec.title;
+    const nextTags = nextRec.tags || [];
     const nextDateKey = toLocalDateKey(nextIso);
     const nextTimeStr = toTimeInputValue(nextIso);
+    const nextCoreProof = Boolean(nextRec.coreProof);
+    const nextProofTakeaway = nextRec.proofTakeaway ?? "";
+    const nextProofUrl = nextRec.proofUrl ?? "";
+    const nextProofImageUrl = nextRec.proofImageUrl ?? "";
+    const nextIdentityLabels = nextRec.identityLabels ?? [];
 
     const incomingSnap = JSON.stringify({
       title: nextTitle,
       tags: nextTags,
       dateKey: nextDateKey,
       timeStr: nextTimeStr,
+      coreProof: nextCoreProof,
+      proofTakeaway: nextProofTakeaway,
+      proofUrl: nextProofUrl,
+      proofImageUrl: nextProofImageUrl,
+      identityLabels: nextIdentityLabels,
     });
 
     if (incomingSnap === lastSavedRef.current) return;
@@ -181,6 +241,11 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
     setTags(nextTags);
     setAchievedDateKey(nextDateKey);
     setAchievedTimeStr(nextTimeStr);
+    setCoreProof(nextCoreProof);
+    setProofTakeaway(nextProofTakeaway);
+    setProofUrl(nextProofUrl);
+    setProofImageUrl(nextProofImageUrl);
+    setIdentityLabels(nextIdentityLabels);
   }, [target]);
 
   const flushChanges = useCallback(
@@ -189,17 +254,31 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
       tags: string[];
       dateKey: string;
       timeStr: string;
+      coreProof: boolean;
+      proofTakeaway: string;
+      proofUrl: string;
+      proofImageUrl: string;
+      identityLabels: string[];
     }) => {
       const snap = JSON.stringify(draft);
       if (snap === lastSavedRef.current) return;
 
       const cleanTitle = draft.title.trim() || "Untitled Achievement";
       const nextIso = combineLocalDateAndTime(draft.dateKey, draft.timeStr);
+      const evidencePatch = {
+        coreProof: draft.coreProof,
+        proofTakeaway: draft.proofTakeaway.trim() || undefined,
+        proofUrl: draft.proofUrl.trim() || undefined,
+        proofImageUrl: draft.proofImageUrl.trim() || undefined,
+        identityLabels:
+          draft.identityLabels.length > 0 ? draft.identityLabels : undefined,
+      };
 
       if (target.kind === "entry") {
         const patch: Partial<Entry> = {
           title: cleanTitle,
           tags: draft.tags,
+          ...evidencePatch,
           ...(nextIso ? { completedAt: nextIso } : {}),
         };
         if (target.entry.type === "log" && nextIso) {
@@ -210,6 +289,7 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
         updateListItem(rawRecordId, {
           title: cleanTitle,
           tags: draft.tags,
+          ...evidencePatch,
           ...(nextIso ? { completedAt: nextIso } : {}),
         });
       }
@@ -229,6 +309,11 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
       tags,
       dateKey: achievedDateKey,
       timeStr: achievedTimeStr,
+      coreProof,
+      proofTakeaway,
+      proofUrl,
+      proofImageUrl,
+      identityLabels,
     };
     const timer = window.setTimeout(() => {
       flushChanges(draft);
@@ -239,6 +324,11 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
     tags,
     achievedDateKey,
     achievedTimeStr,
+    coreProof,
+    proofTakeaway,
+    proofUrl,
+    proofImageUrl,
+    identityLabels,
     flushChanges,
   ]);
 
@@ -313,19 +403,30 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={() => setCoreProof((v) => !v)}
+            aria-pressed={coreProof}
+            title={coreProof ? "Unpin Core Proof" : "Pin as Core Proof"}
+            aria-label={coreProof ? "Unpin Core Proof" : "Pin as Core Proof"}
+            className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{
+              backgroundColor: coreProof
+                ? "rgba(217, 119, 6, 0.14)"
+                : "transparent",
+              color: coreProof ? "var(--warning)" : "var(--text-muted)",
+            }}
+          >
+            <Star
+              className="w-3.5 h-3.5"
+              fill={coreProof ? "currentColor" : "none"}
+            />
+          </button>
+          <button
+            type="button"
             onClick={() => onOpenModal(target.detailTarget)}
             className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
-            title={
-              target.kind === "list_item"
-                ? "Open in Lists tab"
-                : "Open full modal"
-            }
-            aria-label={
-              target.kind === "list_item"
-                ? "Open in Lists tab"
-                : "Open full modal"
-            }
+            title="Open full modal"
+            aria-label="Open full modal"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -355,7 +456,7 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
           style={{ color: "var(--text-primary)" }}
         />
 
-        {/* Properties */}
+        {/* Core Properties */}
         <div
           className="space-y-1.5 pb-4 border-b"
           style={{ borderColor: "var(--border-subtle)" }}
@@ -472,6 +573,30 @@ export const AchievementInspector: React.FC<AchievementInspectorProps> = ({
               )}
             </div>
           </InspectorRow>
+        </div>
+
+        {/* Evidence Fields */}
+        <div
+          className="pb-4 border-b"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <AchievementEvidenceEditorBlock
+            compact
+            coreProof={coreProof}
+            onChangeCoreProof={setCoreProof}
+            proofTakeaway={proofTakeaway}
+            onChangeProofTakeaway={setProofTakeaway}
+            proofUrl={proofUrl}
+            onChangeProofUrl={setProofUrl}
+            proofImageUrl={proofImageUrl}
+            onChangeProofImageUrl={setProofImageUrl}
+            identityLabels={identityLabels}
+            onChangeIdentityLabels={setIdentityLabels}
+            availableIdentities={availableIdentities}
+            onCreateIdentity={(key) => {
+              addAchievementIdentity(key);
+            }}
+          />
         </div>
 
         {/* Rich Notes */}

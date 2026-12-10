@@ -106,6 +106,8 @@ import { ListItemLinkedNotesSection } from "./lists/ListItemLinkedNotesSection";
 import { ListItemLinksPicker } from "./lists/ListItemLinksPicker";
 import { BookLinkPicker, buildBookNoteLink } from "./library/BookLinkPicker";
 import { KansoDatePopover } from "./ui/KansoDatePicker";
+import { AchievementEvidenceEditorBlock } from "./achievements/AchievementEvidenceEditorBlock";
+import { getAchievementIdentities, normalizeIdentityKey } from "../utils/achievementEvidence";
 
 const HABIT_COLOR_PRESETS = [
   "#b45309",
@@ -241,6 +243,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     addListItem,
     updateListItem,
     deleteListItem,
+    addAchievementIdentity,
     pushToast,
   } = useWorkspace();
 
@@ -470,6 +473,28 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       : null,
   );
 
+  // Achievement Evidence fields (shared for Entry achievements & done ListItems)
+  const initialEvidenceSrc = isEntryMode
+    ? initialEntrySrc
+    : target?.mode === "list_item"
+      ? initialListSrc
+      : undefined;
+  const [coreProof, setCoreProof] = useState(() =>
+    Boolean(initialEvidenceSrc?.coreProof),
+  );
+  const [proofTakeaway, setProofTakeaway] = useState(
+    () => initialEvidenceSrc?.proofTakeaway ?? "",
+  );
+  const [proofUrl, setProofUrl] = useState(
+    () => initialEvidenceSrc?.proofUrl ?? "",
+  );
+  const [proofImageUrl, setProofImageUrl] = useState(
+    () => initialEvidenceSrc?.proofImageUrl ?? "",
+  );
+  const [identityLabels, setIdentityLabels] = useState<string[]>(
+    () => initialEvidenceSrc?.identityLabels ?? [],
+  );
+
   const lastSavedSnapRef = useRef<string>("");
   const debounceTimerRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
@@ -514,6 +539,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const nextParentId = src?.parentId ?? null;
       const nextBookLink = src?.bookLink ?? null;
       const nextListItemLinks = normalizeListItemNoteLinks(src?.listItemLinks);
+      const nextCoreProof = Boolean(src?.coreProof);
+      const nextProofTakeaway = src?.proofTakeaway ?? "";
+      const nextProofUrl = src?.proofUrl ?? "";
+      const nextProofImageUrl = src?.proofImageUrl ?? "";
+      const nextIdentityLabels = src?.identityLabels ?? [];
 
       setTitle(nextTitle);
       setNoteIcon(nextNoteIcon);
@@ -530,6 +560,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       setParentId(nextParentId);
       setBookLink(nextBookLink);
       setListItemLinks(nextListItemLinks);
+      setCoreProof(nextCoreProof);
+      setProofTakeaway(nextProofTakeaway);
+      setProofUrl(nextProofUrl);
+      setProofImageUrl(nextProofImageUrl);
+      setIdentityLabels(nextIdentityLabels);
 
       lastSavedSnapRef.current = JSON.stringify({
         title: nextTitle,
@@ -545,6 +580,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         parentId: nextParentId,
         bookLink: nextBookLink,
         listItemLinks: nextListItemLinks,
+        coreProof: nextCoreProof,
+        proofTakeaway: nextProofTakeaway,
+        proofUrl: nextProofUrl,
+        proofImageUrl: nextProofImageUrl,
+        identityLabels: nextIdentityLabels,
       });
     } else if (target.mode === "habit") {
       const src = existingHabit || (target.draft as Partial<Habit> | undefined);
@@ -594,6 +634,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const nextUrl = src?.url ?? "";
       const nextCoverUrl = src?.coverUrl ?? "";
       const nextBookLink = target.id ? getListItemBookLink(target.id) : null;
+      const nextCoreProof = Boolean(src?.coreProof);
+      const nextProofTakeaway = src?.proofTakeaway ?? "";
+      const nextProofUrl = src?.proofUrl ?? "";
+      const nextProofImageUrl = src?.proofImageUrl ?? "";
+      const nextIdentityLabels = src?.identityLabels ?? [];
 
       setTitle(nextTitle);
       setListSubtitle(nextSub);
@@ -606,6 +651,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       setListUrl(nextUrl);
       setListCoverUrl(nextCoverUrl);
       setListBookLink(nextBookLink);
+      setCoreProof(nextCoreProof);
+      setProofTakeaway(nextProofTakeaway);
+      setProofUrl(nextProofUrl);
+      setProofImageUrl(nextProofImageUrl);
+      setIdentityLabels(nextIdentityLabels);
 
       lastSavedSnapRef.current = JSON.stringify({
         title: nextTitle,
@@ -617,6 +667,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         listDueDate: nextDue,
         listUrl: nextUrl,
         listCoverUrl: nextCoverUrl,
+        coreProof: nextCoreProof,
+        proofTakeaway: nextProofTakeaway,
+        proofUrl: nextProofUrl,
+        proofImageUrl: nextProofImageUrl,
+        identityLabels: nextIdentityLabels,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -660,6 +715,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         parentId,
         bookLink,
         listItemLinks,
+        coreProof,
+        proofTakeaway,
+        proofUrl,
+        proofImageUrl,
+        identityLabels,
       };
       const snap = JSON.stringify(snapObj);
 
@@ -689,6 +749,12 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 ? listItemLinks
                 : undefined
               : undefined,
+          coreProof,
+          proofTakeaway: proofTakeaway.trim() || undefined,
+          proofUrl: proofUrl.trim() || undefined,
+          proofImageUrl: proofImageUrl.trim() || undefined,
+          identityLabels:
+            identityLabels.length > 0 ? identityLabels : undefined,
         });
         lastSavedSnapRef.current = snap;
       } else if (title.trim() || effectiveContent.trim()) {
@@ -719,6 +785,12 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 ? listItemLinks
                 : undefined
               : undefined,
+          coreProof,
+          proofTakeaway: proofTakeaway.trim() || undefined,
+          proofUrl: proofUrl.trim() || undefined,
+          proofImageUrl: proofImageUrl.trim() || undefined,
+          identityLabels:
+            identityLabels.length > 0 ? identityLabels : undefined,
         });
         setCreatedId(created.id);
         lastSavedSnapRef.current = snap;
@@ -761,6 +833,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         listDueDate,
         listUrl,
         listCoverUrl,
+        coreProof,
+        proofTakeaway,
+        proofUrl,
+        proofImageUrl,
+        identityLabels,
       };
       const snap = JSON.stringify(snapObj);
 
@@ -785,6 +862,12 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
         url: normalizedUrl,
         coverUrl: normalizedCoverUrl,
         scheduledAt,
+        coreProof,
+        proofTakeaway: proofTakeaway.trim() || undefined,
+        proofUrl: proofUrl.trim() || undefined,
+        proofImageUrl: proofImageUrl.trim() || undefined,
+        identityLabels:
+          identityLabels.length > 0 ? identityLabels : undefined,
       };
 
       if (activeId) {
@@ -844,6 +927,11 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     listUrl,
     listCoverUrl,
     listBookLink,
+    coreProof,
+    proofTakeaway,
+    proofUrl,
+    proofImageUrl,
+    identityLabels,
     updateEntry,
     createEntry,
     updateHabit,
@@ -882,6 +970,27 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [target, handleClose]);
+
+  const availableAchievementIdentities = useMemo(() => {
+    const set = new Set<string>();
+    for (const k of workspace.achievementIdentities ?? []) {
+      const n = normalizeIdentityKey(k);
+      if (n) set.add(n);
+    }
+    for (const e of workspace.entries) {
+      if (!e.isAchievement) continue;
+      for (const idKey of getAchievementIdentities(e.tags, e.identityLabels)) {
+        set.add(idKey);
+      }
+    }
+    for (const i of workspace.listItems) {
+      if (i.status !== "done") continue;
+      for (const idKey of getAchievementIdentities(i.tags, i.identityLabels)) {
+        set.add(idKey);
+      }
+    }
+    return Array.from(set).sort();
+  }, [workspace.achievementIdentities, workspace.entries, workspace.listItems]);
 
   // Same-list tags for ListItem autocomplete
   const sameListTags = useMemo(() => {
@@ -1882,6 +1991,31 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
               />
             </PropertyRow>
           )}
+
+          {/* Achievement Evidence Properties */}
+          {liveEntry?.isAchievement && (
+            <div
+              className="pt-2.5 mt-2 border-t"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <AchievementEvidenceEditorBlock
+                coreProof={coreProof}
+                onChangeCoreProof={setCoreProof}
+                proofTakeaway={proofTakeaway}
+                onChangeProofTakeaway={setProofTakeaway}
+                proofUrl={proofUrl}
+                onChangeProofUrl={setProofUrl}
+                proofImageUrl={proofImageUrl}
+                onChangeProofImageUrl={setProofImageUrl}
+                identityLabels={identityLabels}
+                onChangeIdentityLabels={setIdentityLabels}
+                availableIdentities={availableAchievementIdentities}
+                onCreateIdentity={(key) => {
+                  addAchievementIdentity(key);
+                }}
+              />
+            </div>
+          )}
         </div>
       );
     }
@@ -2360,6 +2494,30 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
             )}
           </div>
         </PropertyRow>
+
+        {listStatus === "done" && (
+          <div
+            className="pt-2.5 mt-2 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <AchievementEvidenceEditorBlock
+              coreProof={coreProof}
+              onChangeCoreProof={setCoreProof}
+              proofTakeaway={proofTakeaway}
+              onChangeProofTakeaway={setProofTakeaway}
+              proofUrl={proofUrl}
+              onChangeProofUrl={setProofUrl}
+              proofImageUrl={proofImageUrl}
+              onChangeProofImageUrl={setProofImageUrl}
+              identityLabels={identityLabels}
+              onChangeIdentityLabels={setIdentityLabels}
+              availableIdentities={availableAchievementIdentities}
+              onCreateIdentity={(key) => {
+                addAchievementIdentity(key);
+              }}
+            />
+          </div>
+        )}
       </div>
     );
   };
