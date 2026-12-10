@@ -107,6 +107,7 @@ import { ListItemLinksPicker } from "./lists/ListItemLinksPicker";
 import { BookLinkPicker, buildBookNoteLink } from "./library/BookLinkPicker";
 import { KansoDatePopover } from "./ui/KansoDatePicker";
 import { AchievementEvidenceEditorBlock } from "./achievements/AchievementEvidenceEditorBlock";
+import { ListsPropertyPicker } from "./notes/NoteLocationPickers";
 import { getAchievementIdentities, normalizeIdentityKey } from "../utils/achievementEvidence";
 
 const HABIT_COLOR_PRESETS = [
@@ -1938,36 +1939,18 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
                 label="Lists"
                 alignTop
               >
-                <div className="flex flex-wrap items-center gap-1 -mx-1 px-1 py-0.5">
-                  {flattenedLists.map((node) => {
-                    const l = node.list;
-                    const linked = listIds.includes(l.id);
-                    return (
-                      <button
-                        key={l.id}
-                        type="button"
-                        title={node.pathLabel}
-                        onClick={() =>
-                          setListIds((prev) =>
-                            linked
-                              ? prev.filter((id) => id !== l.id)
-                              : [...prev, l.id],
-                          )
-                        }
-                        className="px-2 py-0.5 rounded-md text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)]"
-                        style={{
-                          backgroundColor: linked
-                            ? "var(--accent-soft)"
-                            : "transparent",
-                          color: linked ? "var(--accent)" : "var(--text-muted)",
-                        }}
-                      >
-                        <span>{node.depth > 0 ? node.pathLabel : l.title}</span>
-                        {linked && <Check className="w-3 h-3" />}
-                      </button>
-                    );
-                  })}
-                </div>
+                <ListsPropertyPicker
+                  lists={activeLists}
+                  selectedListIds={listIds}
+                  onToggleList={(targetId) =>
+                    setListIds((prev) =>
+                      prev.includes(targetId)
+                        ? prev.filter((id) => id !== targetId)
+                        : [...prev, targetId],
+                    )
+                  }
+                  onClearAll={() => setListIds([])}
+                />
               </PropertyRow>
             )}
 

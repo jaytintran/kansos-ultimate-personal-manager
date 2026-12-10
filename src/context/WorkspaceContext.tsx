@@ -3855,12 +3855,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         ...extra,
       };
 
+      const preparedEntry = prepareEntryForState(newEntry, true);
+
       mutateWorkspace((prev) => ({
         ...prev,
-        entries: [newEntry, ...prev.entries],
+        entries: [preparedEntry, ...prev.entries],
       }));
 
-      return newEntry;
+      return preparedEntry;
     },
     [mutateWorkspace],
   );

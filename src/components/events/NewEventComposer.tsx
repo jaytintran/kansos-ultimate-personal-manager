@@ -47,6 +47,7 @@ import {
 import { parseNlpInput } from "../../utils/nlp";
 import { DynamicIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
+import { ListsPropertyPicker } from "../notes/NoteLocationPickers";
 
 interface NewEventComposerProps {
   open: boolean;
@@ -830,42 +831,19 @@ export const NewEventComposer: React.FC<NewEventComposerProps> = ({
               <FolderKanban className="w-3.5 h-3.5 opacity-75" />
               <span>Link to Lists</span>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {lists.map((l) => {
-                const linked = listIds.includes(l.id);
-                return (
-                  <button
-                    key={l.id}
-                    type="button"
-                    onClick={() =>
-                      setListIds((prev) =>
-                        linked
-                          ? prev.filter((id) => id !== l.id)
-                          : [...prev, l.id],
-                      )
-                    }
-                    className={`${
-                      isDesktop ? "h-7" : "h-9"
-                    } px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer`}
-                    style={{
-                      backgroundColor: linked
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: linked
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      color: linked ? "var(--accent)" : "var(--text-secondary)",
-                    }}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: l.color || "var(--accent)" }}
-                    />
-                    <span className="truncate max-w-[140px]">{l.title}</span>
-                    {linked && <Check className="w-3 h-3 shrink-0" />}
-                  </button>
-                );
-              })}
+            <div className="px-1">
+              <ListsPropertyPicker
+                lists={lists}
+                selectedListIds={listIds}
+                onToggleList={(targetId) =>
+                  setListIds((prev) =>
+                    prev.includes(targetId)
+                      ? prev.filter((id) => id !== targetId)
+                      : [...prev, targetId],
+                  )
+                }
+                onClearAll={() => setListIds([])}
+              />
             </div>
           </div>
         )}

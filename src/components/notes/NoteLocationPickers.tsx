@@ -4,10 +4,13 @@ import {
   Check,
   ChevronDown,
   FileText,
+  Folder,
+  Plus,
   Search,
   X,
 } from "lucide-react";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
+import { flattenListTree } from "../../lib/listTree";
 import {
   buildNotebookChildrenMap,
   getNotebookAncestorChain,
@@ -620,7 +623,7 @@ interface ListsPropertyPickerProps {
 export const ListsPropertyPicker: React.FC<ListsPropertyPickerProps> = ({
   lists,
   selectedListIds,
-  emptyLabel = "Add to lists",
+  emptyLabel = "Add list",
   onToggleList,
   onClearAll,
 }) => {
@@ -655,27 +658,35 @@ export const ListsPropertyPicker: React.FC<ListsPropertyPickerProps> = ({
     };
   }, [pickerOpen]);
 
+  const flattenedNodes = useMemo(() => flattenListTree(lists), [lists]);
   const selectedSet = useMemo(() => new Set(selectedListIds), [selectedListIds]);
-  const selectedLists = useMemo(
-    () => lists.filter((l) => selectedSet.has(l.id)),
-    [lists, selectedSet],
+
+  const selectedNodes = useMemo(
+    () => flattenedNodes.filter((n) => selectedSet.has(n.list.id)),
+    [flattenedNodes, selectedSet],
   );
 
-  const visibleChips = selectedLists.slice(0, 2);
-  const overflowCount = Math.max(0, selectedLists.length - 2);
+  const normalizedQuery = query.trim().toLowerCase();
 
-  const filteredLists = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const base = q
-      ? lists.filter((l) => l.title.toLowerCase().includes(q))
-      : lists;
-    return [...base].sort((a, b) => {
-      const aSel = selectedSet.has(a.id) ? 1 : 0;
-      const bSel = selectedSet.has(b.id) ? 1 : 0;
-      if (aSel !== bSel) return bSel - aSel;
-      return a.title.localeCompare(b.title);
-    });
-  }, [lists, query, selectedSet]);
+  const visibleSelectedNodes = useMemo(() => {
+    if (!normalizedQuery) return selectedNodes;
+    return selectedNodes.filter(
+      (n) =>
+        n.list.title.toLowerCase().includes(normalizedQuery) ||
+        n.pathLabel.toLowerCase().includes(normalizedQuery),
+    );
+  }, [selectedNodes, normalizedQuery]);
+
+  const filteredTreeNodes = useMemo(() => {
+    if (!normalizedQuery) return flattenedNodes;
+    return flattenedNodes.filter(
+      (n) =>
+        n.list.title.toLowerCase().includes(normalizedQuery) ||
+        n.pathLabel.toLowerCase().includes(normalizedQuery),
+    );
+  }, [flattenedNodes, normalizedQuery]);
+
+  const linkedCount = selectedNodes.length;
 
   return (
     <div ref={containerRef} className="relative">
@@ -686,41 +697,27 @@ export const ListsPropertyPicker: React.FC<ListsPropertyPickerProps> = ({
         aria-haspopup="listbox"
         className="w-full flex items-center justify-between gap-2 rounded-md px-2 py-1 -mx-1 text-xs font-medium text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
         style={{
-          color:
-            selectedLists.length > 0
-              ? "var(--text-primary)"
-              : "var(--text-muted)",
+          color: linkedCount > 0 ? "var(--text-primary)" : "var(--text-muted)",
         }}
       >
-        <span className="flex flex-wrap items-center gap-1 min-w-0">
-          {selectedLists.length === 0 ? (
-            <span className="truncate">{emptyLabel}</span>
+        <span className="flex items-center gap-1.5 min-w-0">
+          {linkedCount === 0 ? (
+            <span className="inline-flex items-center gap-1 truncate">
+              <Plus className="w-3 h-3 shrink-0 opacity-75" />
+              <span>{emptyLabel}</span>
+            </span>
           ) : (
-            <>
-              {visibleChips.map((l) => (
-                <span
-                  key={l.id}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium max-w-[130px]"
-                  style={{
-                    backgroundColor: "var(--accent-soft)",
-                    color: "var(--accent)",
-                  }}
-                >
-                  <span className="truncate">{l.title}</span>
-                </span>
-              ))}
-              {overflowCount > 0 && (
-                <span
-                  className="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium tabular-nums"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  +{overflowCount}
-                </span>
-              )}
-            </>
+            <span
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-medium tabular-nums whitespace-nowrap"
+              style={{
+                backgroundColor: "var(--accent-soft)",
+                color: "var(--accent)",
+              }}
+            >
+              <span>
+                {linkedCount} {linkedCount === 1 ? "list linked" : "lists linked"}
+              </span>
+            </span>
           )}
         </span>
         <ChevronDown
@@ -754,7 +751,7 @@ export const ListsPropertyPicker: React.FC<ListsPropertyPickerProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search lists..."
+              placeholder="Search lists or folders..."
               autoFocus
               className="flex-1 min-w-0 bg-transparent text-xs outline-none"
               style={{ color: "var(--text-primary)" }}
@@ -772,73 +769,163 @@ export const ListsPropertyPicker: React.FC<ListsPropertyPickerProps> = ({
             )}
           </div>
 
-          <div className="max-h-60 overflow-y-auto overscroll-contain p-1.5 space-y-0.5">
-            {onClearAll && selectedLists.length > 0 && !query.trim() && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClearAll();
-                }}
-                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <span>Clear all ({selectedLists.length})</span>
-              </button>
-            )}
-
-            {filteredLists.length === 0 ? (
+          <div className="max-h-64 overflow-y-auto overscroll-contain p-1.5 space-y-2">
+            {/* Pinned Selected / Linked Section */}
+            {visibleSelectedNodes.length > 0 && (
               <div
-                className="py-5 px-3 text-center text-xs"
-                style={{ color: "var(--text-muted)" }}
+                className="pb-1.5 border-b space-y-0.5"
+                style={{ borderColor: "var(--border-subtle)" }}
               >
-                {lists.length === 0 ? "No lists created yet." : "No matching lists."}
-              </div>
-            ) : (
-              filteredLists.map((l) => {
-                const isSelected = selectedSet.has(l.id);
-                return (
-                  <button
-                    key={l.id}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    onClick={() => onToggleList(l.id)}
-                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    style={{
-                      backgroundColor: isSelected
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                    }}
+                <div className="flex items-center justify-between gap-2 px-2 py-0.5">
+                  <span
+                    className="text-[11px] font-semibold tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
                   >
-                    <span className="flex items-center gap-2 min-w-0 flex-1">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                          backgroundColor: l.color || "var(--accent)",
-                          opacity: isSelected ? 1 : 0.6,
-                        }}
-                      />
-                      <span
-                        className="truncate font-medium"
-                        style={{
-                          color: isSelected
-                            ? "var(--accent)"
-                            : "var(--text-primary)",
-                        }}
-                      >
-                        {l.title}
+                    Linked ({selectedNodes.length})
+                  </span>
+                  {onClearAll && selectedNodes.length > 0 && !normalizedQuery && (
+                    <button
+                      type="button"
+                      onClick={() => onClearAll()}
+                      className="text-[11px] font-medium hover:underline cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+
+                {visibleSelectedNodes.map((node) => {
+                  const l = node.list;
+                  return (
+                    <button
+                      key={`linked-${l.id}`}
+                      type="button"
+                      role="option"
+                      aria-selected="true"
+                      onClick={() => onToggleList(l.id)}
+                      className="group w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--accent-soft)",
+                      }}
+                    >
+                      <span className="flex items-center gap-2 min-w-0 flex-1">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: l.color || "var(--accent)" }}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className="block truncate font-medium"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            {l.title}
+                          </span>
+                          {node.depth > 0 && (
+                            <span
+                              className="block truncate text-[10.5px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {node.pathLabel}
+                            </span>
+                          )}
+                        </span>
                       </span>
-                    </span>
-                    {isSelected && (
-                      <Check
-                        className="w-3.5 h-3.5 shrink-0"
+                      <X
+                        className="w-3.5 h-3.5 shrink-0 opacity-70 group-hover:opacity-100"
                         style={{ color: "var(--accent)" }}
                       />
-                    )}
-                  </button>
-                );
-              })
+                    </button>
+                  );
+                })}
+              </div>
             )}
+
+            {/* Folder Hierarchy Tree */}
+            <div className="space-y-0.5">
+              {selectedNodes.length > 0 && filteredTreeNodes.length > 0 && (
+                <div
+                  className="px-2 py-0.5 text-[11px] font-semibold"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  All Lists
+                </div>
+              )}
+
+              {filteredTreeNodes.length === 0 ? (
+                <div
+                  className="py-5 px-3 text-center text-xs"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {lists.length === 0 ? "No lists created yet." : "No matching lists."}
+                </div>
+              ) : (
+                filteredTreeNodes.map((node) => {
+                  const l = node.list;
+                  const isSelected = selectedSet.has(l.id);
+                  const indentPx = normalizedQuery ? 0 : node.depth * 14;
+                  return (
+                    <button
+                      key={l.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      onClick={() => onToggleList(l.id)}
+                      className="w-full flex items-center justify-between gap-2 pr-2 py-1.5 rounded-lg text-xs text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        paddingLeft: `${8 + indentPx}px`,
+                        backgroundColor: isSelected
+                          ? "color-mix(in srgb, var(--accent-soft) 65%, transparent)"
+                          : "transparent",
+                      }}
+                    >
+                      <span className="flex items-center gap-2 min-w-0 flex-1">
+                        {node.hasChildren ? (
+                          <Folder
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: l.color || "var(--text-muted)" }}
+                          />
+                        ) : (
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              backgroundColor: l.color || "var(--accent)",
+                              opacity: isSelected ? 1 : 0.65,
+                            }}
+                          />
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className="block truncate font-medium"
+                            style={{
+                              color: isSelected
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            {l.title}
+                          </span>
+                          {normalizedQuery && node.depth > 0 && (
+                            <span
+                              className="block truncate text-[10.5px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {node.pathLabel}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      {isSelected && (
+                        <Check
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--accent)" }}
+                        />
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       )}

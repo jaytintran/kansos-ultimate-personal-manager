@@ -35,6 +35,7 @@ import {
 } from "../../utils/date";
 import { DynamicIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
+import { ListsPropertyPicker } from "../notes/NoteLocationPickers";
 import { TiptapEditor } from "../TiptapEditor";
 
 const InspectorRow: React.FC<{
@@ -769,41 +770,18 @@ export const EventInspector: React.FC<EventInspectorProps> = ({
               label="Lists"
               alignTop
             >
-              <div className="flex flex-wrap items-center gap-1 -mx-1 px-1 py-0.5">
-                {lists.map((l) => {
-                  const linked = listIds.includes(l.id);
-                  return (
-                    <button
-                      key={l.id}
-                      type="button"
-                      onClick={() =>
-                        setListIds((prev) =>
-                          linked
-                            ? prev.filter((id) => id !== l.id)
-                            : [...prev, l.id],
-                        )
-                      }
-                      className="px-2 py-0.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{
-                        backgroundColor: linked
-                          ? "var(--accent-soft)"
-                          : "var(--bg-surface)",
-                        borderColor: linked
-                          ? "var(--accent)"
-                          : "var(--border-subtle)",
-                        color: linked ? "var(--accent)" : "var(--text-secondary)",
-                      }}
-                    >
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: l.color || "var(--accent)" }}
-                      />
-                      <span className="truncate max-w-[140px]">{l.title}</span>
-                      {linked && <Check className="w-2.5 h-2.5 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
+              <ListsPropertyPicker
+                lists={lists}
+                selectedListIds={listIds}
+                onToggleList={(targetId) =>
+                  setListIds((prev) =>
+                    prev.includes(targetId)
+                      ? prev.filter((id) => id !== targetId)
+                      : [...prev, targetId],
+                  )
+                }
+                onClearAll={() => setListIds([])}
+              />
             </InspectorRow>
           )}
 

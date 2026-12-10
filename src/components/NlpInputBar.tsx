@@ -91,7 +91,14 @@ interface NlpInputBarProps {
   availableTags?: string[];
   showTimeblockTip?: boolean;
   parseUrls?: boolean;
-  composerFooterSlot?: React.ReactNode;
+  secondaryInputRef?: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
+  composerFooterSlot?:
+    | React.ReactNode
+    | ((ctx: {
+        hasText: boolean;
+        activeType: EntryType | undefined;
+        submit: () => void;
+      }) => React.ReactNode);
 }
 
 export const NlpInputBar: React.FC<NlpInputBarProps> = ({
@@ -110,12 +117,14 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
   availableTags = [],
   showTimeblockTip = true,
   parseUrls = false,
+  secondaryInputRef,
   composerFooterSlot,
 }) => {
   const { workspace } = useWorkspace();
   const [value, setValue] = useState('');
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const extractedUrlInfo = useMemo(
@@ -279,9 +288,17 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
       }
     }
 
-    if (e.key === 'Tab' && !value && onEmptyTab) {
-      e.preventDefault();
-      onEmptyTab();
+    if (e.key === 'Tab' && !e.shiftKey) {
+      if (!value && onEmptyTab) {
+        e.preventDefault();
+        onEmptyTab();
+        return;
+      }
+      if (secondaryInputRef?.current) {
+        e.preventDefault();
+        secondaryInputRef.current.focus();
+        return;
+      }
     }
   };
 
@@ -358,8 +375,17 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
       </div>
     ) : null;
 
+  const renderedFooter =
+    typeof composerFooterSlot === 'function'
+      ? composerFooterSlot({
+          hasText: Boolean(effectiveTextRemaining || value.trim()),
+          activeType,
+          submit: () => formRef.current?.requestSubmit(),
+        })
+      : composerFooterSlot;
+
   return (
-    <form onSubmit={handleSubmit} className="w-full relative">
+    <form ref={formRef} onSubmit={handleSubmit} className="w-full relative">
       {/* Notion-style Slash Command Popup (when typeSwitcher is active) */}
       {slashSuggestions.length > 0 && !disabled && (
         <div
@@ -567,7 +593,7 @@ export const NlpInputBar: React.FC<NlpInputBarProps> = ({
           </button>
         </div>
 
-        {composerFooterSlot}
+        {renderedFooter}
       </div>
 
       {previewPosition === 'bottom' && previewNode}

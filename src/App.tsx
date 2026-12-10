@@ -2745,6 +2745,8 @@ const KansoShell: React.FC = () => {
                 onOpenDetail={handleOpenDetail}
                 onOpenContextMenu={handleOpenContextMenu}
                 onOpenTimestamps={handleOpenTimestamps}
+                onJumpToBookLocation={handleJumpToBookLocation}
+                onJumpToListItem={handleJumpToListItem}
               />
             )}
             {activeView === "habits" && (

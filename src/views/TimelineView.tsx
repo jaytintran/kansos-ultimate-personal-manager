@@ -9,6 +9,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -20,9 +21,11 @@ import {
   Layers,
   LayoutGrid,
   ListFilter,
+  MapPin,
   Minus,
   Moon,
   MoreVertical,
+  PanelRight,
   Search,
   Sparkles,
   Sun,
@@ -37,6 +40,7 @@ import { NlpInputBar } from "../components/NlpInputBar";
 import { RichContent } from "../components/RichContent";
 import { JournalInlineBodyEditor } from "../components/timeline/JournalInlineBodyEditor";
 import { TimelineHabitStrip } from "../components/timeline/TimelineHabitStrip";
+import { TimelineInspector } from "../components/timeline/TimelineInspector";
 import { TimestampFieldFocus } from "../components/TimestampsModal";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
@@ -52,6 +56,7 @@ import {
   TimeOfDayBucket,
 } from "../lib/timelineDisplayModes";
 import {
+  BookNoteLink,
   ContextMenuRecord,
   DetailSheetTarget,
   Entry,
@@ -90,6 +95,53 @@ type TimelineFilter =
   | "habit";
 
 const TIMELINE_SUBVIEW_STORAGE_KEY = "kanso_timeline_subview_v1";
+const TIMELINE_SPLIT_STORAGE_KEY = "kanso_timeline_split_open_v1";
+
+function plainTextToParagraphHtml(raw: string): string {
+  const escaped = raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return escaped
+    .split(/\r?\n/)
+    .map((line) => `<p>${line.length > 0 ? line : "<br>"}</p>`)
+    .join("");
+}
+
+const COMPOSER_DETAIL_PROMPTS: Record<
+  EntryType,
+  {
+    placeholder: string;
+    icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
+    colorVar: string;
+  }
+> = {
+  log: {
+    placeholder: "Add context, thought, or outcome...",
+    icon: Flame,
+    colorVar: "var(--accent)",
+  },
+  task: {
+    placeholder: "How-to ideas, thoughts or next step...",
+    icon: CheckSquare,
+    colorVar: "var(--color-entity-blue)",
+  },
+  event: {
+    placeholder: "Location, context, or meeting link...",
+    icon: MapPin,
+    colorVar: "var(--success)",
+  },
+  timeblock: {
+    placeholder: "Session goal or intention...",
+    icon: Timer,
+    colorVar: "var(--warning)",
+  },
+  note: {
+    placeholder: "What is this note about?...",
+    icon: FileText,
+    colorVar: "var(--color-entity-violet)",
+  },
+};
 
 const FILTER_OPTIONS: {
   id: TimelineFilter;
@@ -190,12 +242,16 @@ interface TimelineViewProps {
   onOpenDetail: (target: DetailSheetTarget) => void;
   onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
   onOpenTimestamps: (entryId: string, focus?: TimestampFieldFocus) => void;
+  onJumpToBookLocation?: (bookLink: BookNoteLink) => void;
+  onJumpToListItem?: (listItemId: string) => void;
 }
 
 export const TimelineView: React.FC<TimelineViewProps> = ({
   onOpenDetail,
   onOpenContextMenu,
   onOpenTimestamps,
+  onJumpToBookLocation,
+  onJumpToListItem,
 }) => {
   const {
     workspace,
@@ -228,7 +284,20 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const [composerType, setComposerType] = useState<EntryType>(
     workspace.settings.defaultTimelineType || "task",
   );
+  const [composerDetails, setComposerDetails] = useState("");
+  const [composerAchievement, setComposerAchievement] = useState(false);
+  const [splitOpen, setSplitOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(TIMELINE_SPLIT_STORAGE_KEY);
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
   const [carryOverCollapsed, setCarryOverCollapsed] = useState(false);
+
+  const secondaryInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useBackHandler(calendarPopoverOpen, BACK_PRIORITY.POPOVER, () => {
     setCalendarPopoverOpen(false);
@@ -241,6 +310,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   });
   useBackHandler(Boolean(editingBodyId), BACK_PRIORITY.SUBSCREEN, () => {
     setEditingBodyId(null);
+  });
+  useBackHandler(Boolean(selectedEntryId), BACK_PRIORITY.SUBSCREEN, () => {
+    setSelectedEntryId(null);
   });
   useBackHandler(subview !== "day", BACK_PRIORITY.SUBSCREEN, () => {
     setSubview("day");
@@ -272,6 +344,28 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       // Ignore storage errors
     }
   }, [subview]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TIMELINE_SPLIT_STORAGE_KEY, splitOpen ? "1" : "0");
+    } catch {
+      // Ignore storage errors
+    }
+  }, [splitOpen]);
+
+  const selectedEntry = useMemo(
+    () =>
+      selectedEntryId
+        ? workspace.entries.find((e) => e.id === selectedEntryId) ?? null
+        : null,
+    [workspace.entries, selectedEntryId],
+  );
+
+  useEffect(() => {
+    if (selectedEntryId && !selectedEntry) {
+      setSelectedEntryId(null);
+    }
+  }, [selectedEntryId, selectedEntry]);
 
   useEffect(() => {
     if (!filterMenuOpen && !displayMenuOpen) return;
@@ -545,7 +639,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     [dayEntries, logCreatedOnly],
   );
 
-  const openEntryDetail = (entry: Entry) => {
+  const openEntryModal = (entry: Entry) => {
     const mode =
       entry.type === "note"
         ? "note"
@@ -555,6 +649,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             ? "log"
             : "task";
     onOpenDetail({ mode, id: entry.id });
+  };
+
+  const openEntryDetail = (entry: Entry) => {
+    const isDesktop =
+      typeof window !== "undefined" && window.innerWidth >= 1024;
+    if (isDesktop && splitOpen) {
+      setSelectedEntryId(entry.id);
+      return;
+    }
+    openEntryModal(entry);
   };
 
   /* Restored quiet Kanso circular spine node (28px in default, 20px in compact/flat/other modes) */
@@ -725,6 +829,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     contextDayKey?: string,
     railPos?: { isFirst: boolean; isLast: boolean },
   ) => {
+    const isInspectorSelected = splitOpen && selectedEntryId === entry.id;
     const isHabit = entry.source === "habit" || Boolean(entry.habitId);
     const isLogOnly = entry.type === "log" && logCreatedOnly;
     const displayTitle = isHabit ? getCleanTitle(entry) : entry.title;
@@ -993,9 +1098,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           </div>
           <div
             className={`flex-1 min-w-0 rounded-lg transition-colors ${
-              nested
-                ? "px-1.5 py-0.5 hover:bg-[var(--bg-surface)]/75"
-                : "px-2 py-0.5 hover:bg-[var(--bg-surface-subtle)]/75"
+              isInspectorSelected
+                ? "bg-[var(--accent-soft)] px-2 py-0.5"
+                : nested
+                  ? "px-1.5 py-0.5 hover:bg-[var(--bg-surface)]/75"
+                  : "px-2 py-0.5 hover:bg-[var(--bg-surface-subtle)]/75"
             }`}
           >
             <div className="flex items-center justify-between gap-2 sm:gap-3">
@@ -1053,10 +1160,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               : "rounded-xl border px-3.5 py-2.5 hover:border-[var(--border-strong)]"
           }`}
           style={{
-            backgroundColor: nested
-              ? "var(--bg-canvas)"
-              : "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
+            backgroundColor: isInspectorSelected
+              ? "var(--accent-soft)"
+              : nested
+                ? "var(--bg-canvas)"
+                : "var(--bg-surface)",
+            borderColor: isInspectorSelected
+              ? "var(--accent)"
+              : "var(--border-subtle)",
           }}
         >
           <div className="relative z-10 shrink-0 h-6 flex items-center justify-center">
@@ -1150,9 +1261,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             </div>
             <div
               className={`flex-1 min-w-0 rounded-xl transition-colors ${
-                nested
-                  ? "px-2 py-1 hover:bg-[var(--bg-surface)]/75"
-                  : "px-2 py-1 hover:bg-[var(--bg-surface-subtle)]/75"
+                isInspectorSelected
+                  ? "bg-[var(--accent-soft)] px-2 py-1"
+                  : nested
+                    ? "px-2 py-1 hover:bg-[var(--bg-surface)]/75"
+                    : "px-2 py-1 hover:bg-[var(--bg-surface-subtle)]/75"
               }`}
             >
               <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
@@ -1196,9 +1309,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           </div>
           <div
             className={`flex-1 min-w-0 rounded-xl transition-colors ${
-              nested
-                ? "px-2.5 py-1 hover:bg-[var(--bg-surface)]/75"
-                : "px-3 py-1.5 hover:bg-[var(--bg-surface-subtle)]/75"
+              isInspectorSelected
+                ? "bg-[var(--accent-soft)] px-3 py-1.5"
+                : nested
+                  ? "px-2.5 py-1 hover:bg-[var(--bg-surface)]/75"
+                  : "px-3 py-1.5 hover:bg-[var(--bg-surface-subtle)]/75"
             }`}
           >
             <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
@@ -1294,11 +1409,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         {/* Restored Borderless-on-Canvas Entry Body */}
         <div
           className={`flex-1 min-w-0 rounded-xl transition-colors ${
-            nested
-              ? "px-2 py-1 hover:bg-[var(--bg-surface)]/75"
-              : displayMode === "compact"
-                ? "px-2 py-1 hover:bg-[var(--bg-surface-subtle)]/75"
-                : "px-2.5 py-1.5 hover:bg-[var(--bg-surface-subtle)]/75"
+            isInspectorSelected
+              ? "bg-[var(--accent-soft)] px-2.5 py-1.5"
+              : nested
+                ? "px-2 py-1 hover:bg-[var(--bg-surface)]/75"
+                : displayMode === "compact"
+                  ? "px-2 py-1 hover:bg-[var(--bg-surface-subtle)]/75"
+                  : "px-2.5 py-1.5 hover:bg-[var(--bg-surface-subtle)]/75"
           }`}
         >
           <div className="flex flex-row items-start justify-between gap-2 sm:gap-3">
@@ -1353,9 +1470,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           className="rounded-xl border border-l-[3px] overflow-hidden"
           style={{
             backgroundColor:
-              "color-mix(in srgb, var(--accent) 6%, var(--bg-surface))",
+              splitOpen && selectedEntryId === block.id
+                ? "var(--accent-soft)"
+                : "color-mix(in srgb, var(--accent) 6%, var(--bg-surface))",
             borderColor:
-              "color-mix(in srgb, var(--accent) 20%, var(--border-subtle))",
+              splitOpen && selectedEntryId === block.id
+                ? "var(--accent)"
+                : "color-mix(in srgb, var(--accent) 20%, var(--border-subtle))",
             borderLeftColor: "var(--accent)",
           }}
         >
@@ -1604,9 +1725,34 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   };
 
   return (
-    <div className="h-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:block lg:h-auto lg:overflow-visible">
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-4 lg:pb-36 space-y-5">
+    <div
+      className={
+        splitOpen
+          ? "h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden overscroll-none"
+          : "h-full flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:block lg:h-auto lg:overflow-visible"
+      }
+    >
+      <div
+        className={
+          splitOpen
+            ? "flex-1 min-w-0 h-full flex flex-col overflow-hidden overscroll-none"
+            : "flex-1 min-h-0 flex flex-col overflow-hidden overscroll-none lg:block lg:h-auto lg:overflow-visible"
+        }
+      >
+        <div
+          className={
+            splitOpen
+              ? "flex-1 min-h-0 overflow-y-auto overscroll-none"
+              : "flex-1 min-h-0 overflow-y-auto overscroll-none lg:overflow-visible"
+          }
+        >
+          <div
+            className={
+              splitOpen
+                ? "max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-6 space-y-5"
+                : "max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-0 pb-4 lg:pb-36 space-y-5"
+            }
+          >
       {/* Header: Title Date Picker / All-Dates + Mode Switcher & Type Filter Dropdown + Search */}
       <header
         className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] space-y-2.5"
@@ -1955,6 +2101,30 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   </div>
                 );
               })()}
+
+              {/* Desktop Split Inspector Toggle (next to Display Mode) */}
+              <button
+                type="button"
+                onClick={() => setSplitOpen((v) => !v)}
+                title={splitOpen ? "Hide inspector" : "Show inspector"}
+                aria-label={splitOpen ? "Hide inspector" : "Show inspector"}
+                aria-pressed={splitOpen}
+                className="hidden lg:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: splitOpen
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: splitOpen
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: splitOpen
+                    ? "var(--accent)"
+                    : "var(--text-secondary)",
+                }}
+              >
+                <PanelRight className="w-3.5 h-3.5" />
+                <span>Inspector</span>
+              </button>
 
               {/* Restyled Kanso Type Filter Popover */}
               {(() => {
@@ -2388,17 +2558,45 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         </div>
       </div>
 
-      {/* Docked Mobile Input Bar (above bottom nav) · Floating Desktop Input Bar */}
-      <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 lg:border-t-0 lg:bg-transparent lg:fixed lg:bottom-4 lg:left-60 lg:right-0 lg:z-20 lg:px-6 lg:py-0 lg:pointer-events-none">
-        <div className="max-w-6xl mx-auto lg:pointer-events-auto">
+      {/* Docked Mobile Input Bar · Docked/Floating Desktop Input Bar + Dual-Row Composer */}
+      <div
+        className={
+          splitOpen
+            ? "shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 lg:px-8 lg:py-3"
+            : "shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 lg:border-t-0 lg:bg-transparent lg:fixed lg:bottom-4 lg:left-60 lg:right-0 lg:z-20 lg:px-6 lg:py-0 lg:pointer-events-none"
+        }
+      >
+        <div
+          className={
+            splitOpen
+              ? "max-w-5xl mx-auto"
+              : "max-w-6xl mx-auto lg:pointer-events-auto"
+          }
+        >
           <NlpInputBar
             placeholder='Add to timeline (type "/" for /task, /log, /note, /event, /timeblock)...'
             onSubmit={(raw) => {
+              const trimmedDetails = composerDetails.trim();
+              const extra: Partial<Entry> = {};
+              if (trimmedDetails) {
+                extra.content = plainTextToParagraphHtml(trimmedDetails);
+              }
+              if (composerAchievement) {
+                extra.isAchievement = true;
+              }
               const created = addTimelineEntry(
                 composerType,
                 raw,
                 selectedDateKey,
+                extra,
               );
+              if (created) {
+                setComposerDetails("");
+                setComposerAchievement(false);
+                if (secondaryInputRef.current) {
+                  secondaryInputRef.current.style.height = "auto";
+                }
+              }
               return Boolean(created);
             }}
             baseDateKey={selectedDateKey}
@@ -2409,9 +2607,120 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               value: composerType,
               onChange: setComposerType,
             }}
+            secondaryInputRef={secondaryInputRef}
+            composerFooterSlot={({ hasText, activeType, submit }) => {
+              const revealed =
+                hasText ||
+                composerDetails.length > 0 ||
+                composerAchievement;
+              if (!revealed) return null;
+              const promptCfg =
+                COMPOSER_DETAIL_PROMPTS[activeType ?? composerType] ??
+                COMPOSER_DETAIL_PROMPTS.log;
+              const PromptIcon = promptCfg.icon;
+              return (
+                <div
+                  className="flex items-start gap-2 pt-1.5 border-t"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <PromptIcon
+                    className="w-3.5 h-3.5 shrink-0 ml-1 mt-1.5"
+                    style={{ color: promptCfg.colorVar }}
+                  />
+                  <textarea
+                    ref={secondaryInputRef}
+                    rows={1}
+                    value={composerDetails}
+                    onChange={(e) => setComposerDetails(e.target.value)}
+                    onInput={(e) => {
+                      const el = e.currentTarget;
+                      el.style.height = "auto";
+                      el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        submit();
+                      }
+                    }}
+                    placeholder={promptCfg.placeholder}
+                    aria-label="Entry body details"
+                    className="flex-1 min-w-0 bg-transparent text-xs outline-none placeholder:opacity-55 py-1 resize-none leading-relaxed max-h-24 overflow-y-auto"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setComposerAchievement((v) => !v)}
+                    aria-pressed={composerAchievement}
+                    title={
+                      composerAchievement
+                        ? "Marked as Achievement"
+                        : "Mark as Achievement"
+                    }
+                    className="h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer mt-0.5"
+                    style={{
+                      backgroundColor: composerAchievement
+                        ? "rgba(217, 119, 6, 0.14)"
+                        : "transparent",
+                      borderColor: composerAchievement
+                        ? "var(--warning)"
+                        : "var(--border-subtle)",
+                      color: composerAchievement
+                        ? "var(--warning)"
+                        : "var(--text-muted)",
+                    }}
+                  >
+                    <Trophy className="w-3 h-3 shrink-0" />
+                    <span className="hidden sm:inline">Achievement</span>
+                  </button>
+                </div>
+              );
+            }}
           />
         </div>
       </div>
+      </div>
+
+      {/* Desktop Right-Side Split-Pane Inspector */}
+      {splitOpen && (
+        <aside
+          className="hidden lg:flex lg:flex-col w-80 xl:w-[400px] shrink-0 border-l overflow-hidden"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {selectedEntry ? (
+            <TimelineInspector
+              key={selectedEntry.id}
+              entry={selectedEntry}
+              allTags={availableTags}
+              onClose={() => setSelectedEntryId(null)}
+              onSelectEntry={(id) => setSelectedEntryId(id)}
+              onOpenModal={openEntryModal}
+              onOpenTimestamps={onOpenTimestamps}
+              onJumpToBookLocation={onJumpToBookLocation}
+              onJumpToListItem={onJumpToListItem}
+            />
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2">
+              <Layers
+                className="w-7 h-7 opacity-40"
+                style={{ color: "var(--accent)" }}
+              />
+              <p
+                className="text-xs font-medium"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Select an entry to inspect
+              </p>
+              <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                Edit title, type, timestamps, tags, lists, achievement status, or notes without leaving your timeline.
+              </p>
+            </div>
+          )}
+        </aside>
+      )}
     </div>
   );
 };
