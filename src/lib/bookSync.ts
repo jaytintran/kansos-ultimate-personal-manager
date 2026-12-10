@@ -723,7 +723,7 @@ function getBookMimeType(format: BookRecord["format"]): string {
   }
 }
 
-function assertConfigured(config: BookSyncConfig): {
+export function assertConfigured(config: BookSyncConfig): {
   baseUrl: string;
   token: string;
 } {
@@ -740,7 +740,7 @@ function assertConfigured(config: BookSyncConfig): {
   return { baseUrl, token };
 }
 
-function assertNotAborted(signal?: AbortSignal): void {
+export function assertNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new DOMException("Sync cancelled by user.", "AbortError");
   }
@@ -760,7 +760,7 @@ interface NativeXhrAdapter {
  * which corrupts binary `Blob` / `Uint8Array` / `ArrayBuffer` bodies via TextDecoder/JSON.
  * Bypass via Capacitor's saved unpatched WebView primitives when present.
  */
-function nativeFetch(
+export function nativeFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
@@ -828,7 +828,7 @@ function createNativeXhr(): NativeXhrAdapter {
   };
 }
 
-async function computeStringHash(text: string): Promise<string> {
+export async function computeStringHash(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
@@ -875,7 +875,7 @@ async function readStreamBytes(
   return merged;
 }
 
-async function compressManifestJson(jsonText: string): Promise<{
+export async function compressManifestJson(jsonText: string): Promise<{
   body: Blob;
   contentType: string;
 }> {
@@ -908,7 +908,7 @@ async function compressManifestJson(jsonText: string): Promise<{
   };
 }
 
-async function decodeManifestResponse(res: Response): Promise<string> {
+export async function decodeManifestResponse(res: Response): Promise<string> {
   const buf = await res.arrayBuffer();
   const bytes = new Uint8Array(buf);
   if (bytes.byteLength === 0) {
@@ -1095,7 +1095,7 @@ async function saveR2Manifest(
   }
 }
 
-interface PresignRequestItem {
+export interface PresignRequestItem {
   target: "file" | "cover";
   key: string;
   method: "PUT" | "GET";
@@ -1104,7 +1104,7 @@ interface PresignRequestItem {
 
 const PRESIGN_BATCH_LIMIT = 80;
 
-async function requestPresignedUrlsBatch(
+export async function requestPresignedUrlsBatch(
   config: BookSyncConfig,
   items: PresignRequestItem[],
   signal?: AbortSignal,
@@ -1141,7 +1141,7 @@ async function requestPresignedUrlsBatch(
   return urls;
 }
 
-function uploadBinaryWithProgress(
+export function uploadBinaryWithProgress(
   url: string,
   token: string | null,
   data: ArrayBuffer | Uint8Array,
@@ -1232,7 +1232,7 @@ function uploadBinaryWithProgress(
   });
 }
 
-function downloadBinaryWithProgress(
+export function downloadBinaryWithProgress(
   url: string,
   token: string | null,
   expectedSize: number,
@@ -1322,7 +1322,7 @@ const MULTIPART_THRESHOLD_BYTES = 16 * 1024 * 1024;
 const MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024;
 const MULTIPART_PART_CONCURRENCY = 3;
 
-async function uploadBookMultipartDirect(
+export async function uploadBookMultipartDirect(
   config: BookSyncConfig,
   fileHash: string,
   buffer: ArrayBuffer,
@@ -1445,7 +1445,7 @@ async function uploadBookMultipartDirect(
   }
 }
 
-async function putCoverToR2(
+export async function putCoverToR2(
   config: BookSyncConfig,
   coverKey: string,
   coverDataUrl: string,
@@ -1482,7 +1482,7 @@ async function putCoverToR2(
   }
 }
 
-async function getCoverFromR2(
+export async function getCoverFromR2(
   config: BookSyncConfig,
   coverKey: string,
   signal?: AbortSignal,
@@ -1507,7 +1507,7 @@ async function getCoverFromR2(
   return text.startsWith("data:") ? text : null;
 }
 
-async function deleteObjectFromR2(
+export async function deleteObjectFromR2(
   config: BookSyncConfig,
   path: string,
 ): Promise<void> {
@@ -1531,7 +1531,7 @@ const COVER_UPLOAD_CONCURRENCY_DIRECT = 12;
 const COVER_DOWNLOAD_CONCURRENCY_DIRECT = 10;
 const MANIFEST_CHECKPOINT_INTERVAL = 15;
 
-async function runWithConcurrency<T>(
+export async function runWithConcurrency<T>(
   items: T[],
   concurrency: number,
   signal: AbortSignal | undefined,

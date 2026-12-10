@@ -10,6 +10,7 @@ import {
   Clock,
   Equal,
   FolderKanban,
+  Headphones,
   LayoutGrid,
   Link2,
   ListMusic,
@@ -20,6 +21,8 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { resolveAudioPlaybackUrl } from "../../lib/audioFileLoader";
+import { emitDomainJump } from "../../lib/crossViewBacklinks";
 import {
   StackSlot,
   StreamItem,
@@ -28,10 +31,15 @@ import {
   StreamSizingMode,
   StreamViewMode,
 } from "../../types";
+import type { AudioTrackRecord } from "../../types/audio";
 import {
   isAndroidCapacitor,
   reportAndroidBackgroundPauseNotice,
 } from "../../utils/androidSaf";
+import {
+  findMatchedAudioTrack,
+  isAudioStreamItem,
+} from "../../utils/streamerAudio";
 import {
   formatMediaTimestamp,
   getYouTubeWatchUrl,
@@ -47,6 +55,7 @@ import {
   STREAM_SLOT_PAYLOAD_MIME,
   StreamSlotDropHover,
 } from "../../utils/streamerSlotDrag";
+import { AudioArtwork } from "../audio/AudioArtwork";
 import { StreamCardContextMenu } from "./StreamCardContextMenu";
 import { StreamSlotCard } from "./StreamSlotCard";
 
@@ -130,6 +139,14 @@ interface StreamerTabCanvasProps {
     targetTabKey: string,
   ) => void;
   onCanvasInteract?: () => void;
+  audioTracks?: AudioTrackRecord[];
+  audioTrackById?: Map<string, AudioTrackRecord>;
+  availableAudioTrackIds?: Set<string>;
+  canPullCloudAudio?: boolean;
+  downloadingAudioIds?: Set<string>;
+  onPullAudioStream?: (stream: StreamItem) => void;
+  onRelinkAudioStream?: (stream: StreamItem) => void;
+  onOpenAddSourceModal?: () => void;
 }
 
 function resolveGridColumns(
@@ -213,6 +230,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   onTouchSlotDragMove,
   onTouchDropSlotToTab,
   onCanvasInteract,
+  audioTracks = [],
+  audioTrackById,
+  availableAudioTrackIds,
+  canPullCloudAudio = false,
+  downloadingAudioIds,
+  onPullAudioStream,
+  onRelinkAudioStream,
+  onOpenAddSourceModal,
 }) => {
   const onCanvasInteractRef = useRef(onCanvasInteract);
   onCanvasInteractRef.current = onCanvasInteract;
@@ -278,6 +303,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const [isVaultDragOverCanvas, setIsVaultDragOverCanvas] = useState(false);
 
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+  const audioMetaSeekedRef = useRef<Set<string>>(new Set());
+  const resolvedAudioCacheRef = useRef<
+    Record<string, { key: string; url: string; revoke: () => void }>
+  >({});
+  const [resolvedAudioUrlMap, setResolvedAudioUrlMap] = useState<
+    Record<string, string>
+  >({});
   const pausedSlotIdsRef = useRef<string[]>([]);
   const handshakeTimersRef = useRef<Record<string, number[]>>({});
   const allPausedRef = useRef(allPaused);
@@ -425,6 +458,13 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       const shouldMute =
         viewMutedRef.current || slot.muted || effectiveVol === 0;
 
+      const audioEl = audioRefs.current[slot.slotId] || null;
+      if (audioEl) {
+        audioEl.volume = Math.max(0, Math.min(1, effectiveVol / 100));
+        audioEl.muted = shouldMute;
+        audioEl.playbackRate = slot.playbackRate ?? 1;
+      }
+
       if (!iframe) return;
       if (shouldMute) {
         sendYouTubeCommand(iframe, "mute", [], slot.slotId);
@@ -436,32 +476,169 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [],
   );
 
-  const controlSlotPlay = useCallback((slot: StackSlot) => {
-    const iframe = iframeRefs.current[slot.slotId] || null;
-    sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
-  }, []);
+  const controlSlotPlay = useCallback(
+    (slot: StackSlot) => {
+      const audioEl = audioRefs.current[slot.slotId] || null;
+      if (audioEl) {
+        applySlotAudio(slot, null, sleepFadeRef.current);
+        audioEl.playbackRate = slot.playbackRate ?? 1;
+        void audioEl.play().catch(() => {});
+        return;
+      }
+      const iframe = iframeRefs.current[slot.slotId] || null;
+      sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
+    },
+    [applySlotAudio],
+  );
 
   const controlSlotPause = useCallback((slotId: string) => {
+    const audioEl = audioRefs.current[slotId] || null;
+    if (audioEl) {
+      audioEl.pause();
+      return;
+    }
     const iframe = iframeRefs.current[slotId] || null;
     sendYouTubeCommand(iframe, "pauseVideo", [], slotId);
   }, []);
 
   const controlSlotSeek = useCallback((slotId: string, seconds: number) => {
     const safeSeconds = Math.max(0, seconds);
+    const audioEl = audioRefs.current[slotId] || null;
+    if (audioEl) {
+      const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : Infinity;
+      audioEl.currentTime = Math.min(dur, safeSeconds);
+      return;
+    }
     const iframe = iframeRefs.current[slotId] || null;
     sendYouTubeCommand(iframe, "seekTo", [safeSeconds, true], slotId);
   }, []);
 
   const controlSlotMute = useCallback((slotId: string) => {
+    const audioEl = audioRefs.current[slotId] || null;
+    if (audioEl) {
+      audioEl.muted = true;
+      return;
+    }
     const iframe = iframeRefs.current[slotId] || null;
     sendYouTubeCommand(iframe, "mute", [], slotId);
   }, []);
 
-  // Re-sync volume/mute commands whenever slot volumes, mutes, masterVolume, viewMuted, or fade changes
+  // Resolve and cache local playback URLs for audio StreamItems
+  useEffect(() => {
+    let cancelled = false;
+    const desired = new Map<
+      string,
+      { key: string; track: AudioTrackRecord }
+    >();
+
+    for (const slot of activeSlots) {
+      const stream = streamById.get(slot.streamId);
+      if (!stream || !isAudioStreamItem(stream)) continue;
+      const matched = findMatchedAudioTrack(
+        stream,
+        audioTracks,
+        audioTrackById,
+      );
+      if (!matched || !availableAudioTrackIds?.has(matched.id)) continue;
+      const key = `${slot.slotId}::${matched.id}::${matched.externalUri || matched.fileHash || ""}`;
+      desired.set(slot.slotId, { key, track: matched });
+    }
+
+    // Revoke stale URLs no longer desired
+    let urlMapChanged = false;
+    for (const slotId of Object.keys(resolvedAudioCacheRef.current)) {
+      const target = desired.get(slotId);
+      if (!target || resolvedAudioCacheRef.current[slotId].key !== target.key) {
+        try {
+          resolvedAudioCacheRef.current[slotId].revoke();
+        } catch {
+          // ignore
+        }
+        delete resolvedAudioCacheRef.current[slotId];
+        urlMapChanged = true;
+      }
+    }
+
+    const syncUrlState = () => {
+      const next: Record<string, string> = {};
+      for (const [sid, entry] of Object.entries(resolvedAudioCacheRef.current)) {
+        next[sid] = entry.url;
+      }
+      setResolvedAudioUrlMap((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (
+          prevKeys.length === nextKeys.length &&
+          nextKeys.every((k) => prev[k] === next[k])
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    if (urlMapChanged) {
+      syncUrlState();
+    }
+
+    for (const [slotId, target] of desired.entries()) {
+      const cached = resolvedAudioCacheRef.current[slotId];
+      if (cached && cached.key === target.key) continue;
+      void resolveAudioPlaybackUrl(target.track)
+        .then((res) => {
+          if (cancelled) {
+            try {
+              res.revoke();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          const prev = resolvedAudioCacheRef.current[slotId];
+          if (prev) {
+            try {
+              prev.revoke();
+            } catch {
+              // ignore
+            }
+          }
+          resolvedAudioCacheRef.current[slotId] = {
+            key: target.key,
+            url: res.url,
+            revoke: res.revoke,
+          };
+          syncUrlState();
+        })
+        .catch(() => {
+          // Missing binary will stay flagged as unavailable
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSlots, streamById, audioTracks, audioTrackById, availableAudioTrackIds]);
+
+  useEffect(() => {
+    const cacheRef = resolvedAudioCacheRef;
+    return () => {
+      for (const entry of Object.values(cacheRef.current)) {
+        try {
+          entry.revoke();
+        } catch {
+          // ignore
+        }
+      }
+      cacheRef.current = {};
+    };
+  }, []);
+
+  // Re-sync volume/mute commands whenever slot volumes, mutes, masterVolume, viewMuted, fade, or resolved audio URLs change
   useEffect(() => {
     for (const slot of activeSlots) {
       const iframe = iframeRefs.current[slot.slotId] || null;
-      if (iframe) {
+      const audioEl = audioRefs.current[slot.slotId] || null;
+      if (iframe || audioEl) {
         applySlotAudio(slot, iframe, sleepFadeMultiplier);
       }
     }
@@ -470,12 +647,17 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     masterVolume,
     viewMuted,
     sleepFadeMultiplier,
+    resolvedAudioUrlMap,
     applySlotAudio,
   ]);
 
-  // Re-sync YouTube playback speeds whenever slot.playbackRate changes
+  // Re-sync playback speeds whenever slot.playbackRate changes
   useEffect(() => {
     for (const slot of activeSlots) {
+      const audioEl = audioRefs.current[slot.slotId] || null;
+      if (audioEl) {
+        audioEl.playbackRate = slot.playbackRate ?? 1;
+      }
       const iframe = iframeRefs.current[slot.slotId] || null;
       if (iframe) {
         sendYouTubeCommand(
@@ -486,7 +668,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         );
       }
     }
-  }, [activeSlots]);
+  }, [activeSlots, resolvedAudioUrlMap]);
 
   // Apply YouTube quality hint ('tiny' in Low-Power mode, 'default' otherwise)
   useEffect(() => {
@@ -965,6 +1147,155 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
   }, [applySlotAudio, markIntentionalPause]);
+
+  // Native HTML5 <audio> element lifecycle handlers (matching YouTube event semantics)
+  const handleAudioLoadedMetadata = useCallback(
+    (slot: StackSlot, stream: StreamItem, el: HTMLAudioElement) => {
+      applySlotAudio(slot, null, sleepFadeRef.current);
+      const mountKey = `${slot.slotId}:${stream.audioTrackId || stream.id}`;
+      if (!audioMetaSeekedRef.current.has(mountKey)) {
+        audioMetaSeekedRef.current.add(mountKey);
+        const initialSec =
+          typeof stream.resumeSeconds === "number" && stream.resumeSeconds > 0
+            ? Math.floor(stream.resumeSeconds)
+            : typeof stream.startSeconds === "number" && stream.startSeconds > 0
+              ? Math.floor(stream.startSeconds)
+              : 0;
+        if (initialSec > 0 && Number.isFinite(el.duration) && el.duration > initialSec) {
+          el.currentTime = initialSec;
+        }
+      }
+      const dur = Number.isFinite(el.duration) ? el.duration : 0;
+      const cur = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+      latestProgressRef.current[slot.slotId] = { currentTime: cur, duration: dur };
+      setPlaybackProgress((prev) => ({
+        ...prev,
+        [slot.slotId]: { currentTime: cur, duration: dur },
+      }));
+    },
+    [applySlotAudio],
+  );
+
+  const handleAudioTimeUpdate = useCallback(
+    (slot: StackSlot, el: HTMLAudioElement) => {
+      const cur = Number.isFinite(el.currentTime) ? el.currentTime : 0;
+      const dur = Number.isFinite(el.duration) ? el.duration : 0;
+      pendingProgressRef.current[slot.slotId] = { currentTime: cur, duration: dur };
+      latestProgressRef.current[slot.slotId] = { currentTime: cur, duration: dur };
+
+      if (dur > 2700) {
+        const nowMs = Date.now();
+        const lastSaved = lastSavedResumeRef.current[slot.slotId];
+        const nearEnd = dur - cur <= 15;
+        if (nearEnd) {
+          if (!lastSaved || lastSaved.sec !== 0) {
+            lastSavedResumeRef.current[slot.slotId] = { atMs: nowMs, sec: 0 };
+            onUpdateStreamRef.current?.(slot.streamId, {
+              resumeSeconds: 0,
+              durationSeconds: Math.floor(dur),
+            });
+          }
+        } else if (cur > 15) {
+          const targetSec = Math.floor(cur);
+          const elapsedMs = lastSaved ? nowMs - lastSaved.atMs : Infinity;
+          const deltaSec = lastSaved ? Math.abs(targetSec - lastSaved.sec) : Infinity;
+          if (elapsedMs >= 12_000 || deltaSec >= 20) {
+            lastSavedResumeRef.current[slot.slotId] = { atMs: nowMs, sec: targetSec };
+            onUpdateStreamRef.current?.(slot.streamId, {
+              resumeSeconds: targetSec,
+              durationSeconds: Math.floor(dur),
+            });
+          }
+        }
+      }
+
+      const now = Date.now();
+      const lastCommit = lastProgressCommitAtRef.current[slot.slotId] || 0;
+      if (shouldThrottleProgressRef.current && now - lastCommit < 30_000) {
+        return;
+      }
+      lastProgressCommitAtRef.current[slot.slotId] = now;
+      delete pendingProgressRef.current[slot.slotId];
+
+      setPlaybackProgress((prev) => {
+        const existing = prev[slot.slotId];
+        if (existing && existing.currentTime === cur && existing.duration === dur) {
+          return prev;
+        }
+        return { ...prev, [slot.slotId]: { currentTime: cur, duration: dur } };
+      });
+    },
+    [],
+  );
+
+  const handleAudioPlayEvent = useCallback(
+    (slot: StackSlot) => {
+      playingIntentsRef.current.add(slot.slotId);
+      setAllPaused(false);
+      applySlotAudio(slot, null, sleepFadeRef.current);
+      setPlayerStates((prev) =>
+        prev[slot.slotId] === 1 ? prev : { ...prev, [slot.slotId]: 1 },
+      );
+    },
+    [applySlotAudio],
+  );
+
+  const handleAudioPauseEvent = useCallback((slot: StackSlot, el: HTMLAudioElement) => {
+    if (el.ended) return;
+    playingIntentsRef.current.delete(slot.slotId);
+    const prog = latestProgressRef.current[slot.slotId];
+    if (prog && prog.duration > 2700 && prog.currentTime > 15) {
+      const sec =
+        prog.duration - prog.currentTime <= 15 ? 0 : Math.floor(prog.currentTime);
+      lastSavedResumeRef.current[slot.slotId] = { atMs: Date.now(), sec };
+      onUpdateStreamRef.current?.(slot.streamId, {
+        resumeSeconds: sec,
+        durationSeconds: Math.floor(prog.duration),
+      });
+    }
+    setPlayerStates((prev) =>
+      prev[slot.slotId] === 2 ? prev : { ...prev, [slot.slotId]: 2 },
+    );
+  }, []);
+
+  const handleAudioEndedEvent = useCallback(
+    (slot: StackSlot, el: HTMLAudioElement) => {
+      const nextCount = (completedLoopsRef.current[slot.slotId] || 0) + 1;
+      completedLoopsRef.current = {
+        ...completedLoopsRef.current,
+        [slot.slotId]: nextCount,
+      };
+      setCompletedLoops((prev) => ({
+        ...prev,
+        [slot.slotId]: nextCount,
+      }));
+
+      if (slot.loopMode === "infinite" || nextCount < slot.loopCount) {
+        playingIntentsRef.current.add(slot.slotId);
+        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+        el.currentTime = 0;
+        applySlotAudio(slot, null, sleepFadeRef.current);
+        void el.play().catch(() => {});
+        setPlayerStates((prev) =>
+          prev[slot.slotId] === 1 ? prev : { ...prev, [slot.slotId]: 1 },
+        );
+      } else {
+        playingIntentsRef.current.delete(slot.slotId);
+        markIntentionalPause();
+        setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: true }));
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+        const prog = latestProgressRef.current[slot.slotId];
+        if (prog && prog.duration > 2700) {
+          lastSavedResumeRef.current[slot.slotId] = { atMs: Date.now(), sec: 0 };
+          onUpdateStreamRef.current?.(slot.streamId, {
+            resumeSeconds: 0,
+            durationSeconds: Math.floor(prog.duration),
+          });
+        }
+      }
+    },
+    [applySlotAudio, markIntentionalPause],
+  );
 
   // Register YouTube IFrame listener & initial audio state on iframe load
   const handleIframeLoad = useCallback(
@@ -1576,6 +1907,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     (slot: StackSlot, nextRate: number) => {
       onCanvasInteractRef.current?.();
       onUpdateSlot(slot.slotId, { playbackRate: nextRate });
+      const audioEl = audioRefs.current[slot.slotId] || null;
+      if (audioEl) {
+        audioEl.playbackRate = nextRate;
+      }
       const iframe = iframeRefs.current[slot.slotId] || null;
       if (iframe) {
         sendYouTubeCommand(iframe, "setPlaybackRate", [nextRate], slot.slotId);
@@ -1913,6 +2248,23 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           )}
 
           <div className="flex flex-wrap items-center justify-center gap-2">
+            {onOpenAddSourceModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCanvasInteractRef.current?.();
+                  onOpenAddSourceModal();
+                }}
+                className="h-9 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Stream or Import Audio</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onBrowseVault}
@@ -2014,6 +2366,10 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                 {recentVaultStreams.slice(0, 6).map((item) => {
                   const label = item.customLabel || item.title;
+                  const itemIsAudio = isAudioStreamItem(item);
+                  const matchedTrack = itemIsAudio
+                    ? findMatchedAudioTrack(item, audioTracks, audioTrackById)
+                    : null;
                   return (
                     <button
                       key={item.id}
@@ -2035,7 +2391,19 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                           borderColor: "var(--border-subtle)",
                         }}
                       >
-                        {item.thumbnailUrl ? (
+                        {itemIsAudio ? (
+                          <AudioArtwork
+                            title={label}
+                            artist={matchedTrack?.artist || item.channel || "Local Audio"}
+                            format={matchedTrack?.format || item.audioFormat || "mp3"}
+                            coverDataUrl={matchedTrack?.coverDataUrl ?? null}
+                            paletteIndex={matchedTrack?.coverPaletteIndex ?? 0}
+                            coverStyle={matchedTrack?.coverStyle}
+                            size="sm"
+                            aspect="video"
+                            className="w-full h-full !rounded-none !border-0"
+                          />
+                        ) : item.thumbnailUrl ? (
                           <img
                             src={item.thumbnailUrl}
                             alt=""
@@ -2058,7 +2426,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                           className="text-[10px] truncate"
                           style={{ color: "var(--text-muted)" }}
                         >
-                          {item.channel || "YouTube"}
+                          {item.channel || (itemIsAudio ? "Local Audio" : "YouTube")}
                         </div>
                       </div>
                       <Plus
@@ -2348,6 +2716,19 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 (sl) => sl.slotId === slot.slotId || sl.muted || sl.volume === 0,
               );
 
+            const isAudio = isAudioStreamItem(stream);
+            const matchedTrack = isAudio
+              ? findMatchedAudioTrack(stream, audioTracks, audioTrackById)
+              : null;
+            const audioAvailable = Boolean(
+              isAudio && matchedTrack && availableAudioTrackIds?.has(matchedTrack.id),
+            );
+            const downloadKey = matchedTrack?.id || stream.audioTrackId || stream.id;
+            const isPullingThisAudio = Boolean(
+              downloadingAudioIds?.has(downloadKey) ||
+                (stream.audioTrackId && downloadingAudioIds?.has(stream.audioTrackId)),
+            );
+
             return (
               <StreamSlotCard
                 key={slot.slotId}
@@ -2360,7 +2741,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 isDenseGrid={isDenseGrid}
                 isDesktopGridViewport={isDesktopGridViewport}
                 isFirstRow={visualIndex === 0}
-                isLastRow={visualIndex === activeSlots.length - 1}
+                isLastRow={visualIndex === activeSlots.length - 1 && !onOpenAddSourceModal}
                 isPlaying={isSlotPlaying}
                 currentTime={slotPlayback?.currentTime ?? 0}
                 duration={slotPlayback?.duration ?? 0}
@@ -2373,6 +2754,37 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 singleColDropAxis={singleColDropAxis}
                 canReorder={activeSlots.length > 1}
                 canDrag={true}
+                matchedAudioTrack={matchedTrack}
+                audioPlaybackUrl={resolvedAudioUrlMap[slot.slotId] ?? null}
+                isAudioFileAvailable={audioAvailable}
+                canPullCloudAudio={canPullCloudAudio}
+                isPullingAudio={isPullingThisAudio}
+                audioRef={(el) => {
+                  audioRefs.current[slot.slotId] = el;
+                }}
+                onAudioLoadedMetadata={(el) =>
+                  handleAudioLoadedMetadata(slot, stream, el)
+                }
+                onAudioTimeUpdate={(el) => handleAudioTimeUpdate(slot, el)}
+                onAudioPlay={() => handleAudioPlayEvent(slot)}
+                onAudioPause={(el) => handleAudioPauseEvent(slot, el)}
+                onAudioEnded={(el) => handleAudioEndedEvent(slot, el)}
+                onPullAudio={
+                  onPullAudioStream ? () => onPullAudioStream(stream) : undefined
+                }
+                onRelinkAudio={
+                  onRelinkAudioStream ? () => onRelinkAudioStream(stream) : undefined
+                }
+                onOpenInAudio={
+                  isAudio && (matchedTrack?.id || stream.audioTrackId)
+                    ? () =>
+                        emitDomainJump({
+                          sourceKind: "audio",
+                          sourceId: matchedTrack?.id || stream.audioTrackId || "",
+                          viewId: "audio",
+                        })
+                    : undefined
+                }
                 cardRef={(el) => {
                   if (el) slotElRefs.current.set(slot.slotId, el);
                   else slotElRefs.current.delete(slot.slotId);
@@ -2571,6 +2983,63 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               />
             );
           })}
+
+          {/* Interactive Ghost Add Card / Row across all layout modes */}
+          {onOpenAddSourceModal && (
+            viewMode === "table" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onCanvasInteractRef.current?.();
+                  onOpenAddSourceModal();
+                }}
+                style={{ order: activeSlots.length + 1 }}
+                className="px-3 py-2.5 rounded-b-[11px] border-t border-dashed border-[var(--border-subtle)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface-hover)]/45 flex items-center justify-center md:justify-start gap-2 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span>Add YouTube URL, Vault stream, or Import from Audio View</span>
+              </button>
+            ) : viewMode === "mixer" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onCanvasInteractRef.current?.();
+                  onOpenAddSourceModal();
+                }}
+                style={{ order: activeSlots.length + 1 }}
+                className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/45 hover:bg-[var(--bg-surface-hover)]/50 hover:border-[var(--accent)] p-3.5 flex items-center justify-center gap-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <span>Add channel · YouTube URL · Vault · Audio View</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  onCanvasInteractRef.current?.();
+                  onOpenAddSourceModal();
+                }}
+                style={{ order: activeSlots.length + 1 }}
+                className={`rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/40 hover:bg-[var(--bg-surface-hover)]/45 hover:border-[var(--accent)] flex flex-col items-center justify-center text-center gap-2 p-4 transition-colors cursor-pointer group ${
+                  viewMode === "tiles" || isDenseGrid
+                    ? "min-h-[148px]"
+                    : "min-h-[200px]"
+                }`}
+              >
+                <div className="w-9 h-9 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] group-hover:border-[var(--accent)] flex items-center justify-center text-[var(--accent)] transition-colors">
+                  <Plus className="w-4 h-4" />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                    Add Stream
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    YouTube URL · Vault · Audio View
+                  </div>
+                </div>
+              </button>
+            )
+          )}
         </div>
       )}
 
@@ -2600,6 +3069,13 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               (sl) =>
                 sl.slotId === targetSlot.slotId || sl.muted || sl.volume === 0,
             );
+          const targetIsAudio = isAudioStreamItem(targetStream);
+          const targetMatchedTrack = targetIsAudio
+            ? findMatchedAudioTrack(targetStream, audioTracks, audioTrackById)
+            : null;
+          const targetAudioMissing =
+            targetIsAudio &&
+            (!targetMatchedTrack || !availableAudioTrackIds?.has(targetMatchedTrack.id));
 
           return (
             <StreamCardContextMenu
@@ -2613,6 +3089,27 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               isAlreadySoloed={isAlreadySoloed}
               completedLoops={completedLoops[targetSlot.slotId] || 0}
               loopTargetReached={Boolean(loopDoneMap[targetSlot.slotId])}
+              isAudioMissing={targetAudioMissing}
+              canPullCloudAudio={canPullCloudAudio}
+              onPullAudio={
+                onPullAudioStream ? () => onPullAudioStream(targetStream) : undefined
+              }
+              onRelinkAudio={
+                onRelinkAudioStream
+                  ? () => onRelinkAudioStream(targetStream)
+                  : undefined
+              }
+              onOpenInAudio={
+                targetIsAudio && (targetMatchedTrack?.id || targetStream.audioTrackId)
+                  ? () =>
+                      emitDomainJump({
+                        sourceKind: "audio",
+                        sourceId:
+                          targetMatchedTrack?.id || targetStream.audioTrackId || "",
+                        viewId: "audio",
+                      })
+                  : undefined
+              }
               onClose={() => setCardContextMenu(null)}
               onTogglePlayPause={() => handleToggleCardPlayPause(targetSlot)}
               onToggleMute={() => handleToggleCardMute(targetSlot)}

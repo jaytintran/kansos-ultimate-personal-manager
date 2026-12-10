@@ -1,11 +1,13 @@
 import {
   AlertTriangle,
   Check,
+  CloudDownload,
   ExternalLink,
   FileUp,
   Folder,
   Link2,
   ListMusic,
+  Loader2,
   Plus,
   Trash2,
   X,
@@ -44,6 +46,8 @@ import { AudioArtwork } from "./AudioArtwork";
 interface AudioMetadataDrawerProps {
   track: AudioTrackRecord;
   isMissing?: boolean;
+  canDownloadCloudAudio?: boolean;
+  isDownloading?: boolean;
   folders: AudioFolderRecord[];
   playlists: AudioPlaylistRecord[];
   existingTags: string[];
@@ -52,6 +56,7 @@ interface AudioMetadataDrawerProps {
     selectedPlaylistIds: string[],
   ) => void;
   onReplaceFile: (trackId: string, file: File) => Promise<void>;
+  onDownloadTrack?: (track: AudioTrackRecord) => void;
   onRelinkTrack?: (track: AudioTrackRecord) => void;
   onDelete: (trackId: string) => void;
   onCreateFolder: (name: string) => AudioFolderRecord;
@@ -74,11 +79,14 @@ function splitAudioFileName(
 export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
   track,
   isMissing = false,
+  canDownloadCloudAudio = false,
+  isDownloading = false,
   folders,
   playlists,
   existingTags,
   onSave,
   onReplaceFile,
+  onDownloadTrack,
   onRelinkTrack,
   onDelete,
   onCreateFolder,
@@ -299,7 +307,7 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                     <span>File link missing on device</span>
                   </p>
                 )}
-                <div className="pt-0.5">
+                <div className="pt-0.5 flex flex-wrap items-center gap-1.5">
                   <input
                     ref={replaceFileInputRef}
                     type="file"
@@ -317,6 +325,26 @@ export const AudioMetadataDrawer: React.FC<AudioMetadataDrawerProps> = ({
                     }}
                     className="hidden"
                   />
+                  {isMissing && onDownloadTrack && (
+                    <button
+                      type="button"
+                      disabled={!canDownloadCloudAudio || isDownloading}
+                      onClick={() => onDownloadTrack(track)}
+                      title={
+                        canDownloadCloudAudio
+                          ? "Pull audio file from Cloudflare R2"
+                          : "R2 Audio Sync unavailable (configure R2 or disable GitHub Gist Sync)"
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded-md border border-[var(--accent)]/40 bg-[var(--bg-accent-subtle)] text-[var(--accent)] hover:bg-[var(--accent)]/15 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isDownloading ? (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      ) : (
+                        <CloudDownload className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>{isDownloading ? "Pulling…" : "Pull from R2"}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={isReplacingFile}

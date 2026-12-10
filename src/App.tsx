@@ -51,6 +51,7 @@ import {
   ContextMenuState,
   UniversalContextMenu,
 } from "./components/UniversalContextMenu";
+import { AudioSyncProvider } from "./context/AudioSyncContext";
 import { BookSyncProvider } from "./context/BookSyncContext";
 import { EditorWikiLinkProvider } from "./context/EditorWikiLinkContext";
 import {
@@ -4221,7 +4222,9 @@ export default function App() {
   return (
     <WorkspaceProvider>
       <BookSyncProvider>
-        <KansoShell />
+        <AudioSyncProvider>
+          <KansoShell />
+        </AudioSyncProvider>
       </BookSyncProvider>
     </WorkspaceProvider>
   );

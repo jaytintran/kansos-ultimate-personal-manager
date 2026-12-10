@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import {
   Bookmark,
   FolderKanban,
+  Headphones,
   LayoutGrid,
   Library,
   Link2,
@@ -19,6 +20,7 @@ import {
   Plus,
   SlidersHorizontal,
 } from "lucide-react";
+import { AudioArtwork } from "../components/audio/AudioArtwork";
 import { StreamEditorDrawer } from "../components/streamer/StreamEditorDrawer";
 import { StreamQuickEditModal } from "../components/streamer/StreamQuickEditModal";
 import {
@@ -27,6 +29,8 @@ import {
   MIN_STREAMER_SIDEBAR_WIDTH,
   StreamerLeftSidebar,
 } from "../components/streamer/StreamerLeftSidebar";
+import { StreamerAddSourceModal } from "../components/streamer/StreamerAddSourceModal";
+import { StreamerAudioPickerModal } from "../components/streamer/StreamerAudioPickerModal";
 import {
   StreamerTabCanvas,
   TabPlaybackController,
@@ -39,7 +43,15 @@ import {
 } from "../components/streamer/StreamerTopBar";
 import { StreamerTransportBar } from "../components/streamer/StreamerTransportBar";
 import { StreamVaultView } from "../components/streamer/StreamVaultView";
+import { useAudioSync } from "../context/AudioSyncContext";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { AUDIO_ACCEPT_STRING } from "../lib/audioFormatters";
+import {
+  detectAudioFormat,
+  extractAudioMetadataFromAndroidUri,
+  extractAudioMetadataFromBuffer,
+} from "../lib/audioMetadata";
+import { audioDb } from "../lib/db";
 import {
   consumePendingDomainJump,
   DOMAIN_JUMP_EVENT,
@@ -53,9 +65,11 @@ import {
   StreamSizingMode,
   StreamViewMode,
 } from "../types";
+import type { AudioTrackRecord } from "../types/audio";
 import {
   cancelNativeSleepTimer,
   isAndroidCapacitor,
+  pickAndroidAudioDocuments,
   setNativeSleepTimer,
   subscribeAndroidMediaControls,
   subscribeNativeSleepTimer,
@@ -64,6 +78,12 @@ import {
   useAndroidPowerPrefs,
 } from "../utils/androidSaf";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
+import {
+  buildAudioDownloadTargetForStream,
+  findMatchedAudioTrack,
+  getAvailableAudioTrackIds,
+  isAudioStreamItem,
+} from "../utils/streamerAudio";
 import {
   loadStreamerLocalTabLayouts,
   resolveStreamerTabLocalLayout,
@@ -179,10 +199,24 @@ export const StreamerView = forwardRef<
     updateStreamPreset,
     reorderStreamPlaylistRow,
     deleteStreamPreset,
+    addAudioTrack,
+    updateAudioTrack,
+    importAudioTracksToStreamer,
     pushToast,
   } = useWorkspace();
 
+  const {
+    isConfigured: isAudioSyncConfigured,
+    isGistDisabled: isAudioGistDisabled,
+    syncBusy: audioSyncBusy,
+    downloadingTrackIds,
+    downloadAudioTrack,
+  } = useAudioSync();
+
   const { streams, streamPresets, streamerState } = workspace;
+  const audioTracks = workspace.audioTracks ?? [];
+  const audioFolders = workspace.audioFolders ?? [];
+  const audioPlaylists = workspace.audioPlaylists ?? [];
   const streamFolders = workspace.streamFolders ?? [];
   const streamPlaylistFolders = workspace.streamPlaylistFolders ?? [];
   const streamTopicIcons = workspace.streamTopicIcons ?? {};
@@ -503,6 +537,272 @@ export const StreamerView = forwardRef<
 
   const [emptyQuickUrl, setEmptyQuickUrl] = useState("");
   const [emptyAddingUrl, setEmptyAddingUrl] = useState(false);
+
+  const [addSourceModalOpen, setAddSourceModalOpen] = useState(false);
+  const [audioPickerOpen, setAudioPickerOpen] = useState(false);
+  const [audioPickerDefaultAddToGrid, setAudioPickerDefaultAddToGrid] =
+    useState(true);
+  const [availableAudioTrackIds, setAvailableAudioTrackIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const relinkStreamTargetRef = useRef<StreamItem | null>(null);
+  const relinkAudioInputRef = useRef<HTMLInputElement | null>(null);
+
+  const canPullCloudAudio = isAudioSyncConfigured && !isAudioGistDisabled;
+
+  const audioTrackById = useMemo(() => {
+    const map = new Map<string, AudioTrackRecord>();
+    for (const tr of audioTracks) map.set(tr.id, tr);
+    return map;
+  }, [audioTracks]);
+
+  const existingAudioStreamTrackIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of streams) {
+      if (isAudioStreamItem(s) && s.audioTrackId) {
+        ids.add(s.audioTrackId);
+      }
+    }
+    return ids;
+  }, [streams]);
+
+  const refreshAvailableAudioTracks = useCallback(async () => {
+    const available = await getAvailableAudioTrackIds(audioTracks);
+    setAvailableAudioTrackIds(available);
+  }, [audioTracks]);
+
+  useEffect(() => {
+    void refreshAvailableAudioTracks();
+  }, [refreshAvailableAudioTracks, audioSyncBusy, downloadingTrackIds]);
+
+  const handlePullAudioStream = useCallback(
+    async (stream: StreamItem) => {
+      if (!isAudioStreamItem(stream)) return;
+      if (isAudioGistDisabled) {
+        pushToast(
+          "Audio R2 Pull is disabled while GitHub Gist Sync is active.",
+          "neutral",
+        );
+        return;
+      }
+      const matched = findMatchedAudioTrack(stream, audioTracks, audioTrackById);
+      const target = buildAudioDownloadTargetForStream(stream, matched);
+      const ok = await downloadAudioTrack(target);
+      if (ok) {
+        await refreshAvailableAudioTracks();
+      }
+    },
+    [
+      isAudioGistDisabled,
+      audioTracks,
+      audioTrackById,
+      downloadAudioTrack,
+      refreshAvailableAudioTracks,
+      pushToast,
+    ],
+  );
+
+  const handleRelinkAudioStream = useCallback(
+    async (stream: StreamItem) => {
+      if (!isAudioStreamItem(stream)) return;
+      if (!isAndroidApp) {
+        relinkStreamTargetRef.current = stream;
+        relinkAudioInputRef.current?.click();
+        return;
+      }
+      try {
+        const picked = await pickAndroidAudioDocuments(false);
+        if (picked.cancelled || picked.files.length === 0) return;
+        const file = picked.files[0];
+        const { metadata: meta } = await extractAudioMetadataFromAndroidUri(
+          file.uri,
+          file.name,
+          file.mimeType,
+          file.size,
+        );
+        const matched = findMatchedAudioTrack(stream, audioTracks, audioTrackById);
+        let trackId = matched?.id || stream.audioTrackId || "";
+        if (matched) {
+          await audioDb.deleteAudioFile(matched.id).catch(() => undefined);
+          updateAudioTrack(matched.id, {
+            format: meta.format,
+            mimeType: meta.mimeType,
+            fileName: meta.fileName,
+            fileSize: meta.fileSize,
+            fileHash: meta.fileHash,
+            durationSeconds: meta.durationSeconds || matched.durationSeconds,
+            waveformPeaks: meta.waveformPeaks,
+            storageMode: "android-uri",
+            externalUri: file.uri,
+          });
+        } else {
+          const created = addAudioTrack({
+            id: trackId || undefined,
+            format: meta.format,
+            mimeType: meta.mimeType,
+            fileName: meta.fileName,
+            fileSize: meta.fileSize,
+            fileHash: meta.fileHash,
+            title: stream.customLabel || stream.title || meta.title,
+            artist: stream.channel || meta.artist,
+            album: meta.album,
+            trackNumber: meta.trackNumber,
+            year: meta.year,
+            genre: meta.genre,
+            durationSeconds: meta.durationSeconds || stream.durationSeconds || 0,
+            currentPositionSeconds: 0,
+            waveformPeaks: meta.waveformPeaks,
+            playCount: 0,
+            lastPlayedAt: null,
+            tags: stream.tags ?? [],
+            coverDataUrl: meta.coverDataUrl,
+            coverPaletteIndex: Math.floor(Math.random() * 8),
+            storageMode: "android-uri",
+            externalUri: file.uri,
+          });
+          trackId = created.id;
+        }
+        updateStream(stream.id, {
+          sourceType: "audio",
+          audioTrackId: trackId,
+          audioFileHash: meta.fileHash,
+          audioFileName: meta.fileName,
+          audioFormat: meta.format,
+          durationSeconds: meta.durationSeconds || stream.durationSeconds,
+        });
+        setAvailableAudioTrackIds((prev) => {
+          const next = new Set(prev);
+          next.add(trackId);
+          return next;
+        });
+        pushToast(`Relinked "${stream.customLabel || stream.title}"`, "success");
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? err.message : "Failed to relink audio file",
+          "error",
+        );
+      }
+    },
+    [
+      isAndroidApp,
+      audioTracks,
+      audioTrackById,
+      updateAudioTrack,
+      addAudioTrack,
+      updateStream,
+      pushToast,
+    ],
+  );
+
+  const handleRelinkDesktopFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      const targetStream = relinkStreamTargetRef.current;
+      relinkStreamTargetRef.current = null;
+      e.target.value = "";
+      if (!file || !targetStream) return;
+
+      const fmt = detectAudioFormat(file.name, file.type);
+      if (!fmt) {
+        pushToast("Unsupported audio file format", "error");
+        return;
+      }
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const meta = await extractAudioMetadataFromBuffer(
+          buffer,
+          file.name,
+          file.type,
+          file.size,
+        );
+        const matched = findMatchedAudioTrack(
+          targetStream,
+          audioTracks,
+          audioTrackById,
+        );
+        let trackId = matched?.id || targetStream.audioTrackId || "";
+        if (!trackId) {
+          trackId =
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : `aud_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        }
+
+        await audioDb.saveAudioFile(
+          trackId,
+          buffer,
+          meta.mimeType,
+          meta.fileHash,
+        );
+
+        if (matched) {
+          updateAudioTrack(matched.id, {
+            format: meta.format,
+            mimeType: meta.mimeType,
+            fileName: meta.fileName,
+            fileSize: meta.fileSize,
+            fileHash: meta.fileHash,
+            durationSeconds: meta.durationSeconds || matched.durationSeconds,
+            waveformPeaks: meta.waveformPeaks,
+            storageMode: "indexeddb",
+            externalUri: undefined,
+          });
+        } else {
+          addAudioTrack({
+            id: trackId,
+            format: meta.format,
+            mimeType: meta.mimeType,
+            fileName: meta.fileName,
+            fileSize: meta.fileSize,
+            fileHash: meta.fileHash,
+            title: targetStream.customLabel || targetStream.title || meta.title,
+            artist: targetStream.channel || meta.artist,
+            album: meta.album,
+            trackNumber: meta.trackNumber,
+            year: meta.year,
+            genre: meta.genre,
+            durationSeconds:
+              meta.durationSeconds || targetStream.durationSeconds || 0,
+            currentPositionSeconds: 0,
+            waveformPeaks: meta.waveformPeaks,
+            playCount: 0,
+            lastPlayedAt: null,
+            tags: targetStream.tags ?? [],
+            coverDataUrl: meta.coverDataUrl,
+            coverPaletteIndex: Math.floor(Math.random() * 8),
+            storageMode: "indexeddb",
+          });
+        }
+
+        updateStream(targetStream.id, {
+          sourceType: "audio",
+          audioTrackId: trackId,
+          audioFileHash: meta.fileHash,
+          audioFileName: meta.fileName,
+          audioFormat: meta.format,
+          durationSeconds:
+            meta.durationSeconds || targetStream.durationSeconds,
+        });
+
+        setAvailableAudioTrackIds((prev) => {
+          const next = new Set(prev);
+          next.add(trackId);
+          return next;
+        });
+        pushToast(
+          `Relinked "${targetStream.customLabel || targetStream.title}"`,
+          "success",
+        );
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? err.message : "Failed to relink audio file",
+          "error",
+        );
+      }
+    },
+    [audioTracks, audioTrackById, updateAudioTrack, addAudioTrack, updateStream, pushToast],
+  );
 
   const firstSortedPlaylist = useMemo(() => {
     if (streamPresets.length === 0) return null;
@@ -1364,6 +1664,10 @@ export const StreamerView = forwardRef<
         activeCount={activeTabSlots.length}
         vaultCount={streams.length}
         onQuickAddUrl={handleQuickAddUrl}
+        onOpenAudioPicker={() => {
+          setAudioPickerDefaultAddToGrid(true);
+          setAudioPickerOpen(true);
+        }}
       />
 
       {/* Bar 2: Transport / Controller Bar (shown in Streamer subview; holds ONLY sidebar toggle) */}
@@ -1665,6 +1969,14 @@ export const StreamerView = forwardRef<
                   handleDropStreamSlotToTab(drag, targetTabKey, "move")
                 }
                 onCanvasInteract={() => promoteIfPreview(tab.tabKey)}
+                audioTracks={audioTracks}
+                audioTrackById={audioTrackById}
+                availableAudioTrackIds={availableAudioTrackIds}
+                canPullCloudAudio={canPullCloudAudio}
+                downloadingAudioIds={downloadingTrackIds}
+                onPullAudioStream={(stream) => void handlePullAudioStream(stream)}
+                onRelinkAudioStream={(stream) => void handleRelinkAudioStream(stream)}
+                onOpenAddSourceModal={() => setAddSourceModalOpen(true)}
               />
             ))}
 
@@ -1787,6 +2099,22 @@ export const StreamerView = forwardRef<
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        setAudioPickerDefaultAddToGrid(true);
+                        setAudioPickerOpen(true);
+                      }}
+                      className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <Headphones className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                      <span>Import Audio</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setSubView("vault")}
                       className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{
@@ -1887,7 +2215,39 @@ export const StreamerView = forwardRef<
                                   borderColor: "var(--border-subtle)",
                                 }}
                               >
-                                {stream.thumbnailUrl ? (
+                                {isAudioStreamItem(stream) ? (
+                                  (() => {
+                                    const matched = findMatchedAudioTrack(
+                                      stream,
+                                      audioTracks,
+                                      audioTrackById,
+                                    );
+                                    return (
+                                      <AudioArtwork
+                                        title={matched?.title || title}
+                                        artist={
+                                          matched?.artist ||
+                                          stream.channel ||
+                                          "Local Audio"
+                                        }
+                                        format={
+                                          matched?.format ||
+                                          stream.audioFormat ||
+                                          "mp3"
+                                        }
+                                        coverDataUrl={
+                                          matched?.coverDataUrl ?? null
+                                        }
+                                        paletteIndex={
+                                          matched?.coverPaletteIndex ?? 0
+                                        }
+                                        aspect="video"
+                                        size="sm"
+                                        className="w-full h-full rounded-none border-0"
+                                      />
+                                    );
+                                  })()
+                                ) : stream.thumbnailUrl ? (
                                   <img
                                     src={stream.thumbnailUrl}
                                     alt={title}
@@ -1910,7 +2270,10 @@ export const StreamerView = forwardRef<
                                   className="text-[10px] truncate"
                                   style={{ color: "var(--text-muted)" }}
                                 >
-                                  {stream.channel || "YouTube"}
+                                  {stream.channel ||
+                                    (isAudioStreamItem(stream)
+                                      ? "Audio Studio"
+                                      : "YouTube")}
                                 </div>
                               </div>
                             </button>
@@ -1976,6 +2339,17 @@ export const StreamerView = forwardRef<
               });
               setSubView("grid");
             }}
+            audioTracks={audioTracks}
+            audioTrackById={audioTrackById}
+            availableAudioTrackIds={availableAudioTrackIds}
+            canPullCloudAudio={canPullCloudAudio}
+            downloadingAudioIds={downloadingTrackIds}
+            onPullAudioStream={(stream) => void handlePullAudioStream(stream)}
+            onRelinkAudioStream={(stream) => void handleRelinkAudioStream(stream)}
+            onOpenAudioPicker={() => {
+              setAudioPickerDefaultAddToGrid(false);
+              setAudioPickerOpen(true);
+            }}
             onNotify={pushToast}
           />
         )}
@@ -1988,6 +2362,40 @@ export const StreamerView = forwardRef<
             allStreams={streams}
             folders={streamFolders}
             inGrid={activeTabStreamIdSet.has(editingStream.id)}
+            audioTrack={findMatchedAudioTrack(
+              editingStream,
+              audioTracks,
+              audioTrackById,
+            )}
+            isAudioAvailable={
+              isAudioStreamItem(editingStream)
+                ? availableAudioTrackIds.has(
+                    findMatchedAudioTrack(
+                      editingStream,
+                      audioTracks,
+                      audioTrackById,
+                    )?.id ||
+                      editingStream.audioTrackId ||
+                      "",
+                  )
+                : true
+            }
+            canPullCloudAudio={canPullCloudAudio}
+            isPullingAudio={
+              isAudioStreamItem(editingStream)
+                ? downloadingTrackIds.has(
+                    findMatchedAudioTrack(
+                      editingStream,
+                      audioTracks,
+                      audioTrackById,
+                    )?.id ||
+                      editingStream.audioTrackId ||
+                      editingStream.id,
+                  )
+                : false
+            }
+            onPullAudio={() => void handlePullAudioStream(editingStream)}
+            onRelinkAudio={() => void handleRelinkAudioStream(editingStream)}
             onClose={() => setEditingStreamId(null)}
             onCreate={(stream, addToGrid) => addStream(stream, addToGrid)}
             onUpdate={(id, updates) => {
@@ -2004,6 +2412,72 @@ export const StreamerView = forwardRef<
             onNotify={pushToast}
           />
         )}
+
+        <StreamerAddSourceModal
+          isOpen={addSourceModalOpen}
+          targetTabLabel={activeTabDescriptor?.tabLabel || "Scratch Mix"}
+          streams={streams}
+          activeTabStreamIdSet={activeTabStreamIdSet}
+          audioTrackById={audioTrackById}
+          availableAudioTrackIds={availableAudioTrackIds}
+          audioTracksCount={audioTracks.length}
+          onClose={() => setAddSourceModalOpen(false)}
+          onQuickAddUrl={handleQuickAddUrl}
+          onPickVaultStream={(streamId) => {
+            promoteIfPreview(activeTabKey);
+            addStreamSlot(streamId, undefined, activeTabKey);
+            const target = streamById.get(streamId);
+            if (target) {
+              pushToast(
+                `Added "${target.customLabel || target.title}" to "${activeTabDescriptor?.tabLabel || "Scratch Mix"}"`,
+                "success",
+              );
+            }
+          }}
+          onOpenAudioPicker={() => {
+            setAudioPickerDefaultAddToGrid(true);
+            setAudioPickerOpen(true);
+          }}
+        />
+
+        <StreamerAudioPickerModal
+          isOpen={audioPickerOpen}
+          audioTracks={audioTracks}
+          audioFolders={audioFolders}
+          audioPlaylists={audioPlaylists}
+          availableAudioTrackIds={availableAudioTrackIds}
+          existingAudioStreamTrackIds={existingAudioStreamTrackIds}
+          activeTabTrackIds={
+            new Set(
+              activeTabStreams
+                .filter((s) => isAudioStreamItem(s) && s.audioTrackId)
+                .map((s) => s.audioTrackId!),
+            )
+          }
+          targetTabLabel={
+            activeTabKey ? activeTabDescriptor?.tabLabel : undefined
+          }
+          defaultAddToGrid={audioPickerDefaultAddToGrid}
+          onClose={() => setAudioPickerOpen(false)}
+          onConfirm={(selectedTracks, addToGrid) => {
+            if (addToGrid && activeTabKey) {
+              promoteIfPreview(activeTabKey);
+            }
+            importAudioTracksToStreamer(selectedTracks, {
+              addToGrid,
+              targetTabKey: addToGrid ? activeTabKey : undefined,
+            });
+          }}
+        />
+
+        <input
+          ref={relinkAudioInputRef}
+          type="file"
+          accept={AUDIO_ACCEPT_STRING}
+          onChange={handleRelinkDesktopFileChange}
+          className="hidden"
+          aria-hidden="true"
+        />
 
         {/* Desktop Centered Quick-Edit Modal (triggered from card right-click context menu) */}
         {isDesktopGridViewport && quickEditStream && (

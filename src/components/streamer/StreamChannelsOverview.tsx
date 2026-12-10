@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   ChevronsUpDown,
+  Download,
   Folder,
+  FolderOpen,
   GitMerge,
   GripVertical,
   Headphones,
@@ -29,6 +32,9 @@ import {
 import type { ChannelPointerDropTarget } from '../../hooks/useVaultChannelDrag';
 import type { VaultPointerDropTarget } from '../../hooks/useVaultStreamDrag';
 import type { StreamChannelMeta, StreamFolder, StreamItem } from '../../types';
+import type { AudioTrackRecord } from '../../types/audio';
+import { findMatchedAudioTrack, isAudioStreamItem } from '../../utils/streamerAudio';
+import { AudioArtwork } from '../audio/AudioArtwork';
 import { DynamicIcon } from '../IconLibrary';
 import { BottomSheet } from '../ui/BottomSheet';
 import { InlineEditField, InlineStreamTitle } from './StreamInlineEdit';
@@ -122,6 +128,13 @@ interface StreamChannelsOverviewProps {
   vaultPlayedIdSet?: Set<string>;
   onPlayInVault?: (streamId: string) => void;
   onOpenStreamContextMenu?: (streamId: string, e: React.MouseEvent) => void;
+  audioTracks?: AudioTrackRecord[];
+  audioTrackById?: Map<string, AudioTrackRecord>;
+  availableAudioTrackIds?: Set<string>;
+  canPullCloudAudio?: boolean;
+  downloadingAudioIds?: Set<string>;
+  onPullAudioStream?: (stream: StreamItem) => void;
+  onRelinkAudioStream?: (stream: StreamItem) => void;
 }
 
 const CHANNEL_BATCH_SIZE = 48;
@@ -165,6 +178,12 @@ interface ChannelStreamCardProps {
   onBrokenThumb: (streamId: string) => void;
   onStackStream: (streamId: string) => void;
   onToggleFavorite: (streamId: string, nextFavorite: boolean) => void;
+  matchedAudioTrack?: AudioTrackRecord | null;
+  isAudioMissing?: boolean;
+  isPullingAudio?: boolean;
+  canPullCloudAudio?: boolean;
+  onPullAudio?: () => void;
+  onRelinkAudio?: () => void;
 }
 
 const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
@@ -187,6 +206,12 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
   onBrokenThumb,
   onStackStream,
   onToggleFavorite,
+  matchedAudioTrack = null,
+  isAudioMissing = false,
+  isPullingAudio = false,
+  canPullCloudAudio = false,
+  onPullAudio,
+  onRelinkAudio,
 }) => (
   <div
     data-vault-reorder-id={item.id}
@@ -237,7 +262,18 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           }}
           className="w-full h-full text-left group select-none"
         >
-          {!isBrokenThumb && item.thumbnailUrl ? (
+          {isAudioStreamItem(item) ? (
+            <AudioArtwork
+              title={matchedAudioTrack?.title || item.customLabel || item.title}
+              artist={matchedAudioTrack?.artist || item.channel || 'Audio Track'}
+              format={matchedAudioTrack?.format || item.audioFormat || 'mp3'}
+              coverDataUrl={matchedAudioTrack?.coverDataUrl || item.thumbnailUrl || null}
+              paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
+              aspect="video"
+              size="md"
+              className="w-full h-full !rounded-none !border-0 pointer-events-none"
+            />
+          ) : !isBrokenThumb && item.thumbnailUrl ? (
             <img
               src={item.thumbnailUrl}
               alt={item.customLabel || item.title}
@@ -285,6 +321,20 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           >
             Stacked
           </span>
+        )}
+
+        {isAudioMissing && (
+          <div
+            className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-semibold inline-flex items-center gap-1 pointer-events-none shadow-sm"
+            style={{
+              backgroundColor: 'rgba(15, 17, 21, 0.86)',
+              color: '#fbbf24',
+              border: '1px solid rgba(251, 191, 36, 0.45)',
+            }}
+          >
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            <span>Missing audio</span>
+          </div>
         )}
       </div>
 
@@ -339,57 +389,106 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
           </button>
         </div>
 
-        <div
-          className="flex items-center gap-1.5 pt-1.5 border-t"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          {onPlayInVault && (
+        {isAudioMissing && (canPullCloudAudio && onPullAudio || onRelinkAudio) ? (
+          <div
+            className="flex items-center gap-1.5 pt-1.5 border-t"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            {canPullCloudAudio && onPullAudio && (
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                disabled={isPullingAudio}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPullAudio();
+                }}
+                className="flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                style={{
+                  backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                  borderColor: 'rgba(245, 158, 11, 0.45)',
+                  color: 'var(--warning)',
+                }}
+                title="Pull audio file from Cloudflare R2"
+              >
+                <Download className="w-3 h-3" />
+                <span>{isPullingAudio ? 'Pulling…' : 'Pull'}</span>
+              </button>
+            )}
+            {onRelinkAudio && (
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRelinkAudio();
+                }}
+                className="flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-subtle)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+                title="Relink local audio file"
+              >
+                <FolderOpen className="w-3 h-3" />
+                <span>Relink</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div
+            className="flex items-center gap-1.5 pt-1.5 border-t"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            {onPlayInVault && (
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                onClick={() => {
+                  if (shouldSuppressClick()) return;
+                  onPlayInVault(item.id);
+                }}
+                className={`flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+                  inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
+                }`}
+                style={{
+                  backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
+                  borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
+                }}
+                title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
+                aria-label={
+                  inVaultPlayer
+                    ? `Stop playing ${item.customLabel || item.title} in Vault`
+                    : `Play ${item.customLabel || item.title} in Vault`
+                }
+              >
+                {inVaultPlayer ? (
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                ) : (
+                  <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
+                )}
+                <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
+              </button>
+            )}
             <button
               type="button"
               data-no-stream-drag="true"
-              onClick={() => {
-                if (shouldSuppressClick()) return;
-                onPlayInVault(item.id);
-              }}
-              className={`flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
-                inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
-              }`}
+              onClick={() => onStackStream(item.id)}
+              className="flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
               style={{
-                backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
-                borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
-                color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
+                backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
+                borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
+                color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
               }}
-              title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
-              aria-label={
-                inVaultPlayer
-                  ? `Stop playing ${item.customLabel || item.title} in Vault`
-                  : `Play ${item.customLabel || item.title} in Vault`
-              }
+              title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
             >
-              {inVaultPlayer ? (
-                <Square className="w-2.5 h-2.5 fill-current" />
-              ) : (
-                <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
-              )}
-              <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
+              <Plus className="w-3 h-3" />
+              <span>{inGrid ? 'Layer' : 'Stack'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            data-no-stream-drag="true"
-            onClick={() => onStackStream(item.id)}
-            className="flex-1 h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-            style={{
-              backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
-              borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
-              color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
-            }}
-            title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
-          >
-            <Plus className="w-3 h-3" />
-            <span>{inGrid ? 'Layer' : 'Stack'}</span>
-          </button>
-        </div>
+          </div>
+        )}
       </div>
     </div>
   </div>
@@ -423,6 +522,12 @@ interface ChannelDetailRowProps {
   inVaultPlayer?: boolean;
   onPlayInVault?: (streamId: string) => void;
   onContextMenu?: (streamId: string, e: React.MouseEvent) => void;
+  matchedAudioTrack?: AudioTrackRecord | null;
+  isAudioMissing?: boolean;
+  isPullingAudio?: boolean;
+  canPullCloudAudio?: boolean;
+  onPullAudio?: () => void;
+  onRelinkAudio?: () => void;
 }
 
 const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
@@ -448,6 +553,12 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
   inVaultPlayer = false,
   onPlayInVault,
   onContextMenu,
+  matchedAudioTrack = null,
+  isAudioMissing = false,
+  isPullingAudio = false,
+  canPullCloudAudio = false,
+  onPullAudio,
+  onRelinkAudio,
 }) => {
   const dropShadow = reorderPosition
     ? reorderPosition === 'before'
@@ -523,7 +634,18 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
           className="w-16 h-9 rounded-md overflow-hidden border shrink-0 bg-[var(--bg-surface-subtle)] select-none"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
-          {!isBrokenThumb && item.thumbnailUrl ? (
+          {isAudioStreamItem(item) ? (
+            <AudioArtwork
+              title={matchedAudioTrack?.title || item.customLabel || item.title}
+              artist={matchedAudioTrack?.artist || item.channel || 'Audio Track'}
+              format={matchedAudioTrack?.format || item.audioFormat || 'mp3'}
+              coverDataUrl={matchedAudioTrack?.coverDataUrl || item.thumbnailUrl || null}
+              paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
+              aspect="video"
+              size="sm"
+              className="w-full h-full !rounded-none !border-0 pointer-events-none"
+            />
+          ) : !isBrokenThumb && item.thumbnailUrl ? (
             <img
               src={item.thumbnailUrl}
               alt={item.customLabel || item.title}
@@ -631,6 +753,63 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
+        {isAudioMissing && (
+          <>
+            <span
+              className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded"
+              style={{
+                backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                color: 'var(--warning)',
+              }}
+              title="Audio file is missing on this device"
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              <span>Missing audio</span>
+            </span>
+            {canPullCloudAudio && onPullAudio && (
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                disabled={isPullingAudio}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPullAudio();
+                }}
+                className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                style={{
+                  backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                  borderColor: 'rgba(245, 158, 11, 0.45)',
+                  color: 'var(--warning)',
+                }}
+                title="Pull audio file from Cloudflare R2"
+              >
+                <Download className="w-3 h-3" />
+                <span>{isPullingAudio ? 'Pulling…' : 'Pull'}</span>
+              </button>
+            )}
+            {onRelinkAudio && (
+              <button
+                type="button"
+                data-no-stream-drag="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRelinkAudio();
+                }}
+                className="h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-subtle)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+                title="Relink local audio file"
+              >
+                <FolderOpen className="w-3 h-3" />
+                <span>Relink</span>
+              </button>
+            )}
+          </>
+        )}
+
         <button
           type="button"
           data-no-stream-drag="true"
@@ -656,7 +835,7 @@ const ChannelDetailStreamRow = React.memo<ChannelDetailRowProps>(({
           <Star className={`w-3.5 h-3.5 ${item.favorite ? 'fill-current' : ''}`} />
         </button>
 
-        {onPlayInVault && (
+        {!isAudioMissing && onPlayInVault && (
           <button
             type="button"
             data-no-stream-drag="true"
@@ -730,6 +909,12 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
   inVaultPlayer = false,
   onPlayInVault,
   onContextMenu,
+  matchedAudioTrack = null,
+  isAudioMissing = false,
+  isPullingAudio = false,
+  canPullCloudAudio = false,
+  onPullAudio,
+  onRelinkAudio,
 }) => {
   const rating = item.rating ?? 0;
 
@@ -787,7 +972,18 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             }}
             className="w-full h-full text-left select-none cursor-pointer"
           >
-            {!isBrokenThumb && item.thumbnailUrl ? (
+            {isAudioStreamItem(item) ? (
+              <AudioArtwork
+                title={matchedAudioTrack?.title || item.customLabel || item.title}
+                artist={matchedAudioTrack?.artist || item.channel || 'Audio Track'}
+                format={matchedAudioTrack?.format || item.audioFormat || 'mp3'}
+                coverDataUrl={matchedAudioTrack?.coverDataUrl || item.thumbnailUrl || null}
+                paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
+                aspect="video"
+                size="sm"
+                className="w-full h-full !rounded-none !border-0 pointer-events-none"
+              />
+            ) : !isBrokenThumb && item.thumbnailUrl ? (
               <img
                 src={item.thumbnailUrl}
                 alt={item.customLabel || item.title}
@@ -835,6 +1031,20 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             >
               Stacked
             </span>
+          )}
+
+          {isAudioMissing && (
+            <div
+              className="absolute bottom-1.5 left-1.5 px-1 py-0.5 rounded text-[9px] font-semibold inline-flex items-center gap-1 pointer-events-none"
+              style={{
+                backgroundColor: 'rgba(15, 17, 21, 0.86)',
+                color: '#fbbf24',
+                border: '1px solid rgba(251, 191, 36, 0.45)',
+              }}
+            >
+              <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+              <span>Missing</span>
+            </div>
           )}
 
           <button
@@ -928,57 +1138,106 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
             </div>
           </div>
 
-          <div
-            className="flex items-center gap-1 pt-1.5 border-t"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {onPlayInVault && (
+          {isAudioMissing && (canPullCloudAudio && onPullAudio || onRelinkAudio) ? (
+            <div
+              className="flex items-center gap-1 pt-1.5 border-t"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              {canPullCloudAudio && onPullAudio && (
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  disabled={isPullingAudio}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPullAudio();
+                  }}
+                  className="flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                    borderColor: 'rgba(245, 158, 11, 0.45)',
+                    color: 'var(--warning)',
+                  }}
+                  title="Pull audio file from Cloudflare R2"
+                >
+                  <Download className="w-2.5 h-2.5" />
+                  <span>{isPullingAudio ? 'Pulling…' : 'Pull'}</span>
+                </button>
+              )}
+              {onRelinkAudio && (
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onRelinkAudio();
+                  }}
+                  className="flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                  title="Relink local audio file"
+                >
+                  <FolderOpen className="w-2.5 h-2.5" />
+                  <span>Relink</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div
+              className="flex items-center gap-1 pt-1.5 border-t"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              {onPlayInVault && (
+                <button
+                  type="button"
+                  data-no-stream-drag="true"
+                  onClick={() => {
+                    if (shouldSuppressClick()) return;
+                    onPlayInVault(item.id);
+                  }}
+                  className={`flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
+                    inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
+                  }`}
+                  style={{
+                    backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
+                    borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
+                    color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
+                  }}
+                  title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
+                  aria-label={
+                    inVaultPlayer
+                      ? `Stop playing ${item.customLabel || item.title} in Vault`
+                      : `Play ${item.customLabel || item.title} in Vault`
+                  }
+                >
+                  {inVaultPlayer ? (
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                  ) : (
+                    <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
+                  )}
+                  <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 data-no-stream-drag="true"
-                onClick={() => {
-                  if (shouldSuppressClick()) return;
-                  onPlayInVault(item.id);
-                }}
-                className={`flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
-                  inVaultPlayer ? '' : 'hover:bg-[var(--bg-surface-hover)]'
-                }`}
+                onClick={() => onStackStream(item.id)}
+                className="flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
                 style={{
-                  backgroundColor: inVaultPlayer ? 'var(--accent)' : 'var(--bg-surface)',
-                  borderColor: inVaultPlayer ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: inVaultPlayer ? 'var(--accent-fg)' : 'var(--text-primary)',
+                  backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
+                  borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
                 }}
-                title={inVaultPlayer ? 'Stop playing in Vault' : 'Play in Vault'}
-                aria-label={
-                  inVaultPlayer
-                    ? `Stop playing ${item.customLabel || item.title} in Vault`
-                    : `Play ${item.customLabel || item.title} in Vault`
-                }
+                title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
               >
-                {inVaultPlayer ? (
-                  <Square className="w-2.5 h-2.5 fill-current" />
-                ) : (
-                  <Play className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent)' }} />
-                )}
-                <span>{inVaultPlayer ? 'Stop' : 'Play'}</span>
+                <Plus className="w-2.5 h-2.5" />
+                <span>{inGrid ? 'Layer' : 'Stack'}</span>
               </button>
-            )}
-            <button
-              type="button"
-              data-no-stream-drag="true"
-              onClick={() => onStackStream(item.id)}
-              className="flex-1 h-6 px-1.5 rounded-md border text-[10px] font-semibold inline-flex items-center justify-center gap-1 hover:bg-[var(--bg-surface-hover)] whitespace-nowrap cursor-pointer"
-              style={{
-                backgroundColor: inGrid ? 'var(--accent-soft)' : 'var(--bg-surface-subtle)',
-                borderColor: inGrid ? 'var(--accent)' : 'var(--border-subtle)',
-                color: inGrid ? 'var(--accent)' : 'var(--text-primary)',
-              }}
-              title={inGrid ? 'Add another layer to stack' : 'Add stream to stack'}
-            >
-              <Plus className="w-2.5 h-2.5" />
-              <span>{inGrid ? 'Layer' : 'Stack'}</span>
-            </button>
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -1041,8 +1300,28 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
   vaultPlayedIdSet,
   onPlayInVault,
   onOpenStreamContextMenu,
+  audioTracks,
+  audioTrackById,
+  availableAudioTrackIds,
+  canPullCloudAudio = false,
+  downloadingAudioIds,
+  onPullAudioStream,
+  onRelinkAudioStream,
 }) => {
   const isDraggingAny = Boolean(isDraggingStreams || draggingChannelName);
+  const resolveItemAudio = (item: StreamItem) => {
+    if (!isAudioStreamItem(item)) {
+      return { matchedAudioTrack: null as AudioTrackRecord | null, isAudioMissing: false, isPullingAudio: false };
+    }
+    const matched = findMatchedAudioTrack(item, audioTracks ?? [], audioTrackById);
+    const trackKey = matched?.id || item.audioTrackId || '';
+    const isAvail =
+      availableAudioTrackIds !== undefined
+        ? Boolean(trackKey && availableAudioTrackIds.has(trackKey))
+        : Boolean(matched);
+    const isPulling = Boolean(downloadingAudioIds?.has(matched?.id || item.audioTrackId || item.id));
+    return { matchedAudioTrack: matched, isAudioMissing: !isAvail, isPullingAudio: isPulling };
+  };
   const folderById = useMemo(() => {
     const map = new Map<string, StreamFolder>();
     for (const f of folders) map.set(f.id, f);
@@ -1664,6 +1943,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 ? activeStreamDropTarget.position
                 : null;
 
+            const audioInfo = resolveItemAudio(item);
+
             return (
               <ChannelCarouselStreamCard
                 key={item.id}
@@ -1687,6 +1968,12 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                 onBrokenThumb={onBrokenThumb}
                 onStackStream={onStackStream}
                 onToggleFavorite={handleToggleFavorite}
+                matchedAudioTrack={audioInfo.matchedAudioTrack}
+                isAudioMissing={audioInfo.isAudioMissing}
+                isPullingAudio={audioInfo.isPullingAudio}
+                canPullCloudAudio={canPullCloudAudio}
+                onPullAudio={onPullAudioStream ? () => onPullAudioStream(item) : undefined}
+                onRelinkAudio={onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined}
               />
             );
           })}
@@ -2847,6 +3134,8 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                     .filter((n): n is string => Boolean(n))
                     .join(', ');
 
+                  const audioInfo = resolveItemAudio(item);
+
                   return (
                     <ChannelSplitMiniCard
                       key={item.id}
@@ -2873,6 +3162,12 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       inVaultPlayer={vaultPlayedIdSet?.has(item.id) ?? false}
                       onPlayInVault={onPlayInVault}
                       onContextMenu={onOpenStreamContextMenu}
+                      matchedAudioTrack={audioInfo.matchedAudioTrack}
+                      isAudioMissing={audioInfo.isAudioMissing}
+                      isPullingAudio={audioInfo.isPullingAudio}
+                      canPullCloudAudio={canPullCloudAudio}
+                      onPullAudio={onPullAudioStream ? () => onPullAudioStream(item) : undefined}
+                      onRelinkAudio={onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined}
                     />
                   );
                 })}
@@ -2889,6 +3184,7 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                     .map((fid) => folderById.get(fid)?.name)
                     .filter((n): n is string => Boolean(n))
                     .join(', ');
+                  const audioInfo = resolveItemAudio(item);
 
                   return (
                     <ChannelDetailStreamRow
@@ -2916,6 +3212,12 @@ export const StreamChannelsOverview: React.FC<StreamChannelsOverviewProps> = ({
                       inVaultPlayer={vaultPlayedIdSet?.has(item.id) ?? false}
                       onPlayInVault={onPlayInVault}
                       onContextMenu={onOpenStreamContextMenu}
+                      matchedAudioTrack={audioInfo.matchedAudioTrack}
+                      isAudioMissing={audioInfo.isAudioMissing}
+                      isPullingAudio={audioInfo.isPullingAudio}
+                      canPullCloudAudio={canPullCloudAudio}
+                      onPullAudio={onPullAudioStream ? () => onPullAudioStream(item) : undefined}
+                      onRelinkAudio={onRelinkAudioStream ? () => onRelinkAudioStream(item) : undefined}
                     />
                   );
                 })}

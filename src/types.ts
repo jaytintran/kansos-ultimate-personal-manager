@@ -420,6 +420,11 @@ export interface StreamChannelMeta {
 
 export interface StreamItem {
   id: string;
+  sourceType?: "youtube" | "audio";
+  audioTrackId?: string;
+  audioFileHash?: string;
+  audioFileName?: string;
+  audioFormat?: AudioFormat;
   url: string;
   videoId: string;
   title: string;
@@ -437,7 +442,7 @@ export interface StreamItem {
   lastListenedAt?: string | null;
   startSeconds?: number; // parsed from ?t= / ?start=
   resumeSeconds?: number; // saved playback position (auto-saved for videos > 45 min)
-  durationSeconds?: number; // cached YouTube duration
+  durationSeconds?: number; // cached YouTube or audio duration
   sortOrder?: number;
   addedAt: string;
 }
@@ -545,6 +550,7 @@ export interface WorkspaceSettings {
   showNavCounts?: boolean;
   defaultTimelineType?: EntryType;
   defaultNoteTimelineSync?: boolean;
+  showCompletedHabitsOnTimeline?: boolean;
   epubPrefs?: EpubReaderPrefs;
   navigation?: WorkspaceNavigationSettings;
   fontBody?: AppFontId;

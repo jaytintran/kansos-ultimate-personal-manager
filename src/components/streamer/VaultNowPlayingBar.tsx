@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
+  CloudDownload,
   Infinity as InfinityIcon,
+  Link2,
   ListMusic,
+  Loader2,
   MonitorPlay,
   Pause,
   Play,
@@ -17,13 +21,20 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { resolveAudioPlaybackUrl } from '../../lib/audioFileLoader';
 import { StackSlot, StreamItem } from '../../types';
+import type { AudioTrackRecord } from '../../types/audio';
+import {
+  findMatchedAudioTrack,
+  isAudioStreamItem,
+} from '../../utils/streamerAudio';
 import {
   buildYouTubeEmbedUrl,
   parseYouTubeMessage,
   registerYouTubeListener,
   sendYouTubeCommand,
 } from '../../utils/youtube';
+import { AudioArtwork } from '../audio/AudioArtwork';
 
 interface VaultNowPlayingBarProps {
   slots: StackSlot[];
@@ -36,6 +47,13 @@ interface VaultNowPlayingBarProps {
   onClearAll: () => void;
   onSaveAsPlaylist?: (name: string, streamIds: string[], slots: StackSlot[]) => void;
   onNotify?: (text: string, tone?: 'neutral' | 'success' | 'error') => void;
+  audioTracks?: AudioTrackRecord[];
+  audioTrackById?: Map<string, AudioTrackRecord>;
+  availableAudioTrackIds?: Set<string>;
+  canPullCloudAudio?: boolean;
+  downloadingAudioIds?: Set<string>;
+  onPullAudioStream?: (stream: StreamItem) => void;
+  onRelinkAudioStream?: (stream: StreamItem) => void;
 }
 
 const VAULT_NOW_PLAYING_COLLAPSED_KEY = 'kanso_vault_now_playing_collapsed_v1';
@@ -53,6 +71,17 @@ interface CompactVaultPlayerCardProps {
   loopTargetReached: boolean;
   iframeRef: (el: HTMLIFrameElement | null) => void;
   onIframeLoad: (iframe: HTMLIFrameElement | null) => void;
+  matchedAudioTrack?: AudioTrackRecord | null;
+  audioPlaybackUrl?: string | null;
+  isAudioFileAvailable?: boolean;
+  canPullCloudAudio?: boolean;
+  isPullingAudio?: boolean;
+  audioRef?: (el: HTMLAudioElement | null) => void;
+  onAudioPlay?: (el: HTMLAudioElement) => void;
+  onAudioPause?: (el: HTMLAudioElement) => void;
+  onAudioEnded?: (el: HTMLAudioElement) => void;
+  onPullAudio?: () => void;
+  onRelinkAudio?: () => void;
   onTogglePlayPause: () => void;
   onToggleMute: () => void;
   onChangeVolume: (volume: number) => void;
@@ -74,6 +103,17 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
   loopTargetReached,
   iframeRef,
   onIframeLoad,
+  matchedAudioTrack = null,
+  audioPlaybackUrl = null,
+  isAudioFileAvailable = true,
+  canPullCloudAudio = false,
+  isPullingAudio = false,
+  audioRef,
+  onAudioPlay,
+  onAudioPause,
+  onAudioEnded,
+  onPullAudio,
+  onRelinkAudio,
   onTogglePlayPause,
   onToggleMute,
   onChangeVolume,
@@ -82,6 +122,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
   onResetLoop,
   onRemove,
 }) => {
+  const isAudioStream = isAudioStreamItem(stream);
   const effectiveMuted = isGloballyMuted || slot.muted || slot.volume === 0;
   const displayedVolume = effectiveMuted ? 0 : slot.volume;
   const isInfinite = slot.loopMode === 'infinite';
@@ -205,7 +246,18 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
             borderColor: 'var(--border-subtle)',
           }}
         >
-          {!thumbFailed && fallbackThumbUrl ? (
+          {isAudioStream ? (
+            <AudioArtwork
+              title={matchedAudioTrack?.title || displayTitle}
+              artist={matchedAudioTrack?.artist || stream.channel || 'Audio Studio'}
+              format={matchedAudioTrack?.format || stream.audioFormat || 'mp3'}
+              coverDataUrl={matchedAudioTrack?.coverDataUrl ?? null}
+              paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
+              aspect="video"
+              size="sm"
+              className="w-full h-full rounded-none border-0"
+            />
+          ) : !thumbFailed && fallbackThumbUrl ? (
             <img
               src={fallbackThumbUrl}
               alt={displayTitle}
@@ -231,7 +283,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
             className="text-[10px] truncate leading-tight"
             style={{ color: 'var(--text-muted)' }}
           >
-            {stream.channel || 'YouTube'}
+            {stream.channel || (isAudioStream ? 'Audio Studio' : 'YouTube')}
           </div>
         </div>
 
@@ -247,7 +299,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
         </button>
       </div>
 
-      {/* 16:9 Live Video + Static Thumbnail Poster Backing (kept mounted at 0 height when hidden) */}
+      {/* 16:9 Live Player (Audio or YouTube) */}
       <div
         className={
           hideVideo
@@ -256,28 +308,96 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
         }
         aria-hidden={hideVideo}
       >
-        {!thumbFailed && fallbackThumbUrl && (
-          <img
-            src={fallbackThumbUrl}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            onError={() => setThumbFailed(true)}
-            className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
-          />
+        {isAudioStream ? (
+          <>
+            <AudioArtwork
+              title={matchedAudioTrack?.title || displayTitle}
+              artist={matchedAudioTrack?.artist || stream.channel || 'Audio Studio'}
+              format={matchedAudioTrack?.format || stream.audioFormat || 'mp3'}
+              coverDataUrl={matchedAudioTrack?.coverDataUrl ?? null}
+              paletteIndex={matchedAudioTrack?.coverPaletteIndex ?? 0}
+              aspect="video"
+              size="sm"
+              isPlaying={isPlaying}
+              className="w-full h-full rounded-none border-0"
+            />
+            {audioPlaybackUrl && (
+              <audio
+                ref={(el) => audioRef?.(el)}
+                src={audioPlaybackUrl}
+                preload="metadata"
+                onPlay={(e) => onAudioPlay?.(e.currentTarget)}
+                onPause={(e) => onAudioPause?.(e.currentTarget)}
+                onEnded={(e) => onAudioEnded?.(e.currentTarget)}
+                className="hidden"
+              />
+            )}
+            {!isAudioFileAvailable && (
+              <div className="absolute inset-0 z-20 bg-black/75 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5 p-2 text-center">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  Missing audio file
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {canPullCloudAudio && onPullAudio && (
+                    <button
+                      type="button"
+                      onClick={onPullAudio}
+                      disabled={isPullingAudio}
+                      className="h-6 px-2 rounded-md text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55"
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-fg)',
+                      }}
+                    >
+                      {isPullingAudio ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <CloudDownload className="w-3 h-3" />
+                      )}
+                      <span>Pull</span>
+                    </button>
+                  )}
+                  {onRelinkAudio && (
+                    <button
+                      type="button"
+                      onClick={onRelinkAudio}
+                      className="h-6 px-2 rounded-md border border-white/25 bg-black/60 text-white text-[10px] font-medium inline-flex items-center gap-1 hover:bg-black/80 cursor-pointer"
+                    >
+                      <Link2 className="w-3 h-3" />
+                      <span>Relink</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {!thumbFailed && fallbackThumbUrl && (
+              <img
+                src={fallbackThumbUrl}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                onError={() => setThumbFailed(true)}
+                className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+              />
+            )}
+            <iframe
+              ref={(el) => {
+                localIframeRef.current = el;
+                iframeRef(el);
+              }}
+              src={mountConfigRef.current.embedUrl}
+              title={displayTitle}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+              onLoad={(e) => onIframeLoad(e.currentTarget)}
+              className="relative z-10 w-full h-full border-0"
+            />
+          </>
         )}
-        <iframe
-          ref={(el) => {
-            localIframeRef.current = el;
-            iframeRef(el);
-          }}
-          src={mountConfigRef.current.embedUrl}
-          title={displayTitle}
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-          allowFullScreen
-          onLoad={(e) => onIframeLoad(e.currentTarget)}
-          className="relative z-10 w-full h-full border-0"
-        />
       </div>
 
       {/* Compact Control Strip: Play/Pause, Mute + Volume Slider, Loop Control */}
@@ -516,6 +636,13 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
   onClearAll,
   onSaveAsPlaylist,
   onNotify,
+  audioTracks = [],
+  audioTrackById,
+  availableAudioTrackIds,
+  canPullCloudAudio = false,
+  downloadingAudioIds,
+  onPullAudioStream,
+  onRelinkAudioStream,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
     try {
@@ -538,8 +665,12 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
   const [loopDoneMap, setLoopDoneMap] = useState<Record<string, boolean>>({});
   const [savingPlaylist, setSavingPlaylist] = useState(false);
   const [playlistDraft, setPlaylistDraft] = useState('');
+  const [audioUrls, setAudioUrls] = useState<Record<string, string>>({});
 
   const iframeRefs = useRef<Record<string, HTMLIFrameElement | null>>({});
+  const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
+  const audioUrlCleanupsRef = useRef<Record<string, () => void>>({});
+  const audioSourceSignatureRef = useRef<Record<string, string>>({});
   const handshakeTimersRef = useRef<Record<string, number[]>>({});
   const pausedSlotIdsRef = useRef<string[]>([]);
   const activeSlotsRef = useRef<StackSlot[]>([]);
@@ -592,10 +723,118 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
     }
   }, [hideVideo]);
 
+  // Resolve local playback URLs for audio stream slots
+  useEffect(() => {
+    let cancelled = false;
+
+    const cleanupSlotUrl = (slotId: string) => {
+      const revoke = audioUrlCleanupsRef.current[slotId];
+      if (revoke) {
+        try {
+          revoke();
+        } catch {
+          // Ignore
+        }
+        delete audioUrlCleanupsRef.current[slotId];
+      }
+      delete audioSourceSignatureRef.current[slotId];
+    };
+
+    for (const slotId of Object.keys(audioSourceSignatureRef.current)) {
+      if (!activeSlotIdSet.has(slotId)) {
+        cleanupSlotUrl(slotId);
+        setAudioUrls((prev) => {
+          if (!(slotId in prev)) return prev;
+          const next = { ...prev };
+          delete next[slotId];
+          return next;
+        });
+      }
+    }
+
+    for (const sl of activeSlots) {
+      const stream = streamById.get(sl.streamId);
+      if (!stream || !isAudioStreamItem(stream)) continue;
+      const matched = findMatchedAudioTrack(stream, audioTracks, audioTrackById);
+      const trackId = matched?.id || stream.audioTrackId || '';
+      const isAvail =
+        availableAudioTrackIds !== undefined
+          ? Boolean(trackId && availableAudioTrackIds.has(trackId))
+          : Boolean(matched);
+      const sig = isAvail && matched
+        ? `${matched.id}:${matched.fileHash || ''}:${matched.storageMode || ''}:${matched.externalUri || ''}`
+        : '';
+
+      if (!sig) {
+        if (audioSourceSignatureRef.current[sl.slotId]) {
+          cleanupSlotUrl(sl.slotId);
+          setAudioUrls((prev) => {
+            if (!(sl.slotId in prev)) return prev;
+            const next = { ...prev };
+            delete next[sl.slotId];
+            return next;
+          });
+        }
+        continue;
+      }
+
+      if (audioSourceSignatureRef.current[sl.slotId] === sig) continue;
+      audioSourceSignatureRef.current[sl.slotId] = sig;
+
+      void resolveAudioPlaybackUrl(matched!)
+        .then(({ url, revoke }) => {
+          if (cancelled || audioSourceSignatureRef.current[sl.slotId] !== sig) {
+            revoke();
+            return;
+          }
+          const prevRevoke = audioUrlCleanupsRef.current[sl.slotId];
+          if (prevRevoke) prevRevoke();
+          audioUrlCleanupsRef.current[sl.slotId] = revoke;
+          setAudioUrls((prev) => ({ ...prev, [sl.slotId]: url }));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          delete audioSourceSignatureRef.current[sl.slotId];
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeSlots,
+    activeSlotIdSet,
+    streamById,
+    audioTracks,
+    audioTrackById,
+    availableAudioTrackIds,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      for (const revoke of Object.values(audioUrlCleanupsRef.current)) {
+        try {
+          revoke();
+        } catch {
+          // Ignore
+        }
+      }
+      audioUrlCleanupsRef.current = {};
+    };
+  }, []);
+
   const applySlotAudio = useCallback(
     (slot: StackSlot, iframe: HTMLIFrameElement | null) => {
-      if (!iframe) return;
       const shouldMute = viewMutedRef.current || slot.muted || slot.volume === 0;
+      const audioEl = audioRefs.current[slot.slotId] || null;
+      if (audioEl) {
+        audioEl.muted = shouldMute;
+        audioEl.volume = shouldMute
+          ? 0
+          : Math.max(0, Math.min(1, slot.volume / 100));
+        audioEl.playbackRate = slot.playbackRate || 1;
+      }
+      if (!iframe) return;
       if (shouldMute) {
         sendYouTubeCommand(iframe, 'mute', [], slot.slotId);
       } else {
@@ -610,7 +849,7 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
   useEffect(() => {
     for (const slot of activeSlots) {
       const iframe = iframeRefs.current[slot.slotId] || null;
-      if (iframe) applySlotAudio(slot, iframe);
+      applySlotAudio(slot, iframe);
     }
   }, [activeSlots, viewMuted, applySlotAudio]);
 
@@ -780,6 +1019,8 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
       pausedSlotIdsRef.current = playingIds;
     }
     for (const sl of current) {
+      const audioEl = audioRefs.current[sl.slotId] || null;
+      if (audioEl) audioEl.pause();
       const iframe = iframeRefs.current[sl.slotId] || null;
       if (iframe) sendYouTubeCommand(iframe, 'pauseVideo', [], sl.slotId);
     }
@@ -808,17 +1049,27 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
     const resetIds: string[] = [];
     for (const slotId of targets) {
       const slot = current.find((sl) => sl.slotId === slotId);
+      if (!slot) continue;
+      const audioEl = audioRefs.current[slotId] || null;
       const iframe = iframeRefs.current[slotId] || null;
-      if (!slot || !iframe) continue;
-      if (
+      const hitLoopTarget =
         slot.loopMode === 'count' &&
-        (completedLoopsRef.current[slotId] || 0) >= slot.loopCount
-      ) {
-        resetIds.push(slotId);
-        sendYouTubeCommand(iframe, 'seekTo', [0, true], slotId);
+        (completedLoopsRef.current[slotId] || 0) >= slot.loopCount;
+      if (audioEl) {
+        if (hitLoopTarget) {
+          resetIds.push(slotId);
+          audioEl.currentTime = 0;
+        }
+        applySlotAudio(slot, null);
+        void audioEl.play().catch(() => undefined);
+      } else if (iframe) {
+        if (hitLoopTarget) {
+          resetIds.push(slotId);
+          sendYouTubeCommand(iframe, 'seekTo', [0, true], slotId);
+        }
+        sendYouTubeCommand(iframe, 'playVideo', [], slotId);
+        applySlotAudio(slot, iframe);
       }
-      sendYouTubeCommand(iframe, 'playVideo', [], slotId);
-      applySlotAudio(slot, iframe);
     }
     if (resetIds.length > 0) {
       const nextLoops = { ...completedLoopsRef.current };
@@ -882,6 +1133,8 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
     if (!allActiveMuted) {
       setViewMuted(true);
       for (const sl of activeSlots) {
+        const audioEl = audioRefs.current[sl.slotId] || null;
+        if (audioEl) audioEl.muted = true;
         const iframe = iframeRefs.current[sl.slotId] || null;
         if (iframe) sendYouTubeCommand(iframe, 'mute', [], sl.slotId);
       }
@@ -898,6 +1151,11 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
       }));
     } else {
       for (const sl of activeSlots) {
+        const audioEl = audioRefs.current[sl.slotId] || null;
+        if (audioEl && !sl.muted && sl.volume > 0) {
+          audioEl.muted = false;
+          audioEl.volume = Math.max(0, Math.min(1, sl.volume / 100));
+        }
         const iframe = iframeRefs.current[sl.slotId] || null;
         if (iframe && !sl.muted && sl.volume > 0) {
           sendYouTubeCommand(iframe, 'unMute', [], sl.slotId);
@@ -909,6 +1167,30 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
   };
 
   const handleToggleSlotPlayPause = (slot: StackSlot) => {
+    const audioEl = audioRefs.current[slot.slotId] || null;
+    if (audioEl) {
+      if (!audioEl.paused && !audioEl.ended) {
+        audioEl.pause();
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+      } else {
+        if (
+          slot.loopMode === 'count' &&
+          (completedLoopsRef.current[slot.slotId] || 0) >= slot.loopCount
+        ) {
+          const nextLoops = { ...completedLoopsRef.current, [slot.slotId]: 0 };
+          completedLoopsRef.current = nextLoops;
+          setCompletedLoops(nextLoops);
+          setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+          audioEl.currentTime = 0;
+        }
+        applySlotAudio(slot, null);
+        void audioEl.play().catch(() => undefined);
+        setAllPaused(false);
+        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+      }
+      return;
+    }
+
     const iframe = iframeRefs.current[slot.slotId] || null;
     if (!iframe) return;
     const st = playerStates[slot.slotId];
@@ -1189,6 +1471,25 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
           }
           const st = playerStates[slot.slotId];
           const isPlaying = st === 1 || st === 3;
+          const isAudio = isAudioStreamItem(stream);
+          const matchedTrack = isAudio
+            ? findMatchedAudioTrack(stream, audioTracks, audioTrackById)
+            : null;
+          const audioTrackKey =
+            matchedTrack?.id || stream.audioTrackId || '';
+          const isAudioAvailable = !isAudio
+            ? true
+            : availableAudioTrackIds !== undefined
+              ? Boolean(audioTrackKey && availableAudioTrackIds.has(audioTrackKey))
+              : Boolean(matchedTrack);
+          const isPulling =
+            isAudio &&
+            Boolean(
+              downloadingAudioIds?.has(
+                matchedTrack?.id || stream.audioTrackId || stream.id,
+              ),
+            );
+
           return (
             <CompactVaultPlayerCard
               key={slot.slotId}
@@ -1205,6 +1506,48 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
                 iframeRefs.current[slot.slotId] = el;
               }}
               onIframeLoad={(iframe) => handleIframeLoad(slot, iframe)}
+              matchedAudioTrack={matchedTrack}
+              audioPlaybackUrl={audioUrls[slot.slotId] ?? null}
+              isAudioFileAvailable={isAudioAvailable}
+              canPullCloudAudio={canPullCloudAudio}
+              isPullingAudio={isPulling}
+              audioRef={(el) => {
+                audioRefs.current[slot.slotId] = el;
+                if (el) applySlotAudio(slot, null);
+              }}
+              onAudioPlay={() => {
+                setAllPaused(false);
+                setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+              }}
+              onAudioPause={(el) => {
+                if (!el.ended) {
+                  setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
+                }
+              }}
+              onAudioEnded={(el) => {
+                const nextCount = (completedLoopsRef.current[slot.slotId] || 0) + 1;
+                completedLoopsRef.current = {
+                  ...completedLoopsRef.current,
+                  [slot.slotId]: nextCount,
+                };
+                setCompletedLoops((prev) => ({ ...prev, [slot.slotId]: nextCount }));
+                if (slot.loopMode === 'infinite' || nextCount < slot.loopCount) {
+                  setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: false }));
+                  el.currentTime = 0;
+                  void el.play().catch(() => undefined);
+                } else {
+                  setLoopDoneMap((prev) => ({ ...prev, [slot.slotId]: true }));
+                  setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 0 }));
+                }
+              }}
+              onPullAudio={
+                onPullAudioStream ? () => onPullAudioStream(stream) : undefined
+              }
+              onRelinkAudio={
+                onRelinkAudioStream
+                  ? () => onRelinkAudioStream(stream)
+                  : undefined
+              }
               onTogglePlayPause={() => handleToggleSlotPlayPause(slot)}
               onToggleMute={() => {
                 if (viewMuted && !slot.muted && slot.volume > 0) {

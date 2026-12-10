@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { FolderKanban, LayoutGrid, Loader2, Plus } from "lucide-react";
+import { FolderKanban, Headphones, LayoutGrid, Loader2, Plus } from "lucide-react";
 
 export type StreamerSubView = "grid" | "vault";
 
@@ -9,12 +9,14 @@ interface StreamerTopBarProps {
   activeCount: number;
   vaultCount: number;
   onQuickAddUrl: (rawUrl: string) => Promise<boolean>;
+  onOpenAudioPicker?: () => void;
 }
 
 export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
   subView,
   onChangeSubView,
   onQuickAddUrl,
+  onOpenAudioPicker,
 }) => {
   const [quickUrl, setQuickUrl] = useState("");
   const [adding, setAdding] = useState(false);
@@ -207,6 +209,22 @@ export const StreamerTopBar: React.FC<StreamerTopBarProps> = ({
             <span>Add</span>
           </button>
         </form>
+        {onOpenAudioPicker && subView === "grid" && (
+          <button
+            type="button"
+            onClick={onOpenAudioPicker}
+            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+            title="Import tracks from Audio Studio into Streamer"
+          >
+            <Headphones className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+            <span className="hidden sm:inline">Import Audio</span>
+          </button>
+        )}
       </div>
     </header>
   );

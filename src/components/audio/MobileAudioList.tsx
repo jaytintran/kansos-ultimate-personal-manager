@@ -1,8 +1,10 @@
 import {
   AlertTriangle,
   Check,
+  CloudDownload,
   GripVertical,
   Link2,
+  Loader2,
   MoreHorizontal,
   Star,
 } from "lucide-react";
@@ -28,6 +30,9 @@ interface MobileAudioListProps {
   onQuickAction: (track: AudioTrackRecord) => void;
   onToggleSelect: (trackId: string, shiftKey: boolean) => void;
   missingTrackIds?: Set<string>;
+  canDownloadCloudAudio?: boolean;
+  downloadingTrackIds?: Set<string>;
+  onDownloadTrack?: (track: AudioTrackRecord) => void;
   onRelinkTrack?: (track: AudioTrackRecord) => void;
 }
 
@@ -44,6 +49,9 @@ export const MobileAudioList: React.FC<MobileAudioListProps> = ({
   onQuickAction,
   onToggleSelect,
   missingTrackIds,
+  canDownloadCloudAudio = false,
+  downloadingTrackIds,
+  onDownloadTrack,
   onRelinkTrack,
 }) => {
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -249,20 +257,47 @@ export const MobileAudioList: React.FC<MobileAudioListProps> = ({
               )}
 
               {missingTrackIds?.has(track.id) && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRelinkTrack?.(track);
-                  }}
-                  className="mt-1.5 inline-flex items-center gap-1.5 min-h-[28px] text-[11px] font-medium text-[var(--warning)] hover:text-[var(--accent)] cursor-pointer"
-                >
-                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                  <span>Missing</span>
-                  <span aria-hidden="true">·</span>
-                  <Link2 className="w-3 h-3 shrink-0" />
-                  <span>Tap to Relink</span>
-                </button>
+                <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] font-medium">
+                  <span className="inline-flex items-center gap-1 text-[var(--warning)]">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>Missing</span>
+                  </span>
+                  {canDownloadCloudAudio && onDownloadTrack && (
+                    <button
+                      type="button"
+                      disabled={Boolean(downloadingTrackIds?.has(track.id))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDownloadTrack(track);
+                      }}
+                      className="inline-flex items-center gap-1 min-h-[28px] text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-55"
+                    >
+                      {downloadingTrackIds?.has(track.id) ? (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      ) : (
+                        <CloudDownload className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>
+                        {downloadingTrackIds?.has(track.id)
+                          ? "Pulling…"
+                          : "Pull R2"}
+                      </span>
+                    </button>
+                  )}
+                  {onRelinkTrack && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRelinkTrack(track);
+                      }}
+                      className="inline-flex items-center gap-1 min-h-[28px] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+                    >
+                      <Link2 className="w-3 h-3 shrink-0" />
+                      <span>Relink</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 

@@ -1,10 +1,12 @@
 import {
   AlertTriangle,
   Check,
+  CloudDownload,
   GripVertical,
   Info,
   Layers,
   Link2,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Play,
@@ -47,6 +49,9 @@ interface AudioGridProps {
   onQuickAction?: (track: AudioTrackRecord) => void;
   onContextMenuTrack?: (track: AudioTrackRecord, e: React.MouseEvent) => void;
   missingTrackIds?: Set<string>;
+  canDownloadCloudAudio?: boolean;
+  downloadingTrackIds?: Set<string>;
+  onDownloadTrack?: (track: AudioTrackRecord) => void;
   onRelinkTrack?: (track: AudioTrackRecord) => void;
 }
 
@@ -90,6 +95,9 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
   onQuickAction,
   onContextMenuTrack,
   missingTrackIds,
+  canDownloadCloudAudio = false,
+  downloadingTrackIds,
+  onDownloadTrack,
   onRelinkTrack,
 }) => {
   const activeDragIdsRef = useRef<string[]>([]);
@@ -482,21 +490,49 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
               )}
 
               {missingTrackIds?.has(track.id) && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRelinkTrack?.(track);
-                  }}
-                  title="Linked Android file could not be read — tap to relink"
-                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning)] hover:text-[var(--accent)] hover:underline cursor-pointer"
-                >
-                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                  <span>Missing</span>
-                  <span aria-hidden="true">·</span>
-                  <Link2 className="w-3 h-3 shrink-0" />
-                  <span>Relink</span>
-                </button>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-medium">
+                  <span className="inline-flex items-center gap-1 text-[var(--warning)]">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>Missing</span>
+                  </span>
+                  {canDownloadCloudAudio && onDownloadTrack && (
+                    <button
+                      type="button"
+                      disabled={Boolean(downloadingTrackIds?.has(track.id))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDownloadTrack(track);
+                      }}
+                      title="Pull audio file from Cloudflare R2"
+                      className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-55"
+                    >
+                      {downloadingTrackIds?.has(track.id) ? (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      ) : (
+                        <CloudDownload className="w-3 h-3 shrink-0" />
+                      )}
+                      <span>
+                        {downloadingTrackIds?.has(track.id)
+                          ? "Pulling…"
+                          : "Pull"}
+                      </span>
+                    </button>
+                  )}
+                  {onRelinkTrack && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRelinkTrack(track);
+                      }}
+                      title="Relink local audio file"
+                      className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      <Link2 className="w-3 h-3 shrink-0" />
+                      <span>Relink</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </article>

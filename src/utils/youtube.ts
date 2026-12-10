@@ -184,9 +184,11 @@ export function parseBatchYouTubeUrls(input: string): ParsedYouTubeInfo[] {
 export function getYouTubeWatchUrl(stream: {
   url: string;
   videoId?: string;
+  sourceType?: 'youtube' | 'audio';
   startSeconds?: number;
   resumeSeconds?: number;
 }): string {
+  if (stream.sourceType === 'audio') return '';
   const parsed = parseYouTubeUrl(stream.url);
   const videoId = parsed?.videoId || (/^[a-zA-Z0-9_-]{11}$/.test(stream.videoId || '') ? stream.videoId! : '');
   if (!videoId) return stream.url;

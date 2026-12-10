@@ -2,6 +2,8 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  CloudDownload,
+  CloudUpload,
   Disc3,
   Download,
   Folder,
@@ -9,6 +11,7 @@ import {
   HardDrive,
   Headphones,
   ListMusic,
+  Loader2,
   PanelLeftClose,
   Pencil,
   Plus,
@@ -88,6 +91,11 @@ interface AudioSidebarProps {
   onExportBackup: () => void;
   onSelectImportBackupFile: (file: File) => void;
   onOpenStorageManager: () => void;
+  onPushAudio?: () => void;
+  onPullAudio?: () => void;
+  audioSyncBusy?: "push" | "pull" | "download" | null;
+  isAudioSyncConfigured?: boolean;
+  isAudioGistDisabled?: boolean;
   isCollapsedDesktop?: boolean;
   onCollapseDesktop?: () => void;
   isOpenMobile: boolean;
@@ -154,6 +162,11 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
   onExportBackup,
   onSelectImportBackupFile,
   onOpenStorageManager,
+  onPushAudio,
+  onPullAudio,
+  audioSyncBusy = null,
+  isAudioSyncConfigured = false,
+  isAudioGistDisabled = false,
   isCollapsedDesktop = false,
   onCollapseDesktop,
   isOpenMobile,
@@ -1142,6 +1155,67 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
             </span>
           </button>
         </div>
+
+        {/* Mobile Audio Sync R2 Push / Pull */}
+        {!isDesktop && onPushAudio && onPullAudio && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={Boolean(audioSyncBusy) || isAudioGistDisabled}
+              onClick={() => {
+                onCloseMobile();
+                onPushAudio();
+              }}
+              title={
+                isAudioGistDisabled
+                  ? "Audio R2 Push & Pull is disabled while GitHub Gist Sync is active"
+                  : isAudioSyncConfigured
+                    ? "Push Audio files, covers, folders & playlists to Cloudflare R2"
+                    : "Configure Cloudflare R2 Sync in Settings → Sync"
+              }
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap truncate px-3 py-2 text-xs font-medium ${
+                isAudioSyncConfigured && !isAudioGistDisabled
+                  ? "border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+              }`}
+            >
+              {audioSyncBusy === "push" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[var(--accent)]" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
+              )}
+              <span className="truncate">Push Audio</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={Boolean(audioSyncBusy) || isAudioGistDisabled}
+              onClick={() => {
+                onCloseMobile();
+                onPullAudio();
+              }}
+              title={
+                isAudioGistDisabled
+                  ? "Audio R2 Push & Pull is disabled while GitHub Gist Sync is active"
+                  : isAudioSyncConfigured
+                    ? "Pull Audio files, covers, folders & playlists from Cloudflare R2"
+                    : "Configure Cloudflare R2 Sync in Settings → Sync"
+              }
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap truncate px-3 py-2 text-xs font-medium ${
+                isAudioSyncConfigured && !isAudioGistDisabled
+                  ? "border-[var(--border-subtle)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+              }`}
+            >
+              {audioSyncBusy === "pull" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[var(--accent)]" />
+              ) : (
+                <CloudDownload className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
+              )}
+              <span className="truncate">Pull Audio</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Desktop Drag-Resize Divider */}

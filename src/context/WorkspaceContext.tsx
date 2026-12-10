@@ -127,6 +127,13 @@ import {
   type SyncDirtyKind,
 } from "../lib/bodyStore";
 import {
+  deleteAudioTracksFromR2,
+  isAudioSyncConfigured,
+  loadAudioSyncConfig,
+  type AudioSyncSnapshotInput,
+  type R2SyncedAudioTrackMeta,
+} from "../lib/audioSync";
+import {
   BOOK_SYNC_CONFIG_CHANGED_EVENT,
   deleteBooksFromR2,
   isBookSyncConfigured,
@@ -1762,6 +1769,10 @@ interface WorkspaceContextValue {
     stream: Omit<StreamItem, "id" | "addedAt">,
     addToGrid?: boolean,
   ) => StreamItem;
+  importAudioTracksToStreamer: (
+    tracks: AudioTrackRecord[],
+    options?: { addToGrid?: boolean; targetTabKey?: string | null },
+  ) => StreamItem[];
   updateStream: (id: string, patch: Partial<StreamItem>) => void;
   deleteStream: (id: string) => void;
   toggleStreamInGrid: (id: string) => void;
@@ -1939,6 +1950,12 @@ interface WorkspaceContextValue {
     },
   ) => AudioTrackRecord;
   updateAudioTrack: (id: string, patch: Partial<AudioTrackRecord>) => void;
+  upsertPulledAudioTrack: (
+    trackId: string,
+    patch: Partial<AudioTrackRecord>,
+    remoteMeta?: R2SyncedAudioTrackMeta,
+  ) => void;
+  applyAudioSyncPulled: (snapshot: AudioSyncSnapshotInput) => void;
   deleteAudioTracks: (ids: string[]) => Promise<void>;
   updateAudioFolder: (id: string, patch: Partial<AudioFolderRecord>) => void;
   addAudioFolder: (
@@ -5476,21 +5493,38 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         });
 
         if (status !== "done") {
-          // Missed or empty: remove matching HabitLog and linked Timeline entry so missed habits stay hidden from Timeline
+          // Missed or empty: remove matching HabitLog and linked Timeline entry so unchecked/missed habits stay removed from Timeline
+          const logCreatedOnly =
+            (prev.settings.logTimestampMode ?? "created-only") !== "full";
           return {
             ...prev,
             habits: nextHabits,
             habitLogs: (prev.habitLogs ?? []).filter(
               (hl) => !(hl.habitId === habitId && hl.dateKey === dateKey),
             ),
-            entries: prev.entries.filter(
-              (e) => !(e.habitId === habitId && e.habitDateKey === dateKey),
-            ),
+            entries: prev.entries.filter((e) => {
+              if (e.habitId !== habitId) return true;
+              if (e.habitDateKey) return e.habitDateKey !== dateKey;
+              return getEntryDayKey(e, { logCreatedOnly }) !== dateKey;
+            }),
           };
         }
 
+        if (prev.settings.showCompletedHabitsOnTimeline === false) {
+          return {
+            ...prev,
+            habits: nextHabits,
+          };
+        }
+
+        const logCreatedOnly =
+          (prev.settings.logTimestampMode ?? "created-only") !== "full";
         const alreadyHasEntry = prev.entries.some(
-          (e) => e.habitId === habitId && e.habitDateKey === dateKey,
+          (e) =>
+            e.habitId === habitId &&
+            (e.habitDateKey
+              ? e.habitDateKey === dateKey
+              : getEntryDayKey(e, { logCreatedOnly }) === dateKey),
         );
         if (alreadyHasEntry) {
           return {
@@ -6689,6 +6723,141 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       });
       pushToast(`Saved "${created.customLabel || created.title}"`, "success");
       return created;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const importAudioTracksToStreamer = useCallback(
+    (
+      tracks: AudioTrackRecord[],
+      options?: { addToGrid?: boolean; targetTabKey?: string | null },
+    ): StreamItem[] => {
+      if (tracks.length === 0) return [];
+      const addToGrid = options?.addToGrid !== false;
+      const nowIso = new Date().toISOString();
+      const resultItems: StreamItem[] = [];
+      let createdCount = 0;
+
+      mutateWorkspace((prev) => {
+        const nextStreams = [...prev.streams];
+        const slotsToAddIds: string[] = [];
+
+        for (const track of tracks) {
+          const existing = nextStreams.find(
+            (s) =>
+              s.sourceType === "audio" &&
+              (s.audioTrackId === track.id ||
+                (track.fileHash && s.audioFileHash === track.fileHash)),
+          );
+          if (existing) {
+            const idx = nextStreams.findIndex((s) => s.id === existing.id);
+            const updated: StreamItem = {
+              ...existing,
+              audioTrackId: track.id,
+              audioFileHash: track.fileHash ?? existing.audioFileHash,
+              audioFileName: track.fileName || existing.audioFileName,
+              audioFormat: track.format || existing.audioFormat,
+              durationSeconds:
+                track.durationSeconds > 0
+                  ? Math.round(track.durationSeconds)
+                  : existing.durationSeconds,
+              ...(addToGrid
+                ? {
+                    listenCount: (existing.listenCount ?? 0) + 1,
+                    lastListenedAt: nowIso,
+                  }
+                : {}),
+            };
+            if (idx !== -1) nextStreams[idx] = updated;
+            resultItems.push(updated);
+            slotsToAddIds.push(updated.id);
+          } else {
+            const created: StreamItem = {
+              id: uid("str"),
+              sourceType: "audio",
+              audioTrackId: track.id,
+              audioFileHash: track.fileHash,
+              audioFileName: track.fileName,
+              audioFormat: track.format,
+              url: "",
+              videoId: "",
+              title: track.title || track.fileName.replace(/\.[^.]+$/, ""),
+              channel: track.artist || "Local Audio",
+              customLabel: "",
+              thumbnailUrl: "",
+              category: track.genre || "Audio",
+              tags: Array.isArray(track.tags) ? [...track.tags] : [],
+              favorite: Boolean(track.isFavorite),
+              notes: track.notes || "",
+              affirmations: "",
+              folderIds: [],
+              rating: 0,
+              listenCount: addToGrid ? 1 : 0,
+              lastListenedAt: addToGrid ? nowIso : null,
+              durationSeconds:
+                track.durationSeconds > 0
+                  ? Math.round(track.durationSeconds)
+                  : undefined,
+              addedAt: nowIso,
+            };
+            nextStreams.unshift(created);
+            resultItems.push(created);
+            slotsToAddIds.push(created.id);
+            createdCount += 1;
+          }
+        }
+
+        const withStreams = {
+          ...prev,
+          streams: nextStreams,
+        };
+
+        if (!addToGrid || slotsToAddIds.length === 0) {
+          return withStreams;
+        }
+
+        const activeKey =
+          options?.targetTabKey !== undefined
+            ? options.targetTabKey
+            : prev.streamerState.activeTabKey ?? null;
+
+        return applySlotsUpdateToTab(
+          withStreams,
+          activeKey,
+          (slots) => {
+            const nextSlots = [...slots];
+            for (const sid of slotsToAddIds) {
+              if (!nextSlots.some((sl) => sl.streamId === sid)) {
+                nextSlots.push(createDefaultSlot(sid));
+              }
+            }
+            return nextSlots;
+          },
+          {
+            openScratchIfClosed: !activeKey || activeKey === "scratch",
+            spotlightFallback: slotsToAddIds[0] || null,
+          },
+        );
+      });
+
+      if (resultItems.length === 1) {
+        const item = resultItems[0];
+        pushToast(
+          addToGrid
+            ? `Added "${item.title}" to Streamer grid & Vault`
+            : `Imported "${item.title}" to Streamer Vault`,
+          "success",
+        );
+      } else if (resultItems.length > 1) {
+        pushToast(
+          addToGrid
+            ? `Added ${resultItems.length} audio tracks to Streamer grid & Vault`
+            : `Imported ${createdCount > 0 ? createdCount : resultItems.length} audio tracks to Streamer Vault`,
+          "success",
+        );
+      }
+
+      return resultItems;
     },
     [mutateWorkspace, pushToast],
   );
@@ -8974,11 +9143,87 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace],
   );
 
+  const upsertPulledAudioTrack = useCallback(
+    (
+      trackId: string,
+      patch: Partial<AudioTrackRecord>,
+      remoteMeta?: R2SyncedAudioTrackMeta,
+    ) => {
+      mutateWorkspace((prev) => {
+        const tracks = prev.audioTracks ?? [];
+        const existingIdx = tracks.findIndex((t) => t.id === trackId);
+        let nextTracks: AudioTrackRecord[];
+        if (existingIdx !== -1) {
+          nextTracks = tracks.map((t, i) =>
+            i === existingIdx ? { ...t, ...patch } : t,
+          );
+        } else if (remoteMeta) {
+          const { coverKey: _ck, ...cleanRemote } = remoteMeta;
+          const created: AudioTrackRecord = {
+            ...cleanRemote,
+            coverDataUrl: null,
+            ...patch,
+          };
+          nextTracks = [created, ...tracks];
+        } else {
+          return prev;
+        }
+        return {
+          ...prev,
+          audioTracks: nextTracks,
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const applyAudioSyncPulled = useCallback(
+    (snapshot: AudioSyncSnapshotInput) => {
+      mutateWorkspace((prev) => {
+        const validIds = new Set(snapshot.tracks.map((t) => t.id));
+        const currentState = prev.audioState ?? { ...DEFAULT_AUDIO_STATE };
+        const nextSlots = currentState.activeSlots.filter((sl) =>
+          validIds.has(sl.trackId),
+        );
+        const nextQueue = currentState.queueTrackIds.filter((tid) =>
+          validIds.has(tid),
+        );
+        const nextPrimary =
+          currentState.primaryTrackId && validIds.has(currentState.primaryTrackId)
+            ? currentState.primaryTrackId
+            : nextSlots[0]?.trackId || null;
+
+        return {
+          ...prev,
+          audioTracks: snapshot.tracks,
+          audioFolders: snapshot.audioFolders,
+          audioPlaylists: snapshot.audioPlaylists,
+          audioMixPresets: snapshot.audioMixPresets,
+          audioState: {
+            ...currentState,
+            activeSlots: nextSlots,
+            queueTrackIds: nextQueue,
+            primaryTrackId: nextPrimary,
+          },
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
   const deleteAudioTracks = useCallback(
     async (ids: string[]): Promise<void> => {
       const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
       if (uniqueIds.length === 0) return;
       const deleteSet = new Set(uniqueIds);
+      const currentTracks = latestWorkspaceRef.current.audioTracks ?? [];
+      const tracksToDeleteRemote = currentTracks.filter((t) =>
+        deleteSet.has(t.id),
+      );
+      const remainingAfterDelete = currentTracks.filter(
+        (t) => !deleteSet.has(t.id),
+      );
+
       await audioDb.deleteAudioFiles(uniqueIds).catch(() => undefined);
 
       mutateWorkspace((prev) => {
@@ -9038,6 +9283,26 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           ? "Track removed from Audio"
           : `Removed ${uniqueIds.length} tracks from Audio`,
       );
+
+      const audioSyncCfg = loadAudioSyncConfig();
+      if (
+        latestSyncProviderRef.current !== "gist" &&
+        isAudioSyncConfigured(audioSyncCfg) &&
+        tracksToDeleteRemote.length > 0
+      ) {
+        void deleteAudioTracksFromR2(
+          tracksToDeleteRemote,
+          remainingAfterDelete,
+          audioSyncCfg,
+        ).catch((err) => {
+          pushToast(
+            err instanceof Error
+              ? `Cloud delete failed: ${err.message}`
+              : "Failed to delete audio from R2",
+            "error",
+          );
+        });
+      }
     },
     [mutateWorkspace, pushToast],
   );
@@ -12126,6 +12391,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       syncLibraryAnnotationsFromDb,
       sendBookExcerptToNotes,
       addStream,
+      importAudioTracksToStreamer,
       updateStream,
       deleteStream,
       toggleStreamInGrid,
@@ -12177,6 +12443,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteStreamPreset,
       addAudioTrack,
       updateAudioTrack,
+      upsertPulledAudioTrack,
+      applyAudioSyncPulled,
       deleteAudioTracks,
       addAudioFolder,
       updateAudioFolder,
@@ -12354,6 +12622,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       syncLibraryAnnotationsFromDb,
       sendBookExcerptToNotes,
       addStream,
+      importAudioTracksToStreamer,
       updateStream,
       deleteStream,
       toggleStreamInGrid,
@@ -12405,6 +12674,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteStreamPreset,
       addAudioTrack,
       updateAudioTrack,
+      upsertPulledAudioTrack,
+      applyAudioSyncPulled,
       deleteAudioTracks,
       addAudioFolder,
       updateAudioFolder,

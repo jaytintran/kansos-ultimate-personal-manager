@@ -2,8 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
+  CloudDownload,
   Copy,
+  Headphones,
   Layers,
+  Link2,
   Pencil,
   Play,
   Plus,
@@ -13,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { StreamItem } from '../../types';
+import { isAudioStreamItem } from '../../utils/streamerAudio';
 import { getYouTubeWatchUrl } from '../../utils/youtube';
 
 interface VaultCardContextMenuProps {
@@ -21,6 +25,12 @@ interface VaultCardContextMenuProps {
   stream: StreamItem;
   inGrid: boolean;
   inVaultPlayer: boolean;
+  isAudioFileAvailable?: boolean;
+  canPullCloudAudio?: boolean;
+  isPullingAudio?: boolean;
+  onPullAudio?: () => void;
+  onRelinkAudio?: () => void;
+  onOpenInAudio?: () => void;
   onClose: () => void;
   onPlayInVault: () => void;
   onEditDetails: () => void;
@@ -37,6 +47,12 @@ export const VaultCardContextMenu: React.FC<VaultCardContextMenuProps> = ({
   stream,
   inGrid,
   inVaultPlayer,
+  isAudioFileAvailable = true,
+  canPullCloudAudio = false,
+  isPullingAudio = false,
+  onPullAudio,
+  onRelinkAudio,
+  onOpenInAudio,
   onClose,
   onPlayInVault,
   onEditDetails,
@@ -54,6 +70,7 @@ export const VaultCardContextMenu: React.FC<VaultCardContextMenuProps> = ({
   }, [stream.id]);
 
   const displayTitle = stream.customLabel || stream.title;
+  const isAudio = isAudioStreamItem(stream);
   const watchUrl = getYouTubeWatchUrl(stream);
 
   const menuWidth = 224;
@@ -146,7 +163,7 @@ export const VaultCardContextMenu: React.FC<VaultCardContextMenuProps> = ({
           className="text-[10px] truncate font-mono tabular-nums"
           style={{ color: 'var(--text-muted)' }}
         >
-          {stream.channel || 'YouTube'}
+          {stream.channel || (isAudio ? 'Audio Studio' : 'YouTube')}
           {inGrid ? ' · In Active Tab' : ''}
         </div>
       </div>
@@ -267,24 +284,83 @@ export const VaultCardContextMenu: React.FC<VaultCardContextMenuProps> = ({
         <span>{stream.favorite ? 'Unfavorite' : 'Favorite'}</span>
       </button>
 
-      {/* Copy URL */}
-      <button
-        type="button"
-        role="menuitem"
-        disabled={!watchUrl}
-        onClick={() => {
-          onCopyUrl();
-          onClose();
-        }}
-        className={`${itemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
-        style={{ color: 'var(--text-primary)' }}
-      >
-        <Copy
-          className="w-3.5 h-3.5 shrink-0"
-          style={{ color: 'var(--text-secondary)' }}
-        />
-        <span>Copy URL</span>
-      </button>
+      {/* Audio-specific Pull / Relink / Open in Audio Studio */}
+      {isAudio && !isAudioFileAvailable && canPullCloudAudio && onPullAudio && (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={isPullingAudio}
+          onClick={() => {
+            onPullAudio();
+            onClose();
+          }}
+          className={`${itemCls} disabled:opacity-45`}
+          style={{ color: 'var(--warning)' }}
+        >
+          <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+          <span>{isPullingAudio ? 'Pulling Audio…' : 'Pull Audio from R2'}</span>
+        </button>
+      )}
+
+      {isAudio && onRelinkAudio && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onRelinkAudio();
+            onClose();
+          }}
+          className={itemCls}
+          style={{
+            color: !isAudioFileAvailable ? 'var(--warning)' : 'var(--text-primary)',
+          }}
+        >
+          <Link2 className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {isAudioFileAvailable ? 'Replace Audio File…' : 'Relink Audio File…'}
+          </span>
+        </button>
+      )}
+
+      {isAudio && onOpenInAudio && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onOpenInAudio();
+            onClose();
+          }}
+          className={itemCls}
+          style={{ color: 'var(--text-primary)' }}
+        >
+          <Headphones
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: 'var(--accent)' }}
+          />
+          <span>Open in Audio Studio</span>
+        </button>
+      )}
+
+      {/* Copy URL (YouTube only) */}
+      {!isAudio && (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!watchUrl}
+          onClick={() => {
+            onCopyUrl();
+            onClose();
+          }}
+          className={`${itemCls} disabled:opacity-40 disabled:cursor-not-allowed`}
+          style={{ color: 'var(--text-primary)' }}
+        >
+          <Copy
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: 'var(--text-secondary)' }}
+          />
+          <span>Copy URL</span>
+        </button>
+      )}
 
       <div
         className="my-1 border-t"

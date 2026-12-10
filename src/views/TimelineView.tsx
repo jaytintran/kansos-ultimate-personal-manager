@@ -330,6 +330,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     timelineLocalPrefs.contentLength || "4";
   const logCreatedOnly =
     (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
+  const showCompletedHabitsOnTimeline =
+    workspace.settings.showCompletedHabitsOnTimeline ?? true;
+
+  useEffect(() => {
+    if (!showCompletedHabitsOnTimeline && typeFilter === "habit") {
+      setTypeFilter("all");
+    }
+  }, [showCompletedHabitsOnTimeline, typeFilter]);
 
   useEffect(() => {
     if (displayMode !== "journal") {
@@ -480,17 +488,21 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     () =>
       workspace.entries.filter((e) => {
         if (!isVisibleOnTimeline(e)) return false;
-        if ((e.source === "habit" || e.habitId) && e.habitId) {
-          const habit = habitMap.get(e.habitId);
-          const dateKey =
-            e.habitDateKey || getEntryDayKey(e, { logCreatedOnly });
-          if (habit?.missedDates?.[dateKey] && !habit.completions?.[dateKey]) {
-            return false;
+        const isHabitEntry = e.source === "habit" || Boolean(e.habitId);
+        if (isHabitEntry) {
+          if (!showCompletedHabitsOnTimeline) return false;
+          if (e.habitId) {
+            const habit = habitMap.get(e.habitId);
+            const dateKey =
+              e.habitDateKey || getEntryDayKey(e, { logCreatedOnly });
+            if (habit?.missedDates?.[dateKey] && !habit.completions?.[dateKey]) {
+              return false;
+            }
           }
         }
         return true;
       }),
-    [workspace.entries, habitMap, logCreatedOnly],
+    [workspace.entries, habitMap, logCreatedOnly, showCompletedHabitsOnTimeline],
   );
 
   const matchesTypeFilter = (entry: Entry): boolean => {
@@ -2190,7 +2202,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                           boxShadow: "var(--shadow-popover)",
                         }}
                       >
-                        {FILTER_OPTIONS.map((opt) => {
+                        {FILTER_OPTIONS.filter(
+                          (opt) =>
+                            showCompletedHabitsOnTimeline || opt.id !== "habit",
+                        ).map((opt) => {
                           const Icon = opt.icon;
                           const selected = opt.id === typeFilter;
                           return (

@@ -3,11 +3,13 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  CloudDownload,
   GripVertical,
   Info,
   Layers,
   Link2,
   ListPlus,
+  Loader2,
   Pencil,
   Play,
   Star,
@@ -50,6 +52,9 @@ interface AudioTableProps {
   onAddToQueue: (track: AudioTrackRecord) => void;
   onInspectTrack: (track: AudioTrackRecord) => void;
   onEditTrack: (track: AudioTrackRecord) => void;
+  canDownloadCloudAudio?: boolean;
+  downloadingTrackIds?: Set<string>;
+  onDownloadTrack?: (track: AudioTrackRecord) => void;
   onRelinkTrack?: (track: AudioTrackRecord) => void;
   onToggleFavorite: (track: AudioTrackRecord) => void;
   onContextMenuTrack?: (track: AudioTrackRecord, e: React.MouseEvent) => void;
@@ -77,6 +82,9 @@ export const AudioTable: React.FC<AudioTableProps> = ({
   onAddToQueue,
   onInspectTrack,
   onEditTrack,
+  canDownloadCloudAudio = false,
+  downloadingTrackIds,
+  onDownloadTrack,
   onRelinkTrack,
   onToggleFavorite,
   onContextMenuTrack,
@@ -444,11 +452,28 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
+                    {missingTrackIds?.has(track.id) &&
+                      canDownloadCloudAudio &&
+                      onDownloadTrack && (
+                        <button
+                          type="button"
+                          disabled={Boolean(downloadingTrackIds?.has(track.id))}
+                          onClick={() => onDownloadTrack(track)}
+                          title="Pull audio file from Cloudflare R2"
+                          className="p-1.5 rounded text-[var(--accent)] hover:bg-[var(--bg-canvas)] disabled:opacity-55 cursor-pointer"
+                        >
+                          {downloadingTrackIds?.has(track.id) ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CloudDownload className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
                     {missingTrackIds?.has(track.id) && onRelinkTrack && (
                       <button
                         type="button"
                         onClick={() => onRelinkTrack(track)}
-                        title="Relink file from Android storage"
+                        title="Relink file from local storage"
                         className="p-1.5 rounded text-[var(--warning)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)] cursor-pointer"
                       >
                         <Link2 className="w-3.5 h-3.5" />

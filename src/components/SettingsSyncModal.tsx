@@ -104,6 +104,7 @@ import {
 } from "../utils/r2Sync";
 import { useTimelineLocalPrefs } from "../utils/timelineLocalPrefs";
 import { KansoLogo } from "./KansoLogo";
+import { AudioSyncSettingsSection } from "./audio/AudioSyncSettingsSection";
 import { BookSyncSettingsSection } from "./library/BookSyncSettingsSection";
 import { R2SetupGuideModal } from "./R2SetupGuideModal";
 import { EventComposerStylePicker } from "./events/EventComposerStylePicker";
@@ -1291,6 +1292,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     workspace.settings.logTimestampMode ?? "created-only";
   const defaultNoteTimelineSync =
     workspace.settings.defaultNoteTimelineSync ?? false;
+  const showCompletedHabitsOnTimeline =
+    workspace.settings.showCompletedHabitsOnTimeline ?? true;
 
   const renderConfirmButton = (
     actionKey: string,
@@ -3567,6 +3570,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 hideWorkerConfig={syncProvider === "r2"}
               />
 
+              {/* Audio Sync (Cloudflare R2 — Disabled during Gist Sync) */}
+              <AudioSyncSettingsSection
+                hideWorkerConfig={syncProvider === "r2"}
+              />
+
               {/* ================= COLLAPSIBLE LEGACY: GITHUB GIST SYNC ================= */}
               <div
                 className="rounded-xl border overflow-hidden"
@@ -4836,6 +4844,47 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       ? "var(--accent)"
                       : "var(--border-strong)",
                     justifyContent: defaultNoteTimelineSync
+                      ? "flex-end"
+                      : "flex-start",
+                  }}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+                </button>
+              </div>
+
+              {/* Show Completed Habits on Timeline */}
+              <div
+                className="flex items-center justify-between gap-4 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <div>
+                  <div className="text-sm font-semibold">
+                    Show Completed Habits on Timeline
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Log completed habits on the daily Timeline at their
+                    completed time without creating duplicates when toggled.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showCompletedHabitsOnTimeline}
+                  onClick={() =>
+                    updateSettings({
+                      showCompletedHabitsOnTimeline:
+                        !showCompletedHabitsOnTimeline,
+                    })
+                  }
+                  className="h-6 w-11 rounded-full p-0.5 transition-colors flex items-center shrink-0 cursor-pointer"
+                  style={{
+                    backgroundColor: showCompletedHabitsOnTimeline
+                      ? "var(--accent)"
+                      : "var(--border-strong)",
+                    justifyContent: showCompletedHabitsOnTimeline
                       ? "flex-end"
                       : "flex-start",
                   }}

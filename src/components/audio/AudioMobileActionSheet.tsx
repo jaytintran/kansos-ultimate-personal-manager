@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CheckSquare,
+  CloudDownload,
   FolderInput,
   FolderMinus,
   Info,
@@ -9,6 +10,7 @@ import {
   ListMusic,
   Pencil,
   Play,
+  Radio,
   Star,
   Trash2,
 } from "lucide-react";
@@ -21,11 +23,14 @@ import { AudioArtwork } from "./AudioArtwork";
 interface AudioMobileActionSheetProps {
   track: AudioTrackRecord | null;
   isMissing?: boolean;
+  canDownloadCloudAudio?: boolean;
   activePlaylistName?: string | null;
   onClose: () => void;
   onPlayTrack: (track: AudioTrackRecord) => void;
   onLayerInMix: (track: AudioTrackRecord) => void;
   onAddToQueue: (track: AudioTrackRecord) => void;
+  onSendToStreamer?: (track: AudioTrackRecord) => void;
+  onDownloadTrack?: (track: AudioTrackRecord) => void;
   onRelinkTrack?: (track: AudioTrackRecord) => void;
   onInspectTrack: (track: AudioTrackRecord) => void;
   onOrganizeTrack: (track: AudioTrackRecord) => void;
@@ -39,11 +44,14 @@ interface AudioMobileActionSheetProps {
 export const AudioMobileActionSheet: React.FC<AudioMobileActionSheetProps> = ({
   track,
   isMissing = false,
+  canDownloadCloudAudio = false,
   activePlaylistName,
   onClose,
   onPlayTrack,
   onLayerInMix,
   onAddToQueue,
+  onSendToStreamer,
+  onDownloadTrack,
   onRelinkTrack,
   onInspectTrack,
   onOrganizeTrack,
@@ -104,18 +112,35 @@ export const AudioMobileActionSheet: React.FC<AudioMobileActionSheetProps> = ({
       </div>
 
       <div className="py-1.5 px-2 space-y-0.5">
-        {isMissing && onRelinkTrack ? (
-          <button
-            type="button"
-            onClick={() => {
-              handleClose();
-              onRelinkTrack(track);
-            }}
-            className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--accent)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
-          >
-            <Link2 className="w-4 h-4 shrink-0" />
-            <span>Relink Audio File</span>
-          </button>
+        {isMissing ? (
+          <>
+            {canDownloadCloudAudio && onDownloadTrack && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleClose();
+                  onDownloadTrack(track);
+                }}
+                className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--accent)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
+              >
+                <CloudDownload className="w-4 h-4 shrink-0" />
+                <span>Pull Audio from R2</span>
+              </button>
+            )}
+            {onRelinkTrack && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleClose();
+                  onRelinkTrack(track);
+                }}
+                className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--accent)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
+              >
+                <Link2 className="w-4 h-4 shrink-0" />
+                <span>Relink Audio File</span>
+              </button>
+            )}
+          </>
         ) : (
           <button
             type="button"
@@ -155,6 +180,20 @@ export const AudioMobileActionSheet: React.FC<AudioMobileActionSheetProps> = ({
           <ListMusic className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
           <span>Add to Queue</span>
         </button>
+
+        {onSendToStreamer && (
+          <button
+            type="button"
+            onClick={() => {
+              handleClose();
+              onSendToStreamer(track);
+            }}
+            className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--text-primary)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
+          >
+            <Radio className="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <span>Send to Streamer</span>
+          </button>
+        )}
 
         <button
           type="button"

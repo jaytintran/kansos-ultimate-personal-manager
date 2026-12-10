@@ -3,11 +3,13 @@ import { createPortal } from "react-dom";
 import {
   Check,
   ChevronRight,
+  CloudDownload,
   Copy,
   ExternalLink,
   FastForward,
   Headphones,
   Infinity as InfinityIcon,
+  Link2,
   Pause,
   Pencil,
   Play,
@@ -19,6 +21,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { StackSlot, StreamItem } from "../../types";
+import { isAudioStreamItem } from "../../utils/streamerAudio";
 import { getYouTubeWatchUrl } from "../../utils/youtube";
 
 interface StreamCardContextMenuProps {
@@ -45,6 +48,11 @@ interface StreamCardContextMenuProps {
   onToggleFavorite: () => void;
   onCopyUrl: () => void;
   onRemoveFromTab: () => void;
+  isAudioMissing?: boolean;
+  canPullCloudAudio?: boolean;
+  onPullAudio?: () => void;
+  onRelinkAudio?: () => void;
+  onOpenInAudio?: () => void;
 }
 
 const LOOP_PRESETS = [3, 5, 10] as const;
@@ -74,7 +82,13 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
   onToggleFavorite,
   onCopyUrl,
   onRemoveFromTab,
+  isAudioMissing = false,
+  canPullCloudAudio = false,
+  onPullAudio,
+  onRelinkAudio,
+  onOpenInAudio,
 }) => {
+  const isAudioStream = isAudioStreamItem(stream);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const submenuRef = useRef<HTMLDivElement | null>(null);
   const speedSubmenuRef = useRef<HTMLDivElement | null>(null);
@@ -505,40 +519,99 @@ export const StreamCardContextMenu: React.FC<StreamCardContextMenuProps> = ({
           <span>{stream.favorite ? "Remove Favorite" : "Mark as Favorite"}</span>
         </button>
 
-        {/* Copy URL */}
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onCopyUrl();
-            onClose();
-          }}
-          className={itemCls}
-          style={{ color: "var(--text-primary)" }}
-        >
-          <Copy
-            className="w-3.5 h-3.5 shrink-0"
-            style={{ color: "var(--text-secondary)" }}
-          />
-          <span>Copy YouTube URL</span>
-        </button>
+        {isAudioStream ? (
+          <>
+            {isAudioMissing && onPullAudio && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!canPullCloudAudio}
+                onClick={() => {
+                  onPullAudio();
+                  onClose();
+                }}
+                className={`${itemCls} disabled:opacity-45 disabled:cursor-not-allowed`}
+                style={{ color: "var(--accent)" }}
+              >
+                <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                <span>Pull Audio from R2</span>
+              </button>
+            )}
+            {isAudioMissing && onRelinkAudio && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onRelinkAudio();
+                  onClose();
+                }}
+                className={itemCls}
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Link2
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--text-secondary)" }}
+                />
+                <span>Relink Audio File…</span>
+              </button>
+            )}
+            {onOpenInAudio && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onOpenInAudio();
+                  onClose();
+                }}
+                className={itemCls}
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Headphones
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--text-secondary)" }}
+                />
+                <span>Open in Audio Studio</span>
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            {/* Copy URL */}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onCopyUrl();
+                onClose();
+              }}
+              className={itemCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <Copy
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--text-secondary)" }}
+              />
+              <span>Copy YouTube URL</span>
+            </button>
 
-        {/* Open external */}
-        <a
-          href={watchUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          role="menuitem"
-          onClick={onClose}
-          className={itemCls}
-          style={{ color: "var(--text-primary)" }}
-        >
-          <ExternalLink
-            className="w-3.5 h-3.5 shrink-0"
-            style={{ color: "var(--text-secondary)" }}
-          />
-          <span>Open on YouTube</span>
-        </a>
+            {/* Open external */}
+            <a
+              href={watchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              role="menuitem"
+              onClick={onClose}
+              className={itemCls}
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ExternalLink
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: "var(--text-secondary)" }}
+              />
+              <span>Open on YouTube</span>
+            </a>
+          </>
+        )}
 
         <div
           className="my-1 border-t"

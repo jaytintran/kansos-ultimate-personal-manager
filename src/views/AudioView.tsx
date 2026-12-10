@@ -3,11 +3,14 @@ import {
   ArrowUpNarrowWide,
   CheckSquare,
   ChevronDown,
+  CloudDownload,
+  CloudUpload,
   FolderOpen,
   GripVertical,
   Headphones,
   LayoutGrid,
   List,
+  Loader2,
   PanelLeftOpen,
   PanelRight,
   Plus,
@@ -54,9 +57,11 @@ import {
   type ActiveAudioFilter,
 } from "../components/audio/AudioSidebar";
 import { AudioStorageManagerModal } from "../components/audio/AudioStorageManagerModal";
+import { AudioSyncProgressBanner } from "../components/audio/AudioSyncProgressBanner";
 import { AudioTable } from "../components/audio/AudioTable";
 import { FloatingAudioDropDock } from "../components/audio/FloatingAudioDropDock";
 import { MobileAudioList } from "../components/audio/MobileAudioList";
+import { useAudioSync } from "../context/AudioSyncContext";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   useAudioMixerEngine,
@@ -69,7 +74,7 @@ import {
   parseAudioBackupZip,
   type ParsedAudioBackupArchive,
 } from "../lib/audioBackup";
-import { findMissingAudioIds } from "../lib/audioFileLoader";
+import { findOrphanedMissingAudioIds } from "../lib/audioFileLoader";
 import {
   AUDIO_ACCEPT_STRING,
   AUDIO_FORMAT_LABELS,
@@ -181,8 +186,21 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       deleteAudioMixPreset,
       recordAudioPlay,
       setAudioEqPreset,
+      importAudioTracksToStreamer,
       replaceWorkspace,
     } = useWorkspace();
+
+    const {
+      isConfigured: isAudioSyncConfigured,
+      isGistDisabled: isAudioGistDisabled,
+      syncBusy: audioSyncBusy,
+      downloadingTrackIds,
+      pushAudio,
+      pullAudio,
+      downloadAudioTrack,
+    } = useAudioSync();
+
+    const canDownloadCloudAudio = isAudioSyncConfigured && !isAudioGistDisabled;
 
     const {
       prefs,
@@ -347,19 +365,15 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       setSelectedIds(new Set());
     });
 
-    // Clear broken SAF missing track audit periodically or when tracks change
+    // Missing binary audit across Desktop (IndexedDB) & Android (SAF URI + IndexedDB)
     const runMissingAudit = useCallback(async () => {
-      if (!isAndroidCapacitor()) {
-        setMissingTrackIds(new Set());
-        return;
-      }
-      const missing = await findMissingAudioIds(tracks);
+      const missing = await findOrphanedMissingAudioIds(tracks);
       setMissingTrackIds(missing);
     }, [tracks]);
 
     useEffect(() => {
       void runMissingAudit();
-    }, [runMissingAudit]);
+    }, [runMissingAudit, audioSyncBusy, downloadingTrackIds]);
 
     // Multi-track Audio Mixer Engine
     const handleEngineMissingFile = useCallback(
@@ -1280,17 +1294,62 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       [isAndroidApp, updateAudioTrack, pushToast],
     );
 
+    const handleDownloadAudioTrack = useCallback(
+      (track: AudioTrackRecord) => {
+        if (isAudioGistDisabled) {
+          pushToast(
+            "Audio R2 Pull is disabled while GitHub Gist Sync is active.",
+            "neutral",
+          );
+          return;
+        }
+        void downloadAudioTrack({
+          id: track.id,
+          title: track.title,
+          fileName: track.fileName,
+          fileHash: track.fileHash,
+          format: track.format,
+          mimeType: track.mimeType,
+          fileSize: track.fileSize,
+          coverDataUrl: track.coverDataUrl,
+        }).then((ok) => {
+          if (ok) void runMissingAudit();
+        });
+      },
+      [isAudioGistDisabled, downloadAudioTrack, pushToast, runMissingAudit],
+    );
+
+    const handleSendToStreamer = useCallback(
+      (trackIds: string[]) => {
+        const selectedTracks = tracks.filter((t) => trackIds.includes(t.id));
+        if (selectedTracks.length === 0) return;
+        importAudioTracksToStreamer(selectedTracks, { addToGrid: true });
+      },
+      [tracks, importAudioTracksToStreamer],
+    );
+
     // Play / Layer Mix / Queue Handlers (coexists cleanly with Streamer & Library TTS)
     const handlePlayTrack = useCallback(
       (track: AudioTrackRecord) => {
         if (missingTrackIds.has(track.id)) {
-          void handleRelinkTrack(track);
+          if (canDownloadCloudAudio) {
+            handleDownloadAudioTrack(track);
+          } else {
+            void handleRelinkTrack(track);
+          }
           return;
         }
         playAudioTrack(track.id, { replaceMix: true });
         mixer.ensurePlaying({ rewindIfEndedTrackId: track.id });
       },
-      [missingTrackIds, handleRelinkTrack, playAudioTrack, mixer],
+      [
+        missingTrackIds,
+        canDownloadCloudAudio,
+        handleDownloadAudioTrack,
+        handleRelinkTrack,
+        playAudioTrack,
+        mixer,
+      ],
     );
 
     const handleLayerInMix = useCallback(
@@ -1960,6 +2019,11 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
             void handleSelectImportBackupFile(file)
           }
           onOpenStorageManager={() => setStorageManagerOpen(true)}
+          onPushAudio={() => void pushAudio()}
+          onPullAudio={() => void pullAudio()}
+          audioSyncBusy={audioSyncBusy}
+          isAudioSyncConfigured={isAudioSyncConfigured}
+          isAudioGistDisabled={isAudioGistDisabled}
           isCollapsedDesktop={sidebarCollapsedDesktop}
           onCollapseDesktop={() => setSidebarCollapsedDesktop(true)}
           isOpenMobile={mobileSidebarOpen}
@@ -2009,6 +2073,61 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {/* Audio Sync Manual Push / Pull (Cloudflare R2 — desktop header) */}
+                <div className="hidden lg:flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isAudioGistDisabled || Boolean(audioSyncBusy)}
+                    onClick={() => void pushAudio()}
+                    title={
+                      isAudioGistDisabled
+                        ? "Audio R2 Push is disabled while GitHub Gist Sync is active"
+                        : isAudioSyncConfigured
+                          ? "Push Audio tracks, covers & playlists to Cloudflare R2"
+                          : "Configure Cloudflare R2 Sync in Settings → Sync"
+                    }
+                    aria-label="Push Audio to R2"
+                    className={`inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-medium rounded-md border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      canDownloadCloudAudio
+                        ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {audioSyncBusy === "push" ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <CloudUpload className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="hidden xl:inline">Push</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isAudioGistDisabled || Boolean(audioSyncBusy)}
+                    onClick={() => void pullAudio()}
+                    title={
+                      isAudioGistDisabled
+                        ? "Audio R2 Pull is disabled while GitHub Gist Sync is active"
+                        : isAudioSyncConfigured
+                          ? "Pull missing Audio tracks & metadata from Cloudflare R2"
+                          : "Configure Cloudflare R2 Sync in Settings → Sync"
+                    }
+                    aria-label="Pull Audio from R2"
+                    className={`inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-medium rounded-md border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      canDownloadCloudAudio
+                        ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {audioSyncBusy === "pull" ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="hidden xl:inline">Pull</span>
+                  </button>
+                </div>
+
                 {isAndroidApp && (
                   <button
                     type="button"
@@ -2281,6 +2400,8 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
               )}
           </header>
 
+          <AudioSyncProgressBanner compact />
+
           {/* Main Scrollable Shelf Area + Inspector Split */}
           <div className="flex-1 min-h-0 flex overflow-hidden">
             <div className="flex-1 min-w-0 overflow-y-auto overscroll-contain">
@@ -2391,6 +2512,9 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                             onQuickAction={(tr) => setMobileActionTrack(tr)}
                             onToggleSelect={handleToggleSelect}
                             missingTrackIds={missingTrackIds}
+                            canDownloadCloudAudio={canDownloadCloudAudio}
+                            downloadingTrackIds={downloadingTrackIds}
+                            onDownloadTrack={handleDownloadAudioTrack}
                             onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
                           />
                         </div>
@@ -2416,6 +2540,9 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                               sortDirection={prefs.sortDirection}
                               isCustomSort={isCustomSortActive}
                               missingTrackIds={missingTrackIds}
+                              canDownloadCloudAudio={canDownloadCloudAudio}
+                              downloadingTrackIds={downloadingTrackIds}
+                              onDownloadTrack={handleDownloadAudioTrack}
                               onReorderTracks={handleReorderTracks}
                               onSortChange={(field) => {
                                 if (field === prefs.sortField) {
@@ -2505,6 +2632,9 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                                 });
                               }}
                               missingTrackIds={missingTrackIds}
+                              canDownloadCloudAudio={canDownloadCloudAudio}
+                              downloadingTrackIds={downloadingTrackIds}
+                              onDownloadTrack={handleDownloadAudioTrack}
                               onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
                             />
                           )}
@@ -2523,14 +2653,22 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
               isMissing={
                 inspectedTrack ? missingTrackIds.has(inspectedTrack.id) : false
               }
+              canDownloadCloudAudio={canDownloadCloudAudio}
+              isDownloading={
+                inspectedTrack
+                  ? downloadingTrackIds.has(inspectedTrack.id)
+                  : false
+              }
               folders={folders}
               playlists={playlists}
               onClose={() => setInspectorOpen(false)}
               onPlayTrack={handlePlayTrack}
               onAddToMix={(tr) => handleLayerInMix([tr.id])}
               onAddToQueue={(tr) => handleAddToQueue([tr.id])}
+              onSendToStreamer={(tr) => handleSendToStreamer([tr.id])}
               onUpdateTrack={(updated) => updateAudioTrack(updated.id, updated)}
               onEditMetadata={(tr) => setEditingTrackId(tr.id)}
+              onDownloadTrack={handleDownloadAudioTrack}
               onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
               onDeleteTrack={(trackId) => {
                 const tr = tracks.find((t) => t.id === trackId);
@@ -2601,6 +2739,10 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           }}
           onBulkAddToQueue={() => {
             handleAddToQueue(Array.from(selectedIds));
+            setSelectedIds(new Set());
+          }}
+          onBulkSendToStreamer={() => {
+            handleSendToStreamer(Array.from(selectedIds));
             setSelectedIds(new Set());
           }}
           onBulkEdit={() => {
@@ -2677,7 +2819,10 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           }}
           onToggleSelectTrack={(id) => handleToggleSelect(id, false)}
           onClearSelection={() => setSelectedIds(new Set())}
+          canDownloadCloudAudio={canDownloadCloudAudio}
+          onDownloadTrack={handleDownloadAudioTrack}
           onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
+          onSendToStreamer={handleSendToStreamer}
           onRequestDeleteTracks={(ids) => {
             const list = tracks.filter((t) => ids.includes(t.id));
             if (list.length > 0) setTracksPendingDelete(list);
@@ -2690,6 +2835,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           isMissing={
             mobileActionTrack ? missingTrackIds.has(mobileActionTrack.id) : false
           }
+          canDownloadCloudAudio={canDownloadCloudAudio}
           activePlaylistName={
             activeFilter.kind === "playlist" && activePlaylist
               ? activePlaylist.name
@@ -2699,6 +2845,8 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           onPlayTrack={handlePlayTrack}
           onLayerInMix={(tr) => handleLayerInMix([tr.id])}
           onAddToQueue={(tr) => handleAddToQueue([tr.id])}
+          onSendToStreamer={(tr) => handleSendToStreamer([tr.id])}
+          onDownloadTrack={handleDownloadAudioTrack}
           onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
           onInspectTrack={(tr) => {
             setInspectedTrackId(tr.id);
@@ -2757,6 +2905,8 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           <AudioMetadataDrawer
             track={editingTrack}
             isMissing={missingTrackIds.has(editingTrack.id)}
+            canDownloadCloudAudio={canDownloadCloudAudio}
+            isDownloading={downloadingTrackIds.has(editingTrack.id)}
             folders={folders}
             playlists={playlists}
             existingTags={allTags.map((t) => t.name)}
@@ -2776,6 +2926,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
               pushToast(`Updated "${updated.title}"`, "success");
             }}
             onReplaceFile={handleReplaceAudioFile}
+            onDownloadTrack={handleDownloadAudioTrack}
             onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
             onDelete={(trackId) => {
               setEditingTrackId(null);

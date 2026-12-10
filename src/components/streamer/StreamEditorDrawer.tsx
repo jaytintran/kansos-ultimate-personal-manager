@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CloudDownload,
   Copy,
   ExternalLink,
   Folder,
   FolderPlus,
   Headphones,
+  Link2,
   Loader2,
   Minus,
   MonitorPlay,
@@ -15,8 +18,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { formatAudioDuration } from '../../lib/audioFormatters';
+import { emitDomainJump } from '../../lib/crossViewBacklinks';
 import { StreamFolder, StreamItem } from '../../types';
+import type { AudioTrackRecord } from '../../types/audio';
 import { ensureRichHtml, isEmptyRichHtml } from '../../utils/noteMarkdown';
+import { isAudioStreamItem } from '../../utils/streamerAudio';
 import {
   fetchYouTubeMetadata,
   formatMediaTimestamp,
@@ -24,6 +31,7 @@ import {
   parseBatchYouTubeUrls,
   parseYouTubeUrl,
 } from '../../utils/youtube';
+import { AudioArtwork } from '../audio/AudioArtwork';
 import { TiptapEditor } from '../TiptapEditor';
 import { compareStreamFolders } from './StreamVaultSidebar';
 
@@ -36,6 +44,12 @@ interface StreamEditorDrawerProps {
   defaultFolderId?: string | null;
   defaultTopic?: string;
   defaultChannel?: string;
+  audioTrack?: AudioTrackRecord | null;
+  isAudioAvailable?: boolean;
+  canPullCloudAudio?: boolean;
+  isPullingAudio?: boolean;
+  onPullAudio?: () => void;
+  onRelinkAudio?: () => void;
   onClose: () => void;
   onCreate: (stream: Omit<StreamItem, 'id' | 'addedAt'>, addToGrid: boolean) => void;
   onUpdate: (id: string, patch: Partial<StreamItem>) => void;
@@ -84,6 +98,12 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
   defaultFolderId,
   defaultTopic,
   defaultChannel,
+  audioTrack = null,
+  isAudioAvailable = true,
+  canPullCloudAudio = false,
+  isPullingAudio = false,
+  onPullAudio,
+  onRelinkAudio,
   onClose,
   onCreate,
   onUpdate,
@@ -92,6 +112,8 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
   onAddFolder,
   onNotify,
 }) => {
+  const isAudioStream =
+    mode === 'edit' && Boolean(stream && isAudioStreamItem(stream));
   const [url, setUrl] = useState('');
   const [startOffsetText, setStartOffsetText] = useState('');
   const [title, setTitle] = useState('');
@@ -169,8 +191,8 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
   );
   const isBatchMode = mode === 'create' && batchParsedUrls.length > 1;
   const parsedUrl = useMemo(
-    () => (isBatchMode ? null : parseYouTubeUrl(url)),
-    [isBatchMode, url]
+    () => (isBatchMode || isAudioStream ? null : parseYouTubeUrl(url)),
+    [isBatchMode, isAudioStream, url]
   );
 
   const parsedStartSeconds = useMemo(() => {
@@ -366,6 +388,26 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
       return;
     }
 
+    if (isAudioStream && stream) {
+      onUpdate(stream.id, {
+        title: title.trim() || stream.title,
+        channel: channel.trim(),
+        customLabel: customLabel.trim(),
+        category: category.trim() || 'Audio',
+        tags: cleanedTags,
+        favorite,
+        notes: isEmptyRichHtml(notes) ? '' : notes,
+        affirmations: isEmptyRichHtml(affirmations) ? '' : affirmations,
+        folderIds,
+        rating,
+        listenCount: Math.max(0, listenCount),
+        startSeconds: parsedStartSeconds,
+      });
+      onNotify('Saved audio stream details', 'success');
+      onClose();
+      return;
+    }
+
     const parsed = parseYouTubeUrl(url);
     if (!parsed) {
       onNotify('Paste a valid YouTube URL (watch, shorts, live, or youtu.be)', 'error');
@@ -480,7 +522,8 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
             <p className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
               {mode === 'create'
                 ? 'Paste one or multiple YouTube links (?t= timestamps supported), assign stacks, and log affirmations.'
-                : stream?.channel || 'YouTube stream metadata'}
+                : stream?.channel ||
+                  (isAudioStream ? 'Audio Studio track' : 'YouTube stream metadata')}
             </p>
           </div>
 
@@ -518,9 +561,9 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
 
         {/* Scrollable Body */}
         <form id="stream-editor-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-          {/* Thumbnail Preview + URL Input */}
-          <div className="space-y-2.5">
-            {previewThumb && !isBatchMode && (
+          {/* Preview + Source Section (Local Audio Studio vs YouTube URL) */}
+          {isAudioStream && stream ? (
+            <div className="space-y-3">
               <div
                 className="relative aspect-video w-full rounded-xl overflow-hidden border"
                 style={{
@@ -528,140 +571,141 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
                   borderColor: 'var(--border-subtle)',
                 }}
               >
-                {!thumbBroken ? (
-                  <img
-                    src={previewThumb}
-                    alt={customLabel || title || 'Stream preview'}
-                    referrerPolicy="no-referrer"
-                    onError={() => setThumbBroken(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div
-                    className="w-full h-full flex flex-col items-center justify-center gap-1.5"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    <MonitorPlay className="w-6 h-6" />
-                    <span className="text-xs font-medium">Preview unavailable</span>
-                  </div>
-                )}
-
-                {parsedUrl && (
-                  <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
+                <AudioArtwork
+                  title={audioTrack?.title || customLabel || title || stream.title}
+                  artist={audioTrack?.artist || channel || 'Audio Studio'}
+                  format={audioTrack?.format || stream.audioFormat || 'mp3'}
+                  coverDataUrl={audioTrack?.coverDataUrl ?? null}
+                  paletteIndex={audioTrack?.coverPaletteIndex ?? 0}
+                  aspect="video"
+                  size="lg"
+                  className="w-full h-full rounded-none border-0"
+                />
+                {(audioTrack?.id || stream.audioTrackId) && (
+                  <div className="absolute bottom-2 right-2">
                     <button
                       type="button"
-                      onClick={handleCopyUrl}
-                      className="h-7 px-2.5 rounded-lg bg-black/70 text-white text-[11px] font-medium inline-flex items-center gap-1 hover:bg-black/85"
+                      onClick={() => {
+                        emitDomainJump({
+                          sourceKind: 'audio',
+                          sourceId: audioTrack?.id || stream.audioTrackId || '',
+                          viewId: 'audio',
+                        });
+                        onClose();
+                      }}
+                      className="h-7 px-2.5 rounded-lg bg-black/75 text-white text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-black/90 cursor-pointer"
                     >
-                      <Copy className="w-3 h-3" />
-                      <span>Copy URL</span>
+                      <Headphones className="w-3 h-3" />
+                      <span>Open in Audio Studio</span>
                     </button>
-                    <a
-                      href={parsedUrl.normalizedUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="h-7 px-2.5 rounded-lg bg-black/70 text-white text-[11px] font-medium inline-flex items-center gap-1 hover:bg-black/85"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>YouTube</span>
-                    </a>
                   </div>
                 )}
               </div>
-            )}
 
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
-                  {mode === 'create' ? 'YouTube URL(s)' : 'YouTube URL'}
-                </label>
-                {parsedUrl?.startSeconds ? (
-                  <span className="text-[11px] font-mono tabular-nums" style={{ color: 'var(--accent)' }}>
-                    Starts at {formatMediaTimestamp(parsedUrl.startSeconds)}
-                  </span>
-                ) : null}
-              </div>
+              <div
+                className="p-3 rounded-xl border space-y-2.5"
+                style={{
+                  backgroundColor: !isAudioAvailable
+                    ? 'color-mix(in srgb, var(--warning) 8%, var(--bg-surface-subtle))'
+                    : 'var(--bg-surface-subtle)',
+                  borderColor: !isAudioAvailable
+                    ? 'var(--warning)'
+                    : 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div
+                      className="text-xs font-semibold flex items-center gap-1.5"
+                      style={{
+                        color: isAudioAvailable
+                          ? 'var(--text-primary)'
+                          : 'var(--warning)',
+                      }}
+                    >
+                      {isAudioAvailable ? (
+                        <Check
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: 'var(--accent)' }}
+                        />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {isAudioAvailable
+                          ? 'Audio file ready on this device'
+                          : 'Missing audio file on this device'}
+                      </span>
+                    </div>
+                    <div
+                      className="text-[11px] truncate font-mono tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {audioTrack?.fileName || stream.audioFileName || 'Audio track'}
+                      {' · '}
+                      {(
+                        audioTrack?.format ||
+                        stream.audioFormat ||
+                        'mp3'
+                      ).toUpperCase()}
+                      {(audioTrack?.durationSeconds || stream.durationSeconds || 0) >
+                      0
+                        ? ` · ${formatAudioDuration(
+                            audioTrack?.durationSeconds ||
+                              stream.durationSeconds ||
+                              0,
+                          )}`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
 
-              <div className="flex items-start gap-1.5">
-                {mode === 'create' ? (
-                  <textarea
-                    rows={url.includes('\n') || isBatchMode ? 3 : 1}
-                    value={url}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      setUrl(nextVal);
-                      setThumbBroken(false);
-                      setThumbnailUrl('');
-                      const parsedNext = parseYouTubeUrl(nextVal);
-                      if (parsedNext?.startSeconds) {
-                        setStartOffsetText(String(parsedNext.startSeconds));
-                      }
-                    }}
-                    placeholder="https://youtube.com/watch?v=... (paste one or multiple lines)"
-                    autoFocus
-                    className="flex-1 min-w-0 min-h-[36px] px-3 py-2 rounded-lg border text-xs font-mono outline-none resize-y leading-snug"
-                    style={{
-                      backgroundColor: 'var(--bg-surface-subtle)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                ) : (
-                  <input
-                    type="text"
-                    value={url}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      setUrl(nextVal);
-                      setThumbBroken(false);
-                      if (nextVal.trim() !== stream?.url) {
-                        setThumbnailUrl('');
-                      }
-                      const parsedNext = parseYouTubeUrl(nextVal);
-                      if (parsedNext?.startSeconds && !startOffsetText.trim()) {
-                        setStartOffsetText(String(parsedNext.startSeconds));
-                      }
-                    }}
-                    placeholder="https://youtube.com/watch?v=..."
-                    className="flex-1 min-w-0 h-9 px-3 rounded-lg border text-xs font-mono outline-none"
-                    style={{
-                      backgroundColor: 'var(--bg-surface-subtle)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                )}
-                {!isBatchMode && (
-                  <button
-                    type="button"
-                    disabled={fetching || !url.trim()}
-                    onClick={handleFetchMetadata}
-                    className="h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-primary)',
-                    }}
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isAudioAvailable && canPullCloudAudio && onPullAudio && (
+                    <button
+                      type="button"
+                      onClick={onPullAudio}
+                      disabled={isPullingAudio}
+                      className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-55 cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-fg)',
+                      }}
+                    >
+                      {isPullingAudio ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CloudDownload className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isPullingAudio ? 'Pulling…' : 'Pull from R2'}</span>
+                    </button>
+                  )}
+                  {onRelinkAudio && (
+                    <button
+                      type="button"
+                      onClick={onRelinkAudio}
+                      className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>
+                        {isAudioAvailable
+                          ? 'Replace Local File…'
+                          : 'Relink Audio File…'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  <label
+                    className="text-[11px] whitespace-nowrap"
+                    style={{ color: 'var(--text-muted)' }}
                   >
-                    {fetching ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    )}
-                    <span>Fetch</span>
-                  </button>
-                )}
-              </div>
-
-              {isBatchMode && (
-                <p className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
-                  Detected {batchParsedUrls.length} YouTube URLs — each will be added with its title, channel &amp; ?t= timestamp.
-                </p>
-              )}
-
-              {!isBatchMode && (
-                <div className="flex items-center gap-2 pt-1">
-                  <label className="text-[11px] whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
                     Start timestamp (sec or mm:ss):
                   </label>
                   <input
@@ -671,21 +715,183 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
                     placeholder="0:00"
                     className="w-24 h-7 px-2 rounded-md border text-[11px] font-mono tabular-nums outline-none"
                     style={{
-                      backgroundColor: 'var(--bg-surface-subtle)',
+                      backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)',
                       color: 'var(--text-primary)',
                     }}
                   />
                 </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {previewThumb && !isBatchMode && (
+                <div
+                  className="relative aspect-video w-full rounded-xl overflow-hidden border"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  {!thumbBroken ? (
+                    <img
+                      src={previewThumb}
+                      alt={customLabel || title || 'Stream preview'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setThumbBroken(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full flex flex-col items-center justify-center gap-1.5"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <MonitorPlay className="w-6 h-6" />
+                      <span className="text-xs font-medium">Preview unavailable</span>
+                    </div>
+                  )}
+
+                  {parsedUrl && (
+                    <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleCopyUrl}
+                        className="h-7 px-2.5 rounded-lg bg-black/70 text-white text-[11px] font-medium inline-flex items-center gap-1 hover:bg-black/85"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Copy URL</span>
+                      </button>
+                      <a
+                        href={parsedUrl.normalizedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="h-7 px-2.5 rounded-lg bg-black/70 text-white text-[11px] font-medium inline-flex items-center gap-1 hover:bg-black/85"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>YouTube</span>
+                      </a>
+                    </div>
+                  )}
+                </div>
               )}
 
-              {duplicateStream && !isBatchMode && (
-                <p className="text-[11px]" style={{ color: 'var(--warning)' }}>
-                  Already saved in Vault as &ldquo;{duplicateStream.customLabel || duplicateStream.title}&rdquo;.
-                </p>
-              )}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
+                    {mode === 'create' ? 'YouTube URL(s)' : 'YouTube URL'}
+                  </label>
+                  {parsedUrl?.startSeconds ? (
+                    <span className="text-[11px] font-mono tabular-nums" style={{ color: 'var(--accent)' }}>
+                      Starts at {formatMediaTimestamp(parsedUrl.startSeconds)}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="flex items-start gap-1.5">
+                  {mode === 'create' ? (
+                    <textarea
+                      rows={url.includes('\n') || isBatchMode ? 3 : 1}
+                      value={url}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setUrl(nextVal);
+                        setThumbBroken(false);
+                        setThumbnailUrl('');
+                        const parsedNext = parseYouTubeUrl(nextVal);
+                        if (parsedNext?.startSeconds) {
+                          setStartOffsetText(String(parsedNext.startSeconds));
+                        }
+                      }}
+                      placeholder="https://youtube.com/watch?v=... (paste one or multiple lines)"
+                      autoFocus
+                      className="flex-1 min-w-0 min-h-[36px] px-3 py-2 rounded-lg border text-xs font-mono outline-none resize-y leading-snug"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={url}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        setUrl(nextVal);
+                        setThumbBroken(false);
+                        if (nextVal.trim() !== stream?.url) {
+                          setThumbnailUrl('');
+                        }
+                        const parsedNext = parseYouTubeUrl(nextVal);
+                        if (parsedNext?.startSeconds && !startOffsetText.trim()) {
+                          setStartOffsetText(String(parsedNext.startSeconds));
+                        }
+                      }}
+                      placeholder="https://youtube.com/watch?v=..."
+                      className="flex-1 min-w-0 h-9 px-3 rounded-lg border text-xs font-mono outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  )}
+                  {!isBatchMode && (
+                    <button
+                      type="button"
+                      disabled={fetching || !url.trim()}
+                      onClick={handleFetchMetadata}
+                      className="h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {fetching ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      <span>Fetch</span>
+                    </button>
+                  )}
+                </div>
+
+                {isBatchMode && (
+                  <p className="text-[11px] font-medium" style={{ color: 'var(--accent)' }}>
+                    Detected {batchParsedUrls.length} YouTube URLs — each will be added with its title, channel &amp; ?t= timestamp.
+                  </p>
+                )}
+
+                {!isBatchMode && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <label className="text-[11px] whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+                      Start timestamp (sec or mm:ss):
+                    </label>
+                    <input
+                      type="text"
+                      value={startOffsetText}
+                      onChange={(e) => setStartOffsetText(e.target.value)}
+                      placeholder="0:00"
+                      className="w-24 h-7 px-2 rounded-md border text-[11px] font-mono tabular-nums outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-subtle)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
+                )}
+
+                {duplicateStream && !isBatchMode && (
+                  <p className="text-[11px]" style={{ color: 'var(--warning)' }}>
+                    Already saved in Vault as &ldquo;{duplicateStream.customLabel || duplicateStream.title}&rdquo;.
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Identity Fields */}
           <div className="space-y-3">
@@ -1123,7 +1329,7 @@ export const StreamEditorDrawer: React.FC<StreamEditorDrawerProps> = ({
             <button
               type="submit"
               form="stream-editor-form"
-              disabled={fetching || !url.trim()}
+              disabled={fetching || (!isAudioStream && !url.trim())}
               className="h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
               style={{
                 backgroundColor: 'var(--accent)',

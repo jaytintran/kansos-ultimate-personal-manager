@@ -2,14 +2,17 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  CloudDownload,
   ExternalLink,
   Headphones,
   Layers,
   Link2,
   ListPlus,
+  Loader2,
   Palette,
   Pencil,
   Play,
+  Radio,
   RotateCcw,
   Star,
   Trash2,
@@ -45,14 +48,18 @@ interface AudioInspectorProps {
   track: AudioTrackRecord | null;
   isOpen: boolean;
   isMissing?: boolean;
+  canDownloadCloudAudio?: boolean;
+  isDownloading?: boolean;
   folders: AudioFolderRecord[];
   playlists: AudioPlaylistRecord[];
   onClose: () => void;
   onPlayTrack: (track: AudioTrackRecord) => void;
   onAddToMix: (track: AudioTrackRecord) => void;
   onAddToQueue: (track: AudioTrackRecord) => void;
+  onSendToStreamer?: (track: AudioTrackRecord) => void;
   onUpdateTrack: (updated: AudioTrackRecord) => void;
   onEditMetadata: (track: AudioTrackRecord) => void;
+  onDownloadTrack?: (track: AudioTrackRecord) => void;
   onRelinkTrack?: (track: AudioTrackRecord) => void;
   onDeleteTrack: (trackId: string) => void;
 }
@@ -61,14 +68,18 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
   track,
   isOpen,
   isMissing = false,
+  canDownloadCloudAudio = false,
+  isDownloading = false,
   folders,
   playlists,
   onClose,
   onPlayTrack,
   onAddToMix,
   onAddToQueue,
+  onSendToStreamer,
   onUpdateTrack,
   onEditMetadata,
+  onDownloadTrack,
   onRelinkTrack,
   onDeleteTrack,
 }) => {
@@ -218,22 +229,45 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
             <div className="mt-3 w-full rounded-md border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-3 py-2 text-left text-[11px] text-[var(--warning)] flex items-start gap-2">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
               <span>
-                Linked Android audio file could not be read. Relink from device
-                storage to continue playback.
+                Audio file not found on this device. Pull from Cloudflare R2 or
+                relink from local storage to play.
               </span>
             </div>
           )}
 
-          <div className="mt-4 w-full flex items-center gap-2">
-            {isMissing && onRelinkTrack ? (
-              <button
-                type="button"
-                onClick={() => onRelinkTrack(track)}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                <span>Relink File</span>
-              </button>
+          <div className="mt-4 w-full flex flex-wrap items-center gap-2">
+            {isMissing ? (
+              <>
+                {canDownloadCloudAudio && onDownloadTrack && (
+                  <button
+                    type="button"
+                    disabled={isDownloading}
+                    onClick={() => onDownloadTrack(track)}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {isDownloading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CloudDownload className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isDownloading ? "Pulling…" : "Pull R2"}</span>
+                  </button>
+                )}
+                {onRelinkTrack && (
+                  <button
+                    type="button"
+                    onClick={() => onRelinkTrack(track)}
+                    className={`${
+                      canDownloadCloudAudio && onDownloadTrack
+                        ? "px-3 py-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+                        : "flex-1 px-4 py-2 bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+                    } inline-flex items-center justify-center gap-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap`}
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Relink File</span>
+                  </button>
+                )}
+              </>
             ) : (
               <button
                 type="button"
@@ -255,6 +289,17 @@ export const AudioInspector: React.FC<AudioInspectorProps> = ({
             >
               <Layers className="w-3.5 h-3.5" />
             </button>
+
+            {onSendToStreamer && (
+              <button
+                type="button"
+                onClick={() => onSendToStreamer(track)}
+                title="Send track to Streamer grid & Vault"
+                className="inline-flex items-center gap-1 px-2.5 py-2 rounded-md text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
+              >
+                <Radio className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             <button
               type="button"

@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import React from "react";
+import type { AudioSyncConflictCounts } from "../lib/audioSync";
 import type { BookSyncConflictCounts } from "../lib/bookSync";
 import type { R2WorkspaceItemCounts } from "../types";
 
@@ -25,6 +26,17 @@ export type R2PushConflictModalProps =
       localTimestamp: number | null;
       cloudCounts: BookSyncConflictCounts;
       localCounts: BookSyncConflictCounts;
+      busyAction: R2ConflictAction | null;
+      onAction: (action: R2ConflictAction) => void;
+    }
+  | {
+      isOpen: boolean;
+      mode: "audio";
+      reason: R2ConflictReason;
+      cloudTimestamp: number | null;
+      localTimestamp: number | null;
+      cloudCounts: AudioSyncConflictCounts;
+      localCounts: AudioSyncConflictCounts;
       busyAction: R2ConflictAction | null;
       onAction: (action: R2ConflictAction) => void;
     }
@@ -82,26 +94,39 @@ export const R2PushConflictModal: React.FC<R2PushConflictModalProps> = (
   const { mode, reason, busyAction, onAction } = props;
   const isBusy = busyAction !== null;
   const isBooks = mode === "books";
+  const isAudio = mode === "audio";
+  const isMedia = isBooks || isAudio;
   const isFreshDevice = reason === "fresh-device";
 
   const title = isFreshDevice
     ? isBooks
       ? "Existing Book Library Found in Cloud"
-      : "Existing Workspace Backup Found in Cloud"
+      : isAudio
+        ? "Existing Audio Library Found in Cloud"
+        : "Existing Workspace Backup Found in Cloud"
     : isBooks
       ? "Cloud Book Library Is Newer"
-      : "Cloud Workspace Is Newer";
+      : isAudio
+        ? "Cloud Audio Library Is Newer"
+        : "Cloud Workspace Is Newer";
 
   const subtitle = isFreshDevice
     ? isBooks
       ? "This device hasn't synced with Cloudflare R2 yet, and an existing book backup is already stored in the cloud. Pulling first avoids overwriting books or reading progress from your other devices."
-      : "This device hasn't synced with Cloudflare R2 yet, and an existing workspace backup is already stored in the cloud. Choose whether to pull & merge before pushing or overwrite it."
+      : isAudio
+        ? "This device hasn't synced with Cloudflare R2 yet, and an existing audio library backup is already stored in the cloud. Pulling first avoids overwriting tracks, folders, playlists, or presets from your other devices."
+        : "This device hasn't synced with Cloudflare R2 yet, and an existing workspace backup is already stored in the cloud. Choose whether to pull & merge before pushing or overwrite it."
     : isBooks
       ? "Another device pushed newer changes to your Cloudflare R2 book library since your last sync here. Pull & merge first so you don't overwrite newer books, folders, or annotations."
-      : "Another device pushed newer updates to your Cloudflare R2 workspace since your last sync here. Choose Pull & Push to merge newer changes, Pull to replace local data, or Push Overwrite.";
+      : isAudio
+        ? "Another device pushed newer changes to your Cloudflare R2 audio library since your last sync here. Pull & merge first so you don't overwrite newer tracks, playlists, or mixes."
+        : "Another device pushed newer updates to your Cloudflare R2 workspace since your last sync here. Choose Pull & Push to merge newer changes, Pull to replace local data, or Push Overwrite.";
 
   const renderCounts = (
-    counts: BookSyncConflictCounts | R2WorkspaceItemCounts,
+    counts:
+      | BookSyncConflictCounts
+      | AudioSyncConflictCounts
+      | R2WorkspaceItemCounts,
   ) => {
     if (isBooks) {
       const c = counts as BookSyncConflictCounts;
@@ -111,6 +136,17 @@ export const R2PushConflictModal: React.FC<R2PushConflictModalProps> = (
           <CountRow label="Files synced" value={c.files} />
           <CountRow label="Folders" value={c.folders} />
           <CountRow label="Highlights" value={c.highlights} />
+        </div>
+      );
+    }
+    if (isAudio) {
+      const c = counts as AudioSyncConflictCounts;
+      return (
+        <div className="space-y-1.5 pt-2 border-t border-[var(--border-subtle)]">
+          <CountRow label="Tracks" value={c.tracks} />
+          <CountRow label="Audio files" value={c.files} />
+          <CountRow label="Folders" value={c.folders} />
+          <CountRow label="Playlists" value={c.playlists} />
         </div>
       );
     }
@@ -174,7 +210,11 @@ export const R2PushConflictModal: React.FC<R2PushConflictModalProps> = (
                 className="text-[11px] font-mono uppercase tracking-wider font-semibold"
                 style={{ color: "var(--warning)" }}
               >
-                {isBooks ? "Book Sync R2 Guard" : "Workspace Sync R2 Guard"}
+                {isBooks
+                  ? "Book Sync R2 Guard"
+                  : isAudio
+                    ? "Audio Sync R2 Guard"
+                    : "Workspace Sync R2 Guard"}
               </div>
               <h2
                 className="font-display text-base font-semibold mt-0.5 leading-snug"
@@ -306,10 +346,8 @@ export const R2PushConflictModal: React.FC<R2PushConflictModalProps> = (
               )}
               <span>
                 {busyAction === "pull-and-push"
-                  ? isBooks
-                    ? "Pulling & Merging, then Pushing..."
-                    : "Pulling & Merging, then Pushing..."
-                  : isBooks
+                  ? "Pulling & Merging, then Pushing..."
+                  : isMedia
                     ? "Pull & Merge then Push (Recommended)"
                     : "Pull & Push (Merge Newer Items, Recommended)"}
               </span>
@@ -335,7 +373,7 @@ export const R2PushConflictModal: React.FC<R2PushConflictModalProps> = (
                 <span>
                   {busyAction === "pull"
                     ? "Pulling..."
-                    : isBooks
+                    : isMedia
                       ? "Pull Only"
                       : "Pull"}
                 </span>
@@ -362,7 +400,7 @@ export const R2PushConflictModal: React.FC<R2PushConflictModalProps> = (
                 <span>
                   {busyAction === "overwrite"
                     ? "Overwriting..."
-                    : isBooks
+                    : isMedia
                       ? "Overwrite"
                       : "Push Overwrite"}
                 </span>

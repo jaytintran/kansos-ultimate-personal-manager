@@ -3,6 +3,7 @@ import {
   Layers,
   ListMusic,
   Pencil,
+  Radio,
   Star,
   Trash2,
   X,
@@ -16,6 +17,7 @@ interface AudioBulkActionBarProps {
   onClearSelection: () => void;
   onBulkAddToMix: () => void;
   onBulkAddToQueue: () => void;
+  onBulkSendToStreamer?: () => void;
   onBulkEdit: () => void;
   onBulkFavorite: () => void;
   onBulkDelete: () => void;
@@ -28,6 +30,7 @@ export const AudioBulkActionBar: React.FC<AudioBulkActionBarProps> = ({
   onClearSelection,
   onBulkAddToMix,
   onBulkAddToQueue,
+  onBulkSendToStreamer,
   onBulkEdit,
   onBulkFavorite,
   onBulkDelete,
@@ -74,6 +77,17 @@ export const AudioBulkActionBar: React.FC<AudioBulkActionBarProps> = ({
           <ListMusic className="w-3.5 h-3.5" />
           Queue
         </button>
+
+        {onBulkSendToStreamer && (
+          <button
+            type="button"
+            onClick={onBulkSendToStreamer}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+          >
+            <Radio className="w-3.5 h-3.5 text-[var(--accent)]" />
+            Streamer
+          </button>
+        )}
 
         <button
           type="button"
@@ -142,7 +156,9 @@ export const AudioBulkActionBar: React.FC<AudioBulkActionBarProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-5 px-1 py-1">
+        <div
+          className={`grid ${onBulkSendToStreamer ? "grid-cols-6" : "grid-cols-5"} px-1 py-1`}
+        >
           <button
             type="button"
             onClick={onBulkAddToMix}
@@ -160,6 +176,17 @@ export const AudioBulkActionBar: React.FC<AudioBulkActionBarProps> = ({
             <ListMusic className="w-4 h-4" />
             <span className="text-[10px]">Queue</span>
           </button>
+
+          {onBulkSendToStreamer && (
+            <button
+              type="button"
+              onClick={onBulkSendToStreamer}
+              className="min-h-[48px] flex flex-col items-center justify-center gap-1 text-[var(--text-primary)] font-medium cursor-pointer active:bg-[var(--bg-surface-hover)] rounded-md"
+            >
+              <Radio className="w-4 h-4 text-[var(--accent)]" />
+              <span className="text-[10px]">Streamer</span>
+            </button>
+          )}
 
           <button
             type="button"

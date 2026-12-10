@@ -2,6 +2,7 @@ import {
   Check,
   CheckSquare,
   ChevronRight,
+  CloudDownload,
   Folder,
   FolderMinus,
   Info,
@@ -11,6 +12,7 @@ import {
   Minus,
   Pencil,
   Play,
+  Radio,
   SlidersHorizontal,
   Star,
   Trash2,
@@ -60,7 +62,10 @@ interface AudioContextMenuProps {
   onSetFavorite: (trackIds: string[], favorite: boolean) => void;
   onToggleSelectTrack: (trackId: string) => void;
   onClearSelection: () => void;
+  canDownloadCloudAudio?: boolean;
+  onDownloadTrack?: (track: AudioTrackRecord) => void;
   onRelinkTrack?: (track: AudioTrackRecord) => void;
+  onSendToStreamer?: (trackIds: string[]) => void;
   onRequestDeleteTracks: (trackIds: string[]) => void;
 }
 
@@ -85,7 +90,10 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
   onSetFavorite,
   onToggleSelectTrack,
   onClearSelection,
+  canDownloadCloudAudio = false,
+  onDownloadTrack,
   onRelinkTrack,
+  onSendToStreamer,
   onRequestDeleteTracks,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -212,18 +220,35 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
         <div className="px-1 space-y-0.5">
           {!isMulti && (
             <>
-              {primaryMissing && onRelinkTrack ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onRelinkTrack(primaryTrack);
-                    onClose();
-                  }}
-                  className="w-full px-3 py-1.5 flex items-center gap-2.5 text-left rounded text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] cursor-pointer font-medium"
-                >
-                  <Link2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Relink Audio File</span>
-                </button>
+              {primaryMissing ? (
+                <>
+                  {canDownloadCloudAudio && onDownloadTrack && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDownloadTrack(primaryTrack);
+                        onClose();
+                      }}
+                      className="w-full px-3 py-1.5 flex items-center gap-2.5 text-left rounded text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] cursor-pointer font-medium"
+                    >
+                      <CloudDownload className="w-3.5 h-3.5 shrink-0" />
+                      <span>Pull Audio from R2</span>
+                    </button>
+                  )}
+                  {onRelinkTrack && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRelinkTrack(primaryTrack);
+                        onClose();
+                      }}
+                      className="w-full px-3 py-1.5 flex items-center gap-2.5 text-left rounded text-[var(--accent)] hover:bg-[var(--bg-surface-hover)] cursor-pointer font-medium"
+                    >
+                      <Link2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Relink Audio File</span>
+                    </button>
+                  )}
+                </>
               ) : (
                 <button
                   type="button"
@@ -263,6 +288,24 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
             <ListMusic className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
             <span>Add to Queue</span>
           </button>
+
+          {onSendToStreamer && (
+            <button
+              type="button"
+              onClick={() => {
+                onSendToStreamer(targetIds);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 flex items-center gap-2.5 text-left rounded text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            >
+              <Radio className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span>
+                {isMulti
+                  ? `Send ${targetTracks.length} to Streamer`
+                  : "Send to Streamer"}
+              </span>
+            </button>
+          )}
 
           {!isMulti && (
             <>

@@ -1,10 +1,14 @@
 import { Check, FolderOpen, HardDrive, Link2, X } from "lucide-react";
 import React, { useState } from "react";
 import type { ResolvedAndroidPullDestination } from "../../lib/bookSync";
-import { pickAndroidBookFolder } from "../../utils/androidSaf";
+import {
+  pickAndroidAudioFolder,
+  pickAndroidBookFolder,
+} from "../../utils/androidSaf";
 
 interface AndroidPullDestinationModalProps {
   isOpen: boolean;
+  variant?: "books" | "audio";
   bookTitle?: string;
   initialFolderUri?: string;
   initialFolderName?: string;
@@ -19,6 +23,7 @@ export const AndroidPullDestinationModal: React.FC<
   AndroidPullDestinationModalProps
 > = ({
   isOpen,
+  variant = "books",
   bookTitle,
   initialFolderUri,
   initialFolderName,
@@ -31,6 +36,9 @@ export const AndroidPullDestinationModal: React.FC<
   const [pickingFolder, setPickingFolder] = useState(false);
 
   if (!isOpen) return null;
+
+  const isAudio = variant === "audio";
+  const pickFolder = isAudio ? pickAndroidAudioFolder : pickAndroidBookFolder;
 
   const handleChooseAndroidFolder = async () => {
     if (folderUri) {
@@ -47,7 +55,7 @@ export const AndroidPullDestinationModal: React.FC<
 
     setPickingFolder(true);
     try {
-      const picked = await pickAndroidBookFolder();
+      const picked = await pickFolder();
       if (!picked.cancelled && picked.uri) {
         const nextName = picked.name || "Selected Device Folder";
         setFolderUri(picked.uri);
@@ -70,7 +78,7 @@ export const AndroidPullDestinationModal: React.FC<
     e.stopPropagation();
     setPickingFolder(true);
     try {
-      const picked = await pickAndroidBookFolder();
+      const picked = await pickFolder();
       if (!picked.cancelled && picked.uri) {
         setFolderUri(picked.uri);
         setFolderName(picked.name || "Selected Device Folder");
@@ -82,13 +90,17 @@ export const AndroidPullDestinationModal: React.FC<
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
       onClick={onCancel}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Choose where to save pulled books on Android"
+        aria-label={
+          isAudio
+            ? "Choose where to save pulled audio on Android"
+            : "Choose where to save pulled books on Android"
+        }
         onClick={(e) => e.stopPropagation()}
         className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden"
       >
@@ -99,11 +111,14 @@ export const AndroidPullDestinationModal: React.FC<
             <h2 className="font-display text-base font-semibold text-[var(--text-primary)]">
               {bookTitle
                 ? `Save "${bookTitle}" to...`
-                : "Save Pulled Books To..."}
+                : isAudio
+                  ? "Save Pulled Audio To..."
+                  : "Save Pulled Books To..."}
             </h2>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
-              Choose where Kanso should store downloaded book files on this
-              Android device.
+              {isAudio
+                ? "Choose where Kanso should store downloaded audio files on this Android device."
+                : "Choose where Kanso should store downloaded book files on this Android device."}
             </p>
           </div>
           <button
@@ -157,8 +172,9 @@ export const AndroidPullDestinationModal: React.FC<
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-[var(--text-secondary)] leading-relaxed">
-                  Writes original EPUB/PDF/MOBI files to your chosen folder and
-                  links them (0 B in app).
+                  {isAudio
+                    ? "Writes original MP3/FLAC/WAV/OGG files to your chosen folder and links them (0 B in app)."
+                    : "Writes original EPUB/PDF/MOBI files to your chosen folder and links them (0 B in app)."}
                 </p>
               </div>
             </button>
@@ -202,7 +218,9 @@ export const AndroidPullDestinationModal: React.FC<
               <Check className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
             <span className="text-xs text-[var(--text-secondary)]">
-              Remember my choice in Book Sync settings
+              {isAudio
+                ? "Remember my choice in Audio Sync settings"
+                : "Remember my choice in Book Sync settings"}
             </span>
           </label>
         </div>
