@@ -9,23 +9,23 @@ import { applyAndroidSystemChrome } from './androidSaf';
  */
 const STATUS_BAR_SURFACE_COLORS: Record<ThemeId, Record<ColorMode, string>> = {
   paper: {
-    light: '#ffffff',
+    light: '#f7f3ea',
     dark: '#1e1b18',
   },
   neon: {
-    light: '#ffffff',
+    light: '#f1f2fc',
     dark: '#101421',
   },
   cyberpunk: {
-    light: '#ffffff',
+    light: '#f1efea',
     dark: '#15141e',
   },
   nordic: {
-    light: '#ffffff',
+    light: '#eaf0f6',
     dark: '#222935',
   },
   emerald: {
-    light: '#ffffff',
+    light: '#eff6f1',
     dark: '#121f1a',
   },
 };
@@ -39,7 +39,7 @@ export async function syncNativeStatusBar(
   theme: ThemeId,
   colorMode: ColorMode
 ): Promise<void> {
-  const bgColor = STATUS_BAR_SURFACE_COLORS[theme]?.[colorMode] ?? '#ffffff';
+  const bgColor = STATUS_BAR_SURFACE_COLORS[theme]?.[colorMode] ?? '#f7f3ea';
 
   // Keep <meta name="theme-color"> synced on both web and Android WebView
   if (typeof document !== 'undefined') {

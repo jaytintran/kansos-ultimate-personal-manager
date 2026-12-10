@@ -13,6 +13,7 @@ interface ThemePreviewPalette {
   accent: string;
   accentFg: string;
   secondary: string;
+  cardShadow?: string;
 }
 
 export interface ThemeDescriptor {
@@ -27,17 +28,18 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
   {
     id: "paper",
     name: "Paper",
-    tagline: "Archival warm stone & terracotta ink",
+    tagline: "Cream linen & ivory vellum with burnt terracotta",
     light: {
-      canvas: "#faf8f5",
-      surface: "#ffffff",
-      subtle: "#f3efe9",
-      border: "#e5dfd6",
-      text: "#1c1917",
-      muted: "#78716c",
-      accent: "#b45309",
-      accentFg: "#ffffff",
+      canvas: "#ede5d6",
+      surface: "#f7f3ea",
+      subtle: "#e5dccb",
+      border: "#d2c5b0",
+      text: "#1f1a14",
+      muted: "#665b4e",
+      accent: "#a84908",
+      accentFg: "#faf7f0",
       secondary: "#0f766e",
+      cardShadow: "0 2px 8px -2px rgba(72, 52, 26, 0.12)",
     },
     dark: {
       canvas: "#161412",
@@ -54,17 +56,18 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
   {
     id: "neon",
     name: "Neon",
-    tagline: "Electric cobalt & obsidian cyan contrast",
+    tagline: "Lavender-ice mist, crisp lilac cards & electric indigo",
     light: {
-      canvas: "#f7f8fc",
-      surface: "#ffffff",
-      subtle: "#eef0f8",
-      border: "#dce0f0",
-      text: "#0f1222",
-      muted: "#697091",
-      accent: "#4f46e5",
-      accentFg: "#ffffff",
-      secondary: "#0891b2",
+      canvas: "#e2e4f6",
+      surface: "#f1f2fc",
+      subtle: "#d5d8f0",
+      border: "#bfc4e6",
+      text: "#111329",
+      muted: "#535982",
+      accent: "#4338ca",
+      accentFg: "#f6f7fe",
+      secondary: "#0e7490",
+      cardShadow: "0 3px 10px -2px rgba(67, 56, 202, 0.14), 0 0 0 1px rgba(67, 56, 202, 0.06)",
     },
     dark: {
       canvas: "#090b12",
@@ -81,17 +84,18 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
   {
     id: "cyberpunk",
     name: "Cyberpunk",
-    tagline: "Industrial gunmetal, signal magenta & acid yellow",
+    tagline: "Warm ash concrete, gunmetal edges & signal magenta",
     light: {
-      canvas: "#f6f6f3",
-      surface: "#ffffff",
-      subtle: "#ecece6",
-      border: "#d6d6cb",
-      text: "#141417",
-      muted: "#6c6c78",
-      accent: "#d90368",
-      accentFg: "#ffffff",
-      secondary: "#ca8a04",
+      canvas: "#e3e0d8",
+      surface: "#f1efea",
+      subtle: "#d7d3c9",
+      border: "#b4afa3",
+      text: "#121216",
+      muted: "#565660",
+      accent: "#c8035f",
+      accentFg: "#f6f4f0",
+      secondary: "#8f5504",
+      cardShadow: "2px 2px 0 rgba(24, 24, 30, 0.18)",
     },
     dark: {
       canvas: "#0d0c12",
@@ -108,17 +112,18 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
   {
     id: "nordic",
     name: "Nordic",
-    tagline: "Glacial mist & polar fjord slate-blue",
+    tagline: "Frosted fjord blue-gray & muted slate minimalism",
     light: {
-      canvas: "#f4f6f9",
-      surface: "#ffffff",
-      subtle: "#e9eef4",
-      border: "#d5dee8",
-      text: "#1b2634",
-      muted: "#6c7f96",
-      accent: "#3b6998",
-      accentFg: "#ffffff",
-      secondary: "#2c7a7b",
+      canvas: "#dce4ee",
+      surface: "#eaf0f6",
+      subtle: "#cfd9e6",
+      border: "#b5c4d6",
+      text: "#172230",
+      muted: "#495c73",
+      accent: "#2c5885",
+      accentFg: "#f1f5fa",
+      secondary: "#237277",
+      cardShadow: "0 1px 3px rgba(23, 34, 48, 0.08)",
     },
     dark: {
       canvas: "#1b2029",
@@ -135,17 +140,18 @@ export const THEME_DESCRIPTORS: ThemeDescriptor[] = [
   {
     id: "emerald",
     name: "Emerald",
-    tagline: "Botanical alabaster & deep pine jade",
+    tagline: "Soft celadon jade backdrop & botanical mist cards",
     light: {
-      canvas: "#f4f8f5",
-      surface: "#ffffff",
-      subtle: "#e7f0ea",
-      border: "#cfe0d5",
-      text: "#10241b",
-      muted: "#5d7c6d",
+      canvas: "#dfece4",
+      surface: "#eff6f1",
+      subtle: "#d1e3d8",
+      border: "#b6cebf",
+      text: "#0f241b",
+      muted: "#456657",
       accent: "#047857",
-      accentFg: "#ffffff",
+      accentFg: "#f4f9f5",
       secondary: "#0f766e",
+      cardShadow: "0 3px 10px -2px rgba(15, 36, 27, 0.10)",
     },
     dark: {
       canvas: "#0c1512",
@@ -326,6 +332,7 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
                       style={{
                         backgroundColor: p.subtle,
                         borderColor: p.border,
+                        boxShadow: p.cardShadow,
                       }}
                     >
                       <div className="space-y-1">
@@ -354,6 +361,7 @@ export const ThemeSettingsPanel: React.FC<ThemeSettingsPanelProps> = ({
                       style={{
                         backgroundColor: p.surface,
                         borderColor: p.border,
+                        boxShadow: p.cardShadow,
                       }}
                     >
                       <div className="flex items-center justify-between gap-2">
