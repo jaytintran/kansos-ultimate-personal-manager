@@ -27,6 +27,7 @@ import {
   MoreVertical,
   PanelRight,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Sunrise,
@@ -42,6 +43,7 @@ import { JournalInlineBodyEditor } from "../components/timeline/JournalInlineBod
 import { TimelineHabitStrip } from "../components/timeline/TimelineHabitStrip";
 import { TimelineInspector } from "../components/timeline/TimelineInspector";
 import { TimestampFieldFocus } from "../components/TimestampsModal";
+import { BottomSheet } from "../components/ui/BottomSheet";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   getEffectiveEntryContent,
@@ -280,6 +282,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<TimelineFilter>("all");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const [mobileControlOpen, setMobileControlOpen] = useState(false);
   const [editingBodyId, setEditingBodyId] = useState<string | null>(null);
   const [composerType, setComposerType] = useState<EntryType>(
     workspace.settings.defaultTimelineType || "task",
@@ -299,6 +302,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const secondaryInputRef = useRef<HTMLTextAreaElement | null>(null);
 
+  useBackHandler(mobileControlOpen, BACK_PRIORITY.SHEET, () => {
+    setMobileControlOpen(false);
+  });
   useBackHandler(calendarPopoverOpen, BACK_PRIORITY.POPOVER, () => {
     setCalendarPopoverOpen(false);
   });
@@ -1773,7 +1779,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Left: Single-Day Scrubber OR All-Dates Title */}
           {subview === "day" ? (
-            <div className="order-1 relative flex items-center gap-1 sm:gap-1.5 shrink-0 min-w-0">
+            <div className="order-1 basis-full sm:basis-auto relative flex items-center justify-between sm:justify-start gap-1 sm:gap-1.5 shrink-0 min-w-0">
               <div className="flex items-center gap-0.5 min-w-0">
                 <button
                   type="button"
@@ -1928,7 +1934,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="order-1 flex items-baseline gap-2.5 min-w-0">
+            <div className="order-1 basis-full sm:basis-auto flex items-baseline gap-2.5 min-w-0">
               <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight whitespace-nowrap">
                 All Dates
               </h1>
@@ -1944,10 +1950,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             </div>
           )}
 
-          {/* Right controls on desktop; on mobile Search drops below the header (order-3 basis-full) */}
+          {/* Right controls on desktop; on mobile Search + Control row drops below the date header */}
           <div className="contents sm:flex sm:items-center sm:gap-2 sm:order-2">
-            {/* Mode Switcher (Day | All Dates) + Custom Kanso Filter Dropdown */}
-            <div className="order-2 sm:order-1 flex items-center gap-1.5 shrink-0">
+            {/* Desktop Mode Switcher (Day | All Dates) + Display Mode + Inspector + Type Filter */}
+            <div className="hidden sm:flex sm:order-1 items-center gap-1.5 shrink-0">
               <div
                 className="inline-flex items-center h-8 p-0.5 rounded-lg border shrink-0"
                 style={{
@@ -2252,39 +2258,60 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               })()}
             </div>
 
-            {/* Search Bar: below view header on mobile (order-3 basis-full), right of controls on desktop */}
-            <div
-              className="order-3 basis-full sm:order-2 sm:basis-auto flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-xl sm:rounded-lg border sm:w-44 md:w-52 transition-colors"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: searchQuery
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-              }}
-            >
-              <Search
-                className="w-3.5 h-3.5 shrink-0"
-                style={{ color: "var(--text-muted)" }}
-              />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search timeline... (⌘K)"
-                className="flex-1 min-w-0 bg-transparent text-xs outline-none"
-                style={{ color: "var(--text-primary)" }}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
-                  aria-label="Clear search"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+            {/* Search Bar + Mobile Control Button (below header on mobile, right of controls on desktop) */}
+            <div className="order-3 basis-full sm:order-2 sm:basis-auto flex items-center gap-2 min-w-0">
+              <div
+                className="flex-1 sm:flex-none flex items-center gap-1.5 h-9 sm:h-8 px-2.5 rounded-xl sm:rounded-lg border sm:w-44 md:w-52 min-w-0 transition-colors"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: searchQuery
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                }}
+              >
+                <Search
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search timeline... (⌘K)"
+                  className="flex-1 min-w-0 bg-transparent text-xs outline-none"
+                  style={{ color: "var(--text-primary)" }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCalendarPopoverOpen(false);
+                  setMobileControlOpen(true);
+                }}
+                aria-label="Timeline controls"
+                aria-expanded={mobileControlOpen}
+                className="sm:hidden h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>Control</span>
+              </button>
             </div>
           </div>
         </div>
@@ -2736,6 +2763,204 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           )}
         </aside>
       )}
+      {/* Mobile Control Bottom Sheet (Day/All Dates + Display Mode + Type Filter) */}
+      <BottomSheet
+        isOpen={mobileControlOpen}
+        onClose={() => setMobileControlOpen(false)}
+        title="Timeline Controls"
+        ariaLabel="Timeline controls"
+        footer={
+          <div className="px-4 py-3">
+            <button
+              type="button"
+              onClick={() => setMobileControlOpen(false)}
+              className="w-full h-10 rounded-xl text-xs font-semibold transition-opacity hover:opacity-90 cursor-pointer"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              Done
+            </button>
+          </div>
+        }
+      >
+        <div className="px-4 py-4 space-y-5">
+          {/* 1. View Segmented Switcher */}
+          <div className="space-y-2">
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: "var(--text-muted)" }}
+            >
+              View
+            </div>
+            <div
+              className="grid grid-cols-2 p-1 rounded-xl border gap-1"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+              role="group"
+              aria-label="Timeline subview"
+            >
+              <button
+                type="button"
+                onClick={() => setSubview("day")}
+                aria-pressed={subview === "day"}
+                className="h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                style={{
+                  backgroundColor:
+                    subview === "day" ? "var(--accent-soft)" : "transparent",
+                  color:
+                    subview === "day" ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                <span>Day</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCalendarPopoverOpen(false);
+                  setSubview("all-dates");
+                }}
+                aria-pressed={subview === "all-dates"}
+                className="h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                style={{
+                  backgroundColor:
+                    subview === "all-dates"
+                      ? "var(--accent-soft)"
+                      : "transparent",
+                  color:
+                    subview === "all-dates"
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>All Dates</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Display Mode 2-Column Grid */}
+          <div className="space-y-2">
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Display Mode
+            </div>
+            <div
+              role="listbox"
+              aria-label="Timeline display modes"
+              className="grid grid-cols-2 gap-2"
+            >
+              {TIMELINE_DISPLAY_MODES.map((opt) => {
+                const Icon = DISPLAY_MODE_ICONS[opt.id] || Layers;
+                const selected = opt.id === displayMode;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onClick={() =>
+                      updateTimelineLocalPrefs({ displayMode: opt.id })
+                    }
+                    className="flex items-start justify-between gap-2 px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: selected
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: selected
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: selected
+                        ? "var(--accent)"
+                        : "var(--text-primary)",
+                    }}
+                  >
+                    <span className="inline-flex items-start gap-2 min-w-0">
+                      <Icon className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-medium leading-tight truncate">
+                          {opt.label}
+                        </span>
+                        <span
+                          className="block text-[10.5px] leading-tight truncate opacity-75 mt-0.5"
+                          style={{
+                            color: selected
+                              ? "var(--accent)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          {opt.description}
+                        </span>
+                      </span>
+                    </span>
+                    {selected && <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3. Type Filter 2-Column Grid */}
+          <div className="space-y-2">
+            <div
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: "var(--text-muted)" }}
+            >
+              Type Filter
+            </div>
+            <div
+              role="listbox"
+              aria-label="Timeline record types"
+              className="grid grid-cols-2 gap-2"
+            >
+              {FILTER_OPTIONS.filter(
+                (opt) => showCompletedHabitsOnTimeline || opt.id !== "habit",
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const selected = opt.id === typeFilter;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onClick={() => setTypeFilter(opt.id)}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-xs font-medium text-left transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: selected
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: selected
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: selected
+                        ? "var(--accent)"
+                        : "var(--text-primary)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <Icon
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{
+                          color: selected ? "var(--accent)" : opt.colorVar,
+                        }}
+                      />
+                      <span className="truncate">{opt.label}</span>
+                    </span>
+                    {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </BottomSheet>
     </div>
   );
 };
