@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  ArrowLeft,
   ArrowUpRight,
+  Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -34,6 +37,7 @@ import {
 } from "../../lib/noteSpaceUtils";
 import { getCachedNoteWordCount } from "../../lib/notePreviewCache";
 import { formatShortDate } from "../../utils/date";
+import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import type {
   Entry,
   NoteBodyRecord,
@@ -126,6 +130,11 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
   const [splitSelectedNoteId, setSplitSelectedNoteId] = useState<string | null>(
     null,
   );
+  const [splitScopePickerOpen, setSplitScopePickerOpen] = useState(false);
+  const [splitScopeQuery, setSplitScopeQuery] = useState("");
+  const [mobileSplitPane, setMobileSplitPane] = useState<"list" | "editor">(
+    "list",
+  );
   const [kanbanDragNoteId, setKanbanDragNoteId] = useState<string | null>(null);
   const [kanbanDropColKey, setKanbanDropColKey] = useState<string | null>(null);
 
@@ -137,7 +146,38 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
     setCollapsedMapNodes({});
     setSplitSelectedNotebookId(null);
     setSplitSelectedNoteId(null);
+    setSplitScopePickerOpen(false);
+    setSplitScopeQuery("");
+    setMobileSplitPane("list");
   }, [space.id]);
+
+  // Close scope picker dialog on Escape
+  useEffect(() => {
+    if (!splitScopePickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSplitScopePickerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [splitScopePickerOpen]);
+
+  useBackHandler(splitScopePickerOpen, BACK_PRIORITY.MODAL, () => {
+    setSplitScopePickerOpen(false);
+  });
+
+  useBackHandler(
+    (space.defaultLayout || "bento") === "split" && mobileSplitPane === "editor",
+    BACK_PRIORITY.SUBSCREEN,
+    () => {
+      if (typeof window !== "undefined" && window.innerWidth >= 768) {
+        return false;
+      }
+      setMobileSplitPane("list");
+      return true;
+    },
+  );
 
   const resolved = useMemo(
     () => resolveNoteSpace({ space, notebooks, notebookMap, allNotes }),
@@ -353,7 +393,7 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
     notebookChildrenMap,
   ]);
 
-  // 3-Pane Split state
+  // 2-Pane Split state
   const effectiveSplitScopeKey = useMemo(() => {
     if (
       splitSelectedNotebookId &&
@@ -402,6 +442,50 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
     }
     return splitNotesList[0];
   }, [splitNotesList, splitSelectedNoteId]);
+
+  const effectiveSplitNoteIndex = useMemo(() => {
+    if (!effectiveSplitNote) return -1;
+    return splitNotesList.findIndex((n) => n.id === effectiveSplitNote.id);
+  }, [splitNotesList, effectiveSplitNote]);
+
+  const effectiveSplitScopeMeta = useMemo(() => {
+    if (effectiveSplitScopeKey === "__all__") {
+      return {
+        kind: "all" as const,
+        label: `All in ${activeDrilledNotebook ? activeDrilledNotebook.name : space.name}`,
+        icon: "FolderOpen",
+        count: scopedMatchedNotes.length,
+        notebookId: activeDrilledNotebook?.id ?? null,
+      };
+    }
+    if (effectiveSplitScopeKey === "__standalone__") {
+      return {
+        kind: "standalone" as const,
+        label: "Pinned & Rules",
+        icon: "Sparkles",
+        count: visibleStandaloneNotes.length,
+        notebookId: null,
+      };
+    }
+    const nb = notebookMap.get(effectiveSplitScopeKey);
+    return {
+      kind: "notebook" as const,
+      label: nb?.name || "Notebook",
+      icon: resolveSpaceOrNotebookIcon(nb?.icon, "BookOpen"),
+      count: splitNotesList.length,
+      notebookId: nb?.id ?? null,
+    };
+  }, [
+    effectiveSplitScopeKey,
+    activeDrilledNotebook,
+    space.name,
+    scopedMatchedNotes.length,
+    visibleStandaloneNotes.length,
+    notebookMap,
+    splitNotesList.length,
+  ]);
+
+  const normalizedScopeQuery = splitScopeQuery.trim().toLowerCase();
 
   // Feed groups (grouped by notebook + standalone)
   const feedGroups = useMemo(() => {
@@ -656,7 +740,7 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
             )}
 
             {directNotes.length > 0 && (
-              <div className="max-h-[260px] overflow-y-auto overscroll-contain pr-1">
+              <div className="max-h-[260px] overflow-y-auto overscroll-auto pr-1">
                 {directNotes.map((note, idx) => {
                   const isLastNote = idx === directNotes.length - 1;
                   const isSpacePinned = resolved.pinnedNoteIdSet.has(note.id);
@@ -784,6 +868,7 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
                         if (activeLayout === "split") {
                           setSplitSelectedNoteId(note.id);
                           setSplitSelectedNotebookId(note.notebookId || "__all__");
+                          setMobileSplitPane("editor");
                         } else {
                           onOpenNote(note.id, {
                             newTab: e.ctrlKey || e.metaKey,
@@ -1525,7 +1610,7 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
                       {visibleStandaloneNotes.length}
                     </span>
                   </div>
-                  <div className="space-y-0.5 max-h-[260px] overflow-y-auto overscroll-contain pr-1">
+                  <div className="space-y-0.5 max-h-[260px] overflow-y-auto overscroll-auto pr-1">
                     {visibleStandaloneNotes.map((note) => (
                       <button
                         key={note.id}
@@ -1823,220 +1908,564 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
           )}
         </div>
       ) : activeLayout === "split" ? (
-        /* LAYOUT 4: 3-Pane Split Workspace (Space Tree + Pages List + Live Editor) */
-        <div
-          className="rounded-xl border overflow-hidden flex flex-col md:flex-row min-h-[520px] h-[calc(100vh-16rem)]"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-          }}
-        >
-          {/* Left Pane: Notebooks in Space */}
+        /* LAYOUT 4: 2-Pane Split Workspace (30% Sticky-Picker Pages List + 70% Live Editor) */
+        <>
           <div
-            className="w-full md:w-[230px] lg:w-[250px] shrink-0 border-b md:border-b-0 md:border-r overflow-y-auto p-2 space-y-0.5 max-h-[190px] md:max-h-none"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setSplitSelectedNotebookId("__all__");
-                setSplitSelectedNoteId(null);
-              }}
-              className="w-full h-7 px-2 rounded-lg flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{
-                backgroundColor:
-                  effectiveSplitScopeKey === "__all__"
-                    ? "var(--accent-soft)"
-                    : undefined,
-                color:
-                  effectiveSplitScopeKey === "__all__"
-                    ? "var(--accent)"
-                    : "var(--text-primary)",
-              }}
-            >
-              <span className="flex items-center gap-1.5 min-w-0">
-                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-xs font-medium truncate">
-                  All in {activeDrilledNotebook ? activeDrilledNotebook.name : "Space"}
-                </span>
-              </span>
-              <span className="text-[11px] font-mono tabular-nums shrink-0">
-                {scopedMatchedNotes.length}
-              </span>
-            </button>
-
-            {orderedIncludedNotebooks.map(({ nb, depth }) => {
-              const isSelected = effectiveSplitScopeKey === nb.id;
-              const count = getSubtreeNotes(nb.id).length;
-              return (
-                <button
-                  key={nb.id}
-                  type="button"
-                  onClick={() => {
-                    setSplitSelectedNotebookId(nb.id);
-                    setSplitSelectedNoteId(null);
-                  }}
-                  className="w-full h-7 pr-2 rounded-lg flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  style={{
-                    paddingLeft: `${depth * 14 + 8}px`,
-                    backgroundColor: isSelected
-                      ? "var(--accent-soft)"
-                      : undefined,
-                    color: isSelected
-                      ? "var(--accent)"
-                      : "var(--text-primary)",
-                  }}
-                >
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <DynamicIcon
-                      name={resolveSpaceOrNotebookIcon(nb.icon, "BookOpen")}
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{
-                        color: isSelected
-                          ? "var(--accent)"
-                          : "var(--text-muted)",
-                      }}
-                    />
-                    <span className="text-xs truncate">{nb.name}</span>
-                  </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0"
-                    style={{
-                      color: isSelected
-                        ? "var(--accent)"
-                        : "var(--text-muted)",
-                    }}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-
-            {visibleStandaloneNotes.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSplitSelectedNotebookId("__standalone__");
-                  setSplitSelectedNoteId(null);
-                }}
-                className="w-full h-7 px-2 rounded-lg flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{
-                  backgroundColor:
-                    effectiveSplitScopeKey === "__standalone__"
-                      ? "var(--accent-soft)"
-                      : undefined,
-                  color:
-                    effectiveSplitScopeKey === "__standalone__"
-                      ? "var(--accent)"
-                      : "var(--text-primary)",
-                }}
-              >
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span className="text-xs truncate">Pinned & Rules</span>
-                </span>
-                <span className="text-[11px] font-mono tabular-nums shrink-0">
-                  {visibleStandaloneNotes.length}
-                </span>
-              </button>
-            )}
-          </div>
-
-          {/* Middle Pane: Notes List */}
-          <div
-            className="w-full md:w-[240px] lg:w-[260px] shrink-0 border-b md:border-b-0 md:border-r overflow-y-auto divide-y max-h-[200px] md:max-h-none"
+            className="rounded-xl border overflow-hidden flex flex-col md:flex-row min-h-[520px] h-[calc(100dvh-13rem)] md:h-[calc(100vh-14.5rem)]"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            {splitNotesList.length === 0 ? (
+            {/* Left Pane (30% on Desktop, Full Master List on Mobile): Sticky Notebook Picker + Pages List */}
+            <div
+              className={`${
+                mobileSplitPane === "list" ? "flex" : "hidden"
+              } md:flex w-full md:w-[30%] md:min-w-[240px] shrink-0 flex-1 md:flex-none min-h-0 flex-col md:border-r`}
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              {/* Sticky Header Scope Picker */}
               <div
-                className="p-6 text-center space-y-2"
-                style={{ color: "var(--text-muted)" }}
+                className="sticky top-0 z-10 shrink-0 px-2.5 py-2 border-b flex items-center gap-1.5"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-subtle)",
+                }}
               >
-                <FileText className="w-5 h-5 mx-auto opacity-45" />
-                <p className="text-xs">No pages in this selection.</p>
-              </div>
-            ) : (
-              splitNotesList.map((n) => {
-                const active = effectiveSplitNote?.id === n.id;
-                const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
-                return (
-                  <button
-                    key={n.id}
-                    type="button"
-                    onClick={() => setSplitSelectedNoteId(n.id)}
-                    onDoubleClick={() => onOpenNote(n.id, { preview: false })}
-                    className="w-full px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-start gap-2"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      backgroundColor: active
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                    }}
-                  >
-                    <NotePageIcon
-                      icon={n.icon}
-                      className="w-3.5 h-3.5 mt-0.5 shrink-0"
-                      style={{
-                        color: active ? "var(--accent)" : "var(--text-muted)",
-                      }}
-                    />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <TruncatedNoteTitle
-                        as="span"
-                        title={n.title || "Untitled Note"}
-                        className="text-xs font-medium"
-                        style={{
-                          color: active
-                            ? "var(--accent)"
-                            : "var(--text-primary)",
-                        }}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplitScopeQuery("");
+                    setSplitScopePickerOpen(true);
+                  }}
+                  aria-haspopup="dialog"
+                  aria-expanded={splitScopePickerOpen}
+                  title="Choose notebook or scope"
+                  className="flex-1 min-w-0 min-h-[40px] md:min-h-[34px] px-2.5 rounded-lg border flex items-center justify-between gap-2 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
+                    {effectiveSplitScopeMeta.kind === "all" ? (
+                      <FolderOpen
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
                       />
-                      <div
-                        className="text-[10.5px] font-mono tabular-nums truncate"
-                        style={{ color: "var(--text-muted)" }}
+                    ) : effectiveSplitScopeMeta.kind === "standalone" ? (
+                      <Sparkles
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                    ) : (
+                      <DynamicIcon
+                        name={effectiveSplitScopeMeta.icon}
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                    )}
+                    <span className="text-xs font-semibold truncate">
+                      {effectiveSplitScopeMeta.label}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="text-[11px] font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {effectiveSplitScopeMeta.count}
+                    </span>
+                    <ChevronsUpDown
+                      className="w-3.5 h-3.5 opacity-70"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onCreateNote({
+                      notebookId:
+                        effectiveSplitScopeMeta.notebookId ??
+                        orderedIncludedNotebooks[0]?.nb.id ??
+                        null,
+                      parentId: null,
+                    })
+                  }
+                  title="New note in current scope"
+                  aria-label="New note in current scope"
+                  className="w-10 h-10 md:w-[34px] md:h-[34px] rounded-lg border inline-flex items-center justify-center transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Scrollable Pages List */}
+              <div
+                className="flex-1 min-h-0 overflow-y-auto divide-y overscroll-contain"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                {splitNotesList.length === 0 ? (
+                  <div
+                    className="p-6 text-center space-y-2.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <FileText className="w-5 h-5 mx-auto opacity-45" />
+                    <p className="text-xs">No pages in this selection.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSplitScopeQuery("");
+                        setSplitScopePickerOpen(true);
+                      }}
+                      className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Switch Notebook</span>
+                    </button>
+                  </div>
+                ) : (
+                  splitNotesList.map((n) => {
+                    const active = effectiveSplitNote?.id === n.id;
+                    const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
+                    const isPinned =
+                      resolved.pinnedNoteIdSet.has(n.id) || Boolean(n.pinned);
+                    return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          setSplitSelectedNoteId(n.id);
+                          setMobileSplitPane("editor");
+                        }}
+                        onDoubleClick={() => onOpenNote(n.id, { preview: false })}
+                        className="w-full min-h-[48px] md:min-h-0 px-3 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-center justify-between gap-2"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          backgroundColor: active
+                            ? "var(--accent-soft)"
+                            : "transparent",
+                        }}
                       >
-                        {formatShortDate(n.updatedAt || n.createdAt)}
-                        {nb ? ` · ${nb.name}` : ""}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })
-            )}
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <NotePageIcon
+                            icon={n.icon}
+                            className="w-3.5 h-3.5 mt-0.5 shrink-0"
+                            style={{
+                              color: active
+                                ? "var(--accent)"
+                                : "var(--text-muted)",
+                            }}
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <TruncatedNoteTitle
+                                as="span"
+                                title={n.title || "Untitled Note"}
+                                className="text-xs font-medium"
+                                style={{
+                                  color: active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                                }}
+                              />
+                              {isPinned && (
+                                <Pin
+                                  className="w-2.5 h-2.5 shrink-0"
+                                  style={{ color: "var(--accent)" }}
+                                />
+                              )}
+                            </div>
+                            <div
+                              className="text-[10.5px] font-mono tabular-nums truncate"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {formatShortDate(n.updatedAt || n.createdAt)}
+                              {nb && effectiveSplitScopeMeta.kind !== "notebook"
+                                ? ` · ${nb.name}`
+                                : ""}
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight
+                          className="w-3.5 h-3.5 shrink-0 opacity-45 md:hidden"
+                          style={{ color: "var(--text-muted)" }}
+                        />
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Right Pane (70% Canvas on Desktop, Full Detail Editor on Mobile) */}
+            <div
+              className={`${
+                mobileSplitPane === "editor" ? "flex" : "hidden"
+              } md:flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden`}
+              style={{ backgroundColor: "var(--bg-canvas)" }}
+            >
+              {/* Mobile-only Master-Detail Navigation Bar */}
+              <div
+                className="flex md:hidden items-center justify-between gap-2 px-3 py-1.5 border-b shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setMobileSplitPane("list")}
+                  className="min-h-[36px] px-2 -ml-1 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer min-w-0"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <ArrowLeft
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <span className="truncate">{effectiveSplitScopeMeta.label}</span>
+                </button>
+
+                {splitNotesList.length > 0 && effectiveSplitNoteIndex >= 0 && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span
+                      className="text-[11px] font-mono tabular-nums mr-1"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {effectiveSplitNoteIndex + 1}/{splitNotesList.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={effectiveSplitNoteIndex <= 0}
+                      onClick={() => {
+                        const prev = splitNotesList[effectiveSplitNoteIndex - 1];
+                        if (prev) setSplitSelectedNoteId(prev.id);
+                      }}
+                      aria-label="Previous page"
+                      className="w-8 h-8 rounded-lg border flex items-center justify-center disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        effectiveSplitNoteIndex >= splitNotesList.length - 1
+                      }
+                      onClick={() => {
+                        const next = splitNotesList[effectiveSplitNoteIndex + 1];
+                        if (next) setSplitSelectedNoteId(next.id);
+                      }}
+                      aria-label="Next page"
+                      className="w-8 h-8 rounded-lg border flex items-center justify-center disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {effectiveSplitNote ? (
+                <SplitNoteEditorPane
+                  key={effectiveSplitNote.id}
+                  note={effectiveSplitNote}
+                  allActiveNotes={allNotes}
+                  noteBodiesMap={noteBodiesMap}
+                  onOpenNote={onOpenNote}
+                  onRequestMoveNote={onRequestMoveNote}
+                  compactHeader
+                />
+              ) : (
+                <div
+                  className="flex-1 flex items-center justify-center p-6 text-xs"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Select a page to read or edit inline.
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Right Pane: Live Markdown Note Editor */}
-          <div
-            className="flex-1 min-w-0 flex flex-col overflow-hidden"
-            style={{ backgroundColor: "var(--bg-canvas)" }}
-          >
-            {effectiveSplitNote ? (
-              <SplitNoteEditorPane
-                key={effectiveSplitNote.id}
-                note={effectiveSplitNote}
-                allActiveNotes={allNotes}
-                noteBodiesMap={noteBodiesMap}
-                onOpenNote={onOpenNote}
-                onRequestMoveNote={onRequestMoveNote}
-                compactHeader
-              />
-            ) : (
+          {/* Responsive Scope Picker: Centered Modal on Desktop (md+), Bottom Sheet on Mobile (< md) */}
+          {splitScopePickerOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-end md:items-center justify-center md:p-4 bg-black/50 backdrop-blur-[2px] overscroll-none"
+              onClick={() => setSplitScopePickerOpen(false)}
+            >
               <div
-                className="flex-1 flex items-center justify-center p-6 text-xs"
-                style={{ color: "var(--text-muted)" }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Choose notebook scope"
+                onClick={(e) => e.stopPropagation()}
+                className="w-full md:max-w-md max-h-[82dvh] md:max-h-[75vh] rounded-t-2xl md:rounded-2xl border-t border-x md:border flex flex-col overflow-hidden pb-safe md:pb-0 animate-folio-sheet-up md:animate-none"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-strong)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
               >
-                Select a page to read or edit inline.
+                {/* Mobile Bottom-Sheet Drag Handle */}
+                <div className="pt-2.5 pb-1 flex justify-center shrink-0 md:hidden">
+                  <div
+                    className="w-10 h-1 rounded-full"
+                    style={{ backgroundColor: "var(--border-strong)" }}
+                  />
+                </div>
+
+                {/* Picker Header */}
+                <div
+                  className="px-4 py-3 border-b flex items-center justify-between gap-2 shrink-0"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="min-w-0">
+                    <h2
+                      className="font-display text-sm sm:text-base font-semibold truncate"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Choose Scope
+                    </h2>
+                    <p
+                      className="text-[11px] truncate mt-0.5"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {space.name}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSplitScopePickerOpen(false)}
+                    aria-label="Close scope picker"
+                    className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Quick Filter Input when many notebooks exist */}
+                {orderedIncludedNotebooks.length > 5 && (
+                  <div
+                    className="px-3 py-2 border-b shrink-0"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <div
+                      className="flex items-center gap-2 h-9 md:h-8 px-2.5 rounded-lg border"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <Search
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <input
+                        type="text"
+                        value={splitScopeQuery}
+                        onChange={(e) => setSplitScopeQuery(e.target.value)}
+                        placeholder="Filter notebooks..."
+                        aria-label="Filter notebooks in scope picker"
+                        className="flex-1 min-w-0 bg-transparent text-xs outline-none"
+                        style={{ color: "var(--text-primary)" }}
+                      />
+                      {splitScopeQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSplitScopeQuery("")}
+                          aria-label="Clear filter"
+                          className="opacity-70 hover:opacity-100 cursor-pointer"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Scope List */}
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 space-y-0.5">
+                  {(!normalizedScopeQuery ||
+                    `all in ${activeDrilledNotebook ? activeDrilledNotebook.name : "space"}`
+                      .toLowerCase()
+                      .includes(normalizedScopeQuery)) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSplitSelectedNotebookId("__all__");
+                        setSplitSelectedNoteId(null);
+                        setMobileSplitPane("list");
+                        setSplitScopePickerOpen(false);
+                      }}
+                      className="w-full min-h-[44px] md:min-h-[36px] px-3 rounded-xl flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor:
+                          effectiveSplitScopeKey === "__all__"
+                            ? "var(--accent-soft)"
+                            : undefined,
+                        color:
+                          effectiveSplitScopeKey === "__all__"
+                            ? "var(--accent)"
+                            : "var(--text-primary)",
+                      }}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <FolderOpen className="w-4 h-4 shrink-0" />
+                        <span className="text-xs font-medium truncate">
+                          All in{" "}
+                          {activeDrilledNotebook
+                            ? activeDrilledNotebook.name
+                            : "Space"}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] font-mono tabular-nums">
+                          {scopedMatchedNotes.length}
+                        </span>
+                        {effectiveSplitScopeKey === "__all__" && (
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                      </span>
+                    </button>
+                  )}
+
+                  {orderedIncludedNotebooks
+                    .filter(
+                      ({ nb }) =>
+                        !normalizedScopeQuery ||
+                        nb.name.toLowerCase().includes(normalizedScopeQuery),
+                    )
+                    .map(({ nb, depth }) => {
+                      const isSelected = effectiveSplitScopeKey === nb.id;
+                      const count = getSubtreeNotes(nb.id).length;
+                      return (
+                        <button
+                          key={nb.id}
+                          type="button"
+                          onClick={() => {
+                            setSplitSelectedNotebookId(nb.id);
+                            setSplitSelectedNoteId(null);
+                            setMobileSplitPane("list");
+                            setSplitScopePickerOpen(false);
+                          }}
+                          className="w-full min-h-[44px] md:min-h-[36px] pr-3 rounded-xl flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                          style={{
+                            paddingLeft: `${
+                              (normalizedScopeQuery ? 0 : depth) * 14 + 12
+                            }px`,
+                            backgroundColor: isSelected
+                              ? "var(--accent-soft)"
+                              : undefined,
+                            color: isSelected
+                              ? "var(--accent)"
+                              : "var(--text-primary)",
+                          }}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <DynamicIcon
+                              name={resolveSpaceOrNotebookIcon(
+                                nb.icon,
+                                "BookOpen",
+                              )}
+                              className="w-4 h-4 shrink-0"
+                              style={{
+                                color: isSelected
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                            />
+                            <span className="text-xs font-medium truncate">
+                              {nb.name}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0">
+                            <span
+                              className="text-[11px] font-mono tabular-nums"
+                              style={{
+                                color: isSelected
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                            >
+                              {count}
+                            </span>
+                            {isSelected && (
+                              <Check className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                  {visibleStandaloneNotes.length > 0 &&
+                    (!normalizedScopeQuery ||
+                      "pinned & rules".includes(normalizedScopeQuery)) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSplitSelectedNotebookId("__standalone__");
+                          setSplitSelectedNoteId(null);
+                          setMobileSplitPane("list");
+                          setSplitScopePickerOpen(false);
+                        }}
+                        className="w-full min-h-[44px] md:min-h-[36px] px-3 rounded-xl flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor:
+                            effectiveSplitScopeKey === "__standalone__"
+                              ? "var(--accent-soft)"
+                              : undefined,
+                          color:
+                            effectiveSplitScopeKey === "__standalone__"
+                              ? "var(--accent)"
+                              : "var(--text-primary)",
+                        }}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Sparkles className="w-4 h-4 shrink-0" />
+                          <span className="text-xs font-medium truncate">
+                            Pinned & Rules
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] font-mono tabular-nums">
+                            {visibleStandaloneNotes.length}
+                          </span>
+                          {effectiveSplitScopeKey === "__standalone__" && (
+                            <Check className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                        </span>
+                      </button>
+                    )}
+                </div>
               </div>
-            )}
-          </div>
-        </div>
+            </div>
+          )}
+        </>
       ) : (
         /* LAYOUT 5: Pages Feed / Table Grouped by Notebook */
         <div className="space-y-3">

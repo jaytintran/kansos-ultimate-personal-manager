@@ -54,8 +54,8 @@ const SPACE_LAYOUT_OPTIONS: Array<{
   },
   {
     id: "split",
-    label: "3-Pane Split",
-    hint: "Tree, page list, and live note editor",
+    label: "2-Pane Split",
+    hint: "Scope picker, page list, and live note editor",
     icon: Columns2,
   },
   {
