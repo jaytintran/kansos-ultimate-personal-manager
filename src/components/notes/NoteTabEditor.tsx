@@ -1401,7 +1401,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             onScroll={() => {
               if (breadcrumbMenu) setBreadcrumbMenu(null);
             }}
-            className="flex flex-wrap items-center gap-x-0.5 gap-y-0.5 text-xs min-w-0 flex-1"
+            className="flex flex-nowrap items-center gap-0.5 text-xs min-w-0 flex-1 overflow-x-auto no-scrollbar touch-pan-x whitespace-nowrap"
             style={{ color: "var(--text-muted)" }}
           >
             {notebookAncestorChain.map((ancNb) => (
@@ -1420,14 +1420,14 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     );
                   }}
                   title={`Jump to ${ancNb.name} · Ctrl+Click to pin tab`}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 max-w-[130px]"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap"
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <DynamicIcon
                     name={resolveNotebookIconName(ancNb.icon)}
                     className="w-3 h-3 shrink-0 opacity-80"
                   />
-                  <span className="truncate">{ancNb.name}</span>
+                  <span className="whitespace-nowrap">{ancNb.name}</span>
                 </button>
                 <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
               </React.Fragment>
@@ -1453,7 +1453,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                   ? `Jump to ${activeNotebookObj.name} in Notes Browser · Ctrl+Click to pin tab`
                   : "Jump to All Notes in Notes Browser"
               }
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 max-w-[150px]"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap"
               style={{ color: "var(--text-secondary)" }}
             >
               <DynamicIcon
@@ -1464,7 +1464,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 }
                 className="w-3 h-3 shrink-0 opacity-80"
               />
-              <span className="truncate font-medium">
+              <span className="font-medium whitespace-nowrap">
                 {activeNotebookObj ? activeNotebookObj.name : "All Notes"}
               </span>
             </button>
@@ -1511,7 +1511,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                       })
                     }
                     title={`${anc.title || "Untitled Note"} · Ctrl+Click for new tab`}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md max-w-[140px] transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap"
                     style={{ color: "var(--text-secondary)" }}
                   >
                     {anc.icon && (
@@ -1520,7 +1520,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                         className="w-3 h-3 shrink-0 opacity-85"
                       />
                     )}
-                    <span className="truncate">{anc.title || "Untitled Note"}</span>
+                    <span className="whitespace-nowrap">{anc.title || "Untitled Note"}</span>
                   </button>
 
                   <button
@@ -1551,17 +1551,17 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             })}
 
             <span
-              className="inline-flex items-start gap-1.5 px-1.5 py-0.5 font-medium min-w-0"
+              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 font-medium shrink-0 whitespace-nowrap"
               style={{ color: "var(--text-primary)" }}
             >
               {icon && (
                 <NotePageIcon
                   icon={icon}
-                  className="w-3.5 h-3.5 shrink-0 mt-0.5"
+                  className="w-3.5 h-3.5 shrink-0"
                   style={{ color: "var(--accent)" }}
                 />
               )}
-              <span className="leading-snug break-words min-w-0">
+              <span className="whitespace-nowrap">
                 {title.trim() || "Untitled Note"}
               </span>
             </span>
