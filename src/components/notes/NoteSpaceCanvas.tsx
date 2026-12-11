@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -71,8 +71,6 @@ interface NoteSpaceCanvasProps {
   notebookMap: Map<string, NoteNotebook>;
   allNotes: Entry[];
   noteBodiesMap: Map<string, NoteBodyRecord>;
-  isPinnedTab: boolean;
-  onTogglePinTab: () => void;
   onEditSpace: (space: NoteSpace) => void;
   onUpdateSpace: (
     id: string,
@@ -102,8 +100,6 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
   notebookMap,
   allNotes,
   noteBodiesMap,
-  isPinnedTab,
-  onTogglePinTab,
   onEditSpace,
   onUpdateSpace,
   onUnpinNoteFromSpace,
@@ -130,11 +126,8 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
   const [splitSelectedNoteId, setSplitSelectedNoteId] = useState<string | null>(
     null,
   );
-  const [newNotePickerOpen, setNewNotePickerOpen] = useState(false);
   const [kanbanDragNoteId, setKanbanDragNoteId] = useState<string | null>(null);
   const [kanbanDropColKey, setKanbanDropColKey] = useState<string | null>(null);
-
-  const newNotePickerRef = useRef<HTMLDivElement | null>(null);
 
   // Reset drill-down when switching Spaces
   useEffect(() => {
@@ -144,23 +137,7 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
     setCollapsedMapNodes({});
     setSplitSelectedNotebookId(null);
     setSplitSelectedNoteId(null);
-    setNewNotePickerOpen(false);
   }, [space.id]);
-
-  // Close "+ New Note" picker on outside click
-  useEffect(() => {
-    if (!newNotePickerOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (
-        newNotePickerRef.current &&
-        !newNotePickerRef.current.contains(e.target as Node)
-      ) {
-        setNewNotePickerOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    return () => window.removeEventListener("mousedown", onPointerDown);
-  }, [newNotePickerOpen]);
 
   const resolved = useMemo(
     () => resolveNoteSpace({ space, notebooks, notebookMap, allNotes }),
@@ -678,81 +655,85 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
               ),
             )}
 
-            {directNotes.map((note, idx) => {
-              const isLastNote = idx === directNotes.length - 1;
-              const isSpacePinned = resolved.pinnedNoteIdSet.has(note.id);
-              return (
-                <div key={note.id} className="flex items-stretch">
-                  <div className="flex items-stretch shrink-0" aria-hidden="true">
-                    {(depth > 0
-                      ? [...ancestorContinuations, !isLastSibling]
-                      : ancestorContinuations
-                    ).map((hasLine, cIdx) => (
-                      <div key={cIdx} className="relative w-6 shrink-0">
-                        {hasLine && (
+            {directNotes.length > 0 && (
+              <div className="max-h-[260px] overflow-y-auto overscroll-contain pr-1">
+                {directNotes.map((note, idx) => {
+                  const isLastNote = idx === directNotes.length - 1;
+                  const isSpacePinned = resolved.pinnedNoteIdSet.has(note.id);
+                  return (
+                    <div key={note.id} className="flex items-stretch">
+                      <div className="flex items-stretch shrink-0" aria-hidden="true">
+                        {(depth > 0
+                          ? [...ancestorContinuations, !isLastSibling]
+                          : ancestorContinuations
+                        ).map((hasLine, cIdx) => (
+                          <div key={cIdx} className="relative w-6 shrink-0">
+                            {hasLine && (
+                              <span
+                                className="absolute top-0 bottom-0 left-3 w-px"
+                                style={{ backgroundColor: "var(--spine-line)" }}
+                              />
+                            )}
+                          </div>
+                        ))}
+                        <div className="relative w-6 shrink-0">
                           <span
-                            className="absolute top-0 bottom-0 left-3 w-px"
-                            style={{ backgroundColor: "var(--spine-line)" }}
+                            className="absolute top-0 left-3 w-3 h-1/2 border-l border-b rounded-bl-md"
+                            style={{ borderColor: "var(--spine-line)" }}
                           />
-                        )}
+                          {!isLastNote && (
+                            <span
+                              className="absolute top-1/2 bottom-0 left-3 w-px"
+                              style={{ backgroundColor: "var(--spine-line)" }}
+                            />
+                          )}
+                        </div>
                       </div>
-                    ))}
-                    <div className="relative w-6 shrink-0">
-                      <span
-                        className="absolute top-0 left-3 w-3 h-1/2 border-l border-b rounded-bl-md"
-                        style={{ borderColor: "var(--spine-line)" }}
-                      />
-                      {!isLastNote && (
-                        <span
-                          className="absolute top-1/2 bottom-0 left-3 w-px"
-                          style={{ backgroundColor: "var(--spine-line)" }}
-                        />
-                      )}
-                    </div>
-                  </div>
 
-                  <div className="flex-1 min-w-0 py-0.5">
-                    <button
-                      type="button"
-                      onClick={(e) =>
-                        onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <NotePageIcon
-                          icon={note.icon}
-                          className="w-3.5 h-3.5 shrink-0 opacity-80"
-                          style={{
-                            color: isSpacePinned
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
-                          }}
-                        />
-                        <span
-                          className="text-xs font-medium truncate"
-                          style={{ color: "var(--text-primary)" }}
+                      <div className="flex-1 min-w-0 py-0.5">
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            onOpenNote(note.id, { newTab: e.ctrlKey || e.metaKey })
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                         >
-                          {note.title || "Untitled Note"}
-                        </span>
-                        {(isSpacePinned || note.pinned) && (
-                          <Pin
-                            className="w-2.5 h-2.5 shrink-0"
-                            style={{ color: "var(--accent)" }}
-                          />
-                        )}
-                      </span>
-                      <span
-                        className="text-[11px] font-mono tabular-nums shrink-0"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {formatShortDate(note.updatedAt || note.createdAt)}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                          <span className="flex items-center gap-2 min-w-0">
+                            <NotePageIcon
+                              icon={note.icon}
+                              className="w-3.5 h-3.5 shrink-0 opacity-80"
+                              style={{
+                                color: isSpacePinned
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                              }}
+                            />
+                            <span
+                              className="text-xs font-medium truncate"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {note.title || "Untitled Note"}
+                            </span>
+                            {(isSpacePinned || note.pinned) && (
+                              <Pin
+                                className="w-2.5 h-2.5 shrink-0"
+                                style={{ color: "var(--accent)" }}
+                              />
+                            )}
+                          </span>
+                          <span
+                            className="text-[11px] font-mono tabular-nums shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {formatShortDate(note.updatedAt || note.createdAt)}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -761,191 +742,6 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Space Hero Header */}
-      <div
-        className="rounded-xl border px-4 py-3.5 flex flex-wrap items-start justify-between gap-3"
-        style={{
-          backgroundColor: "var(--bg-surface)",
-          borderColor: "var(--border-subtle)",
-        }}
-      >
-        <div className="flex items-start gap-3 min-w-0 flex-1">
-          <div
-            className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5"
-            style={{
-              backgroundColor: "var(--bg-surface-subtle)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--accent)",
-            }}
-          >
-            <DynamicIcon name={spaceIconName} className="w-5 h-5" />
-          </div>
-          <div className="min-w-0 space-y-1">
-            <h2
-              className="font-display text-lg font-semibold tracking-tight leading-snug truncate"
-              style={{ color: "var(--text-primary)" }}
-            >
-              {space.name}
-            </h2>
-            {space.description && (
-              <p
-                className="text-xs leading-relaxed max-w-2xl"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {space.description}
-              </p>
-            )}
-            <div
-              className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <span>
-                {resolved.includedNotebooks.length}{" "}
-                {resolved.includedNotebooks.length === 1
-                  ? "notebook"
-                  : "notebooks"}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {resolved.allMatchedNotes.length}{" "}
-                {resolved.allMatchedNotes.length === 1 ? "page" : "pages"}
-              </span>
-              {resolved.pinnedStripNotes.length > 0 && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>{resolved.pinnedStripNotes.length} pinned</span>
-                </>
-              )}
-              {resolved.hasDynamicRules && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span
-                    className="inline-flex items-center gap-1 font-sans"
-                    style={{ color: "var(--accent)" }}
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>
-                      {[
-                        ...(space.filterStatuses || []).map(
-                          (s) => STATUS_LABELS[s] || s,
-                        ),
-                        ...(space.filterTags || []).map((t) => `#${t}`),
-                      ].join(", ")}
-                    </span>
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onTogglePinTab}
-            title={isPinnedTab ? "Unpin tab from strip" : "Pin space as tab"}
-            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-            style={{
-              backgroundColor: isPinnedTab
-                ? "var(--accent-soft)"
-                : "var(--bg-canvas)",
-              borderColor: isPinnedTab
-                ? "var(--accent)"
-                : "var(--border-subtle)",
-              color: isPinnedTab ? "var(--accent)" : "var(--text-secondary)",
-            }}
-          >
-            <Pin className="w-3.5 h-3.5" />
-            <span>{isPinnedTab ? "Pinned" : "Pin Tab"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onEditSpace(space)}
-            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <Pencil className="w-3.5 h-3.5" />
-            <span>Edit Space</span>
-          </button>
-
-          {/* + New Note with Notebook Picker */}
-          <div ref={newNotePickerRef} className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                if (orderedIncludedNotebooks.length === 0) {
-                  onCreateNote({ notebookId: null, parentId: null });
-                } else if (orderedIncludedNotebooks.length === 1) {
-                  onCreateNote({
-                    notebookId: orderedIncludedNotebooks[0].nb.id,
-                    parentId: null,
-                  });
-                } else {
-                  setNewNotePickerOpen((v) => !v);
-                }
-              }}
-              aria-expanded={newNotePickerOpen}
-              className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
-              }}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Note</span>
-              {orderedIncludedNotebooks.length > 1 && (
-                <ChevronDown className="w-3 h-3 opacity-85" />
-              )}
-            </button>
-
-            {newNotePickerOpen && (
-              <div
-                className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border p-1.5 z-40 space-y-0.5 max-h-72 overflow-y-auto"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-strong)",
-                  boxShadow: "var(--shadow-popover)",
-                }}
-              >
-                <div
-                  className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  Save note in notebook
-                </div>
-                {orderedIncludedNotebooks.map(({ nb, depth }) => (
-                  <button
-                    key={nb.id}
-                    type="button"
-                    onClick={() => {
-                      setNewNotePickerOpen(false);
-                      onCreateNote({ notebookId: nb.id, parentId: null });
-                    }}
-                    className="w-full py-1.5 pr-2.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
-                    style={{
-                      paddingLeft: `${depth * 14 + 10}px`,
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    <DynamicIcon
-                      name={resolveSpaceOrNotebookIcon(nb.icon, "BookOpen")}
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    <span className="truncate font-medium">{nb.name}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
       {/* Optional Pinned Pages Strip */}
       {showPinnedStrip &&
         !activeDrilledNotebook &&
@@ -1712,16 +1508,24 @@ export const NoteSpaceCanvas: React.FC<NoteSpaceCanvasProps> = ({
                   }}
                 >
                   <div
-                    className="px-1 text-xs font-semibold flex items-center gap-1.5"
+                    className="px-1 text-xs font-semibold flex items-center justify-between gap-2"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    <Sparkles
-                      className="w-3.5 h-3.5"
-                      style={{ color: "var(--accent)" }}
-                    />
-                    <span>Pinned & Rule-Matched Pages</span>
+                    <span className="flex items-center gap-1.5">
+                      <Sparkles
+                        className="w-3.5 h-3.5"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>Pinned & Rule-Matched Pages</span>
+                    </span>
+                    <span
+                      className="text-[11px] font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {visibleStandaloneNotes.length}
+                    </span>
                   </div>
-                  <div className="space-y-0.5">
+                  <div className="space-y-0.5 max-h-[260px] overflow-y-auto overscroll-contain pr-1">
                     {visibleStandaloneNotes.map((note) => (
                       <button
                         key={note.id}

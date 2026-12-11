@@ -44,6 +44,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
   StickyNote,
   Table2,
   Tag,
@@ -115,7 +116,10 @@ import {
   wouldCreateNotebookCycle,
   wouldCreateParentCycle,
 } from "../lib/noteGraphUtils";
-import { resolveSpaceOrNotebookIcon } from "../lib/noteSpaceUtils";
+import {
+  resolveNoteSpace,
+  resolveSpaceOrNotebookIcon,
+} from "../lib/noteSpaceUtils";
 import {
   BookNoteLink,
   BookRecord,
@@ -126,6 +130,7 @@ import {
   NoteJumpRequest,
   NoteNotebook,
   NoteSpace,
+  NoteStatus,
 } from "../types";
 import {
   formatCompactDayHeading,
@@ -166,6 +171,14 @@ type NoteVisiblePropertyKey =
   | "words"
   | "updated"
   | "preview";
+
+const SPACE_STATUS_LABELS: Record<NoteStatus, string> = {
+  inbox: "Inbox",
+  draft: "Draft",
+  active: "Active",
+  evergreen: "Evergreen",
+  archived: "Archived",
+};
 
 interface NoteVisibleProperties {
   icon: boolean;
@@ -672,6 +685,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   >("all");
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
+  const [spaceNewNotePickerOpen, setSpaceNewNotePickerOpen] = useState(false);
   const [breadcrumbMoreOpen, setBreadcrumbMoreOpen] = useState(false);
   const [openColumnMenu, setOpenColumnMenu] = useState<{
     tableKey: string;
@@ -682,6 +696,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   >(null);
   const displayPopoverRef = useRef<HTMLDivElement | null>(null);
   const headerMoreRef = useRef<HTMLDivElement | null>(null);
+  const spaceNewNotePickerRef = useRef<HTMLDivElement | null>(null);
   const breadcrumbMoreRef = useRef<HTMLDivElement | null>(null);
 
   // Extra UX states: Quick Switcher, Multi-select Bulk Actions, Keyboard Nav, Back/Forward History, Notebook Card Menu
@@ -2343,6 +2358,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
   useBackHandler(headerMoreOpen, BACK_PRIORITY.POPOVER, () => {
     setHeaderMoreOpen(false);
   });
+  useBackHandler(spaceNewNotePickerOpen, BACK_PRIORITY.POPOVER, () => {
+    setSpaceNewNotePickerOpen(false);
+  });
   useBackHandler(breadcrumbMoreOpen, BACK_PRIORITY.POPOVER, () => {
     setBreadcrumbMoreOpen(false);
   });
@@ -2844,6 +2862,44 @@ export const NotesView: React.FC<NotesViewProps> = ({
     effectiveScope.kind === "space"
       ? spaceMap.get(effectiveScope.spaceId) || null
       : null;
+
+  const activeSpaceResolved = useMemo(() => {
+    if (!activeSpace) return null;
+    return resolveNoteSpace({
+      space: activeSpace,
+      notebooks,
+      notebookMap,
+      allNotes,
+    });
+  }, [activeSpace, notebooks, notebookMap, allNotes]);
+
+  const activeSpaceOrderedNotebooks = useMemo(() => {
+    if (!activeSpaceResolved) return [];
+    const ordered: Array<{ nb: NoteNotebook; depth: number }> = [];
+    const seen = new Set<string>();
+    const walk = (list: NoteNotebook[], depth: number) => {
+      for (const nb of list) {
+        if (
+          seen.has(nb.id) ||
+          !activeSpaceResolved.includedNotebookIds.has(nb.id)
+        ) {
+          continue;
+        }
+        seen.add(nb.id);
+        ordered.push({ nb, depth });
+        const children = (notebookChildrenMap.get(nb.id) || []).filter((c) =>
+          activeSpaceResolved.includedNotebookIds.has(c.id),
+        );
+        walk(children, depth + 1);
+      }
+    };
+    walk(activeSpaceResolved.entryNotebooks, 0);
+    return ordered;
+  }, [activeSpaceResolved, notebookChildrenMap]);
+
+  const isActiveSpacePinnedTab = activeSpace
+    ? pinnedScopeKeys.includes(makeSpaceTabKey(activeSpace.id))
+    : false;
 
   const drilledParentNote = drilledParentId
     ? noteById.get(drilledParentId) || null
@@ -4034,6 +4090,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (
       !displayPopoverOpen &&
       !headerMoreOpen &&
+      !spaceNewNotePickerOpen &&
       !breadcrumbMoreOpen &&
       !openColumnMenu &&
       !openTablePropsMenuKey
@@ -4047,6 +4104,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
       }
       if (headerMoreOpen && !headerMoreRef.current?.contains(target)) {
         setHeaderMoreOpen(false);
+      }
+      if (
+        spaceNewNotePickerOpen &&
+        !spaceNewNotePickerRef.current?.contains(target)
+      ) {
+        setSpaceNewNotePickerOpen(false);
       }
       if (breadcrumbMoreOpen && !breadcrumbMoreRef.current?.contains(target)) {
         setBreadcrumbMoreOpen(false);
@@ -4063,6 +4126,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (e.key === "Escape") {
         setDisplayPopoverOpen(false);
         setHeaderMoreOpen(false);
+        setSpaceNewNotePickerOpen(false);
         setBreadcrumbMoreOpen(false);
         setOpenColumnMenu(null);
         setOpenTablePropsMenuKey(null);
@@ -4077,6 +4141,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [
     displayPopoverOpen,
     headerMoreOpen,
+    spaceNewNotePickerOpen,
     breadcrumbMoreOpen,
     openColumnMenu,
     openTablePropsMenuKey,
@@ -4088,6 +4153,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setEditingHeaderNotebookId(null);
     setEditingHeaderTitle("");
     setHeaderIconPickerOpen(false);
+    setSpaceNewNotePickerOpen(false);
   }, [currentViewScopeKey, viewMode, activeNotebook?.id]);
 
   // Track horizontal overflow scroll state for Notebooks shelf
@@ -4526,10 +4592,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
           >
             {/* Header */}
             <header
-              className="flex flex-wrap items-center justify-between gap-3"
+              className={`flex flex-wrap justify-between gap-3 ${
+                activeSpace ? "items-start sm:items-center" : "items-center"
+              }`}
               style={{ borderColor: "var(--border-subtle)" }}
             >
-            <div className="flex items-center gap-2 min-w-0">
+            <div
+              className={`flex gap-2 min-w-0 ${
+                activeSpace ? "items-start" : "items-center"
+              }`}
+            >
               {/* Desktop collapsed sidebar reopen */}
               {sidebarCollapsedDesktop && (
                 <button
@@ -4551,7 +4623,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
               {/* Back / Forward Navigation History */}
               <div
                 data-no-preview-promote="true"
-                className="inline-flex items-center gap-0.5 shrink-0"
+                className={`inline-flex items-center gap-0.5 shrink-0 ${
+                  activeSpace ? "mt-0.5" : ""
+                }`}
               >
                 <button
                   type="button"
@@ -4585,7 +4659,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-2 min-w-0">
+              <div
+                className={`flex gap-2 min-w-0 ${
+                  activeSpace ? "items-start" : "items-center"
+                }`}
+              >
                 {activeNotebook ? (
                   <>
                     <div className="relative shrink-0">
@@ -4679,11 +4757,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       </h1>
                     )}
                   </>
-                ) : activeSpace ? (
+                ) : activeSpace && activeSpaceResolved ? (
                   <>
                     <span
                       aria-hidden="true"
-                      className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0"
+                      className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5"
                       style={{
                         backgroundColor: "var(--bg-surface-subtle)",
                         borderColor: "var(--border-subtle)",
@@ -4698,9 +4776,70 @@ export const NotesView: React.FC<NotesViewProps> = ({
                         className="w-[17px] h-[17px]"
                       />
                     </span>
-                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
-                      {scopeTitle}
-                    </h1>
+                    <div className="min-w-0 space-y-0.5">
+                      <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
+                        {scopeTitle}
+                      </h1>
+                      <div
+                        className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] leading-snug"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {activeSpace.description && (
+                          <>
+                            <span
+                              className="truncate max-w-[260px] sm:max-w-md"
+                              style={{ color: "var(--text-secondary)" }}
+                              title={activeSpace.description}
+                            >
+                              {activeSpace.description}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
+                        <span className="font-mono tabular-nums whitespace-nowrap">
+                          {activeSpaceResolved.includedNotebooks.length}{" "}
+                          {activeSpaceResolved.includedNotebooks.length === 1
+                            ? "notebook"
+                            : "notebooks"}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums whitespace-nowrap">
+                          {activeSpaceResolved.allMatchedNotes.length}{" "}
+                          {activeSpaceResolved.allMatchedNotes.length === 1
+                            ? "page"
+                            : "pages"}
+                        </span>
+                        {activeSpaceResolved.pinnedStripNotes.length > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums whitespace-nowrap">
+                              {activeSpaceResolved.pinnedStripNotes.length} pinned
+                            </span>
+                          </>
+                        )}
+                        {activeSpaceResolved.hasDynamicRules && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className="inline-flex items-center gap-1 whitespace-nowrap"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              <Sparkles className="w-3 h-3 shrink-0" />
+                              <span>
+                                {[
+                                  ...(activeSpace.filterStatuses || []).map(
+                                    (s) => SPACE_STATUS_LABELS[s] || s,
+                                  ),
+                                  ...(activeSpace.filterTags || []).map(
+                                    (t) => `#${t}`,
+                                  ),
+                                ].join(", ")}
+                              </span>
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </>
                 ) : (
                   <>
@@ -4741,7 +4880,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 data-no-preview-promote="true"
@@ -4756,7 +4895,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 }}
               >
                 <Search className="w-3.5 h-3.5 shrink-0" />
-                <span>Master Search</span>
+                <span className={activeSpace ? "hidden md:inline" : ""}>
+                  Master Search
+                </span>
                 <kbd
                   className="hidden xl:inline text-[10px] font-mono px-1 rounded border"
                   style={{
@@ -4792,7 +4933,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 }}
               >
                 <Network className="w-3.5 h-3.5" />
-                <span>Connections</span>
+                <span className={activeSpace ? "hidden xl:inline" : ""}>
+                  Connections
+                </span>
               </button>
 
               <button
@@ -4810,7 +4953,69 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 <Network className="w-4 h-4" />
               </button>
 
-              {/* Secondary Header Menu (Templates, New Notebook) */}
+              {/* Space-specific header actions merged into single top bar */}
+              {effectiveScope.kind === "space" && activeSpace && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const spaceTabKey = makeSpaceTabKey(activeSpace.id);
+                      if (isActiveSpacePinnedTab) {
+                        handleCloseTab(spaceTabKey);
+                      } else {
+                        handlePinScopeTab(spaceTabKey);
+                      }
+                    }}
+                    aria-label={
+                      isActiveSpacePinnedTab
+                        ? "Unpin Space tab"
+                        : "Pin Space tab"
+                    }
+                    title={
+                      isActiveSpacePinnedTab
+                        ? "Unpin tab from strip"
+                        : "Pin space as tab"
+                    }
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: isActiveSpacePinnedTab
+                        ? "var(--accent-soft)"
+                        : "var(--bg-surface)",
+                      borderColor: isActiveSpacePinnedTab
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                      color: isActiveSpacePinnedTab
+                        ? "var(--accent)"
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <Pin className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">
+                      {isActiveSpacePinnedTab ? "Pinned" : "Pin Tab"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSpaceModal({ mode: "edit", space: activeSpace })
+                    }
+                    aria-label={`Edit ${activeSpace.name} Space`}
+                    title="Edit Space"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <Pencil className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Edit Space</span>
+                  </button>
+                </>
+              )}
+
+              {/* Secondary Header Menu (Templates, New Notebook, New Space) */}
               <div ref={headerMoreRef} className="relative hidden sm:block">
                 <button
                   type="button"
@@ -4875,6 +5080,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       />
                       <span>New Notebook</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMoreOpen(false);
+                        setSpaceModal({ mode: "create" });
+                      }}
+                      className="w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <LayoutGrid
+                        className="w-3.5 h-3.5"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                      <span>New Space</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -4899,20 +5119,84 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <FolderPlus className="w-3.5 h-3.5" />
                   <span>New Notebook</span>
                 </button>
-              ) : effectiveScope.kind === "space" ? (
-                <button
-                  type="button"
-                  onClick={() => setSpaceModal({ mode: "create" })}
-                  className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New Space</span>
-                </button>
+              ) : effectiveScope.kind === "space" && activeSpace ? (
+                <div ref={spaceNewNotePickerRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeSpaceOrderedNotebooks.length === 0) {
+                        handleCreateNoteDirect({
+                          notebookId: null,
+                          parentId: null,
+                        });
+                      } else if (activeSpaceOrderedNotebooks.length === 1) {
+                        handleCreateNoteDirect({
+                          notebookId: activeSpaceOrderedNotebooks[0].nb.id,
+                          parentId: null,
+                        });
+                      } else {
+                        setSpaceNewNotePickerOpen((v) => !v);
+                      }
+                    }}
+                    aria-expanded={spaceNewNotePickerOpen}
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Note</span>
+                    {activeSpaceOrderedNotebooks.length > 1 && (
+                      <ChevronDown className="w-3 h-3 opacity-85" />
+                    )}
+                  </button>
+
+                  {spaceNewNotePickerOpen && (
+                    <div
+                      className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border p-1.5 z-40 space-y-0.5 max-h-72 overflow-y-auto"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                    >
+                      <div
+                        className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Save note in notebook
+                      </div>
+                      {activeSpaceOrderedNotebooks.map(({ nb, depth }) => (
+                        <button
+                          key={nb.id}
+                          type="button"
+                          onClick={() => {
+                            setSpaceNewNotePickerOpen(false);
+                            handleCreateNoteDirect({
+                              notebookId: nb.id,
+                              parentId: null,
+                            });
+                          }}
+                          className="w-full py-1.5 pr-2.5 rounded-lg text-xs flex items-center gap-2 hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left"
+                          style={{
+                            paddingLeft: `${depth * 14 + 10}px`,
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          <DynamicIcon
+                            name={resolveSpaceOrNotebookIcon(nb.icon, "BookOpen")}
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{ color: "var(--accent)" }}
+                          />
+                          <span className="truncate font-medium">
+                            {nb.name}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ) : (
                 effectiveScope.kind !== "archive" && (
                   <button
@@ -7353,8 +7637,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
             };
 
             if (effectiveScope.kind === "space" && activeSpace) {
-              const spaceTabKey = makeSpaceTabKey(activeSpace.id);
-              const isSpacePinnedTab = pinnedScopeKeys.includes(spaceTabKey);
               return (
                 <NoteSpaceCanvas
                   space={activeSpace}
@@ -7362,14 +7644,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   notebookMap={notebookMap}
                   allNotes={allNotes}
                   noteBodiesMap={noteBodiesMap}
-                  isPinnedTab={isSpacePinnedTab}
-                  onTogglePinTab={() => {
-                    if (isSpacePinnedTab) {
-                      handleCloseTab(spaceTabKey);
-                    } else {
-                      handlePinScopeTab(spaceTabKey);
-                    }
-                  }}
                   onEditSpace={(sp) => setSpaceModal({ mode: "edit", space: sp })}
                   onUpdateSpace={updateNoteSpace}
                   onUnpinNoteFromSpace={handleUnpinNoteFromSpace}
