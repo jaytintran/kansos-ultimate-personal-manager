@@ -1343,13 +1343,13 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     >
       {/* Clean Note Action & Breadcrumb Header */}
       <header
-        className="min-h-11 py-1.5 px-4 sm:px-6 border-b flex items-center justify-between gap-3 shrink-0"
+        className="min-h-11 py-1.5 px-3 sm:px-6 border-b flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 shrink-0"
         style={{
           backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto sm:flex-1">
           {sidebarCollapsedDesktop && !isSecondaryPane && (
             <button
               type="button"
@@ -1595,9 +1595,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center justify-between sm:justify-end gap-1 w-full sm:w-auto shrink-0">
           <span
-            className="hidden md:inline text-[11px] font-mono tabular-nums mr-1.5"
+            className="text-[11px] font-mono tabular-nums mr-1.5 sm:hidden md:inline"
             style={{ color: "var(--text-muted)" }}
           >
             {wordCount}w
@@ -1607,6 +1607,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 ? " · Saved"
                 : ""}
           </span>
+          <div className="flex items-center gap-1 shrink-0 ml-auto sm:ml-0">
 
           {!note.archived && (
             <button
@@ -1694,7 +1695,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               }}
             >
               <Search className="w-3.5 h-3.5 shrink-0" />
-              <span>Master Search</span>
+              <span className="hidden sm:inline">Master Search</span>
             </button>
           )}
 
@@ -1923,6 +1924,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
+          </div>
         </div>
       </header>
 
