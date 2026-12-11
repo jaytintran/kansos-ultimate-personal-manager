@@ -542,6 +542,7 @@ export interface WorkspaceSectionsDataMap {
   entries: {
     entries: Entry[];
     noteNotebooks: NonNullable<KansoWorkspace["noteNotebooks"]>;
+    noteSpaces?: NonNullable<KansoWorkspace["noteSpaces"]>;
   };
   habits: {
     habits: KansoWorkspace["habits"];
@@ -676,6 +677,7 @@ export function buildWorkspaceSectionsData(params: {
     entries: {
       entries: slimEntries,
       noteNotebooks: workspace.noteNotebooks ?? [],
+      noteSpaces: workspace.noteSpaces ?? [],
     },
     habits: {
       habits: workspace.habits ?? [],
@@ -802,6 +804,7 @@ export function assembleWorkspaceFromSections(
     scratchpads: sections.core.scratchpads ?? [],
     entries: sections.entries.entries ?? [],
     noteNotebooks: sections.entries.noteNotebooks ?? [],
+    noteSpaces: sections.entries.noteSpaces ?? [],
     habits: sections.habits.habits ?? [],
     habitLogs: sections.habits.habitLogs ?? [],
     lists: sections.lists.lists ?? [],

@@ -26,7 +26,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { NotePageIcon } from "../IconLibrary";
+import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import {
   buildNoteChildrenMap,
   buildNotebookChildrenMap,
@@ -35,9 +35,13 @@ import {
   wouldCreateNotebookCycle,
   wouldCreateParentCycle,
 } from "../../lib/noteGraphUtils";
+import {
+  resolveNoteSpace,
+  resolveSpaceOrNotebookIcon,
+} from "../../lib/noteSpaceUtils";
 import { isVisibleOnTimeline } from "../../utils/date";
-import type { Entry, NoteNotebook } from "../../types";
-import { makeNotebookTabKey } from "./NotesTabStrip";
+import type { Entry, NoteNotebook, NoteSpace } from "../../types";
+import { makeNotebookTabKey, makeSpaceTabKey } from "./NotesTabStrip";
 import { SidebarNotebookRow, SidebarPageRow } from "./NotesSidebarRows";
 
 export const DEFAULT_NOTES_SIDEBAR_WIDTH = 252;
@@ -52,7 +56,8 @@ export type NotesScope =
   | { kind: "list_notes" }
   | { kind: "unfiled" }
   | { kind: "archive" }
-  | { kind: "notebook"; notebookId: string };
+  | { kind: "notebook"; notebookId: string }
+  | { kind: "space"; spaceId: string };
 
 export interface NotesWorkspaceTreeProps {
   allNotes: Entry[];
@@ -60,6 +65,7 @@ export interface NotesWorkspaceTreeProps {
   bookNotesCount: number;
   listNotesCount: number;
   notebooks: NoteNotebook[];
+  spaces?: NoteSpace[];
   scope: NotesScope;
   /** True ONLY when a Smart View or Notebook browser canvas is active on main canvas */
   isScopeActiveOnCanvas: boolean;
@@ -122,6 +128,18 @@ export interface NotesWorkspaceTreeProps {
     draggedId: string,
     targetId: string,
     position: "before" | "after",
+  ) => void;
+  onCreateSpace?: () => void;
+  onEditSpace?: (space: NoteSpace) => void;
+  onDeleteSpace?: (space: NoteSpace) => void;
+  onReorderSpace?: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+  ) => void;
+  onAddItemToSpace?: (
+    spaceId: string,
+    payload: { notebookId?: string; noteIds?: string[] },
   ) => void;
 }
 
@@ -223,6 +241,7 @@ const NotesWorkspaceTreeBody: React.FC<
   bookNotesCount: _bookNotesCount,
   listNotesCount: _listNotesCount,
   notebooks,
+  spaces = [],
   scope,
   isScopeActiveOnCanvas,
   activeCanvasNoteId,
@@ -253,13 +272,19 @@ const NotesWorkspaceTreeBody: React.FC<
   onMoveNoteToNotebook,
   onReorderNotebook,
   onReorderNoteSibling,
+  onCreateSpace,
+  onEditSpace,
+  onDeleteSpace,
+  onReorderSpace,
+  onAddItemToSpace,
 }) => {
   const isTab = variant === "tab";
   const [sectionsCollapsed, setSectionsCollapsed] = useState<{
+    spaces: boolean;
     smart: boolean;
     notebooks: boolean;
     unfiled: boolean;
-  }>({ smart: false, notebooks: false, unfiled: false });
+  }>({ spaces: false, smart: false, notebooks: false, unfiled: false });
 
   const [expandedNodes, setExpandedNodes] =
     useState<Record<string, boolean>>(loadExpandedIds);
@@ -274,6 +299,10 @@ const NotesWorkspaceTreeBody: React.FC<
     id: string;
     mode: "before" | "after" | "nest";
   } | null>(null);
+  const [spaceDropTarget, setSpaceDropTarget] = useState<{
+    id: string;
+    mode: "before" | "after";
+  } | null>(null);
   const [hoverPeek, setHoverPeek] = useState<{
     note: Entry;
     x: number;
@@ -282,11 +311,13 @@ const NotesWorkspaceTreeBody: React.FC<
   const [rowContextMenu, setRowContextMenu] = useState<
     | { kind: "page"; note: Entry; x: number; y: number }
     | { kind: "notebook"; notebook: NoteNotebook; x: number; y: number }
+    | { kind: "space"; space: NoteSpace; x: number; y: number }
     | null
   >(null);
   const [mobileActionMenu, setMobileActionMenu] = useState<
     | { kind: "notebook"; notebook: NoteNotebook; x: number; y: number }
     | { kind: "page"; note: Entry; x: number; y: number }
+    | { kind: "space"; space: NoteSpace; x: number; y: number }
     | null
   >(null);
   const [sidebarIconTarget, setSidebarIconTarget] = useState<{
@@ -302,6 +333,7 @@ const NotesWorkspaceTreeBody: React.FC<
 
   const dragNoteIdRef = useRef<string | null>(null);
   const dragNotebookIdRef = useRef<string | null>(null);
+  const dragSpaceIdRef = useRef<string | null>(null);
   const externalDraggedNoteIdRef = useRef<string | null>(externalDraggedNoteId);
   externalDraggedNoteIdRef.current = externalDraggedNoteId;
   const springExpandRef = useRef<{ key: string; timer: number } | null>(null);
@@ -333,6 +365,18 @@ const NotesWorkspaceTreeBody: React.FC<
     [pinnedScopeKeys],
   );
   const openTabIdSet = useMemo(() => new Set(openTabIds), [openTabIds]);
+
+  const spaceMatchedCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const sp of spaces) {
+      map.set(
+        sp.id,
+        resolveNoteSpace({ space: sp, notebooks, notebookMap, allNotes })
+          .allMatchedNotes.length,
+      );
+    }
+    return map;
+  }, [spaces, notebooks, notebookMap, allNotes]);
 
   const normalizedSidebarSearch = "";
 
@@ -528,10 +572,12 @@ const NotesWorkspaceTreeBody: React.FC<
     cancelSpringExpand();
     dragNoteIdRef.current = null;
     dragNotebookIdRef.current = null;
+    dragSpaceIdRef.current = null;
     setDraggingNotebookHasParent(false);
     setDropHighlightKey(null);
     setNbDropTarget(null);
     setPageDropTarget(null);
+    setSpaceDropTarget(null);
   }, [cancelSpringExpand]);
 
   const handlePageDragStart = useCallback(
@@ -1343,6 +1389,351 @@ const NotesWorkspaceTreeBody: React.FC<
               </div>
             )}
 
+            {/* Spaces Section (Non-expandable custom lens views directly above Notebooks) */}
+            {(spaces.length > 0 || onCreateSpace) && (
+              <div className="space-y-1">
+                <div className="px-1.5 py-0.5 rounded-md flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSectionsCollapsed((s) => ({
+                        ...s,
+                        spaces: !s.spaces,
+                      }))
+                    }
+                    className={`flex items-center gap-1 font-semibold uppercase tracking-wider cursor-pointer ${
+                      isTab ? "text-[11px]" : "text-[10.5px]"
+                    }`}
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {sectionsCollapsed.spaces ? (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                    <span>Spaces</span>
+                  </button>
+                  {onCreateSpace && (
+                    <button
+                      type="button"
+                      onClick={onCreateSpace}
+                      title="New space"
+                      aria-label="New space"
+                      className={`${
+                        isTab ? "h-7 w-7" : "h-5 w-5"
+                      } flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <Plus className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
+                    </button>
+                  )}
+                </div>
+
+                {(!sectionsCollapsed.spaces || Boolean(normalizedSidebarSearch)) && (
+                  <div className={isTab ? "space-y-1" : "space-y-0.5"}>
+                    {spaces.map((sp) => {
+                      const active =
+                        isScopeActiveOnCanvas &&
+                        scope.kind === "space" &&
+                        scope.spaceId === sp.id;
+                      const tabKey = makeSpaceTabKey(sp.id);
+                      const isPinnedTab = pinnedScopeKeySet.has(tabKey);
+                      const count = spaceMatchedCountMap.get(sp.id) ?? 0;
+                      const dropKey = `space:${sp.id}`;
+                      const isItemDropHover = dropHighlightKey === dropKey;
+                      const reorderMode =
+                        spaceDropTarget?.id === sp.id
+                          ? spaceDropTarget.mode
+                          : null;
+                      const iconName = resolveSpaceOrNotebookIcon(
+                        sp.icon,
+                        "LayoutGrid",
+                      );
+
+                      return (
+                        <div
+                          key={sp.id}
+                          role="button"
+                          tabIndex={0}
+                          draggable
+                          onDragStart={(e) => {
+                            clearHoverPeek();
+                            e.stopPropagation();
+                            e.dataTransfer.setData(
+                              "application/x-kanso-space-id",
+                              sp.id,
+                            );
+                            e.dataTransfer.effectAllowed = "move";
+                            dragSpaceIdRef.current = sp.id;
+                          }}
+                          onDragEnd={clearDragLocal}
+                          onDragOver={(e) => {
+                            const types = e.dataTransfer.types;
+                            if (
+                              types.includes("application/x-kanso-notebook-id") ||
+                              hasDraggedNoteType(types)
+                            ) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.dataTransfer.dropEffect = "link";
+                              setDropHighlightKey((prev) =>
+                                prev === dropKey ? prev : dropKey,
+                              );
+                              return;
+                            }
+                            if (types.includes("application/x-kanso-space-id")) {
+                              if (dragSpaceIdRef.current === sp.id) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const rect =
+                                e.currentTarget.getBoundingClientRect();
+                              const mode: "before" | "after" =
+                                e.clientY < rect.top + rect.height / 2
+                                  ? "before"
+                                  : "after";
+                              setSpaceDropTarget((prev) =>
+                                prev?.id === sp.id && prev.mode === mode
+                                  ? prev
+                                  : { id: sp.id, mode },
+                              );
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            if (
+                              !e.currentTarget.contains(
+                                e.relatedTarget as Node,
+                              )
+                            ) {
+                              setDropHighlightKey((prev) =>
+                                prev === dropKey ? null : prev,
+                              );
+                              setSpaceDropTarget((prev) =>
+                                prev?.id === sp.id ? null : prev,
+                              );
+                            }
+                          }}
+                          onDrop={(e) => {
+                            const types = e.dataTransfer.types;
+                            if (types.includes("application/x-kanso-notebook-id")) {
+                              const nbId =
+                                e.dataTransfer.getData(
+                                  "application/x-kanso-notebook-id",
+                                ) || dragNotebookIdRef.current;
+                              clearDragLocal();
+                              if (!nbId) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onAddItemToSpace?.(sp.id, { notebookId: nbId });
+                              return;
+                            }
+                            if (hasDraggedNoteType(types)) {
+                              const noteIds = extractDraggedNoteIds(
+                                e,
+                                dragNoteIdRef.current || externalDraggedNoteId,
+                              );
+                              clearDragLocal();
+                              if (noteIds.length === 0) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onAddItemToSpace?.(sp.id, { noteIds });
+                              return;
+                            }
+                            if (types.includes("application/x-kanso-space-id")) {
+                              const draggedSpaceId =
+                                e.dataTransfer.getData(
+                                  "application/x-kanso-space-id",
+                                ) || dragSpaceIdRef.current;
+                              const rect =
+                                e.currentTarget.getBoundingClientRect();
+                              const mode: "before" | "after" =
+                                e.clientY < rect.top + rect.height / 2
+                                  ? "before"
+                                  : "after";
+                              clearDragLocal();
+                              if (!draggedSpaceId || draggedSpaceId === sp.id) {
+                                return;
+                              }
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onReorderSpace?.(draggedSpaceId, sp.id, mode);
+                            }
+                          }}
+                          onContextMenu={(e) => {
+                            clearHoverPeek();
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setRowContextMenu({
+                              kind: "space",
+                              space: sp,
+                              x: e.clientX,
+                              y: e.clientY,
+                            });
+                          }}
+                          onClick={() =>
+                            onSelectScope({ kind: "space", spaceId: sp.id })
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectScope({ kind: "space", spaceId: sp.id });
+                            }
+                          }}
+                          title={sp.description || sp.name}
+                          className={`group relative w-full flex items-center justify-between gap-2 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                            isTab
+                              ? "min-h-[36px] px-2.5 py-2 text-[13px]"
+                              : "min-h-[30px] px-2 py-1 text-[12.5px]"
+                          } ${
+                            isItemDropHover ? "ring-1 ring-[var(--accent)]" : ""
+                          }`}
+                          style={{
+                            backgroundColor:
+                              isItemDropHover || active
+                                ? "var(--accent-soft)"
+                                : undefined,
+                            color:
+                              isItemDropHover || active
+                                ? "var(--accent)"
+                                : "var(--text-secondary)",
+                          }}
+                        >
+                          {reorderMode && (
+                            <span
+                              aria-hidden="true"
+                              className={`pointer-events-none absolute left-1.5 right-1.5 h-[2px] rounded-full bg-[var(--accent)] z-20 ${
+                                reorderMode === "before"
+                                  ? "top-0"
+                                  : "bottom-0"
+                              }`}
+                            />
+                          )}
+
+                          <span className="flex items-center gap-2 min-w-0 flex-1">
+                            <DynamicIcon
+                              name={iconName}
+                              className="w-3.5 h-3.5 shrink-0"
+                              style={{
+                                color:
+                                  isItemDropHover || active
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                              }}
+                            />
+                            <span
+                              className={`truncate ${
+                                active ? "font-medium" : "font-normal"
+                              }`}
+                              style={{
+                                color:
+                                  isItemDropHover || active
+                                    ? "var(--accent)"
+                                    : "var(--text-primary)",
+                              }}
+                            >
+                              {sp.name}
+                            </span>
+                          </span>
+
+                          <span className="flex items-center gap-1 shrink-0">
+                            {!isTab && (
+                              <span className="hidden lg:inline-flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                {onPinScopeTab && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isPinnedTab) {
+                                        onUnpinScopeTab?.(tabKey);
+                                      } else {
+                                        onPinScopeTab(tabKey);
+                                      }
+                                    }}
+                                    title={isPinnedTab ? "Unpin tab" : "Pin tab"}
+                                    aria-label={
+                                      isPinnedTab
+                                        ? `Unpin ${sp.name}`
+                                        : `Pin ${sp.name}`
+                                    }
+                                    className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                    style={{
+                                      color: isPinnedTab
+                                        ? "var(--accent)"
+                                        : "var(--text-muted)",
+                                    }}
+                                  >
+                                    <Pin className="w-3 h-3" />
+                                  </button>
+                                )}
+                                {onEditSpace && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onEditSpace(sp);
+                                    }}
+                                    title="Edit space"
+                                    aria-label={`Edit ${sp.name}`}
+                                    className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </span>
+                            )}
+                            {isTab && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const rect =
+                                    e.currentTarget.getBoundingClientRect();
+                                  setMobileActionMenu({
+                                    kind: "space",
+                                    space: sp,
+                                    x: rect.right,
+                                    y: rect.bottom + 4,
+                                  });
+                                }}
+                                aria-label={`Actions for ${sp.name}`}
+                                className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                <MoreVertical className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <span
+                              className="text-[11px] font-mono tabular-nums"
+                              style={{
+                                color:
+                                  isItemDropHover || active
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                              }}
+                            >
+                              {count}
+                            </span>
+                          </span>
+                        </div>
+                      );
+                    })}
+
+                    {spaces.length === 0 && onCreateSpace && (
+                      <button
+                        type="button"
+                        onClick={onCreateSpace}
+                        className="w-full px-2 py-1.5 rounded-lg text-xs text-left flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span>Create custom space</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Notebooks + Nested Sub-notebooks + Nested Pages */}
             <div className="space-y-1">
               <div
@@ -1657,7 +2048,9 @@ const NotesWorkspaceTreeBody: React.FC<
             >
               {rowContextMenu.kind === "page"
                 ? rowContextMenu.note.title || "Untitled Note"
-                : rowContextMenu.notebook.name}
+                : rowContextMenu.kind === "space"
+                  ? rowContextMenu.space.name
+                  : rowContextMenu.notebook.name}
             </div>
 
             {rowContextMenu.kind === "page" ? (
@@ -1783,6 +2176,66 @@ const NotesWorkspaceTreeBody: React.FC<
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Delete Note</span>
+                  </button>
+                )}
+              </>
+            ) : rowContextMenu.kind === "space" ? (
+              <>
+                {onPinScopeTab && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = rowContextMenu.space;
+                      const tabKey = makeSpaceTabKey(target.id);
+                      const isPinned = pinnedScopeKeySet.has(tabKey);
+                      setRowContextMenu(null);
+                      if (isPinned) {
+                        onUnpinScopeTab?.(tabKey);
+                      } else {
+                        onPinScopeTab(tabKey);
+                      }
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Pin className="w-3.5 h-3.5 opacity-75" />
+                    <span>
+                      {pinnedScopeKeySet.has(
+                        makeSpaceTabKey(rowContextMenu.space.id),
+                      )
+                        ? "Unpin Tab"
+                        : "Pin Tab"}
+                    </span>
+                  </button>
+                )}
+                {onEditSpace && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = rowContextMenu.space;
+                      setRowContextMenu(null);
+                      onEditSpace(target);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Pencil className="w-3.5 h-3.5 opacity-75" />
+                    <span>Edit Space</span>
+                  </button>
+                )}
+                {onDeleteSpace && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = rowContextMenu.space;
+                      setRowContextMenu(null);
+                      onDeleteSpace(target);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--danger)" }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Space</span>
                   </button>
                 )}
               </>
@@ -1936,7 +2389,9 @@ const NotesWorkspaceTreeBody: React.FC<
               >
                 {mobileActionMenu.kind === "notebook"
                   ? mobileActionMenu.notebook.name
-                  : mobileActionMenu.note.title || "Untitled Note"}
+                  : mobileActionMenu.kind === "space"
+                    ? mobileActionMenu.space.name
+                    : mobileActionMenu.note.title || "Untitled Note"}
               </div>
 
               {mobileActionMenu.kind === "notebook" ? (
@@ -2020,6 +2475,69 @@ const NotesWorkspaceTreeBody: React.FC<
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Delete</span>
                   </button>
+                </>
+              ) : mobileActionMenu.kind === "space" ? (
+                <>
+                  {onPinScopeTab && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const target = mobileActionMenu.space;
+                        const tabKey = makeSpaceTabKey(target.id);
+                        const isPinned = pinnedScopeKeySet.has(tabKey);
+                        setMobileActionMenu(null);
+                        if (isPinned) {
+                          onUnpinScopeTab?.(tabKey);
+                        } else {
+                          onPinScopeTab(tabKey);
+                        }
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <Pin className="w-3.5 h-3.5 opacity-75" />
+                      <span>
+                        {pinnedScopeKeySet.has(
+                          makeSpaceTabKey(mobileActionMenu.space.id),
+                        )
+                          ? "Unpin Tab"
+                          : "Pin Tab"}
+                      </span>
+                    </button>
+                  )}
+                  {onEditSpace && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const target = mobileActionMenu.space;
+                        setMobileActionMenu(null);
+                        onEditSpace(target);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <Pencil className="w-3.5 h-3.5 opacity-75" />
+                      <span>Edit Space</span>
+                    </button>
+                  )}
+                  {onDeleteSpace && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const target = mobileActionMenu.space;
+                        setMobileActionMenu(null);
+                        onDeleteSpace(target);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ color: "var(--danger)" }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Space</span>
+                    </button>
+                  )}
                 </>
               ) : (
                 <>

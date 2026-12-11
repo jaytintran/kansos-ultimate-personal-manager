@@ -2136,6 +2136,10 @@ export function mergeR2WorkspaceForPullThenPush(
       remote.noteNotebooks,
       localWorkspace.noteNotebooks,
     ),
+    noteSpaces: mergeArrayByIdNewer(
+      remote.noteSpaces,
+      localWorkspace.noteSpaces,
+    ),
     aiChats: mergedAiChats,
     aiChatFolders: mergeArrayByIdNewer(
       remote.aiChatFolders,

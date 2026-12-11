@@ -15,10 +15,11 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import type { Entry, NoteNotebook } from "../../types";
+import type { Entry, NoteNotebook, NoteSpace } from "../../types";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 
 export const NOTEBOOK_TAB_PREFIX = "nb:";
+export const SPACE_TAB_PREFIX = "sp:";
 export const SMART_VIEW_TAB_PREFIX = "sv:";
 
 export type SmartViewKind =
@@ -37,6 +38,16 @@ export function makeNotebookTabKey(notebookId: string): string {
 export function parseNotebookTabKey(tabKey: string | null): string | null {
   if (!tabKey || !tabKey.startsWith(NOTEBOOK_TAB_PREFIX)) return null;
   const id = tabKey.slice(NOTEBOOK_TAB_PREFIX.length);
+  return id || null;
+}
+
+export function makeSpaceTabKey(spaceId: string): string {
+  return `${SPACE_TAB_PREFIX}${spaceId}`;
+}
+
+export function parseSpaceTabKey(tabKey: string | null): string | null {
+  if (!tabKey || !tabKey.startsWith(SPACE_TAB_PREFIX)) return null;
+  const id = tabKey.slice(SPACE_TAB_PREFIX.length);
   return id || null;
 }
 
@@ -62,7 +73,11 @@ export function parseSmartViewTabKey(tabKey: string | null): SmartViewKind | nul
 }
 
 export function isScopeTabKey(tabKey: string | null): boolean {
-  return Boolean(parseNotebookTabKey(tabKey) || parseSmartViewTabKey(tabKey));
+  return Boolean(
+    parseNotebookTabKey(tabKey) ||
+      parseSpaceTabKey(tabKey) ||
+      parseSmartViewTabKey(tabKey),
+  );
 }
 
 const SMART_VIEW_META: Record<
@@ -93,17 +108,19 @@ function resolveNotebookIconName(rawIcon?: string): string {
 
 export interface PinnedScopeItem {
   tabKey: string;
-  kind: "notebook" | "smart";
+  kind: "notebook" | "space" | "smart";
   label: string;
   notebook?: NoteNotebook;
+  space?: NoteSpace;
   smartKind?: SmartViewKind;
 }
 
 interface NotesTabStripProps {
   pinnedScopeKeys: string[];
   notebookMap: Map<string, NoteNotebook>;
+  spaceMap?: Map<string, NoteSpace>;
   openNotes: Entry[];
-  activeTabKey: string | null; // null = Notes Browser; "nb:<id>" / "sv:<kind>" = scope tab; "<noteId>" = note tab
+  activeTabKey: string | null; // null = Notes Browser; "nb:<id>" / "sp:<id>" / "sv:<kind>" = scope tab; "<noteId>" = note tab
   previewTabKey?: string | null;
   previewNote?: Entry | null;
   previewAnchorKey?: string | null;
@@ -126,6 +143,10 @@ interface NotesTabStripProps {
     noteId: string | string[],
     notebookId: string | null,
   ) => void;
+  onDropNoteToSpace?: (
+    noteId: string | string[],
+    spaceId: string,
+  ) => void;
 }
 
 type OrderedTabItem =
@@ -147,6 +168,7 @@ const TAB_DRAG_MIME = "application/x-kanso-note-tab-id";
 export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
   pinnedScopeKeys,
   notebookMap,
+  spaceMap,
   openNotes,
   activeTabKey,
   previewTabKey = null,
@@ -164,6 +186,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
   onCreateNoteTab,
   onToggleSplitNote,
   onDropNoteToNotebook,
+  onDropNoteToSpace,
 }) => {
   const pinnedScopes: PinnedScopeItem[] = React.useMemo(() => {
     const items: PinnedScopeItem[] = [];
@@ -181,6 +204,19 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
         }
         continue;
       }
+      const spId = parseSpaceTabKey(key);
+      if (spId) {
+        const sp = spaceMap?.get(spId);
+        if (sp) {
+          items.push({
+            tabKey: key,
+            kind: "space",
+            label: sp.name,
+            space: sp,
+          });
+        }
+        continue;
+      }
       const svKind = parseSmartViewTabKey(key);
       if (svKind) {
         items.push({
@@ -192,7 +228,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
       }
     }
     return items;
-  }, [pinnedScopeKeys, notebookMap]);
+  }, [pinnedScopeKeys, notebookMap, spaceMap]);
 
   const orderedTabs: OrderedTabItem[] = React.useMemo(() => {
     const scopeTabs: OrderedTabItem[] = pinnedScopes.map((scopeItem) => ({
@@ -217,6 +253,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
       );
       if (!alreadyPermanent) {
         const nbId = parseNotebookTabKey(previewTabKey);
+        const spId = parseSpaceTabKey(previewTabKey);
         if (nbId) {
           const nb = notebookMap.get(nbId);
           if (nb) {
@@ -228,6 +265,21 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                 kind: "notebook",
                 label: nb.name,
                 notebook: nb,
+              },
+              isPreview: true,
+            };
+          }
+        } else if (spId) {
+          const sp = spaceMap?.get(spId);
+          if (sp) {
+            previewItem = {
+              kind: "scope",
+              tabKey: previewTabKey,
+              scope: {
+                tabKey: previewTabKey,
+                kind: "space",
+                label: sp.name,
+                space: sp,
               },
               isPreview: true,
             };
@@ -269,7 +321,7 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
       previewItem,
       ...permanentItems.slice(insertIdx),
     ];
-  }, [pinnedScopes, openNotes, previewTabKey, previewNote, previewAnchorKey, notebookMap]);
+  }, [pinnedScopes, openNotes, previewTabKey, previewNote, previewAnchorKey, notebookMap, spaceMap]);
 
   const hasAnyTabs = orderedTabs.length > 0;
   const totalTabCount = orderedTabs.length;
@@ -499,13 +551,18 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                 const nbIconName =
                   item.kind === "notebook"
                     ? resolveNotebookIconName(item.notebook?.icon)
-                    : null;
+                    : item.kind === "space"
+                      ? resolveNotebookIconName(item.space?.icon || "LayoutGrid")
+                      : null;
 
                 const isNoteDropHover = noteDropTabKey === item.tabKey;
                 const canAcceptNoteDrop =
-                  Boolean(onDropNoteToNotebook) &&
-                  ((item.kind === "notebook" && Boolean(item.notebook)) ||
-                    (item.kind === "smart" && item.smartKind === "unfiled"));
+                  (Boolean(onDropNoteToNotebook) &&
+                    ((item.kind === "notebook" && Boolean(item.notebook)) ||
+                      (item.kind === "smart" && item.smartKind === "unfiled"))) ||
+                  (Boolean(onDropNoteToSpace) &&
+                    item.kind === "space" &&
+                    Boolean(item.space));
 
                 return (
                   <React.Fragment key={item.tabKey}>
@@ -584,6 +641,8 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                         e.preventDefault();
                         if (item.kind === "notebook" && item.notebook) {
                           onDropNoteToNotebook?.(payload, item.notebook.id);
+                        } else if (item.kind === "space" && item.space) {
+                          onDropNoteToSpace?.(payload, item.space.id);
                         } else if (
                           item.kind === "smart" &&
                           item.smartKind === "unfiled"
@@ -617,7 +676,13 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                       {!isPreview && (
                         <span
                           aria-hidden="true"
-                          title={`Pinned ${item.kind === "smart" ? "view" : "notebook"}`}
+                          title={`Pinned ${
+                            item.kind === "smart"
+                              ? "view"
+                              : item.kind === "space"
+                                ? "space"
+                                : "notebook"
+                          }`}
                           className="pointer-events-none absolute -top-[3px] -right-[3px] z-10 w-3.5 h-3.5 rounded-full border flex items-center justify-center shadow-xs"
                           style={{
                             backgroundColor: "var(--bg-canvas)",
@@ -644,7 +709,13 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                         title={
                           isPreview
                             ? `Preview: ${item.label} (Click again to keep open)`
-                            : `Pinned ${item.kind === "smart" ? "view" : "notebook"}: ${item.label}`
+                            : `Pinned ${
+                                item.kind === "smart"
+                                  ? "view"
+                                  : item.kind === "space"
+                                    ? "space"
+                                    : "notebook"
+                              }: ${item.label}`
                         }
                         className="flex-1 min-w-0 h-full flex items-center gap-1.5 text-left cursor-pointer"
                       >
@@ -950,7 +1021,9 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                         const nbIconName =
                           item.kind === "notebook"
                             ? resolveNotebookIconName(item.notebook?.icon)
-                            : null;
+                            : item.kind === "space"
+                              ? resolveNotebookIconName(item.space?.icon || "LayoutGrid")
+                              : null;
                         return (
                           <div
                             key={item.tabKey}

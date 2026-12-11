@@ -75,11 +75,18 @@ import {
 import {
   isScopeTabKey,
   makeNotebookTabKey,
+  makeSpaceTabKey,
   NotesTabStrip,
   parseNotebookTabKey,
+  parseSpaceTabKey,
 } from "../components/notes/NotesTabStrip";
 import { NotesQuickSwitcherModal } from "../components/notes/NotesQuickSwitcherModal";
 import { NotebooksSmartCanvas } from "../components/notes/NotebooksSmartCanvas";
+import { NoteSpaceCanvas } from "../components/notes/NoteSpaceCanvas";
+import {
+  NoteSpaceModal,
+  type NoteSpaceDraftSubmit,
+} from "../components/notes/NoteSpaceModal";
 import type { NoteSearchHighlightRequest } from "../components/notes/searchHighlightExtension";
 import { TimelineNotesCanvas } from "../components/notes/TimelineNotesCanvas";
 import { NoteGridCard } from "../components/notes/NoteGridCard";
@@ -108,6 +115,7 @@ import {
   wouldCreateNotebookCycle,
   wouldCreateParentCycle,
 } from "../lib/noteGraphUtils";
+import { resolveSpaceOrNotebookIcon } from "../lib/noteSpaceUtils";
 import {
   BookNoteLink,
   BookRecord,
@@ -117,6 +125,7 @@ import {
   ListItem,
   NoteJumpRequest,
   NoteNotebook,
+  NoteSpace,
 } from "../types";
 import {
   formatCompactDayHeading,
@@ -211,14 +220,26 @@ interface PersistedNotesWorkspaceState {
 
 function isValidNotesScope(raw: unknown): raw is NotesScope {
   if (!raw || typeof raw !== "object") return false;
-  const candidate = raw as { kind?: unknown; notebookId?: unknown };
+  const candidate = raw as {
+    kind?: unknown;
+    notebookId?: unknown;
+    spaceId?: unknown;
+  };
   if (
     candidate.kind === "all" ||
+    candidate.kind === "notebooks" ||
     candidate.kind === "timeline" ||
     candidate.kind === "book_notes" ||
     candidate.kind === "list_notes" ||
     candidate.kind === "unfiled" ||
     candidate.kind === "archive"
+  ) {
+    return true;
+  }
+  if (
+    candidate.kind === "space" &&
+    typeof candidate.spaceId === "string" &&
+    candidate.spaceId.length > 0
   ) {
     return true;
   }
@@ -233,6 +254,9 @@ function isSameScope(a: NotesScope, b: NotesScope): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "notebook" && b.kind === "notebook") {
     return a.notebookId === b.notebookId;
+  }
+  if (a.kind === "space" && b.kind === "space") {
+    return a.spaceId === b.spaceId;
   }
   return true;
 }
@@ -270,7 +294,8 @@ function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
         new Set(
           parsed.pinnedScopeKeys.filter(
             (key): key is string =>
-              typeof key === "string" && Boolean(parseNotebookTabKey(key)),
+              typeof key === "string" &&
+              Boolean(parseNotebookTabKey(key) || parseSpaceTabKey(key)),
           ),
         ),
       );
@@ -315,7 +340,7 @@ function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
       typeof parsed?.activeTabId === "string" ? parsed.activeTabId : null;
     let activeTabId: string | null = null;
     if (rawActive) {
-      if (parseNotebookTabKey(rawActive)) {
+      if (parseNotebookTabKey(rawActive) || parseSpaceTabKey(rawActive)) {
         activeTabId = pinnedScopeKeys.includes(rawActive) ? rawActive : null;
       } else if (
         !isScopeTabKey(rawActive) &&
@@ -443,6 +468,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     updateNoteNotebook,
     deleteNoteNotebook,
     reorderNoteNotebooks,
+    addNoteSpace,
+    updateNoteSpace,
+    deleteNoteSpace,
+    reorderNoteSpaces,
+    addItemToNoteSpace,
     reorderNoteEntries,
     toggleAiChatNoteLink,
   } = useWorkspace();
@@ -450,6 +480,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const notebooks = useMemo(
     () => workspace.noteNotebooks || [],
     [workspace.noteNotebooks],
+  );
+  const spaces = useMemo(
+    () => workspace.noteSpaces || [],
+    [workspace.noteSpaces],
   );
 
   const initialWorkspaceState = useMemo(loadPersistedNotesWorkspaceState, []);
@@ -779,6 +813,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     icon: string;
     parentId: string | null;
   } | null>(null);
+  const [spaceModal, setSpaceModal] = useState<{
+    mode: "create" | "edit";
+    space?: NoteSpace;
+  } | null>(null);
 
   const [iconPickerTarget, setIconPickerTarget] = useState<{
     noteId: string;
@@ -983,7 +1021,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     };
   }, []);
 
-  // Reset to 'all' if the selected notebook is deleted & drop deleted pinned notebook tabs
+  // Reset to 'all' if the selected notebook or space is deleted & drop deleted pinned scope tabs
   useEffect(() => {
     if (
       scope.kind === "notebook" &&
@@ -992,11 +1030,22 @@ export const NotesView: React.FC<NotesViewProps> = ({
       setScope({ kind: "all" });
       setDrilledParentId(null);
     }
+    if (
+      scope.kind === "space" &&
+      !spaces.some((sp) => sp.id === scope.spaceId)
+    ) {
+      setScope({ kind: "all" });
+      setDrilledParentId(null);
+    }
     const validNbIds = new Set(notebooks.map((nb) => nb.id));
+    const validSpaceIds = new Set(spaces.map((sp) => sp.id));
     setPinnedScopeKeys((prev) => {
       const next = prev.filter((key) => {
         const nbId = parseNotebookTabKey(key);
-        return nbId ? validNbIds.has(nbId) : false;
+        if (nbId) return validNbIds.has(nbId);
+        const spId = parseSpaceTabKey(key);
+        if (spId) return validSpaceIds.has(spId);
+        return false;
       });
       return next.length === prev.length ? prev : next;
     });
@@ -1004,22 +1053,40 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (activeNbId && !validNbIds.has(activeNbId)) {
       setActiveTabId(null);
     }
+    const activeSpId = parseSpaceTabKey(activeTabId);
+    if (activeSpId && !validSpaceIds.has(activeSpId)) {
+      setActiveTabId(null);
+    }
     const previewNbId = parseNotebookTabKey(previewTabKey);
-    if (previewNbId && !validNbIds.has(previewNbId)) {
+    const previewSpId = parseSpaceTabKey(previewTabKey);
+    if (
+      (previewNbId && !validNbIds.has(previewNbId)) ||
+      (previewSpId && !validSpaceIds.has(previewSpId))
+    ) {
       setPreviewTabKey(null);
       setPreviewAnchorKey(null);
     }
     const anchorNbId = parseNotebookTabKey(previewAnchorKey);
-    if (anchorNbId && !validNbIds.has(anchorNbId)) {
+    const anchorSpId = parseSpaceTabKey(previewAnchorKey);
+    if (
+      (anchorNbId && !validNbIds.has(anchorNbId)) ||
+      (anchorSpId && !validSpaceIds.has(anchorSpId))
+    ) {
       setPreviewAnchorKey(null);
     }
-  }, [notebooks, scope, activeTabId, previewTabKey, previewAnchorKey]);
+  }, [notebooks, spaces, scope, activeTabId, previewTabKey, previewAnchorKey]);
 
   const notebookMap = useMemo(() => {
     const map = new Map<string, NoteNotebook>();
     notebooks.forEach((nb) => map.set(nb.id, nb));
     return map;
   }, [notebooks]);
+
+  const spaceMap = useMemo(() => {
+    const map = new Map<string, NoteSpace>();
+    spaces.forEach((sp) => map.set(sp.id, sp));
+    return map;
+  }, [spaces]);
 
   const bookById = useMemo(() => {
     const map = new Map<string, BookRecord>();
@@ -1192,6 +1259,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const activePinnedNotebook = activePinnedNotebookId
     ? notebookMap.get(activePinnedNotebookId) ?? null
     : null;
+  const activePinnedSpaceId = parseSpaceTabKey(activeTabId);
+  const activePinnedSpace = activePinnedSpaceId
+    ? spaceMap.get(activePinnedSpaceId) ?? null
+    : null;
 
   const activeTabNote = useMemo(
     () =>
@@ -1218,14 +1289,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
     if (activePinnedNotebook) {
       return { kind: "notebook", notebookId: activePinnedNotebook.id };
     }
+    if (activePinnedSpace) {
+      return { kind: "space", spaceId: activePinnedSpace.id };
+    }
     return scope;
-  }, [activePinnedNotebook, scope]);
+  }, [activePinnedNotebook, activePinnedSpace, scope]);
 
   const currentViewScopeKey = drilledParentId
     ? `page:${drilledParentId}`
     : effectiveScope.kind === "notebook"
       ? `nb:${effectiveScope.notebookId}`
-      : `sv:${effectiveScope.kind}`;
+      : effectiveScope.kind === "space"
+        ? `sp:${effectiveScope.spaceId}`
+        : `sv:${effectiveScope.kind}`;
 
   const rawSavedViewMode = viewModeByScope[currentViewScopeKey];
   const viewMode: NotesViewMode =
@@ -1390,7 +1466,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [allNotes, notebookMap, notebookCounts.counts, notebookChildrenMap, notebooks]);
 
   const notesInScope = useMemo(() => {
-    if (effectiveScope.kind === "notebooks") return [];
+    if (effectiveScope.kind === "notebooks" || effectiveScope.kind === "space")
+      return [];
     if (effectiveScope.kind === "archive") return archivedNotes;
     if (effectiveScope.kind === "all") return nonTimelineNotes;
     if (effectiveScope.kind === "timeline") return timelineNotes;
@@ -1670,6 +1747,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const isSplitNotesViewActive =
     viewMode === "split" &&
     effectiveScope.kind !== "notebooks" &&
+    effectiveScope.kind !== "space" &&
     effectiveScope.kind !== "timeline" &&
     filteredNotes.length > 0;
 
@@ -1841,8 +1919,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const handlePinScopeTab = useCallback(
     (tabKey: string) => {
       const nbId = parseNotebookTabKey(tabKey);
-      if (!nbId || !notebookMap.has(nbId)) return;
-      pushHistory({ kind: "scope", scope: { kind: "notebook", notebookId: nbId } });
+      const spId = parseSpaceTabKey(tabKey);
+      if (nbId && notebookMap.has(nbId)) {
+        pushHistory({ kind: "scope", scope: { kind: "notebook", notebookId: nbId } });
+      } else if (spId && spaceMap.has(spId)) {
+        pushHistory({ kind: "scope", scope: { kind: "space", spaceId: spId } });
+      } else {
+        return;
+      }
       setPinnedScopeKeys((prev) =>
         prev.includes(tabKey) ? prev : [...prev, tabKey],
       );
@@ -1851,7 +1935,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       setSplitNoteId(null);
       setIsWorkspaceTab(false);
     },
-    [notebookMap, pushHistory],
+    [notebookMap, spaceMap, pushHistory],
   );
 
   const handleSelectScope = useCallback(
@@ -1861,6 +1945,19 @@ export const NotesView: React.FC<NotesViewProps> = ({
     ) => {
       if (nextScope.kind === "notebook") {
         const scopeKey = makeNotebookTabKey(nextScope.notebookId);
+        if (pinnedScopeKeysRef.current.includes(scopeKey)) {
+          setScope(nextScope);
+          setDrilledParentId(null);
+          setActiveTabId(scopeKey);
+          setSplitNoteId(null);
+          setIsWorkspaceTab(false);
+          setFocusedRowIndex(-1);
+          pushHistory({ kind: "scope", scope: nextScope });
+          return;
+        }
+      }
+      if (nextScope.kind === "space") {
+        const scopeKey = makeSpaceTabKey(nextScope.spaceId);
         if (pinnedScopeKeysRef.current.includes(scopeKey)) {
           setScope(nextScope);
           setDrilledParentId(null);
@@ -1891,6 +1988,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     ) => {
       if (options?.newTab && targetScope.kind === "notebook") {
         handlePinScopeTab(makeNotebookTabKey(targetScope.notebookId));
+        return;
+      }
+      if (options?.newTab && targetScope.kind === "space") {
+        handlePinScopeTab(makeSpaceTabKey(targetScope.spaceId));
         return;
       }
       handleSelectScope(targetScope);
@@ -2174,7 +2275,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
           entry.scope.kind === "notebook" &&
           !notebookMap.has(entry.scope.notebookId)
             ? { kind: "all" }
-            : entry.scope;
+            : entry.scope.kind === "space" &&
+                !spaceMap.has(entry.scope.spaceId)
+              ? { kind: "all" }
+              : entry.scope;
         setScope(nextScope);
         setDrilledParentId(null);
         setSplitNoteId(null);
@@ -2183,6 +2287,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
           pinnedScopeKeysRef.current.includes(makeNotebookTabKey(nextScope.notebookId))
         ) {
           setActiveTabId(makeNotebookTabKey(nextScope.notebookId));
+        } else if (
+          nextScope.kind === "space" &&
+          pinnedScopeKeysRef.current.includes(makeSpaceTabKey(nextScope.spaceId))
+        ) {
+          setActiveTabId(makeSpaceTabKey(nextScope.spaceId));
         } else {
           setActiveTabId(null);
         }
@@ -2206,7 +2315,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         suppressHistoryPushRef.current = false;
       }, 0);
     },
-    [anyNoteById, notebookMap],
+    [anyNoteById, notebookMap, spaceMap],
   );
 
   const handleGoBack = useCallback(() => {
@@ -2256,6 +2365,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   useBackHandler(Boolean(notebookModal), BACK_PRIORITY.MODAL, () => {
     setNotebookModal(null);
+  });
+  useBackHandler(Boolean(spaceModal), BACK_PRIORITY.MODAL, () => {
+    setSpaceModal(null);
   });
   useBackHandler(templateModalOpen, BACK_PRIORITY.MODAL, () => {
     setTemplateModalOpen(false);
@@ -2728,6 +2840,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
       ? notebookMap.get(effectiveScope.notebookId) || null
       : null;
 
+  const activeSpace =
+    effectiveScope.kind === "space"
+      ? spaceMap.get(effectiveScope.spaceId) || null
+      : null;
+
   const drilledParentNote = drilledParentId
     ? noteById.get(drilledParentId) || null
     : null;
@@ -2817,6 +2934,61 @@ export const NotesView: React.FC<NotesViewProps> = ({
       handleSelectScope({ kind: "all" });
     }
   };
+
+  const handleSaveSpaceModal = (draft: NoteSpaceDraftSubmit) => {
+    if (!spaceModal) return;
+    if (spaceModal.mode === "create") {
+      const created = addNoteSpace(draft);
+      handleSelectScope({ kind: "space", spaceId: created.id });
+    } else if (spaceModal.space) {
+      updateNoteSpace(spaceModal.space.id, draft);
+    }
+    setSpaceModal(null);
+  };
+
+  const handleDeleteSpace = (sp: NoteSpace) => {
+    deleteNoteSpace(sp.id);
+    if (scope.kind === "space" && scope.spaceId === sp.id) {
+      handleSelectScope({ kind: "all" });
+    }
+  };
+
+  const handleAddItemToSpace = useCallback(
+    (spaceId: string, payload: { notebookId?: string; noteIds?: string[] }) => {
+      const target = spaceMap.get(spaceId);
+      addItemToNoteSpace(spaceId, payload);
+      if (target) {
+        if (payload.notebookId) {
+          const nb = notebookMap.get(payload.notebookId);
+          pushToast(
+            `Added "${nb?.name || "Notebook"}" to ${target.name}`,
+            "success",
+          );
+        } else if (payload.noteIds && payload.noteIds.length > 0) {
+          pushToast(
+            payload.noteIds.length === 1
+              ? `Pinned page to ${target.name}`
+              : `Pinned ${payload.noteIds.length} pages to ${target.name}`,
+            "success",
+          );
+        }
+      }
+    },
+    [spaceMap, notebookMap, addItemToNoteSpace, pushToast],
+  );
+
+  const handleUnpinNoteFromSpace = useCallback(
+    (spaceId: string, noteId: string) => {
+      const target = spaceMap.get(spaceId);
+      if (!target) return;
+      updateNoteSpace(spaceId, {
+        pinnedNoteIds: (target.pinnedNoteIds || []).filter(
+          (id) => id !== noteId,
+        ),
+      });
+    },
+    [spaceMap, updateNoteSpace],
+  );
 
   const toggleNoteSelection = useCallback((noteId: string) => {
     setSelectedNoteIds((prev) => {
@@ -3754,6 +3926,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       isWorkspaceTab ||
       quickSwitcherOpen ||
       notebookModal ||
+      spaceModal ||
       templateModalOpen ||
       globalDisplayOpen ||
       branchPrompt
@@ -3825,6 +3998,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     isWorkspaceTab,
     quickSwitcherOpen,
     notebookModal,
+    spaceModal,
     templateModalOpen,
     globalDisplayOpen,
     branchPrompt,
@@ -3954,21 +4128,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
     };
   }, [updateShelfScrollState, notebooksShelfItems.length]);
 
-  const scopeTitle = activeNotebook
-    ? activeNotebook.name
-    : effectiveScope.kind === "notebooks"
-      ? "Notebooks"
-      : effectiveScope.kind === "timeline"
-        ? "Timeline Notes"
-        : effectiveScope.kind === "book_notes"
-          ? "Book Notes"
-          : effectiveScope.kind === "list_notes"
-            ? "From Lists"
-            : effectiveScope.kind === "unfiled"
-              ? "Unfiled Notes"
-              : effectiveScope.kind === "archive"
-                ? "Archived Notes"
-                : "All Notes";
+  const scopeTitle = activeSpace
+    ? activeSpace.name
+    : activeNotebook
+      ? activeNotebook.name
+      : effectiveScope.kind === "notebooks"
+        ? "Notebooks"
+        : effectiveScope.kind === "timeline"
+          ? "Timeline Notes"
+          : effectiveScope.kind === "book_notes"
+            ? "Book Notes"
+            : effectiveScope.kind === "list_notes"
+              ? "From Lists"
+              : effectiveScope.kind === "unfiled"
+                ? "Unfiled Notes"
+                : effectiveScope.kind === "archive"
+                  ? "Archived Notes"
+                  : "All Notes";
 
   return (
     <div className="h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden">
@@ -3979,6 +4155,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         bookNotesCount={bookNotes.length}
         listNotesCount={listNotes.length}
         notebooks={notebooks}
+        spaces={spaces}
         scope={effectiveScope}
         isScopeActiveOnCanvas={isScopeActiveOnCanvas}
         activeCanvasNoteId={activeCanvasNoteId}
@@ -4035,6 +4212,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onMoveNoteToNotebook={handleMoveNoteToNotebook}
         onReorderNotebook={reorderNoteNotebooks}
         onReorderNoteSibling={handleReorderNoteSibling}
+        onCreateSpace={() => setSpaceModal({ mode: "create" })}
+        onEditSpace={(sp) => setSpaceModal({ mode: "edit", space: sp })}
+        onDeleteSpace={handleDeleteSpace}
+        onReorderSpace={reorderNoteSpaces}
+        onAddItemToSpace={handleAddItemToSpace}
       />
 
       {/* Center Notes Studio Canvas */}
@@ -4072,6 +4254,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         <NotesTabStrip
           pinnedScopeKeys={pinnedScopeKeys}
           notebookMap={notebookMap}
+          spaceMap={spaceMap}
           openNotes={openNotes}
           activeTabKey={activeTabId}
           previewTabKey={previewTabKey}
@@ -4088,8 +4271,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
             setIsWorkspaceTab(false);
             setActiveTabId(tabKey);
             const nbId = parseNotebookTabKey(tabKey);
+            const spId = parseSpaceTabKey(tabKey);
             if (nbId) {
               pushHistory({ kind: "scope", scope: { kind: "notebook", notebookId: nbId } });
+            } else if (spId) {
+              pushHistory({ kind: "scope", scope: { kind: "space", spaceId: spId } });
             } else {
               pushHistory({ kind: "note", noteId: tabKey });
             }
@@ -4109,6 +4295,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
           onDropNoteToNotebook={(noteId, nbId) =>
             handleMoveNoteToNotebook(noteId, nbId, { clearParent: true })
           }
+          onDropNoteToSpace={(noteId, spId) =>
+            handleAddItemToSpace(spId, {
+              noteIds: Array.isArray(noteId) ? noteId : [noteId],
+            })
+          }
         />
 
         {isWorkspaceTab ? (
@@ -4118,6 +4309,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             bookNotesCount={bookNotes.length}
             listNotesCount={listNotes.length}
             notebooks={notebooks}
+            spaces={spaces}
             scope={effectiveScope}
             isScopeActiveOnCanvas={isScopeActiveOnCanvas}
             activeCanvasNoteId={activeCanvasNoteId}
@@ -4170,6 +4362,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
             onMoveNoteToNotebook={handleMoveNoteToNotebook}
             onReorderNotebook={reorderNoteNotebooks}
             onReorderNoteSibling={handleReorderNoteSibling}
+            onCreateSpace={() => setSpaceModal({ mode: "create" })}
+            onEditSpace={(sp) => setSpaceModal({ mode: "edit", space: sp })}
+            onDeleteSpace={handleDeleteSpace}
+            onReorderSpace={reorderNoteSpaces}
+            onAddItemToSpace={handleAddItemToSpace}
           />
         ) : activeTabNote ? (
           splitTabNote ? (
@@ -4482,6 +4679,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       </h1>
                     )}
                   </>
+                ) : activeSpace ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: "var(--bg-surface-subtle)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      <DynamicIcon
+                        name={resolveSpaceOrNotebookIcon(
+                          activeSpace.icon,
+                          "LayoutGrid",
+                        )}
+                        className="w-[17px] h-[17px]"
+                      />
+                    </span>
+                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
+                      {scopeTitle}
+                    </h1>
+                  </>
                 ) : (
                   <>
                     {(() => {
@@ -4678,6 +4898,20 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 >
                   <FolderPlus className="w-3.5 h-3.5" />
                   <span>New Notebook</span>
+                </button>
+              ) : effectiveScope.kind === "space" ? (
+                <button
+                  type="button"
+                  onClick={() => setSpaceModal({ mode: "create" })}
+                  className="h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Space</span>
                 </button>
               ) : (
                 effectiveScope.kind !== "archive" && (
@@ -4876,6 +5110,34 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 {listNotes.length}
               </span>
             </button>
+
+            {spaces.map((sp) => {
+              const active =
+                effectiveScope.kind === "space" && effectiveScope.spaceId === sp.id;
+              const iconName = resolveSpaceOrNotebookIcon(sp.icon, "LayoutGrid");
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  onClick={() => handleSelectScope({ kind: "space", spaceId: sp.id })}
+                  className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
+                  style={{
+                    borderColor: active ? "var(--accent)" : "transparent",
+                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                    backgroundColor: active ? "var(--accent-soft)" : "transparent",
+                  }}
+                >
+                  <DynamicIcon
+                    name={iconName}
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{
+                      color: active ? "var(--accent)" : "var(--text-muted)",
+                    }}
+                  />
+                  <span className={active ? "font-semibold" : ""}>{sp.name}</span>
+                </button>
+              );
+            })}
 
             {notebooks.map((nb) => {
               const active =
@@ -5314,7 +5576,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 )}
 
                 {/* Grid / Table View Mode Toggle inside Breadcrumb Row (Desktop) */}
-                {effectiveScope.kind !== "notebooks" && (
+                {effectiveScope.kind !== "notebooks" &&
+                  effectiveScope.kind !== "space" && (
                   <div
                     role="group"
                     aria-label="View layout"
@@ -5474,7 +5737,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
           )}
 
           {/* Streamlined Toolbar: Search + Display/Filter Popover + Grid/Table Switcher (when no breadcrumb row) */}
-          {effectiveScope.kind !== "notebooks" && (
+          {effectiveScope.kind !== "notebooks" &&
+            effectiveScope.kind !== "space" && (
           <div className="flex items-center gap-2">
             <div
               className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg border flex-1 min-w-[140px]"
@@ -7087,6 +7351,38 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </section>
               );
             };
+
+            if (effectiveScope.kind === "space" && activeSpace) {
+              const spaceTabKey = makeSpaceTabKey(activeSpace.id);
+              const isSpacePinnedTab = pinnedScopeKeys.includes(spaceTabKey);
+              return (
+                <NoteSpaceCanvas
+                  space={activeSpace}
+                  notebooks={notebooks}
+                  notebookMap={notebookMap}
+                  allNotes={allNotes}
+                  noteBodiesMap={noteBodiesMap}
+                  isPinnedTab={isSpacePinnedTab}
+                  onTogglePinTab={() => {
+                    if (isSpacePinnedTab) {
+                      handleCloseTab(spaceTabKey);
+                    } else {
+                      handlePinScopeTab(spaceTabKey);
+                    }
+                  }}
+                  onEditSpace={(sp) => setSpaceModal({ mode: "edit", space: sp })}
+                  onUpdateSpace={updateNoteSpace}
+                  onUnpinNoteFromSpace={handleUnpinNoteFromSpace}
+                  onOpenNote={handleOpenNoteById}
+                  onOpenNotebook={(notebookId) =>
+                    handleSelectScope({ kind: "notebook", notebookId })
+                  }
+                  onCreateNote={handleCreateNoteDirect}
+                  onMoveNoteToNotebook={handleMoveNoteToNotebook}
+                  onRequestMoveNote={(note) => setMoveModalNoteIds([note.id])}
+                />
+              );
+            }
 
             if (effectiveScope.kind === "notebooks") {
               return (
@@ -8804,6 +9100,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
         </div>
       )}
 
+      <NoteSpaceModal
+        open={Boolean(spaceModal)}
+        mode={spaceModal?.mode ?? "create"}
+        initialSpace={spaceModal?.space}
+        notebooks={notebooks}
+        allNotes={allNotes}
+        allWorkspaceTags={allWorkspaceTags}
+        onClose={() => setSpaceModal(null)}
+        onSave={handleSaveSpaceModal}
+      />
+
       <NotesQuickSwitcherModal
         open={quickSwitcherOpen}
         onClose={() => setQuickSwitcherOpen(false)}
@@ -8815,6 +9122,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         listNotesCount={listNotes.length}
         unfiledCount={notebookCounts.unfiled}
         notebooks={notebooks}
+        spaces={spaces}
         onSelectScope={handleSelectScope}
         onOpenNote={(noteId, opts) => {
           if (opts?.searchHighlight?.query.trim()) {

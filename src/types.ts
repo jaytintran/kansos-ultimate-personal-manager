@@ -66,6 +66,25 @@ export interface NoteNotebook {
   updatedAt?: string;
 }
 
+export type NoteSpaceLayout = "bento" | "map" | "kanban" | "split" | "feed";
+
+export interface NoteSpace {
+  id: string;
+  name: string;
+  description?: string;
+  icon: string;
+  notebookIds: string[];
+  pinnedNoteIds: string[];
+  filterTags?: string[];
+  filterStatuses?: NoteStatus[];
+  defaultLayout?: NoteSpaceLayout;
+  pagesPerCard?: number;
+  showPinnedStrip?: boolean;
+  sortOrder?: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface BookNoteLink {
   bookId: string | null;
   bookTitle: string;
@@ -961,6 +980,7 @@ export interface KansoWorkspace {
   scratchpads?: ScratchpadCard[];
   customTabs?: CustomFocusTab[];
   noteNotebooks?: NoteNotebook[];
+  noteSpaces?: NoteSpace[];
   aiChats?: AiChatRecord[];
   aiChatFolders?: AiChatFolder[];
   habits: Habit[];

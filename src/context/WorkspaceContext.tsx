@@ -66,6 +66,8 @@ import {
   ListItemStatus,
   NoteBodyRecord,
   NoteNotebook,
+  NoteSpace,
+  NoteSpaceLayout,
   NoteStatus,
   R2WorkspaceManifest,
   R2WorkspaceSyncConfig,
@@ -425,6 +427,7 @@ function hasSyncableWorkspaceChanged(
     prev.scratchpads !== next.scratchpads ||
     prev.customTabs !== next.customTabs ||
     prev.noteNotebooks !== next.noteNotebooks ||
+    prev.noteSpaces !== next.noteSpaces ||
     prev.aiChats !== next.aiChats ||
     prev.aiChatFolders !== next.aiChatFolders ||
     prev.streams !== next.streams ||
@@ -1153,6 +1156,9 @@ function normalizeParsedWorkspace(
     noteNotebooks: Array.isArray(parsed.noteNotebooks)
       ? parsed.noteNotebooks
       : (seed.noteNotebooks ?? []),
+    noteSpaces: Array.isArray(parsed.noteSpaces)
+      ? parsed.noteSpaces
+      : (seed.noteSpaces ?? []),
     aiChats: Array.isArray(parsed.aiChats) ? parsed.aiChats : [],
     aiChatFolders: Array.isArray(parsed.aiChatFolders)
       ? parsed.aiChatFolders
@@ -1630,6 +1636,29 @@ interface WorkspaceContextValue {
     position: "before" | "after",
   ) => void;
   reorderNoteEntries: (sortOrderById: Record<string, number>) => void;
+  addNoteSpace: (input: {
+    name: string;
+    description?: string;
+    icon?: string;
+    notebookIds?: string[];
+    pinnedNoteIds?: string[];
+    filterTags?: string[];
+    filterStatuses?: NoteStatus[];
+    defaultLayout?: NoteSpaceLayout;
+    pagesPerCard?: number;
+    showPinnedStrip?: boolean;
+  }) => NoteSpace;
+  updateNoteSpace: (id: string, patch: Partial<NoteSpace>) => void;
+  deleteNoteSpace: (id: string) => void;
+  reorderNoteSpaces: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+  ) => void;
+  addItemToNoteSpace: (
+    spaceId: string,
+    item: { notebookId?: string; noteId?: string | string[] },
+  ) => void;
 
   // AI Vault actions (Gist-synced metadata + IndexedDB heavy turn bodies)
   addAiChat: (
@@ -5110,6 +5139,169 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }));
     },
     [mutateWorkspace],
+  );
+
+  const addNoteSpace = useCallback(
+    (input: {
+      name: string;
+      description?: string;
+      icon?: string;
+      notebookIds?: string[];
+      pinnedNoteIds?: string[];
+      filterTags?: string[];
+      filterStatuses?: NoteStatus[];
+      defaultLayout?: NoteSpaceLayout;
+      pagesPerCard?: number;
+      showPinnedStrip?: boolean;
+    }): NoteSpace => {
+      const trimmed = input.name.trim() || "Untitled Space";
+      const nowIso = new Date().toISOString();
+      const created: NoteSpace = {
+        id: uid("sp"),
+        name: trimmed,
+        description: input.description?.trim() || undefined,
+        icon: input.icon || "LayoutGrid",
+        notebookIds: Array.from(new Set(input.notebookIds ?? [])),
+        pinnedNoteIds: Array.from(new Set(input.pinnedNoteIds ?? [])),
+        filterTags: Array.from(new Set(input.filterTags ?? [])),
+        filterStatuses: Array.from(new Set(input.filterStatuses ?? [])),
+        defaultLayout: input.defaultLayout ?? "bento",
+        pagesPerCard: input.pagesPerCard ?? 5,
+        showPinnedStrip: input.showPinnedStrip ?? true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      mutateWorkspace((prev) => ({
+        ...prev,
+        noteSpaces: [...(prev.noteSpaces ?? []), created],
+      }));
+      pushToast(`Space "${trimmed}" created`, "success");
+      return created;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const updateNoteSpace = useCallback(
+    (id: string, patch: Partial<NoteSpace>) => {
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        noteSpaces: (prev.noteSpaces ?? []).map((sp) =>
+          sp.id === id ? { ...sp, ...patch, updatedAt: nowIso } : sp,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const deleteNoteSpace = useCallback(
+    (id: string) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        noteSpaces: (prev.noteSpaces ?? []).filter((sp) => sp.id !== id),
+      }));
+      pushToast("Space deleted (notebooks and notes preserved)");
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const reorderNoteSpaces = useCallback(
+    (draggedId: string, targetId: string, position: "before" | "after") => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      mutateWorkspace((prev) => {
+        const current = prev.noteSpaces ?? [];
+        const dragged = current.find((sp) => sp.id === draggedId);
+        if (!dragged || !current.some((sp) => sp.id === targetId)) return prev;
+        const remaining = current.filter((sp) => sp.id !== draggedId);
+        const targetIdx = remaining.findIndex((sp) => sp.id === targetId);
+        if (targetIdx === -1) return prev;
+        const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+        const nextSpaces = [
+          ...remaining.slice(0, insertIdx),
+          dragged,
+          ...remaining.slice(insertIdx),
+        ];
+        if (nextSpaces.every((sp, idx) => sp.id === current[idx]?.id)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          noteSpaces: nextSpaces,
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const addItemToNoteSpace = useCallback(
+    (
+      spaceId: string,
+      item: { notebookId?: string; noteId?: string | string[] },
+    ) => {
+      const noteIdsToAdd = item.noteId
+        ? Array.isArray(item.noteId)
+          ? item.noteId
+          : [item.noteId]
+        : [];
+      if (!item.notebookId && noteIdsToAdd.length === 0) return;
+
+      let targetSpaceName = "";
+      let didChange = false;
+      const nowIso = new Date().toISOString();
+
+      mutateWorkspace((prev) => {
+        const spaces = prev.noteSpaces ?? [];
+        const target = spaces.find((sp) => sp.id === spaceId);
+        if (!target) return prev;
+        targetSpaceName = target.name;
+
+        const nextNotebookIds = item.notebookId
+          ? Array.from(new Set([...(target.notebookIds ?? []), item.notebookId]))
+          : target.notebookIds ?? [];
+        const nextPinnedIds =
+          noteIdsToAdd.length > 0
+            ? Array.from(new Set([...(target.pinnedNoteIds ?? []), ...noteIdsToAdd]))
+            : target.pinnedNoteIds ?? [];
+
+        if (
+          nextNotebookIds.length === (target.notebookIds ?? []).length &&
+          nextPinnedIds.length === (target.pinnedNoteIds ?? []).length
+        ) {
+          return prev;
+        }
+
+        didChange = true;
+        return {
+          ...prev,
+          noteSpaces: spaces.map((sp) =>
+            sp.id === spaceId
+              ? {
+                  ...sp,
+                  notebookIds: nextNotebookIds,
+                  pinnedNoteIds: nextPinnedIds,
+                  updatedAt: nowIso,
+                }
+              : sp,
+          ),
+        };
+      });
+
+      if (didChange && targetSpaceName) {
+        if (item.notebookId) {
+          pushToast(`Added notebook to "${targetSpaceName}"`, "success");
+        } else {
+          pushToast(
+            noteIdsToAdd.length > 1
+              ? `Pinned ${noteIdsToAdd.length} pages to "${targetSpaceName}"`
+              : `Pinned page to "${targetSpaceName}"`,
+            "success",
+          );
+        }
+      } else if (targetSpaceName) {
+        pushToast(`Already in "${targetSpaceName}"`, "neutral");
+      }
+    },
+    [mutateWorkspace, pushToast],
   );
 
   // ========================================================================
@@ -11317,6 +11509,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           noteNotebooks: Array.isArray(cleanNext.noteNotebooks)
             ? cleanNext.noteNotebooks
             : [],
+          noteSpaces: Array.isArray(cleanNext.noteSpaces)
+            ? cleanNext.noteSpaces
+            : [],
           aiChats: Array.isArray(cleanNext.aiChats)
             ? cleanNext.aiChats
             : [],
@@ -12349,6 +12544,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteNoteNotebook,
       reorderNoteNotebooks,
       reorderNoteEntries,
+      addNoteSpace,
+      updateNoteSpace,
+      deleteNoteSpace,
+      reorderNoteSpaces,
+      addItemToNoteSpace,
       addAiChat,
       updateAiChat,
       bulkUpdateAiChats,
@@ -12580,6 +12780,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteNoteNotebook,
       reorderNoteNotebooks,
       reorderNoteEntries,
+      addNoteSpace,
+      updateNoteSpace,
+      deleteNoteSpace,
+      reorderNoteSpaces,
+      addItemToNoteSpace,
       addAiChat,
       updateAiChat,
       bulkUpdateAiChats,

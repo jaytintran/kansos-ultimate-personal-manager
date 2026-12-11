@@ -16,7 +16,11 @@ import {
   useNoteBodiesSearchCache,
 } from "../../lib/bodyStore";
 import { getNotebookAncestorChain } from "../../lib/noteGraphUtils";
-import type { Entry, NoteNotebook } from "../../types";
+import {
+  resolveNoteSpace,
+  resolveSpaceOrNotebookIcon,
+} from "../../lib/noteSpaceUtils";
+import type { Entry, NoteNotebook, NoteSpace } from "../../types";
 import { isVisibleOnTimeline } from "../../utils/date";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import type { NotesScope } from "./NotesLeftSidebar";
@@ -36,11 +40,12 @@ interface MatchingSnippetItem {
 
 interface QuickSwitcherItem {
   id: string;
-  kind: "smart" | "notebook" | "note";
+  kind: "smart" | "space" | "notebook" | "note";
   title: string;
   subtitle?: string;
   scope?: NotesScope;
   noteId?: string;
+  spaceIcon?: string;
   notebookIcon?: string;
   noteIcon?: string;
   smartIcon?: React.ComponentType<{
@@ -63,6 +68,7 @@ interface NotesQuickSwitcherModalProps {
   listNotesCount: number;
   unfiledCount: number;
   notebooks: NoteNotebook[];
+  spaces?: NoteSpace[];
   onSelectScope: (
     scope: NotesScope,
     options?: { preview?: boolean; newTab?: boolean },
@@ -156,6 +162,7 @@ export const NotesQuickSwitcherModal: React.FC<
   listNotesCount,
   unfiledCount,
   notebooks,
+  spaces = [],
   onSelectScope,
   onOpenNote,
 }) => {
@@ -260,6 +267,25 @@ export const NotesQuickSwitcherModal: React.FC<
       },
     ];
 
+    const spaceItems: QuickSwitcherItem[] = spaces.map((sp) => {
+      const resolved = resolveNoteSpace({
+        space: sp,
+        notebooks,
+        notebookMap,
+        allNotes,
+      });
+      return {
+        id: `sp:${sp.id}`,
+        kind: "space",
+        title: sp.name,
+        subtitle: `Space · ${resolved.allMatchedNotes.length} ${
+          resolved.allMatchedNotes.length === 1 ? "page" : "pages"
+        }`,
+        scope: { kind: "space", spaceId: sp.id },
+        spaceIcon: resolveSpaceOrNotebookIcon(sp.icon, "LayoutGrid"),
+      };
+    });
+
     const notebookItems: QuickSwitcherItem[] = notebooks.map((nb) => {
       const ancestors = getNotebookAncestorChain(nb.id, notebookMap);
       const path = ancestors.map((a) => a.name).join(" / ");
@@ -304,7 +330,7 @@ export const NotesQuickSwitcherModal: React.FC<
       };
     });
 
-    return [...notebookItems, ...smartItems, ...noteItems];
+    return [...spaceItems, ...notebookItems, ...smartItems, ...noteItems];
   }, [
     allNotes,
     resolvedAllCount,
@@ -314,6 +340,7 @@ export const NotesQuickSwitcherModal: React.FC<
     listNotesCount,
     unfiledCount,
     notebooks,
+    spaces,
     notebookMap,
     noteMap,
   ]);
@@ -687,6 +714,16 @@ export const NotesQuickSwitcherModal: React.FC<
                   <div className="flex items-center gap-2.5 min-w-0">
                     {item.kind === "smart" && SmartIcon ? (
                       <SmartIcon
+                        className="w-4 h-4 shrink-0"
+                        style={{
+                          color: isSelected
+                            ? "var(--accent)"
+                            : "var(--text-muted)",
+                        }}
+                      />
+                    ) : item.kind === "space" ? (
+                      <DynamicIcon
+                        name={item.spaceIcon || "LayoutGrid"}
                         className="w-4 h-4 shrink-0"
                         style={{
                           color: isSelected
