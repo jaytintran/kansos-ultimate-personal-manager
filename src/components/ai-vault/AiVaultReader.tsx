@@ -63,7 +63,8 @@ import type {
   ContextMenuRecord,
   Entry,
 } from "../../types";
-import { TiptapEditor, TiptapThumbToolbar } from "../TiptapEditor";
+import { TiptapEditor } from "../TiptapEditor";
+import { AutoWrapTitleField } from "../ui/AutoWrapTitleField";
 import { DesktopAiVaultOutline, type AiOutlineItem, type AiOutlineMode } from "./AiVaultOutline";
 import { AiVaultInspector, type AiInspectorTab } from "./AiVaultInspector";
 import type { AiConnectionMode } from "./AiVaultConnectionsPanel";
@@ -1202,7 +1203,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             e.stopPropagation();
             onOpenContextMenu({ kind: "ai_chat", chat }, e);
           }}
-          className="h-12 px-3 sm:px-5 border-b flex items-center justify-between gap-3 shrink-0"
+          className="min-h-12 py-1.5 px-3 sm:px-5 border-b flex items-center justify-between gap-3 shrink-0"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
@@ -1274,7 +1275,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             </button>
 
             <div
-              className="flex items-center gap-1 text-xs min-w-0 truncate"
+              className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs min-w-0"
               style={{ color: "var(--text-muted)" }}
             >
               {folderBreadcrumb.length > 0 ? (
@@ -1315,7 +1316,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 </>
               )}
               <span
-                className="font-medium truncate"
+                className="font-medium leading-snug break-words min-w-0"
                 style={{ color: "var(--text-secondary)" }}
               >
                 {chat.title || "Untitled AI Chat"}
@@ -1636,14 +1637,15 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             >
               {/* Title + Quiet Notion-Style Inline Property Strip */}
               <div className="mb-7 space-y-2.5">
-                <input
-                  type="text"
+                <AutoWrapTitleField
+                  entityKey={chat.id}
                   value={chat.title}
-                  onChange={(e) =>
-                    onUpdateChatMeta(chat.id, { title: e.target.value })
+                  onChange={(nextVal) =>
+                    onUpdateChatMeta(chat.id, { title: nextVal })
                   }
                   placeholder="Untitled AI Chat"
-                  className="w-full bg-transparent font-display text-2xl sm:text-[30px] font-semibold tracking-tight outline-none"
+                  ariaLabel="AI Chat title"
+                  className="font-display text-2xl sm:text-[30px] font-semibold tracking-tight leading-snug placeholder:opacity-40"
                   style={{ color: "var(--text-primary)" }}
                 />
 
@@ -2686,17 +2688,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
             )}
           </AiVaultReaderViewportWrapper>
         </div>
-
-        {/* Tiptap Floating Formatting Toolbar when a turn editor is focused */}
-        {activeTurnId && activeEditor && (
-          <div ref={toolbarContainerRef} onClick={(e) => e.stopPropagation()}>
-            <TiptapThumbToolbar
-              editor={activeEditor}
-              dismissMode="keyboard"
-              onDone={clearActiveTurnEditor}
-            />
-          </div>
-        )}
       </div>
 
       {/* Unified Right Inspector (Outline | Highlights | Links) */}

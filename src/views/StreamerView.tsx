@@ -253,14 +253,6 @@ export const StreamerView = forwardRef<
   const isAndroidApp = isAndroidCapacitor();
   const [powerPrefs, updatePowerPrefs] = useAndroidPowerPrefs();
   const isAndroidBackgrounded = useAndroidBackgroundState();
-  const effectiveLowPower =
-    powerPrefs.manualLowPower ||
-    (isAndroidApp && powerPrefs.autoLowPowerOnLock && isAndroidBackgrounded);
-  const autoLowPowerActive =
-    !powerPrefs.manualLowPower &&
-    isAndroidApp &&
-    powerPrefs.autoLowPowerOnLock &&
-    isAndroidBackgrounded;
 
   const [subView, setSubView] = useState<StreamerSubView>("grid");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -493,6 +485,18 @@ export const StreamerView = forwardRef<
       mqMd.removeEventListener("change", onMd);
     };
   }, []);
+
+  const isMobileDevice = isAndroidApp || !isLargeViewport;
+  const effectiveLowPower =
+    powerPrefs.manualLowPower ||
+    (isMobileDevice && powerPrefs.mobileStreamerAudioOnly) ||
+    (isAndroidApp && powerPrefs.autoLowPowerOnLock && isAndroidBackgrounded);
+  const autoLowPowerActive =
+    !powerPrefs.manualLowPower &&
+    !(isMobileDevice && powerPrefs.mobileStreamerAudioOnly) &&
+    isAndroidApp &&
+    powerPrefs.autoLowPowerOnLock &&
+    isAndroidBackgrounded;
 
   // Close mobile sidebar drawer when navigating away from Streamer
   useEffect(() => {
@@ -971,7 +975,7 @@ export const StreamerView = forwardRef<
   );
 
   useEffect(() => {
-    if (isAndroidApp) {
+    if (isMobileDevice) {
       setLruTabKeys((prev) => (prev.length === 0 ? prev : []));
       return;
     }
@@ -1010,7 +1014,7 @@ export const StreamerView = forwardRef<
       }
       return next;
     });
-  }, [isAndroidApp, activeTabKey, openTabKeySet, tabRuntimeMap]);
+  }, [isMobileDevice, activeTabKey, openTabKeySet, tabRuntimeMap]);
 
   const mountedTabDescriptors = useMemo(() => {
     const keys: string[] = [];
@@ -1027,7 +1031,7 @@ export const StreamerView = forwardRef<
         addKey(k);
       }
     }
-    if (!isAndroidApp) {
+    if (!isMobileDevice) {
       for (const k of lruTabKeys) {
         if (keys.length >= MAX_MOUNTED_STREAMER_TABS) break;
         addKey(k);
@@ -1042,7 +1046,7 @@ export const StreamerView = forwardRef<
       .map((k) => buildTabDescriptor(k))
       .filter((d): d is TabCanvasDescriptor => Boolean(d));
   }, [
-    isAndroidApp,
+    isMobileDevice,
     activeTabKey,
     openTabKeySet,
     tabRuntimeMap,
@@ -1761,9 +1765,19 @@ export const StreamerView = forwardRef<
           }}
           lowPowerActive={effectiveLowPower}
           autoLowPowerActive={autoLowPowerActive}
-          onToggleLowPower={() =>
-            updatePowerPrefs({ manualLowPower: !powerPrefs.manualLowPower })
-          }
+          onToggleLowPower={() => {
+            if (effectiveLowPower) {
+              updatePowerPrefs({
+                manualLowPower: false,
+                ...(isMobileDevice ? { mobileStreamerAudioOnly: false } : {}),
+              });
+            } else {
+              updatePowerPrefs({
+                manualLowPower: true,
+                ...(isMobileDevice ? { mobileStreamerAudioOnly: true } : {}),
+              });
+            }
+          }}
         />
       )}
 

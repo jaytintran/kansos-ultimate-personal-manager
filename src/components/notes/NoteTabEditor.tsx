@@ -61,7 +61,8 @@ import { normalizeListItemNoteLinks } from "../../utils/listItemLinks";
 import { ListItemLinksPicker } from "../lists/ListItemLinksPicker";
 import { BookLinkPicker, buildBookNoteLink } from "../library/BookLinkPicker";
 import type { TimestampFieldFocus } from "../TimestampsModal";
-import { TiptapEditor, TiptapThumbToolbar } from "../TiptapEditor";
+import { TiptapEditor } from "../TiptapEditor";
+import { AutoWrapTitleField } from "../ui/AutoWrapTitleField";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
 import type { NotesScope } from "./NotesLeftSidebar";
@@ -560,14 +561,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       // Ignore
     }
   }, [fullWidth, note.id]);
-
-  // Auto-resize display title textarea
-  useEffect(() => {
-    const el = titleRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [title, note.id]);
 
   // Sync external metadata mutations
   useEffect(() => {
@@ -1350,7 +1343,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     >
       {/* Clean Note Action & Breadcrumb Header */}
       <header
-        className="h-11 px-4 sm:px-6 border-b flex items-center justify-between gap-3 shrink-0"
+        className="min-h-11 py-1.5 px-4 sm:px-6 border-b flex items-center justify-between gap-3 shrink-0"
         style={{
           backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
@@ -1408,7 +1401,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             onScroll={() => {
               if (breadcrumbMenu) setBreadcrumbMenu(null);
             }}
-            className="flex items-center gap-0.5 text-xs min-w-0 flex-1 overflow-x-auto no-scrollbar whitespace-nowrap"
+            className="flex flex-wrap items-center gap-x-0.5 gap-y-0.5 text-xs min-w-0 flex-1"
             style={{ color: "var(--text-muted)" }}
           >
             {notebookAncestorChain.map((ancNb) => (
@@ -1558,17 +1551,19 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             })}
 
             <span
-              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 font-medium shrink-0 max-w-[200px]"
+              className="inline-flex items-start gap-1.5 px-1.5 py-0.5 font-medium min-w-0"
               style={{ color: "var(--text-primary)" }}
             >
               {icon && (
                 <NotePageIcon
                   icon={icon}
-                  className="w-3.5 h-3.5 shrink-0"
+                  className="w-3.5 h-3.5 shrink-0 mt-0.5"
                   style={{ color: "var(--accent)" }}
                 />
               )}
-              <span className="truncate">{title.trim() || "Untitled Note"}</span>
+              <span className="leading-snug break-words min-w-0">
+                {title.trim() || "Untitled Note"}
+              </span>
             </span>
 
             {childSubPages.length > 0 && (
@@ -2082,27 +2077,25 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               </div>
             )}
 
-            <textarea
-              ref={titleRef}
-              rows={1}
+            <AutoWrapTitleField
+              entityKey={note.id}
+              inputRef={titleRef}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(nextVal) => setTitle(nextVal)}
               onBlur={() => flushSave()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  flushSave();
-                  if (editorInstance) editorInstance.commands.focus("start");
-                }
+              onEnter={() => {
+                flushSave();
+                if (editorInstance) editorInstance.commands.focus("start");
               }}
               placeholder="Untitled Note"
-              className={`w-full bg-transparent font-display ${
+              ariaLabel="Note title"
+              className={`font-display ${
                 pageDisplayPrefs.titleSize === "compact"
                   ? "text-xl sm:text-[1.45rem]"
                   : pageDisplayPrefs.titleSize === "large"
                     ? "text-[1.75rem] sm:text-[2.3rem]"
                     : "text-2xl sm:text-[1.85rem]"
-              } font-bold tracking-tight leading-snug resize-none outline-none overflow-hidden placeholder:opacity-35`}
+              } font-bold tracking-tight leading-snug placeholder:opacity-35`}
               style={{
                 color: "var(--text-primary)",
                 fontFamily:
@@ -2934,7 +2927,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           </div>
 
           {pageDisplayPrefs.centerNoteInViewport ? (
-            <div className="hidden lg:flex justify-end items-start">
+            <div className="hidden lg:flex justify-end items-start lg:sticky lg:top-4 lg:self-start z-20">
               {tocVisibleDesktop && !connOpenDesktop && (
                 <DesktopFloatingToc
                   headings={tocHeadings}
@@ -3000,17 +2993,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         onJumpToHeading={handleJumpToHeading}
         onJumpToTop={handleJumpToTop}
         onJumpToSubPages={handleJumpToSubPages}
-      />
-
-      {/* Mobile Thumb-Zone Bottom Formatting Toolbar */}
-      <TiptapThumbToolbar
-        editor={editorInstance}
-        dismissMode="keyboard"
-        showBlockActions
-        onDone={() => {
-          editorInstance?.commands.blur();
-          flushSave();
-        }}
       />
 
       {/* Interactive Breadcrumb Sibling / Sub-page Jump Menu */}

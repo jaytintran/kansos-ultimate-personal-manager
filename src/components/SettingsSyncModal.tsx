@@ -5062,6 +5062,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       {(
                         [
                           {
+                            key: "mobileStreamerAudioOnly" as const,
+                            label: "Default Mobile Streamer to Audio-Only",
+                            desc: "Open Streamer YouTube slots in Audio-Only thumbnail mode on phones/tablets to stop battery drain and overheating.",
+                          },
+                          {
                             key: "manualLowPower" as const,
                             label: "Manual Low-Power Mode (Streamer)",
                             desc: "Hide YouTube video frames on Streamer cards and show static thumbnails even while unlocked.",

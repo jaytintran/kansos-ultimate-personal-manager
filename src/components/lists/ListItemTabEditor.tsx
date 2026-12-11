@@ -56,7 +56,7 @@ import {
 } from "../../utils/youtube";
 import { removeCoursePlaybackProgress } from "../../utils/coursePlaybackProgress";
 import { ListIcon as CollectionIcon } from "../IconLibrary";
-import { TiptapEditor, TiptapThumbToolbar } from "../TiptapEditor";
+import { TiptapEditor } from "../TiptapEditor";
 import { KansoDatePopover } from "../ui/KansoDatePicker";
 import {
   CourseYouTubePlayer,
@@ -1509,17 +1509,6 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
         </div>
         </div>
       </div>
-
-      {/* Mobile Thumb-Zone Bottom Formatting Toolbar */}
-      <TiptapThumbToolbar
-        editor={editorInstance}
-        dismissMode="keyboard"
-        showBlockActions
-        onDone={() => {
-          editorInstance?.commands.blur();
-          flushSave();
-        }}
-      />
 
       <DeleteListItemsConfirmModal
         open={deleteConfirmOpen}

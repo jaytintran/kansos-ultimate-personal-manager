@@ -90,7 +90,7 @@ import {
 } from "./IconLibrary";
 import { IconPickerPopover } from "./IconPicker";
 import { TimestampFieldFocus } from "./TimestampsModal";
-import { TiptapEditor, TiptapThumbToolbar } from "./TiptapEditor";
+import { TiptapEditor } from "./TiptapEditor";
 import {
   getListItemBookLink,
   normalizeExternalUrl,
@@ -3307,15 +3307,6 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
             </aside>
           )}
         </div>
-
-        {/* MOBILE THUMB-ZONE BOTTOM TOOLBAR */}
-        {hasRichEditor && (
-          <TiptapThumbToolbar
-            editor={editorInstance}
-            showBlockActions
-            onDone={handleClose}
-          />
-        )}
 
         {/* Mobile Habit Create CTA in thumb-zone */}
         {target.mode === "habit" && isCreateMode && (

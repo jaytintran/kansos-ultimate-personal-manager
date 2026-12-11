@@ -321,6 +321,11 @@ export function buildYouTubeEmbedUrl(
   videoId: string,
   cleanControls = false,
   startSeconds?: number,
+  options?: {
+    lowPower?: boolean;
+    capMobileQuality?: boolean;
+    autoplay?: boolean;
+  },
 ): string {
   const params = new URLSearchParams({
     enablejsapi: '1',
@@ -336,6 +341,14 @@ export function buildYouTubeEmbedUrl(
   }
   if (startSeconds && startSeconds >= 1) {
     params.set('start', String(Math.floor(startSeconds)));
+  }
+  if (options?.autoplay) {
+    params.set('autoplay', '1');
+  }
+  if (options?.lowPower) {
+    params.set('vq', 'tiny');
+  } else if (options?.capMobileQuality) {
+    params.set('vq', 'medium');
   }
   if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
     params.set('origin', window.location.origin);

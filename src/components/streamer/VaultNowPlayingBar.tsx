@@ -161,9 +161,13 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
         : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
           ? Math.floor(stream.startSeconds)
           : undefined;
-    const baseUrl = buildYouTubeEmbedUrl(stream.videoId, false, startSec);
-    const embedUrl = autoPlayOnMount ? `${baseUrl}&autoplay=1` : baseUrl;
-    mountConfigRef.current = { key: mountKey, embedUrl };
+    const isMobileViewport =
+      typeof window !== 'undefined' ? window.innerWidth < 1024 : false;
+    const baseUrl = buildYouTubeEmbedUrl(stream.videoId, false, startSec, {
+      capMobileQuality: isMobileViewport,
+      autoplay: autoPlayOnMount,
+    });
+    mountConfigRef.current = { key: mountKey, embedUrl: baseUrl };
   }
 
   useEffect(() => {
@@ -333,7 +337,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
               />
             )}
             {!isAudioFileAvailable && (
-              <div className="absolute inset-0 z-20 bg-black/75 backdrop-blur-[2px] flex flex-col items-center justify-center gap-1.5 p-2 text-center">
+              <div className="absolute inset-0 z-20 bg-black/80 flex flex-col items-center justify-center gap-1.5 p-2 text-center">
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300">
                   <AlertTriangle className="w-3.5 h-3.5" />
                   Missing audio file

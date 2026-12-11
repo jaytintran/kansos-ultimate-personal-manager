@@ -139,6 +139,7 @@ export interface AndroidOvernightPauseNotice {
 
 export interface AndroidPowerPrefs {
   manualLowPower: boolean;
+  mobileStreamerAudioOnly: boolean;
   autoLowPowerOnLock: boolean;
   throttleBackgroundUi: boolean;
   showOvernightNotice: boolean;
@@ -651,6 +652,7 @@ const ANDROID_POWER_PREFS_EVENT = "kanso:android-power-prefs-changed";
 
 const DEFAULT_ANDROID_POWER_PREFS: AndroidPowerPrefs = {
   manualLowPower: false,
+  mobileStreamerAudioOnly: true,
   autoLowPowerOnLock: true,
   throttleBackgroundUi: true,
   showOvernightNotice: true,
@@ -669,6 +671,10 @@ export function getAndroidPowerPrefs(): AndroidPowerPrefs {
     }
     return {
       manualLowPower: Boolean(parsed.manualLowPower),
+      mobileStreamerAudioOnly:
+        typeof parsed.mobileStreamerAudioOnly === "boolean"
+          ? parsed.mobileStreamerAudioOnly
+          : DEFAULT_ANDROID_POWER_PREFS.mobileStreamerAudioOnly,
       autoLowPowerOnLock:
         typeof parsed.autoLowPowerOnLock === "boolean"
           ? parsed.autoLowPowerOnLock

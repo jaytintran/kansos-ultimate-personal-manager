@@ -291,36 +291,6 @@ class ViewErrorBoundary extends Component<
   }
 }
 
-const NON_KEYBOARD_INPUT_TYPES = new Set([
-  "button",
-  "checkbox",
-  "color",
-  "date",
-  "datetime-local",
-  "file",
-  "hidden",
-  "image",
-  "month",
-  "radio",
-  "range",
-  "reset",
-  "submit",
-  "time",
-  "week",
-]);
-
-function isTextEditableElement(el: Element | null): boolean {
-  if (!el) return false;
-  if (el instanceof HTMLTextAreaElement) {
-    return !el.readOnly && !el.disabled;
-  }
-  if (el instanceof HTMLInputElement) {
-    if (el.readOnly || el.disabled) return false;
-    return !NON_KEYBOARD_INPUT_TYPES.has((el.type || "text").toLowerCase());
-  }
-  return el instanceof HTMLElement && el.isContentEditable;
-}
-
 const DESKTOP_SIDEBAR_COLLAPSED_KEY = "kanso_desktop_sidebar_collapsed_v1";
 const LAST_ACTIVE_VIEW_KEY = "kanso_last_active_view_v1";
 
@@ -434,7 +404,6 @@ const KansoShell: React.FC = () => {
     useState<ListItemJumpRequest | null>(null);
   const [aiVaultJumpRequest, setAiVaultJumpRequest] =
     useState<AiVaultJumpRequest | null>(null);
-  const [isMobileKeyboardOpen, setIsMobileKeyboardOpen] = useState(false);
   const [showMobileHeader, setShowMobileHeader] = useState<boolean>(
     loadShowMobileHeader,
   );
@@ -552,311 +521,6 @@ const KansoShell: React.FC = () => {
       mainRef.current.scrollTop = 0;
     }
   }, [activeView]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    let usingNativeIme = false;
-    let focusTimer: number | null = null;
-    let scrollFixTimer: number | null = null;
-    const baseline = {
-      width: window.visualViewport?.width ?? window.innerWidth,
-      height: window.visualViewport?.height ?? window.innerHeight,
-    };
-
-    const applyKeyboardDocumentState = (open: boolean, offsetPx = 0) => {
-      document.documentElement.classList.toggle("kanso-keyboard-open", open);
-      document.documentElement.style.setProperty(
-        "--kanso-kb-offset",
-        open && offsetPx > 0 ? `${Math.round(offsetPx)}px` : "0px",
-      );
-      setIsMobileKeyboardOpen(open);
-    };
-
-    const clearFocusTimer = () => {
-      if (focusTimer !== null) {
-        window.clearTimeout(focusTimer);
-        focusTimer = null;
-      }
-    };
-
-    const clearScrollFixTimer = () => {
-      if (scrollFixTimer !== null) {
-        window.clearTimeout(scrollFixTimer);
-        scrollFixTimer = null;
-      }
-    };
-
-    const scrollFocusedFieldIntoView = (target: Element | null) => {
-      if (window.innerWidth >= 1024 || !(target instanceof HTMLElement)) return;
-      if (!isTextEditableElement(target)) return;
-
-      const editableRoot = target.isContentEditable
-        ? (target.closest('[contenteditable="true"]') as HTMLElement | null) || target
-        : target;
-
-      if (editableRoot.isContentEditable) {
-        const sel = window.getSelection();
-        if (!sel || sel.rangeCount === 0) return;
-        const rect = sel.getRangeAt(0).getBoundingClientRect();
-        if (rect.width === 0 && rect.height === 0) return;
-        const safeBottom = window.innerHeight - 76;
-        const safeTop = 52;
-        let delta = 0;
-        if (rect.bottom > safeBottom) {
-          delta = rect.bottom - safeBottom;
-        } else if (rect.top < safeTop) {
-          delta = rect.top - safeTop;
-        }
-        if (delta === 0) return;
-        let scroller: HTMLElement | null = editableRoot.parentElement;
-        while (scroller && scroller !== document.body) {
-          const style = window.getComputedStyle(scroller);
-          if (
-            (style.overflowY === "auto" || style.overflowY === "scroll") &&
-            scroller.scrollHeight > scroller.clientHeight + 4
-          ) {
-            scroller.scrollBy({ top: delta, behavior: "smooth" });
-            return;
-          }
-          scroller = scroller.parentElement;
-        }
-        return;
-      }
-
-      const rect = editableRoot.getBoundingClientRect();
-      if (rect.bottom > window.innerHeight - 24 || rect.top < 48) {
-        editableRoot.scrollIntoView({ block: "center", behavior: "smooth" });
-      }
-    };
-
-    const updateFallbackKeyboardState = () => {
-      if (usingNativeIme) return;
-      if (window.innerWidth >= 1024) {
-        applyKeyboardDocumentState(false, 0);
-        return;
-      }
-
-      const vv = window.visualViewport;
-      const currentWidth = vv?.width ?? window.innerWidth;
-      const currentHeight = vv?.height ?? window.innerHeight;
-
-      // Reset baseline on orientation/horizontal layout change; otherwise keep max height seen
-      if (Math.abs(currentWidth - baseline.width) > 40) {
-        baseline.width = currentWidth;
-        baseline.height = currentHeight;
-        applyKeyboardDocumentState(false, 0);
-        return;
-      }
-      if (currentHeight > baseline.height) {
-        baseline.height = currentHeight;
-      }
-
-      const heightDrop = baseline.height - currentHeight;
-      const editableFocused = isTextEditableElement(document.activeElement);
-
-      if (heightDrop > 130 && editableFocused) {
-        applyKeyboardDocumentState(true, heightDrop);
-      } else if (heightDrop <= 100) {
-        applyKeyboardDocumentState(false, 0);
-      }
-    };
-
-    const handleNativeImeChange = (event: Event) => {
-      usingNativeIme = true;
-      clearFocusTimer();
-      const detail = (event as CustomEvent<{ open?: boolean; heightDp?: number }>).detail;
-      const open = Boolean(detail?.open) && window.innerWidth < 1024;
-      applyKeyboardDocumentState(open, detail?.heightDp ?? 0);
-      if (open) {
-        clearScrollFixTimer();
-        scrollFixTimer = window.setTimeout(() => {
-          scrollFocusedFieldIntoView(document.activeElement);
-        }, 200);
-      }
-    };
-
-    const handleFocusIn = (event: FocusEvent) => {
-      const target = event.target instanceof Element ? event.target : document.activeElement;
-      if (window.innerWidth < 1024 && isTextEditableElement(target)) {
-        clearScrollFixTimer();
-        scrollFixTimer = window.setTimeout(() => {
-          scrollFocusedFieldIntoView(target);
-        }, 220);
-      }
-      if (usingNativeIme) return;
-      clearFocusTimer();
-      focusTimer = window.setTimeout(updateFallbackKeyboardState, 100);
-    };
-
-    const handleFocusOut = () => {
-      if (usingNativeIme) return;
-      clearFocusTimer();
-      focusTimer = window.setTimeout(() => {
-        if (!isTextEditableElement(document.activeElement)) {
-          applyKeyboardDocumentState(false, 0);
-        } else {
-          updateFallbackKeyboardState();
-        }
-      }, 120);
-    };
-
-    const handleWindowResize = () => {
-      if (window.innerWidth >= 1024) {
-        applyKeyboardDocumentState(false, 0);
-        return;
-      }
-      if (!usingNativeIme) {
-        updateFallbackKeyboardState();
-      }
-    };
-
-    window.addEventListener("kanso:ime-change", handleNativeImeChange);
-    window.addEventListener("resize", handleWindowResize);
-    window.visualViewport?.addEventListener("resize", updateFallbackKeyboardState);
-    document.addEventListener("focusin", handleFocusIn);
-    document.addEventListener("focusout", handleFocusOut);
-
-    return () => {
-      clearFocusTimer();
-      clearScrollFixTimer();
-      document.documentElement.classList.remove("kanso-keyboard-open");
-      document.documentElement.style.removeProperty("--kanso-kb-offset");
-      window.removeEventListener("kanso:ime-change", handleNativeImeChange);
-      window.removeEventListener("resize", handleWindowResize);
-      window.visualViewport?.removeEventListener(
-        "resize",
-        updateFallbackKeyboardState,
-      );
-      document.removeEventListener("focusin", handleFocusIn);
-      document.removeEventListener("focusout", handleFocusOut);
-    };
-  }, []);
-
-  // Ensure Android soft keyboards enable sentence capitalization, native suggestions, and autocorrect on prose fields
-  useEffect(() => {
-    const NON_PROSE_INPUT_MODES = new Set([
-      "email",
-      "url",
-      "numeric",
-      "decimal",
-      "tel",
-      "none",
-    ]);
-
-    const applyProseKeyboardAttrs = (node: Element | null) => {
-      if (!node || !(node instanceof HTMLElement)) return;
-      if (node instanceof HTMLInputElement) {
-        if (node.readOnly || node.disabled) return;
-        const inputType = (node.type || "text").toLowerCase();
-        if (inputType !== "text" && inputType !== "search") return;
-        const mode = (node.inputMode || "").toLowerCase();
-        if (mode && NON_PROSE_INPUT_MODES.has(mode)) return;
-        const explicitCap = (node.getAttribute("autocapitalize") || "").toLowerCase();
-        if (explicitCap === "off" || explicitCap === "none") return;
-        if (!node.hasAttribute("autocapitalize")) {
-          node.setAttribute("autocapitalize", "sentences");
-        }
-        if (!node.hasAttribute("autocorrect")) {
-          node.setAttribute("autocorrect", "on");
-        }
-        if (!node.hasAttribute("spellcheck")) {
-          node.setAttribute("spellcheck", "true");
-        }
-        return;
-      }
-      if (node instanceof HTMLTextAreaElement) {
-        if (node.readOnly || node.disabled) return;
-        const explicitCap = (node.getAttribute("autocapitalize") || "").toLowerCase();
-        if (explicitCap === "off" || explicitCap === "none") return;
-        if (!node.hasAttribute("autocapitalize")) {
-          node.setAttribute("autocapitalize", "sentences");
-        }
-        if (!node.hasAttribute("autocorrect")) {
-          node.setAttribute("autocorrect", "on");
-        }
-        if (!node.hasAttribute("spellcheck")) {
-          node.setAttribute("spellcheck", "true");
-        }
-        return;
-      }
-      const editableRoot = node.isContentEditable
-        ? (node.closest('[contenteditable="true"]') as HTMLElement | null) || node
-        : null;
-      if (editableRoot) {
-        const explicitCap = (editableRoot.getAttribute("autocapitalize") || "").toLowerCase();
-        if (explicitCap === "off" || explicitCap === "none") return;
-        if (!editableRoot.hasAttribute("autocapitalize")) {
-          editableRoot.setAttribute("autocapitalize", "sentences");
-        }
-        if (!editableRoot.hasAttribute("autocorrect")) {
-          editableRoot.setAttribute("autocorrect", "on");
-        }
-        if (!editableRoot.hasAttribute("spellcheck")) {
-          editableRoot.setAttribute("spellcheck", "true");
-        }
-      }
-    };
-
-    const scanSubtree = (root: ParentNode) => {
-      if (root instanceof Element) {
-        applyProseKeyboardAttrs(root);
-      }
-      const nodes = root.querySelectorAll(
-        'input, textarea, [contenteditable="true"]',
-      );
-      nodes.forEach((el) => applyProseKeyboardAttrs(el));
-    };
-
-    const handlePreFocus = (event: Event) => {
-      const target = event.target;
-      if (target instanceof Element) {
-        applyProseKeyboardAttrs(target);
-      }
-    };
-
-    scanSubtree(document.body);
-
-    const observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        if (mutation.type === "attributes" && mutation.target instanceof Element) {
-          applyProseKeyboardAttrs(mutation.target);
-        } else if (mutation.type === "childList") {
-          mutation.addedNodes.forEach((added) => {
-            if (added instanceof Element) {
-              scanSubtree(added);
-            }
-          });
-        }
-      }
-    });
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["contenteditable"],
-    });
-
-    document.addEventListener("pointerdown", handlePreFocus, {
-      capture: true,
-      passive: true,
-    });
-    document.addEventListener("touchstart", handlePreFocus, {
-      capture: true,
-      passive: true,
-    });
-    document.addEventListener("focusin", handlePreFocus, {
-      capture: true,
-      passive: true,
-    });
-
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("pointerdown", handlePreFocus, true);
-      document.removeEventListener("touchstart", handlePreFocus, true);
-      document.removeEventListener("focusin", handlePreFocus, true);
-    };
-  }, []);
 
   const handleOpenContextMenu = useCallback(
     (record: ContextMenuRecord, e: React.MouseEvent) => {
@@ -2885,8 +2549,8 @@ const KansoShell: React.FC = () => {
         )}
       </main>
 
-      {/* Mobile Bottom Thumb-Zone Navigation (hidden cleanly while typing on soft keyboard) */}
-      {!isMobileKeyboardOpen && (() => {
+      {/* Mobile Bottom Thumb-Zone Navigation */}
+      {(() => {
         const isIconOnlyMobileNav =
           navConfig.mobilePrimaryVisible.length + 1 >= 7;
         const iconSizeClass = isIconOnlyMobileNav
@@ -3592,11 +3256,10 @@ const KansoShell: React.FC = () => {
       />
 
       {/* Floating Bottom-Corner Background Media Widgets (Streamer & Audio) */}
-      {!isMobileKeyboardOpen &&
-        ((activeView !== "streamer" && showStreamerAudioControls) ||
-          (activeView !== "audio" &&
-            hasVisitedAudio &&
-            audioPlayback.activeCount > 0)) && (
+      {((activeView !== "streamer" && showStreamerAudioControls) ||
+        (activeView !== "audio" &&
+          hasVisitedAudio &&
+          audioPlayback.activeCount > 0)) && (
           <div className="fixed bottom-[4.5rem] lg:bottom-4 right-3 left-3 sm:left-auto z-40 flex flex-col items-end gap-2 pointer-events-none">
             {activeView !== "streamer" && showStreamerAudioControls && (
               <div

@@ -4842,11 +4842,11 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                           e,
                         );
                       }}
-                      className="shrink-0 px-6 py-3.5 border-b flex items-center justify-between gap-4"
+                      className="shrink-0 px-6 py-3.5 border-b flex items-start justify-between gap-4"
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <h2 className="font-display text-base font-semibold truncate">
+                        <h2 className="font-display text-base font-semibold leading-snug break-words">
                           {effectivePreviewChat.title || "Untitled AI Chat"}
                         </h2>
                         <div

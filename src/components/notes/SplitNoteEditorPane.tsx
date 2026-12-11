@@ -26,6 +26,7 @@ import {
   normalizeEditorContent,
   TiptapEditor,
 } from "../TiptapEditor";
+import { AutoWrapTitleField } from "../ui/AutoWrapTitleField";
 
 interface SplitNoteEditorPaneProps {
   note: Entry;
@@ -207,13 +208,6 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
     };
   }, [flushTitleFor]);
 
-  useEffect(() => {
-    const el = titleTextareaRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [titleDraft, note.id]);
-
   const handleTitleChange = (nextVal: string) => {
     setTitleDraft(nextVal);
     titleDraftRef.current = nextVal;
@@ -278,20 +272,20 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
         onContextMenu={onContextMenu}
         className={`shrink-0 ${
           compactHeader ? "px-4 py-2.5" : "px-5 lg:px-6 py-3"
-        } border-b flex items-center justify-between gap-3`}
+        } border-b flex items-start justify-between gap-3`}
         style={{
           backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-subtle)",
         }}
       >
         <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-start gap-2 min-w-0">
             <NotePageIcon
               icon={note.icon}
-              className="w-4 h-4 shrink-0"
+              className="w-4 h-4 shrink-0 mt-0.5"
               style={{ color: "var(--accent)" }}
             />
-            <span className="font-display text-sm font-semibold truncate">
+            <span className="font-display text-sm font-semibold leading-snug break-words min-w-0">
               {titleDraft.trim() || "Untitled Note"}
             </span>
             {saveStatus === "saving" && (
@@ -445,21 +439,16 @@ export const SplitNoteEditorPane: React.FC<SplitNoteEditorPaneProps> = ({
           }`}
         >
           {/* Editable Note Title */}
-          <textarea
-            ref={titleTextareaRef}
-            rows={1}
+          <AutoWrapTitleField
+            entityKey={note.id}
+            inputRef={titleTextareaRef}
             value={titleDraft}
-            onChange={(e) => handleTitleChange(e.target.value)}
+            onChange={handleTitleChange}
             onBlur={() => flushTitleFor(note.id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                flushTitleFor(note.id);
-              }
-            }}
+            onEnter={() => flushTitleFor(note.id)}
             placeholder="Untitled Note"
-            aria-label="Note title"
-            className="w-full resize-none overflow-hidden bg-transparent font-display text-2xl sm:text-[26px] font-bold tracking-tight leading-tight outline-none placeholder:opacity-40"
+            ariaLabel="Note title"
+            className="font-display text-2xl sm:text-[26px] font-bold tracking-tight leading-snug placeholder:opacity-40"
             style={{
               color: "var(--text-primary)",
               fontFamily:

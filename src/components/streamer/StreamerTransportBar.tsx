@@ -373,13 +373,13 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               }}
               title={
                 lowPowerActive
-                  ? "Low-Power Audio Mode ON (hides video)"
-                  : "Low-Power Audio Mode (hides video to save battery)"
+                  ? "Audio-Only Mode ON (tap for Live Video)"
+                  : "Audio-Only Mode (hide video to save battery & stop heat)"
               }
               aria-label={
                 lowPowerActive
-                  ? "Turn off Low-Power Audio Mode"
-                  : "Turn on Low-Power Audio Mode"
+                  ? "Switch to Live Video mode"
+                  : "Switch to Audio-Only battery saver mode"
               }
             >
               <Zap className="w-3.5 h-3.5" />

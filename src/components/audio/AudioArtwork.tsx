@@ -14,6 +14,7 @@ interface AudioArtworkProps {
   size?: "sm" | "md" | "lg";
   aspect?: "square" | "video";
   isPlaying?: boolean;
+  lowPowerMode?: boolean;
   className?: string;
 }
 
@@ -27,6 +28,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
   size = "md",
   aspect = "square",
   isPlaying = false,
+  lowPowerMode = false,
   className = "",
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
@@ -57,7 +59,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
       <div
         className={`relative overflow-hidden rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] ${aspectClass} ${className}`}
       >
-        {isSquareOrPortrait && (
+        {isSquareOrPortrait && !lowPowerMode && (
           <>
             <img
               src={coverDataUrl}

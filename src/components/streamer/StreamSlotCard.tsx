@@ -34,6 +34,8 @@ interface StreamSlotCardProps {
   viewMode: StreamViewMode;
   cleanPlayer: boolean;
   lowPowerMode?: boolean;
+  deferIframeMount?: boolean;
+  autoPlayIframe?: boolean;
   isDenseGrid?: boolean;
   isDesktopGridViewport?: boolean;
   isFirstRow?: boolean;
@@ -110,6 +112,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   viewMode,
   cleanPlayer,
   lowPowerMode = false,
+  deferIframeMount = false,
+  autoPlayIframe = false,
   isDenseGrid = false,
   isDesktopGridViewport = true,
   isFirstRow = false,
@@ -234,6 +238,31 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
         ? Math.floor(stream.startSeconds)
         : 0;
+
+  // Freeze initial YouTube embed URL per slot/video mount so toggling Low-Power later
+  // (e.g. screen lock/unlock) never mutates <iframe src> or interrupts playing audio.
+  const mountEmbedRef = useRef<{ key: string; url: string }>({
+    key: '',
+    url: '',
+  });
+  const embedKey = `${slot.slotId}:${stream.videoId}:${cleanPlayer ? 1 : 0}`;
+  if (deferIframeMount) {
+    mountEmbedRef.current = { key: '', url: '' };
+  } else if (mountEmbedRef.current.key !== embedKey) {
+    mountEmbedRef.current = {
+      key: embedKey,
+      url: buildYouTubeEmbedUrl(
+        stream.videoId,
+        cleanPlayer,
+        mountStartRef.current.seconds,
+        {
+          lowPower: lowPowerMode,
+          capMobileQuality: !isDesktopGridViewport,
+          autoplay: autoPlayIframe,
+        },
+      ),
+    };
+  }
 
   // Manual numeric loop count draft & compact loop/speed dropdown state
   const [loopDraft, setLoopDraft] = useState(String(slot.loopCount));
@@ -1326,7 +1355,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         e.stopPropagation();
         onOpenContextMenu(e.clientX, e.clientY);
       }}
-      className={`group relative transition-all duration-150 ${
+      className={`group relative transition-colors duration-150 ${
         isTable
           ? `${!isLastRow ? 'border-b' : ''} ${
               isFirstRow ? 'rounded-t-[11px] md:rounded-t-none' : ''
@@ -1416,6 +1445,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       coverStyle={matchedAudioTrack?.coverStyle}
                       aspect="video"
                       isPlaying={isPlaying}
+                      lowPowerMode={lowPowerMode}
                       className="w-full h-full !rounded-none !border-0"
                     />
                     {audioMissing && (
@@ -1501,27 +1531,26 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 </>
               ) : (
                 <>
-                  <iframe
-                    ref={iframeRef}
-                    onLoad={(e) => onIframeLoad(e.currentTarget)}
-                    src={buildYouTubeEmbedUrl(
-                      stream.videoId,
-                      cleanPlayer,
-                      mountStartRef.current.seconds,
-                    )}
-                    title={displayTitle}
-                    className={
-                      lowPowerMode
-                        ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
-                        : `absolute inset-0 w-full h-full border-0 ${
-                            cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
-                              ? 'pointer-events-none'
-                              : ''
-                          }`
-                    }
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    allowFullScreen
-                  />
+                  {!deferIframeMount && (
+                    <iframe
+                      ref={iframeRef}
+                      onLoad={(e) => onIframeLoad(e.currentTarget)}
+                      src={mountEmbedRef.current.url}
+                      loading="lazy"
+                      title={displayTitle}
+                      className={
+                        lowPowerMode
+                          ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
+                          : `absolute inset-0 w-full h-full border-0 ${
+                              cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
+                                ? 'pointer-events-none'
+                                : ''
+                            }`
+                      }
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowFullScreen
+                    />
+                  )}
                   {lowPowerMode && (
                     <div
                       aria-hidden="true"
@@ -1671,7 +1700,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   onClick={handlePlayButtonClick}
                   title={isPlaying ? 'Pause stream' : 'Play stream'}
                   aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
-                  className={`inline-flex items-center justify-center rounded-full bg-black/65 hover:bg-black/80 text-white backdrop-blur-xs border border-white/15 shadow-sm transition-colors cursor-pointer ${
+                  className={`inline-flex items-center justify-center rounded-full bg-black/75 hover:bg-black/90 text-white border border-white/15 shadow-sm transition-colors cursor-pointer ${
                     isTiles || compactDense
                       ? 'h-6.5 w-6.5'
                       : 'h-7 px-2.5 gap-1.5 text-[11px] font-medium'
@@ -1718,14 +1747,14 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                           ? `Jump to saved position ${formatPlaybackTimestamp(savedStartSeconds)}`
                           : `Save current timestamp ${formatPlaybackTimestamp(displaySec)}`
                       }
-                      className={`inline-flex items-center gap-1 rounded-full backdrop-blur-xs border shadow-sm transition-colors cursor-pointer font-mono tabular-nums ${
+                      className={`inline-flex items-center gap-1 rounded-full border shadow-sm transition-colors cursor-pointer font-mono tabular-nums ${
                         isTiles || compactDense
                           ? 'h-6.5 px-1.5 text-[10px]'
                           : 'h-7 px-2 text-[10.5px]'
                       } ${
                         savedStartSeconds > 0
-                          ? 'bg-black/75 border-white/30 text-white hover:bg-black/90'
-                          : 'bg-black/55 border-white/15 text-white/90 hover:bg-black/75'
+                          ? 'bg-black/80 border-white/30 text-white hover:bg-black/90'
+                          : 'bg-black/70 border-white/15 text-white/90 hover:bg-black/85'
                       }`}
                     >
                       <Clock className="w-2.5 h-2.5 shrink-0 opacity-85" />
@@ -1746,7 +1775,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 }}
                 title="Collapse preview"
                 aria-label={`Collapse preview for ${displayTitle}`}
-                className="absolute top-2 right-2 z-20 h-7 px-2 rounded-full bg-black/70 hover:bg-black/85 text-white backdrop-blur-xs border border-white/15 shadow-sm inline-flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer"
+                className="absolute top-2 right-2 z-20 h-7 px-2 rounded-full bg-black/80 hover:bg-black/90 text-white border border-white/15 shadow-sm inline-flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer"
               >
                 <Minimize2 className="w-3 h-3 shrink-0" />
                 <span>Minimize</span>
