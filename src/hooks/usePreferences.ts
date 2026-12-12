@@ -101,6 +101,7 @@ export interface LibraryStudioUiPreferences {
   viewFolderCardLayout: ViewFolderCardLayout;
   viewFolderColumnsMobile: ViewFolderColumnsMobile;
   viewFolderColumnsDesktop: ViewFolderColumnsDesktop;
+  viewFolderOpenBookOnCoverClick: boolean;
   hideFiledBooks: boolean;
 }
 
@@ -127,6 +128,7 @@ const DEFAULT_UI_PREFS: LibraryStudioUiPreferences = {
   viewFolderCardLayout: "stacked",
   viewFolderColumnsMobile: "auto",
   viewFolderColumnsDesktop: "auto",
+  viewFolderOpenBookOnCoverClick: false,
   hideFiledBooks: false,
 };
 
@@ -172,6 +174,9 @@ function loadPrefs(): LibraryStudioUiPreferences {
         VALID_DESKTOP_FOLDER_COLUMNS.has(parsed.viewFolderColumnsDesktop)
           ? parsed.viewFolderColumnsDesktop
           : DEFAULT_UI_PREFS.viewFolderColumnsDesktop,
+      viewFolderOpenBookOnCoverClick: Boolean(
+        parsed.viewFolderOpenBookOnCoverClick,
+      ),
       tagMatchMode: parsed.tagMatchMode === "all" ? "all" : "any",
       tagSortMode: parsed.tagSortMode === "alpha" ? "alpha" : "count",
       reader: normalizeReaderPrefs(parsed.reader),

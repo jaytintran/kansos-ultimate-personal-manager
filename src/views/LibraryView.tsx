@@ -4100,6 +4100,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     cardLayout={prefs.viewFolderCardLayout}
                     mobileColumns={prefs.viewFolderColumnsMobile}
                     desktopColumns={prefs.viewFolderColumnsDesktop}
+                    openBookOnCoverClick={prefs.viewFolderOpenBookOnCoverClick}
                     hideFiledBooks={prefs.hideFiledBooks}
                     filedBooksCount={filedBooksCount}
                     coverSize={prefs.coverSize}
@@ -4121,6 +4122,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     }
                     onDesktopColumnsChange={(viewFolderColumnsDesktop) =>
                       updateUiPrefs({ viewFolderColumnsDesktop })
+                    }
+                    onToggleOpenBookOnCoverClick={() =>
+                      updateUiPrefs({
+                        viewFolderOpenBookOnCoverClick:
+                          !prefs.viewFolderOpenBookOnCoverClick,
+                      })
                     }
                     onToggleHideFiled={() =>
                       updateUiPrefs({ hideFiledBooks: !prefs.hideFiledBooks })

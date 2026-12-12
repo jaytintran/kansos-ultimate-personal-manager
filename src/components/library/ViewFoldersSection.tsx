@@ -44,6 +44,7 @@ interface ViewFoldersSectionProps {
   cardLayout: ViewFolderCardLayout;
   mobileColumns: ViewFolderColumnsMobile;
   desktopColumns: ViewFolderColumnsDesktop;
+  openBookOnCoverClick: boolean;
   hideFiledBooks: boolean;
   filedBooksCount: number;
   coverSize: CoverSize;
@@ -58,6 +59,7 @@ interface ViewFoldersSectionProps {
   onCardLayoutChange: (layout: ViewFolderCardLayout) => void;
   onMobileColumnsChange: (cols: ViewFolderColumnsMobile) => void;
   onDesktopColumnsChange: (cols: ViewFolderColumnsDesktop) => void;
+  onToggleOpenBookOnCoverClick: () => void;
   onToggleHideFiled: () => void;
   onCreateFolder: (name: string) => void;
   onRenameFolder: (folderId: string, name: string) => void;
@@ -188,6 +190,7 @@ interface FolderDisplayControlsProps {
   cardLayout: ViewFolderCardLayout;
   mobileColumns: ViewFolderColumnsMobile;
   desktopColumns: ViewFolderColumnsDesktop;
+  openBookOnCoverClick: boolean;
   hideFiledBooks: boolean;
   filedBooksCount: number;
   isMobileSheet?: boolean;
@@ -195,6 +198,7 @@ interface FolderDisplayControlsProps {
   onCardLayoutChange: (layout: ViewFolderCardLayout) => void;
   onMobileColumnsChange: (cols: ViewFolderColumnsMobile) => void;
   onDesktopColumnsChange: (cols: ViewFolderColumnsDesktop) => void;
+  onToggleOpenBookOnCoverClick: () => void;
   onToggleHideFiled: () => void;
 }
 
@@ -203,6 +207,7 @@ const FolderDisplayControls: React.FC<FolderDisplayControlsProps> = ({
   cardLayout,
   mobileColumns,
   desktopColumns,
+  openBookOnCoverClick,
   hideFiledBooks,
   filedBooksCount,
   isMobileSheet = false,
@@ -210,6 +215,7 @@ const FolderDisplayControls: React.FC<FolderDisplayControlsProps> = ({
   onCardLayoutChange,
   onMobileColumnsChange,
   onDesktopColumnsChange,
+  onToggleOpenBookOnCoverClick,
   onToggleHideFiled,
 }) => {
   const [columnScope, setColumnScope] = useState<"mobile" | "desktop">(() =>
@@ -453,6 +459,46 @@ const FolderDisplayControls: React.FC<FolderDisplayControlsProps> = ({
         </div>
       )}
 
+      {/* Open Book in Reader Tab on Mini Cover Click (Desktop + Cards mode only) */}
+      {!isMobileSheet && displayMode === "card" && (
+        <div className="pt-3 border-t border-[var(--border-subtle)]">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={openBookOnCoverClick}
+            disabled={cardLayout === "stacked"}
+            onClick={onToggleOpenBookOnCoverClick}
+            className={`w-full py-1 flex items-center justify-between gap-3 text-left transition-opacity ${
+              cardLayout === "stacked"
+                ? "opacity-55 cursor-not-allowed"
+                : "cursor-pointer"
+            }`}
+          >
+            <div className="min-w-0">
+              <span className="block text-xs font-medium text-[var(--text-primary)]">
+                Open cover in reader tab
+              </span>
+              <span className="block text-[11px] text-[var(--text-muted)]">
+                {cardLayout === "stacked"
+                  ? "Grid cover previews only"
+                  : openBookOnCoverClick
+                    ? "Clicking a cover opens its book tab"
+                    : "Clicking anywhere opens the folder"}
+              </span>
+            </div>
+            <span
+              className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center shrink-0 ${
+                openBookOnCoverClick && cardLayout !== "stacked"
+                  ? "bg-[var(--accent)] justify-end"
+                  : "bg-[var(--border-strong)] justify-start"
+              }`}
+            >
+              <span className="w-4 h-4 rounded-full bg-[var(--bg-elevated)] shadow-xs" />
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Book List Visibility Toggle */}
       <div className="pt-3 border-t border-[var(--border-subtle)]">
         <button
@@ -510,80 +556,108 @@ function resolveGridColumns(
   return 4;
 }
 
-const FolderMiniCover: React.FC<{ book: BookRecord; cols: 1 | 2 | 3 | 4 }> =
-  React.memo(({ book, cols }) => {
-    const [imgFailed, setImgFailed] = useState(false);
-    const palette =
-      COVER_PALETTES[Math.abs(book.coverPaletteIndex) % COVER_PALETTES.length];
-    const showImage = Boolean(book.coverDataUrl && !imgFailed);
+const FolderMiniCover: React.FC<{
+  book: BookRecord;
+  cols: 1 | 2 | 3 | 4;
+  onCoverClick?: (book: BookRecord, e: React.MouseEvent) => void;
+}> = React.memo(({ book, cols, onCoverClick }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+  const palette =
+    COVER_PALETTES[Math.abs(book.coverPaletteIndex) % COVER_PALETTES.length];
+  const showImage = Boolean(book.coverDataUrl && !imgFailed);
 
-    if (showImage && book.coverDataUrl) {
-      return (
+  const containerStyle: React.CSSProperties = showImage
+    ? { contentVisibility: "auto", containIntrinsicSize: "auto 60px" }
+    : { backgroundColor: palette.bg, color: palette.ink };
+
+  const baseClassName = showImage
+    ? "relative block aspect-[3/4] w-full overflow-hidden rounded-[3px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] shadow-2xs text-left"
+    : "relative flex flex-col aspect-[3/4] w-full overflow-hidden rounded-[3px] border border-[var(--border-subtle)] select-none shadow-2xs text-left";
+
+  const interactiveClassName = onCoverClick
+    ? " cursor-pointer transition-all duration-150 hover:border-[var(--accent)] hover:ring-1 hover:ring-[var(--accent)] hover:scale-[1.03] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+    : "";
+
+  const innerContent =
+    showImage && book.coverDataUrl ? (
+      <>
+        <img
+          src={book.coverDataUrl}
+          alt={book.title}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover pointer-events-none select-none"
+        />
         <div
-          className="relative aspect-[3/4] w-full overflow-hidden rounded-[3px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] shadow-2xs"
-          style={{ contentVisibility: "auto", containIntrinsicSize: "auto 60px" }}
-          title={book.title}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/22 via-white/8 to-transparent"
+        />
+      </>
+    ) : (
+      <>
+        <div
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 w-[10%]"
+          style={{ backgroundColor: palette.spine }}
+        />
+        <div
+          className={`relative z-10 flex flex-col justify-between h-full pl-[18%] pr-[10%] ${
+            cols === 1 ? "py-3" : cols === 2 ? "py-1.5" : "py-1"
+          }`}
         >
-          <img
-            src={book.coverDataUrl}
-            alt={book.title}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover pointer-events-none select-none"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-gradient-to-r from-black/22 via-white/8 to-transparent"
-          />
+          {cols <= 2 ? (
+            <>
+              <p
+                className={`font-sans font-medium leading-tight overflow-hidden ${
+                  cols === 1 ? "text-xs line-clamp-4" : "text-[8px] line-clamp-3"
+                }`}
+              >
+                {book.title}
+              </p>
+              <div
+                className="mt-auto h-[1.5px] w-2/3 opacity-75"
+                style={{ backgroundColor: palette.accent }}
+              />
+            </>
+          ) : (
+            <>
+              <div
+                className="h-[2px] w-3/4 rounded-xs opacity-85 mt-0.5"
+                style={{ backgroundColor: palette.accent }}
+              />
+              <div
+                className="mt-auto h-[1.5px] w-1/2 rounded-xs opacity-45"
+                style={{ backgroundColor: palette.ink }}
+              />
+            </>
+          )}
         </div>
-      );
-    }
+      </>
+    );
+
+  if (onCoverClick) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => onCoverClick(book, e)}
+        className={`${baseClassName}${interactiveClassName}`}
+        style={containerStyle}
+        title={`Open "${book.title}" in reader tab`}
+      >
+        {innerContent}
+      </button>
+    );
+  }
 
   return (
     <div
-      className="relative aspect-[3/4] w-full overflow-hidden rounded-[3px] border border-[var(--border-subtle)] flex flex-col select-none shadow-2xs"
-      style={{ backgroundColor: palette.bg, color: palette.ink }}
+      className={baseClassName}
+      style={containerStyle}
       title={book.title}
     >
-      <div
-        aria-hidden="true"
-        className="absolute inset-y-0 left-0 w-[10%]"
-        style={{ backgroundColor: palette.spine }}
-      />
-      <div
-        className={`relative z-10 flex flex-col justify-between h-full pl-[18%] pr-[10%] ${
-          cols === 1 ? "py-3" : cols === 2 ? "py-1.5" : "py-1"
-        }`}
-      >
-        {cols <= 2 ? (
-          <>
-            <p
-              className={`font-sans font-medium leading-tight overflow-hidden ${
-                cols === 1 ? "text-xs line-clamp-4" : "text-[8px] line-clamp-3"
-              }`}
-            >
-              {book.title}
-            </p>
-            <div
-              className="mt-auto h-[1.5px] w-2/3 opacity-75"
-              style={{ backgroundColor: palette.accent }}
-            />
-          </>
-        ) : (
-          <>
-            <div
-              className="h-[2px] w-3/4 rounded-xs opacity-85 mt-0.5"
-              style={{ backgroundColor: palette.accent }}
-            />
-            <div
-              className="mt-auto h-[1.5px] w-1/2 rounded-xs opacity-45"
-              style={{ backgroundColor: palette.ink }}
-            />
-          </>
-        )}
-      </div>
+      {innerContent}
     </div>
   );
 });
@@ -993,6 +1067,7 @@ interface FolderGridCardProps {
   booksInFolder: BookRecord[];
   cardLayout: ViewFolderCardLayout;
   coverSize: CoverSize;
+  canOpenCoverInReader: boolean;
   isDraggingBooks: boolean;
   isDragOver: boolean;
   isEditing: boolean;
@@ -1003,6 +1078,7 @@ interface FolderGridCardProps {
   onBlurRename: () => void;
   onCancelRename: () => void;
   onOpenFolder: () => void;
+  onOpenBook: (book: BookRecord) => void;
   onRequestAddBooks: () => void;
   onDeleteFolder: () => void;
   onDragOver: (e: React.DragEvent) => void;
@@ -1017,6 +1093,7 @@ const FolderGridCard: React.FC<FolderGridCardProps> = React.memo(({
   booksInFolder,
   cardLayout,
   coverSize,
+  canOpenCoverInReader,
   isDraggingBooks,
   isDragOver,
   isEditing,
@@ -1027,6 +1104,7 @@ const FolderGridCard: React.FC<FolderGridCardProps> = React.memo(({
   onBlurRename,
   onCancelRename,
   onOpenFolder,
+  onOpenBook,
   onRequestAddBooks,
   onDeleteFolder,
   onDragOver,
@@ -1042,6 +1120,16 @@ const FolderGridCard: React.FC<FolderGridCardProps> = React.memo(({
   const dwellTimerRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
   const lastGridScrollAtRef = useRef<number>(0);
+
+  const handleMiniCoverClick = React.useCallback(
+    (book: BookRecord, e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (isEditing) return;
+      if (Date.now() - lastGridScrollAtRef.current < 240) return;
+      onOpenBook(book);
+    },
+    [isEditing, onOpenBook],
+  );
 
   const previewBooks = useMemo(
     () => booksInFolder.slice(0, 3),
@@ -1314,7 +1402,14 @@ const FolderGridCard: React.FC<FolderGridCardProps> = React.memo(({
             >
               <div className={`grid content-start ${gridColsClass}`}>
                 {visibleMiniBooks.map((book) => (
-                  <FolderMiniCover key={book.id} book={book} cols={cols} />
+                  <FolderMiniCover
+                    key={book.id}
+                    book={book}
+                    cols={cols}
+                    onCoverClick={
+                      canOpenCoverInReader ? handleMiniCoverClick : undefined
+                    }
+                  />
                 ))}
               </div>
             </div>
@@ -1424,6 +1519,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
   cardLayout,
   mobileColumns,
   desktopColumns,
+  openBookOnCoverClick,
   hideFiledBooks,
   filedBooksCount,
   coverSize,
@@ -1438,6 +1534,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
   onCardLayoutChange,
   onMobileColumnsChange,
   onDesktopColumnsChange,
+  onToggleOpenBookOnCoverClick,
   onToggleHideFiled,
   onCreateFolder,
   onRenameFolder,
@@ -1677,12 +1774,16 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
                       cardLayout={cardLayout}
                       mobileColumns={mobileColumns}
                       desktopColumns={desktopColumns}
+                      openBookOnCoverClick={openBookOnCoverClick}
                       hideFiledBooks={hideFiledBooks}
                       filedBooksCount={filedBooksCount}
                       onDisplayModeChange={onDisplayModeChange}
                       onCardLayoutChange={onCardLayoutChange}
                       onMobileColumnsChange={onMobileColumnsChange}
                       onDesktopColumnsChange={onDesktopColumnsChange}
+                      onToggleOpenBookOnCoverClick={
+                        onToggleOpenBookOnCoverClick
+                      }
                       onToggleHideFiled={onToggleHideFiled}
                     />
                   </div>
@@ -1713,6 +1814,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
                     cardLayout={cardLayout}
                     mobileColumns={mobileColumns}
                     desktopColumns={desktopColumns}
+                    openBookOnCoverClick={openBookOnCoverClick}
                     hideFiledBooks={hideFiledBooks}
                     filedBooksCount={filedBooksCount}
                     isMobileSheet={true}
@@ -1720,6 +1822,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
                     onCardLayoutChange={onCardLayoutChange}
                     onMobileColumnsChange={onMobileColumnsChange}
                     onDesktopColumnsChange={onDesktopColumnsChange}
+                    onToggleOpenBookOnCoverClick={onToggleOpenBookOnCoverClick}
                     onToggleHideFiled={onToggleHideFiled}
                   />
                 </BottomSheet>
@@ -1820,6 +1923,11 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
                   booksInFolder={booksInFolder}
                   cardLayout={cardLayout}
                   coverSize={coverSize}
+                  canOpenCoverInReader={
+                    openBookOnCoverClick &&
+                    !isMobileViewport &&
+                    cardLayout !== "stacked"
+                  }
                   isDraggingBooks={isDraggingBooks}
                   isDragOver={
                     dragOverFolderId === folder.id ||
@@ -1842,6 +1950,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
                   }}
                   onCancelRename={() => setEditingFolderId(null)}
                   onOpenFolder={() => onOpenFolder(folder.id)}
+                  onOpenBook={onOpenBook}
                   onRequestAddBooks={() => onRequestAddBooks(folder)}
                   onDeleteFolder={() => onDeleteFolder(folder.id)}
                   onDragOver={(e) => {
