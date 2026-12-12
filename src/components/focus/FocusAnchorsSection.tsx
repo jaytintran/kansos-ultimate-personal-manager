@@ -10,6 +10,10 @@ import {
   Plus,
 } from "lucide-react";
 import { InlineTitleEdit } from "../InlineTitleEdit";
+import {
+  ContextMenuTriggerEvent,
+  useRowTouchLongPress,
+} from "./useRowLongPress";
 import { ContextMenuRecord, DetailSheetTarget, Entry } from "../../types";
 import { formatTime } from "../../utils/date";
 
@@ -43,11 +47,16 @@ interface FocusAnchorsSectionProps {
   anchors: Entry[];
   timeFormat: "12h" | "24h";
   focusedEntryId: string | null;
+  isDesktop?: boolean;
+  uncappedMobile?: boolean;
   onToggleComplete: (entryId: string) => void;
   onUpdateTitle: (entryId: string, nextTitle: string) => void;
   onFocusEntry: (entryId: string) => void;
   onOpenDetail: (target: DetailSheetTarget) => void;
-  onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
+  onOpenContextMenu: (
+    record: ContextMenuRecord,
+    e: ContextMenuTriggerEvent,
+  ) => void;
   onPrefillAnchorHour: (hour24: number | null) => void;
 }
 
@@ -55,6 +64,8 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
   anchors,
   timeFormat,
   focusedEntryId,
+  isDesktop = true,
+  uncappedMobile = false,
   onToggleComplete,
   onUpdateTitle,
   onFocusEntry,
@@ -64,6 +75,9 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
 }) => {
   const [styleMode, setStyleMode] = useState<AnchorDisplayStyle>(() =>
     loadAnchorStyle(),
+  );
+  const rowLongPress = useRowTouchLongPress<Entry>(
+    (entry, coords) => onOpenContextMenu({ kind: "entry", entry }, coords),
   );
 
   useEffect(() => {
@@ -162,10 +176,10 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
             e.stopPropagation();
             onFocusEntry(entry.id);
           }}
-          className={`h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-all cursor-pointer ${
+          className={`hidden lg:flex h-7 w-7 items-center justify-center rounded-md transition-all cursor-pointer ${
             isFocused
               ? "opacity-100"
-              : "sm:opacity-0 sm:group-hover:opacity-100"
+              : "opacity-0 group-hover:opacity-100"
           }`}
           style={{
             backgroundColor: isFocused ? "var(--accent-soft)" : "transparent",
@@ -187,11 +201,11 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
             e.stopPropagation();
             onOpenContextMenu({ kind: "entry", entry }, e);
           }}
-          className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          className="h-9 w-9 lg:h-7 lg:w-7 flex items-center justify-center rounded-md lg:opacity-0 lg:group-hover:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           style={{ color: "var(--text-muted)" }}
           aria-label="More actions"
         >
-          <MoreVertical className="w-3.5 h-3.5" />
+          <MoreVertical className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
         </button>
       </div>
     );
@@ -307,6 +321,20 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
               return (
                 <div
                   key={entry.id}
+                  onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
+                  onPointerMove={rowLongPress.onPointerMove}
+                  onPointerUp={rowLongPress.onPointerUp}
+                  onPointerCancel={rowLongPress.onPointerCancel}
+                  onClick={(e) => {
+                    if (rowLongPress.consumeLongPressClick()) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      return;
+                    }
+                    if (!isDesktop) {
+                      onOpenDetail({ mode: "task", id: entry.id });
+                    }
+                  }}
                   onDoubleClick={() =>
                     onOpenDetail({ mode: "task", id: entry.id })
                   }
@@ -314,7 +342,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                     e.preventDefault();
                     onOpenContextMenu({ kind: "entry", entry }, e);
                   }}
-                  className="group relative flex items-start gap-2.5 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                  className="group relative flex items-start gap-2.5 rounded-xl px-2 py-2 select-none lg:select-auto cursor-pointer lg:cursor-default transition-colors hover:bg-[var(--bg-surface-subtle)]"
                   style={{
                     backgroundColor:
                       isFocused || isNext
@@ -379,7 +407,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
 
                     <InlineTitleEdit
                       value={entry.title}
-                      allowMobileEdit
+                      disabled={!isDesktop}
                       onCommit={(nextTitle) =>
                         onUpdateTitle(entry.id, nextTitle)
                       }
@@ -404,6 +432,20 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
             return (
               <div
                 key={entry.id}
+                onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
+                onPointerMove={rowLongPress.onPointerMove}
+                onPointerUp={rowLongPress.onPointerUp}
+                onPointerCancel={rowLongPress.onPointerCancel}
+                onClick={(e) => {
+                  if (rowLongPress.consumeLongPressClick()) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                  }
+                  if (!isDesktop) {
+                    onOpenDetail({ mode: "task", id: entry.id });
+                  }
+                }}
                 onDoubleClick={() =>
                   onOpenDetail({ mode: "task", id: entry.id })
                 }
@@ -411,7 +453,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                   e.preventDefault();
                   onOpenContextMenu({ kind: "entry", entry }, e);
                 }}
-                className="group rounded-xl border px-3 py-2.5 flex items-start gap-2.5 transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                className="group rounded-xl border px-3 py-2.5 flex items-start gap-2.5 select-none lg:select-auto cursor-pointer lg:cursor-default transition-colors hover:bg-[var(--bg-surface-subtle)]"
                 style={{
                   backgroundColor:
                     isFocused || isNext
@@ -442,7 +484,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                 <div className="flex-1 min-w-0 space-y-0.5">
                   <InlineTitleEdit
                     value={entry.title}
-                    allowMobileEdit
+                    disabled={!isDesktop}
                     onCommit={(nextTitle) => onUpdateTitle(entry.id, nextTitle)}
                     className="text-sm font-medium"
                   />
@@ -485,7 +527,9 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
       {styleMode === "hourly" && (
         <div
           ref={hourlyScrollRef}
-          className="relative rounded-2xl border divide-y max-h-[420px] overflow-y-auto overflow-x-hidden lg:max-h-[340px] overscroll-contain"
+          className={`relative rounded-2xl border divide-y overflow-x-hidden lg:max-h-[340px] lg:overflow-y-auto overscroll-contain ${
+            uncappedMobile ? "" : "max-h-[420px] overflow-y-auto"
+          }`}
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
@@ -508,6 +552,20 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
               {hourlyData.anytime.map((entry) => (
                 <div
                   key={entry.id}
+                  onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
+                  onPointerMove={rowLongPress.onPointerMove}
+                  onPointerUp={rowLongPress.onPointerUp}
+                  onPointerCancel={rowLongPress.onPointerCancel}
+                  onClick={(e) => {
+                    if (rowLongPress.consumeLongPressClick()) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      return;
+                    }
+                    if (!isDesktop) {
+                      onOpenDetail({ mode: "task", id: entry.id });
+                    }
+                  }}
                   onDoubleClick={() =>
                     onOpenDetail({ mode: "task", id: entry.id })
                   }
@@ -515,11 +573,14 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                     e.preventDefault();
                     onOpenContextMenu({ kind: "entry", entry }, e);
                   }}
-                  className="group flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-[var(--bg-surface)]"
+                  className="group flex items-center gap-2 rounded-lg px-1.5 py-1 select-none lg:select-auto cursor-pointer lg:cursor-default hover:bg-[var(--bg-surface)]"
                 >
                   <button
                     type="button"
-                    onClick={() => onToggleComplete(entry.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleComplete(entry.id);
+                    }}
                     className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 h-4.5 w-4.5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
                     style={{ color: "var(--accent)" }}
                     aria-label={`Complete ${entry.title}`}
@@ -529,7 +590,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                   <div className="flex-1 min-w-0">
                     <InlineTitleEdit
                       value={entry.title}
-                      allowMobileEdit
+                      disabled={!isDesktop}
                       onCommit={(nextTitle) =>
                         onUpdateTitle(entry.id, nextTitle)
                       }
@@ -616,6 +677,22 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                       return (
                         <div
                           key={entry.id}
+                          onPointerDown={(e) =>
+                            rowLongPress.onPointerDown(entry, e)
+                          }
+                          onPointerMove={rowLongPress.onPointerMove}
+                          onPointerUp={rowLongPress.onPointerUp}
+                          onPointerCancel={rowLongPress.onPointerCancel}
+                          onClick={(e) => {
+                            if (rowLongPress.consumeLongPressClick()) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              return;
+                            }
+                            if (!isDesktop) {
+                              onOpenDetail({ mode: "task", id: entry.id });
+                            }
+                          }}
                           onDoubleClick={() =>
                             onOpenDetail({ mode: "task", id: entry.id })
                           }
@@ -623,7 +700,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                             e.preventDefault();
                             onOpenContextMenu({ kind: "entry", entry }, e);
                           }}
-                          className="group flex items-start gap-2 rounded-lg px-2 py-1.5 transition-colors"
+                          className="group flex items-start gap-2 rounded-lg px-2 py-1.5 select-none lg:select-auto cursor-pointer lg:cursor-default transition-colors"
                           style={{
                             backgroundColor: isFocused
                               ? "var(--accent-soft)"
@@ -645,7 +722,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                           <div className="flex-1 min-w-0 space-y-0.5">
                             <InlineTitleEdit
                               value={entry.title}
-                              allowMobileEdit
+                              disabled={!isDesktop}
                               onCommit={(nextTitle) =>
                                 onUpdateTitle(entry.id, nextTitle)
                               }

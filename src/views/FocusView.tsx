@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowUpRight,
   Check,
   Circle,
+  GripVertical,
   MoreVertical,
   Play,
   Plus,
@@ -30,6 +32,10 @@ import {
   hasPromotableScratchpadContent,
 } from "../components/focus/scratchpadUtils";
 import { SwapXActiveModal } from "../components/focus/SwapXActiveModal";
+import {
+  ContextMenuTriggerEvent,
+  useRowTouchLongPress,
+} from "../components/focus/useRowLongPress";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   ContextMenuRecord,
@@ -67,7 +73,12 @@ type PendingSwap =
 
 interface FocusViewProps {
   onOpenDetail: (target: DetailSheetTarget) => void;
-  onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
+  onOpenContextMenu: (
+    record: ContextMenuRecord,
+    e: ContextMenuTriggerEvent,
+  ) => void;
+  focusedEntryId?: string | null;
+  onFocusedEntryIdChange?: React.Dispatch<React.SetStateAction<string | null>>;
   audioPlayback?: AudioPlaybackSummary;
   streamerPlayback?: StreamerPlaybackSummary;
   onToggleAudioPlayback?: () => void;
@@ -87,6 +98,8 @@ function formatPrefillHour(hour24: number, timeFormat: "12h" | "24h"): string {
 export const FocusView: React.FC<FocusViewProps> = ({
   onOpenDetail,
   onOpenContextMenu,
+  focusedEntryId: controlledFocusedEntryId,
+  onFocusedEntryIdChange,
   audioPlayback,
   streamerPlayback,
   onToggleAudioPlayback,
@@ -133,8 +146,30 @@ export const FocusView: React.FC<FocusViewProps> = ({
     bucket?: TodayCaptureBucket;
   } | null>(null);
 
-  const [focusedEntryId, setFocusedEntryId] = useState<string | null>(null);
+  const [internalFocusedEntryId, setInternalFocusedEntryId] = useState<
+    string | null
+  >(null);
+  const focusedEntryId =
+    controlledFocusedEntryId !== undefined
+      ? controlledFocusedEntryId
+      : internalFocusedEntryId;
+  const setFocusedEntryId =
+    onFocusedEntryIdChange ?? setInternalFocusedEntryId;
   const [pendingSwap, setPendingSwap] = useState<PendingSwap | null>(null);
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   const [isDark, setIsDark] = useState<boolean>(
     () =>
@@ -256,14 +291,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
   // X-Active drag & drop reorder state
   const activeDragXIdRef = useRef<string | null>(null);
   const xRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const touchHoldTimerRef = useRef<number | null>(null);
-  const touchStartRef = useRef<{
-    entryId: string;
-    startX: number;
-    startY: number;
-    pointerId: number;
-    element: HTMLDivElement;
-  } | null>(null);
   const suppressNextClickRef = useRef(false);
   const [draggingXId, setDraggingXId] = useState<string | null>(null);
   const [xDropTarget, setXDropTarget] = useState<{
@@ -271,30 +298,20 @@ export const FocusView: React.FC<FocusViewProps> = ({
     position: "before" | "after";
   } | null>(null);
 
-  const clearTouchHoldTimer = useCallback(() => {
-    if (touchHoldTimerRef.current !== null) {
-      window.clearTimeout(touchHoldTimerRef.current);
-      touchHoldTimerRef.current = null;
-    }
-    touchStartRef.current = null;
-  }, []);
-
   const clearXDragState = useCallback(() => {
-    clearTouchHoldTimer();
     activeDragXIdRef.current = null;
     setDraggingXId(null);
     setXDropTarget(null);
-  }, [clearTouchHoldTimer]);
+  }, []);
 
   useEffect(() => {
     window.addEventListener("dragend", clearXDragState);
     window.addEventListener("drop", clearXDragState);
     return () => {
-      clearTouchHoldTimer();
       window.removeEventListener("dragend", clearXDragState);
       window.removeEventListener("drop", clearXDragState);
     };
-  }, [clearXDragState, clearTouchHoldTimer]);
+  }, [clearXDragState]);
 
   const customEntryOrderCompare = useCallback((a: Entry, b: Entry) => {
     const aOrder =
@@ -360,8 +377,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
       clientY: number,
       activeId: string,
     ): { entryId: string; position: "before" | "after" } | null => {
-      for (const task of xActiveTasks) {
-        if (task.id === activeId) continue;
+      const others = xActiveTasks.filter((t) => t.id !== activeId);
+      if (others.length === 0) return null;
+      for (const task of others) {
         const el = xRowRefs.current.get(task.id);
         if (!el) continue;
         const rect = el.getBoundingClientRect();
@@ -372,12 +390,45 @@ export const FocusView: React.FC<FocusViewProps> = ({
           };
         }
       }
+      const firstEl = xRowRefs.current.get(others[0].id);
+      if (firstEl && clientY < firstEl.getBoundingClientRect().top) {
+        return { entryId: others[0].id, position: "before" };
+      }
+      const lastEl = xRowRefs.current.get(others[others.length - 1].id);
+      if (lastEl && clientY > lastEl.getBoundingClientRect().bottom) {
+        return { entryId: others[others.length - 1].id, position: "after" };
+      }
       return null;
     },
     [xActiveTasks],
   );
 
+  const pullableCustomTabTasks = useMemo(() => {
+    const tabMap = new Map(activeCustomTabs.map((t) => [t.id, t]));
+    return activeEntries
+      .filter(
+        (e) =>
+          e.source === "custom-tab" &&
+          !e.completed &&
+          !e.archived &&
+          Boolean(e.tabId && tabMap.has(e.tabId)),
+      )
+      .sort(customEntryOrderCompare)
+      .map((entry) => ({
+        entry,
+        tab: tabMap.get(entry.tabId!)!,
+      }));
+  }, [activeEntries, activeCustomTabs, customEntryOrderCompare]);
+
   const atXCapacity = xActiveTasks.length >= xLimit;
+
+  const handleRowLongPress = useCallback(
+    (entry: Entry, coords: { clientX: number; clientY: number }) => {
+      onOpenContextMenu({ kind: "entry", entry }, coords);
+    },
+    [onOpenContextMenu],
+  );
+  const rowLongPress = useRowTouchLongPress(handleRowLongPress);
 
   // Resolve spotlight entry (only active incomplete X-Active or Anchor item)
   const focusedEntry = useMemo(() => {
@@ -539,6 +590,32 @@ export const FocusView: React.FC<FocusViewProps> = ({
     },
     [moveFocusItem],
   );
+
+  // 1-click pull up to capacity from Custom Tabs when X-Active is empty
+  const handlePullFromCustomTabs = useCallback(() => {
+    const availableSlots = Math.max(0, xLimit - xActiveTasks.length);
+    if (availableSlots <= 0 || pullableCustomTabTasks.length === 0) return;
+    const batch = pullableCustomTabTasks.slice(0, availableSlots);
+    let movedCount = 0;
+    for (const { entry } of batch) {
+      const res = moveFocusItem(entry.id, "x-active", { silent: true });
+      if (res.ok) movedCount += 1;
+    }
+    if (movedCount > 0) {
+      pushToast(
+        movedCount === 1
+          ? `Pulled "${batch[0].entry.title}" into X-Active`
+          : `Pulled ${movedCount} tasks from Custom Tabs into X-Active`,
+        "success",
+      );
+    }
+  }, [
+    xLimit,
+    xActiveTasks.length,
+    pullableCustomTabTasks,
+    moveFocusItem,
+    pushToast,
+  ]);
 
   // Promote scratchpad card to X-Active (triggers swap modal if full)
   const handlePromoteScratchpadToXActive = useCallback(
@@ -1014,6 +1091,22 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                   else xRowRefs.current.delete(entry.id);
                                 }}
                                 draggable={xActiveTasks.length > 1}
+                                onPointerDown={(e) =>
+                                  rowLongPress.onPointerDown(entry, e)
+                                }
+                                onPointerMove={rowLongPress.onPointerMove}
+                                onPointerUp={rowLongPress.onPointerUp}
+                                onPointerCancel={rowLongPress.onPointerCancel}
+                                onClick={(e) => {
+                                  if (rowLongPress.consumeLongPressClick()) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    return;
+                                  }
+                                  if (!isDesktop && !suppressNextClickRef.current) {
+                                    onOpenDetail({ mode: "task", id: entry.id });
+                                  }
+                                }}
                                 onDoubleClick={() =>
                                   onOpenDetail({ mode: "task", id: entry.id })
                                 }
@@ -1107,104 +1200,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                     position,
                                   );
                                 }}
-                                onPointerDown={(e) => {
-                                  if (e.pointerType === "mouse") return;
-                                  if (xActiveTasks.length <= 1) return;
-                                  if (
-                                    e.target instanceof HTMLElement &&
-                                    e.target.closest("button, input, textarea, a")
-                                  ) {
-                                    return;
-                                  }
-                                  clearTouchHoldTimer();
-                                  const rowEl = e.currentTarget;
-                                  const pointerId = e.pointerId;
-                                  touchStartRef.current = {
-                                    entryId: entry.id,
-                                    startX: e.clientX,
-                                    startY: e.clientY,
-                                    pointerId,
-                                    element: rowEl,
-                                  };
-                                  touchHoldTimerRef.current = window.setTimeout(
-                                    () => {
-                                      touchHoldTimerRef.current = null;
-                                      const start = touchStartRef.current;
-                                      if (!start || start.entryId !== entry.id) {
-                                        return;
-                                      }
-                                      activeDragXIdRef.current = entry.id;
-                                      suppressNextClickRef.current = true;
-                                      setDraggingXId(entry.id);
-                                      setXDropTarget(null);
-                                      try {
-                                        start.element.setPointerCapture(
-                                          start.pointerId,
-                                        );
-                                      } catch {
-                                        // Ignore if pointer capture is unavailable
-                                      }
-                                      if (
-                                        typeof navigator !== "undefined" &&
-                                        typeof navigator.vibrate === "function"
-                                      ) {
-                                        navigator.vibrate(15);
-                                      }
-                                    },
-                                    280,
-                                  );
-                                }}
-                                onPointerMove={(e) => {
-                                  if (e.pointerType === "mouse") return;
-                                  const start = touchStartRef.current;
-                                  if (
-                                    draggingXId !== entry.id &&
-                                    start?.entryId === entry.id
-                                  ) {
-                                    const dist = Math.hypot(
-                                      e.clientX - start.startX,
-                                      e.clientY - start.startY,
-                                    );
-                                    if (dist > 8) {
-                                      clearTouchHoldTimer();
-                                    }
-                                    return;
-                                  }
-                                  if (draggingXId !== entry.id) return;
-                                  e.preventDefault();
-                                  setXDropTarget(
-                                    resolveXTouchDrop(e.clientY, entry.id),
-                                  );
-                                }}
-                                onPointerUp={(e) => {
-                                  if (e.pointerType === "mouse") return;
-                                  clearTouchHoldTimer();
-                                  if (draggingXId === entry.id) {
-                                    const resolved =
-                                      resolveXTouchDrop(
-                                        e.clientY,
-                                        entry.id,
-                                      ) ?? xDropTarget;
-                                    clearXDragState();
-                                    if (
-                                      resolved &&
-                                      resolved.entryId !== entry.id
-                                    ) {
-                                      handleReorderXActive(
-                                        entry.id,
-                                        resolved.entryId,
-                                        resolved.position,
-                                      );
-                                    }
-                                    window.setTimeout(() => {
-                                      suppressNextClickRef.current = false;
-                                    }, 120);
-                                  }
-                                }}
-                                onPointerCancel={() => {
-                                  clearXDragState();
-                                  suppressNextClickRef.current = false;
-                                }}
                                 onContextMenu={(e) => {
                                   e.preventDefault();
                                   if (
@@ -1213,7 +1208,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                   ) {
                                     return;
                                   }
-                                  clearTouchHoldTimer();
                                   onOpenContextMenu(
                                     { kind: "entry", entry },
                                     e,
@@ -1221,13 +1215,13 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                 }}
                                 className={`relative group flex items-center gap-2.5 px-3.5 ${
                                   hasTags || entry.scheduledAt ? "py-3" : "py-2.5"
-                                } transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+                                } select-none lg:select-auto cursor-pointer lg:cursor-default transition-colors hover:bg-[var(--bg-surface-subtle)] ${
                                   xActiveTasks.length > 1
                                     ? "lg:cursor-grab lg:active:cursor-grabbing"
                                     : ""
                                 } ${
                                   isBeingDragged
-                                    ? "touch-none select-none opacity-60 bg-[var(--accent-soft)] shadow-sm"
+                                    ? "select-none opacity-60 bg-[var(--accent-soft)] shadow-sm"
                                     : ""
                                 }`}
                                 style={{
@@ -1242,6 +1236,83 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                     : undefined,
                                 }}
                               >
+                                {xActiveTasks.length > 1 && (
+                                  <div
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label={`Reorder ${entry.title}`}
+                                    title="Drag to reorder"
+                                    onClick={(e) => e.stopPropagation()}
+                                    onPointerDown={(e) => {
+                                      if (
+                                        e.pointerType === "mouse" ||
+                                        xActiveTasks.length <= 1
+                                      ) {
+                                        return;
+                                      }
+                                      e.stopPropagation();
+                                      try {
+                                        e.currentTarget.setPointerCapture(
+                                          e.pointerId,
+                                        );
+                                      } catch {
+                                        // Ignore if pointer capture is unavailable
+                                      }
+                                      activeDragXIdRef.current = entry.id;
+                                      suppressNextClickRef.current = true;
+                                      setDraggingXId(entry.id);
+                                      setXDropTarget(null);
+                                    }}
+                                    onPointerMove={(e) => {
+                                      if (
+                                        e.pointerType === "mouse" ||
+                                        draggingXId !== entry.id
+                                      ) {
+                                        return;
+                                      }
+                                      e.preventDefault();
+                                      setXDropTarget(
+                                        resolveXTouchDrop(e.clientY, entry.id),
+                                      );
+                                    }}
+                                    onPointerUp={(e) => {
+                                      if (e.pointerType === "mouse") return;
+                                      e.stopPropagation();
+                                      if (draggingXId === entry.id) {
+                                        const resolved =
+                                          resolveXTouchDrop(
+                                            e.clientY,
+                                            entry.id,
+                                          ) ?? xDropTarget;
+                                        clearXDragState();
+                                        if (
+                                          resolved &&
+                                          resolved.entryId !== entry.id
+                                        ) {
+                                          handleReorderXActive(
+                                            entry.id,
+                                            resolved.entryId,
+                                            resolved.position,
+                                          );
+                                        }
+                                        window.setTimeout(() => {
+                                          suppressNextClickRef.current = false;
+                                        }, 120);
+                                      } else {
+                                        clearXDragState();
+                                        suppressNextClickRef.current = false;
+                                      }
+                                    }}
+                                    onPointerCancel={() => {
+                                      clearXDragState();
+                                      suppressNextClickRef.current = false;
+                                    }}
+                                    className="relative before:content-[''] before:absolute before:-inset-2 lg:before:inset-0 touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded opacity-55 hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0"
+                                    style={{ color: "var(--text-muted)" }}
+                                  >
+                                    <GripVertical className="w-3.5 h-3.5" />
+                                  </div>
+                                )}
 
                                 <button
                                   type="button"
@@ -1249,7 +1320,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                     e.stopPropagation();
                                     toggleEntryCompleted(entry.id);
                                   }}
-                                  className="h-5 w-5 flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
+                                  className="relative before:content-[''] before:absolute before:-inset-2 lg:before:inset-0 h-5 w-5 flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
                                   style={{ color: "var(--text-muted)" }}
                                   title="Mark complete"
                                   aria-label={`Complete ${entry.title}`}
@@ -1260,7 +1331,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                 <div className="flex-1 min-w-0 space-y-0.5">
                                   <InlineTitleEdit
                                     value={entry.title}
-                                    allowMobileEdit
+                                    disabled={!isDesktop}
                                     onCommit={(nextTitle) =>
                                       updateEntry(entry.id, {
                                         title: nextTitle,
@@ -1295,7 +1366,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                   )}
                                 </div>
 
-                                {/* Subtle Focus Play + Context Menu */}
+                                {/* Desktop Spotlight Play + More Actions Menu */}
                                 <div className="flex items-center gap-0.5 shrink-0">
                                   <button
                                     type="button"
@@ -1305,10 +1376,10 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                         prev === entry.id ? null : entry.id,
                                       );
                                     }}
-                                    className={`h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-all cursor-pointer ${
+                                    className={`hidden lg:flex h-7 w-7 items-center justify-center rounded-md transition-all cursor-pointer ${
                                       isFocused
                                         ? "opacity-100"
-                                        : "sm:opacity-0 sm:group-hover:opacity-100"
+                                        : "opacity-0 group-hover:opacity-100"
                                     }`}
                                     style={{
                                       backgroundColor: isFocused
@@ -1329,7 +1400,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                         : `Focus on ${entry.title}`
                                     }
                                   >
-                                    <Play className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                                    <Play className="w-3.5 h-3.5" />
                                   </button>
 
                                   <button
@@ -1341,27 +1412,182 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                         e,
                                       );
                                     }}
-                                    className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                    className="h-9 w-9 lg:h-7 lg:w-7 flex items-center justify-center rounded-md lg:opacity-0 lg:group-hover:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                                     style={{ color: "var(--text-muted)" }}
                                     aria-label="More actions"
                                   >
-                                    <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                                    <MoreVertical className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
                                   </button>
                                 </div>
                               </div>
                             );
                           })}
                     </div>
-                  ) : (
+                  ) : pullableCustomTabTasks.length > 0 ? (
                     <div
-                      className="rounded-2xl border border-dashed px-4 py-6 text-center text-xs"
+                      className="rounded-2xl border p-3.5 sm:p-4 space-y-3"
                       style={{
+                        backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
-                        color: "var(--text-muted)",
                       }}
                     >
-                      No active tasks queued. Add up to {xLimit} focused tasks
-                      using the capture bar.
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-semibold">
+                            X-Active queue is clear
+                          </div>
+                          <p
+                            className="text-[11px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            Pull up to {Math.min(xLimit, pullableCustomTabTasks.length)}{" "}
+                            {Math.min(xLimit, pullableCustomTabTasks.length) === 1
+                              ? "task"
+                              : "tasks"}{" "}
+                            from your Custom Tabs in one tap.
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handlePullFromCustomTabs}
+                          className="h-9 sm:h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-opacity hover:opacity-90 cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <ArrowUpRight className="w-3.5 h-3.5" />
+                          <span>Pull from Custom Tabs</span>
+                        </button>
+                      </div>
+
+                      <div
+                        className="rounded-xl border divide-y overflow-hidden"
+                        style={{
+                          backgroundColor: "var(--bg-surface-subtle)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      >
+                        {pullableCustomTabTasks.slice(0, 4).map(({ entry, tab }) => (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            onClick={() => handleMoveEntryToXActive(entry)}
+                            className="w-full text-left flex items-center gap-2.5 px-3 py-2 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: tab.color }}
+                              aria-hidden="true"
+                            />
+                            <span className="text-xs font-medium truncate flex-1">
+                              {entry.title}
+                            </span>
+                            <span
+                              className="px-1.5 py-0.5 rounded-md text-[10px] font-medium truncate max-w-[96px] shrink-0"
+                              style={{
+                                backgroundColor: `color-mix(in srgb, ${tab.color} 14%, transparent)`,
+                                color: tab.color,
+                              }}
+                            >
+                              {tab.name}
+                            </span>
+                            <span
+                              className="h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                              style={{ color: "var(--accent)" }}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Queue</span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      {pullableCustomTabTasks.length > 4 && (
+                        <div
+                          className="text-[11px] text-center"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          +{pullableCustomTabTasks.length - 4} more waiting in Custom Tabs
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="rounded-2xl border p-4 text-center space-y-2.5"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      <p
+                        className="text-xs"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        No active tasks queued. Add up to {xLimit} focused tasks
+                        from the capture bar or Custom Tabs.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCaptureBucket("x-active");
+                            setCapturePrefill({
+                              nonce: Date.now(),
+                              bucket: "x-active",
+                              text: "",
+                            });
+                          }}
+                          className="h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          style={{
+                            backgroundColor: "var(--accent)",
+                            color: "var(--accent-fg)",
+                          }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Add Active Task</span>
+                        </button>
+                        {activeCustomTabs.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab(activeCustomTabs[0].id)}
+                            className="h-8 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: activeCustomTabs[0].color }}
+                            />
+                            <span>Open {activeCustomTabs[0].name}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTabModal({
+                                mode: "create",
+                                name: "",
+                                color: TAB_COLORS[0],
+                              })
+                            }
+                            className="h-8 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>New Custom Tab</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </section>
@@ -1376,6 +1602,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
                     anchors={anchors}
                     timeFormat={timeFormat}
                     focusedEntryId={focusedEntryId}
+                    isDesktop={isDesktop}
+                    uncappedMobile={mobileSection === "anchors"}
                     onToggleComplete={toggleEntryCompleted}
                     onUpdateTitle={(entryId, nextTitle) =>
                       updateEntry(entryId, { title: nextTitle })
@@ -1449,6 +1677,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               activeEntries={customTabTasks.active}
               completedEntries={customTabTasks.completed}
               isDark={isDark}
+              isDesktop={isDesktop}
               todayKey={todayKey}
               timeFormat={timeFormat}
               availableTags={allTags}

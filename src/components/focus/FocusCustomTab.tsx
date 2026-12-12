@@ -24,6 +24,10 @@ import {
 } from "../../types";
 import { formatTime } from "../../utils/date";
 import { SCRATCHPAD_DARK, SCRATCHPAD_LIGHT } from "./FocusScratchpadTab";
+import {
+  ContextMenuTriggerEvent,
+  useRowTouchLongPress,
+} from "./useRowLongPress";
 
 type CustomTabViewMode = "grid" | "list";
 type CustomTabSortMode = "custom" | "pinned" | "newest" | "color";
@@ -60,6 +64,7 @@ interface FocusCustomTabProps {
   activeEntries: Entry[];
   completedEntries: Entry[];
   isDark: boolean;
+  isDesktop?: boolean;
   todayKey: string;
   timeFormat: "12h" | "24h";
   availableTags: string[];
@@ -69,7 +74,10 @@ interface FocusCustomTabProps {
   onReorderEntries: (sortOrderById: Record<string, number>) => void;
   onMoveToXActive: (entry: Entry) => void;
   onOpenDetail: (target: DetailSheetTarget) => void;
-  onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
+  onOpenContextMenu: (
+    record: ContextMenuRecord,
+    e: ContextMenuTriggerEvent,
+  ) => void;
   onEditTab: () => void;
   onDeleteTab: () => void;
 }
@@ -79,6 +87,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
   activeEntries,
   completedEntries,
   isDark,
+  isDesktop = true,
   todayKey,
   timeFormat,
   availableTags,
@@ -96,6 +105,9 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
 
   const [viewMode, setViewMode] = useState<CustomTabViewMode>(() =>
     loadViewMode(),
+  );
+  const rowLongPress = useRowTouchLongPress<Entry>(
+    (entry, coords) => onOpenContextMenu({ kind: "entry", entry }, coords),
   );
   const [sortMode, setSortMode] = useState<CustomTabSortMode>(() =>
     loadSortMode(),
@@ -602,6 +614,20 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                   else itemRefs.current.delete(entry.id);
                 }}
                 draggable={sortedAll.length > 1}
+                onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
+                onPointerMove={rowLongPress.onPointerMove}
+                onPointerUp={rowLongPress.onPointerUp}
+                onPointerCancel={rowLongPress.onPointerCancel}
+                onClick={(e) => {
+                  if (rowLongPress.consumeLongPressClick()) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                  }
+                  if (!isDesktop) {
+                    onOpenDetail({ mode: "task", id: entry.id });
+                  }
+                }}
                 onDoubleClick={() =>
                   onOpenDetail({ mode: "task", id: entry.id })
                 }
@@ -672,7 +698,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                   e.preventDefault();
                   onOpenContextMenu({ kind: "entry", entry }, e);
                 }}
-                className={`group rounded-2xl border p-3.5 flex flex-col gap-3 min-h-[150px] transition-all ${
+                className={`group rounded-2xl border p-3.5 flex flex-col gap-3 min-h-[150px] select-none lg:select-auto transition-all ${
                   isBeingDragged ? "opacity-45 scale-[0.98]" : ""
                 }`}
                 style={{
@@ -694,6 +720,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                       tabIndex={0}
                       aria-label={`Reorder ${entry.title}`}
                       title="Drag to reorder"
+                      onClick={(e) => e.stopPropagation()}
                       onPointerDown={(e) => {
                         if (e.pointerType === "mouse" || sortedAll.length <= 1) {
                           return;
@@ -819,7 +846,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                   <div className="flex-1 min-w-0 space-y-1">
                     <InlineTitleEdit
                       value={entry.title}
-                      allowMobileEdit
+                      disabled={!isDesktop}
                       onCommit={(nextTitle) =>
                         onUpdateEntry(entry.id, { title: nextTitle })
                       }
@@ -905,6 +932,20 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                   else itemRefs.current.delete(entry.id);
                 }}
                 draggable={sortedAll.length > 1}
+                onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
+                onPointerMove={rowLongPress.onPointerMove}
+                onPointerUp={rowLongPress.onPointerUp}
+                onPointerCancel={rowLongPress.onPointerCancel}
+                onClick={(e) => {
+                  if (rowLongPress.consumeLongPressClick()) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                  }
+                  if (!isDesktop) {
+                    onOpenDetail({ mode: "task", id: entry.id });
+                  }
+                }}
                 onDoubleClick={() =>
                   onOpenDetail({ mode: "task", id: entry.id })
                 }
@@ -975,7 +1016,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                   e.preventDefault();
                   onOpenContextMenu({ kind: "entry", entry }, e);
                 }}
-                className={`group flex items-start gap-2.5 px-3 py-3 transition-colors ${
+                className={`group flex items-start gap-2.5 px-3 py-3 select-none lg:select-auto transition-colors ${
                   pal ? "" : "hover:bg-[var(--bg-surface-subtle)]"
                 } ${isBeingDragged ? "opacity-45" : ""}`}
                 style={{
@@ -1054,7 +1095,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                 <div className="flex-1 min-w-0 space-y-0.5">
                   <InlineTitleEdit
                     value={entry.title}
-                    allowMobileEdit
+                    disabled={!isDesktop}
                     onCommit={(nextTitle) =>
                       onUpdateEntry(entry.id, { title: nextTitle })
                     }
@@ -1162,7 +1203,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                       e.stopPropagation();
                       onOpenContextMenu({ kind: "entry", entry }, e);
                     }}
-                    className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    className="h-9 w-9 lg:h-7 lg:w-7 flex items-center justify-center rounded-md lg:opacity-0 lg:group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                     style={{ color: pal ? pal.text : "var(--text-muted)" }}
                     aria-label="More actions"
                   >
@@ -1205,12 +1246,23 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
               {completedEntries.map((entry) => (
                 <div
                   key={entry.id}
-                  onClick={() => onOpenDetail({ mode: "task", id: entry.id })}
+                  onPointerDown={(e) => rowLongPress.onPointerDown(entry, e)}
+                  onPointerMove={rowLongPress.onPointerMove}
+                  onPointerUp={rowLongPress.onPointerUp}
+                  onPointerCancel={rowLongPress.onPointerCancel}
+                  onClick={(e) => {
+                    if (rowLongPress.consumeLongPressClick()) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      return;
+                    }
+                    onOpenDetail({ mode: "task", id: entry.id });
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     onOpenContextMenu({ kind: "entry", entry }, e);
                   }}
-                  className="flex items-center gap-3 px-3.5 py-2.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                  className="flex items-center gap-3 px-3.5 py-2.5 select-none lg:select-auto cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
                   <button

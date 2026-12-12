@@ -1535,7 +1535,7 @@ interface WorkspaceContextValue {
   moveFocusItem: (
     entryId: string,
     targetBucket: "anchor" | "x-active" | "custom-tab" | "timeline",
-    options?: { tabId?: string; swapOutEntryId?: string },
+    options?: { tabId?: string; swapOutEntryId?: string; silent?: boolean },
   ) => { ok: boolean; reason?: "capacity" | "not_found" };
   clearFocusDayFromView: (dateKey: string) => void;
   clearAllFocusFromView: () => void;
@@ -3629,7 +3629,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (
       entryId: string,
       targetBucket: "anchor" | "x-active" | "custom-tab" | "timeline",
-      options?: { tabId?: string; swapOutEntryId?: string },
+      options?: { tabId?: string; swapOutEntryId?: string; silent?: boolean },
     ): { ok: boolean; reason?: "capacity" | "not_found" } => {
       const currentWs = latestWorkspaceRef.current;
       const entry = currentWs.entries.find((e) => e.id === entryId);
@@ -3736,22 +3736,24 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         }),
       }));
 
-      if (targetBucket === "x-active") {
-        pushToast(
-          options?.swapOutEntryId
-            ? "Swapped task into X-Active"
-            : "Moved to X-Active",
-          "success",
-        );
-      } else if (targetBucket === "anchor") {
-        pushToast("Moved to Daily Anchors", "success");
-      } else if (targetBucket === "custom-tab") {
-        const tabName = currentWs.customTabs?.find(
-          (t) => t.id === options?.tabId,
-        )?.name;
-        pushToast(tabName ? `Moved to ${tabName}` : "Moved to custom tab");
-      } else {
-        pushToast("Moved to Timeline tasks");
+      if (!options?.silent) {
+        if (targetBucket === "x-active") {
+          pushToast(
+            options?.swapOutEntryId
+              ? "Swapped task into X-Active"
+              : "Moved to X-Active",
+            "success",
+          );
+        } else if (targetBucket === "anchor") {
+          pushToast("Moved to Daily Anchors", "success");
+        } else if (targetBucket === "custom-tab") {
+          const tabName = currentWs.customTabs?.find(
+            (t) => t.id === options?.tabId,
+          )?.name;
+          pushToast(tabName ? `Moved to ${tabName}` : "Moved to custom tab");
+        } else {
+          pushToast("Moved to Timeline tasks");
+        }
       }
 
       return { ok: true };

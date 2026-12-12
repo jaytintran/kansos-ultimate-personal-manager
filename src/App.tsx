@@ -387,6 +387,9 @@ const KansoShell: React.FC = () => {
     null,
   );
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [focusSpotlightEntryId, setFocusSpotlightEntryId] = useState<
+    string | null
+  >(null);
   const [timestampsState, setTimestampsState] = useState<{
     entryId: string;
     focus?: TimestampFieldFocus;
@@ -524,7 +527,10 @@ const KansoShell: React.FC = () => {
   }, [activeView]);
 
   const handleOpenContextMenu = useCallback(
-    (record: ContextMenuRecord, e: React.MouseEvent) => {
+    (
+      record: ContextMenuRecord,
+      e: React.MouseEvent | { clientX: number; clientY: number },
+    ) => {
       setContextMenu({
         record,
         x: e.clientX,
@@ -2395,6 +2401,8 @@ const KansoShell: React.FC = () => {
               <FocusView
                 onOpenDetail={handleOpenDetail}
                 onOpenContextMenu={handleOpenContextMenu}
+                focusedEntryId={focusSpotlightEntryId}
+                onFocusedEntryIdChange={setFocusSpotlightEntryId}
                 audioPlayback={audioPlayback}
                 streamerPlayback={streamerPlayback}
                 onToggleAudioPlayback={() =>
@@ -3758,6 +3766,15 @@ const KansoShell: React.FC = () => {
             handleJumpToNote(noteId);
           }
         }}
+        focusedFocusEntryId={focusSpotlightEntryId}
+        onToggleFocusSpotlight={
+          activeView === "focus"
+            ? (entryId) =>
+                setFocusSpotlightEntryId((prev) =>
+                  prev === entryId ? null : entryId,
+                )
+            : undefined
+        }
         aiVaultHandlersRef={aiVaultContextHandlersRef}
       />
 

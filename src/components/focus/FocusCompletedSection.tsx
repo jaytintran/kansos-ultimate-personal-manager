@@ -25,6 +25,10 @@ import {
   formatTime,
   getEntryDayKey,
 } from "../../utils/date";
+import {
+  ContextMenuTriggerEvent,
+  useRowTouchLongPress,
+} from "./useRowLongPress";
 
 export type CompletedSourceCategory = "anchor" | "active" | "log" | "custom-tab";
 export type CompletedTypeFilter = "all" | CompletedSourceCategory;
@@ -46,7 +50,10 @@ interface FocusCompletedSectionProps {
   onDeleteDayEntries: (dateKey: string) => void;
   onDeleteAllCompletedEntries: () => void;
   onOpenDetail: (target: DetailSheetTarget) => void;
-  onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
+  onOpenContextMenu: (
+    record: ContextMenuRecord,
+    e: ContextMenuTriggerEvent,
+  ) => void;
 }
 
 function getEntryCategory(entry: Entry): CompletedSourceCategory {
@@ -80,6 +87,9 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
   const [visibleDayLimit, setVisibleDayLimit] = useState(7);
   const [pendingConfirm, setPendingConfirm] =
     useState<PendingDeleteConfirm>(null);
+  const rowLongPress = useRowTouchLongPress<Entry>(
+    (entry, coords) => onOpenContextMenu({ kind: "entry", entry }, coords),
+  );
 
   const customTabMap = useMemo(() => {
     const map = new Map<string, CustomFocusTab>();
@@ -620,17 +630,28 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
                         return (
                           <div
                             key={entry.id}
+                            onPointerDown={(e) =>
+                              rowLongPress.onPointerDown(entry, e)
+                            }
+                            onPointerMove={rowLongPress.onPointerMove}
+                            onPointerUp={rowLongPress.onPointerUp}
+                            onPointerCancel={rowLongPress.onPointerCancel}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               onOpenContextMenu({ kind: "entry", entry }, e);
                             }}
-                            onClick={() =>
+                            onClick={(e) => {
+                              if (rowLongPress.consumeLongPressClick()) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                return;
+                              }
                               onOpenDetail({
                                 mode: isLog ? "log" : "task",
                                 id: entry.id,
-                              })
-                            }
-                            className="group flex items-center gap-2.5 px-3.5 py-2.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                              });
+                            }}
+                            className="group flex items-center gap-2.5 px-3.5 py-2.5 select-none lg:select-auto cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
                             style={{ borderColor: "var(--border-subtle)" }}
                           >
                             {isLog ? (

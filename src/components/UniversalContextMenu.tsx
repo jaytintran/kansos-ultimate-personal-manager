@@ -29,6 +29,7 @@ import {
   PauseCircle,
   Pencil,
   Pin,
+  Play,
   Plus,
   Scissors,
   Sparkles,
@@ -86,6 +87,8 @@ interface UniversalContextMenuProps {
   onOpenListItemAsTab?: (itemId: string) => void;
   onOpenNoteInTab?: (noteId: string) => void;
   onMoveNote?: (noteId: string) => void;
+  focusedFocusEntryId?: string | null;
+  onToggleFocusSpotlight?: (entryId: string) => void;
   aiVaultHandlersRef?: React.MutableRefObject<AiVaultContextHandlers | null>;
 }
 
@@ -101,6 +104,8 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
   onOpenListItemAsTab,
   onOpenNoteInTab,
   onMoveNote,
+  focusedFocusEntryId,
+  onToggleFocusSpotlight,
   aiVaultHandlersRef,
 }) => {
   const {
@@ -258,6 +263,17 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
   );
   const canMoveFocusBucket = Boolean(
     freshEntry && freshEntry.type === 'task' && !freshEntry.completed
+  );
+  const canFocusSpotlight = Boolean(
+    freshEntry &&
+      !freshEntry.completed &&
+      (freshEntry.source === 'focus-active' ||
+        freshEntry.focusBucket === 'x-active' ||
+        freshEntry.source === 'focus-anchor' ||
+        freshEntry.focusBucket === 'anchor'),
+  );
+  const isInFocusSpotlight = Boolean(
+    freshEntry && focusedFocusEntryId === freshEntry.id,
   );
 
   const handleOpenDetails = () => {
@@ -446,6 +462,29 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
             >
               <Edit3 className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
               <span>Edit Details</span>
+            </button>
+          )}
+
+          {canFocusSpotlight && freshEntry && onToggleFocusSpotlight && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleFocusSpotlight(freshEntry.id);
+                onClose();
+              }}
+              className={btnCls}
+              style={{
+                color: isInFocusSpotlight ? 'var(--accent)' : 'var(--text-primary)',
+                backgroundColor: isInFocusSpotlight ? 'var(--accent-soft)' : undefined,
+              }}
+            >
+              <Play
+                className="w-3.5 h-3.5"
+                style={{ color: 'var(--accent)' }}
+              />
+              <span>
+                {isInFocusSpotlight ? 'Exit Spotlight' : 'Focus in Spotlight'}
+              </span>
             </button>
           )}
 
