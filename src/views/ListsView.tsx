@@ -732,6 +732,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
   const [splitItemId, setSplitItemId] = useState<string | null>(null);
   const [mobileTreeDrawerOpen, setMobileTreeDrawerOpen] = useState(false);
+  const [mobileRootPickerOpen, setMobileRootPickerOpen] = useState(false);
   const [newTabHubOpen, setNewTabHubOpen] = useState(false);
 
   const tabsRef = useRef(tabs);
@@ -827,6 +828,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       setIsDesktop(mq.matches);
       if (mq.matches) {
         setMobileTreeDrawerOpen(false);
+        setMobileRootPickerOpen(false);
       }
     };
     update();
@@ -1114,8 +1116,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
       : null;
   const linkedContextList = activeTabItem ? activeTabItemList : currentList;
   const hasOpenTabs = tabs.length > 0;
+  const showMobileRootPicker = !isDesktop && hasOpenTabs && mobileRootPickerOpen;
+  const showEmptyPicker = !hasOpenTabs || showMobileRootPicker;
   const scopeKey = getScopeStorageKey(scope);
-  const isScopeActiveOnCanvas = hasOpenTabs && !activeTabItem;
+  const isScopeActiveOnCanvas = !showEmptyPicker && hasOpenTabs && !activeTabItem;
 
   useEffect(() => {
     setEditingHeaderListId(null);
@@ -2109,6 +2113,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         const nextTab = createSingleTab(destination);
         setTabs((prev) => [...prev, nextTab]);
         if (shouldActivate) {
+          setMobileRootPickerOpen(false);
           setActiveTabId(nextTab.id);
           if (destination.kind === "scope") {
             setSplitItemId(null);
@@ -2123,6 +2128,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
       if (currTabs.length === 0) {
         const firstTab = createSingleTab(destination);
+        setMobileRootPickerOpen(false);
         setTabs([firstTab]);
         setActiveTabId(firstTab.id);
         return;
@@ -2140,6 +2146,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             : tab,
         ),
       );
+      setMobileRootPickerOpen(false);
       setActiveTabId(targetTabId);
       if (destination.kind === "item") {
         setSplitItemId((prev) => (prev === destination.itemId ? null : prev));
@@ -2204,6 +2211,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
       const idx = prev.findIndex((t) => t.id === tabId);
       if (idx === -1) return prev;
       const next = prev.filter((t) => t.id !== tabId);
+      if (next.length === 0) {
+        setMobileRootPickerOpen(false);
+      }
       if (activeTabIdRef.current === tabId) {
         const fallback = next[idx] ?? next[idx - 1] ?? null;
         setActiveTabId(fallback?.id ?? null);
@@ -2221,6 +2231,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const handleCloseAllTabs = useCallback(() => {
     setSplitItemId(null);
+    setMobileRootPickerOpen(false);
     setTabs([]);
     setActiveTabId(null);
   }, []);
@@ -2235,6 +2246,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         history: [...src.history],
         historyIndex: src.historyIndex,
       };
+      setMobileRootPickerOpen(false);
       setActiveTabId(copy.id);
       return [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
     });
@@ -2431,23 +2443,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setSelectedIds(new Set());
   });
   useBackHandler(
-    hasOpenTabs && (canGoBack || Boolean(activeTabItem)),
+    hasOpenTabs && !showMobileRootPicker,
     BACK_PRIORITY.SUBSCREEN,
     () => {
       if (canGoBack) {
         handleGoBack();
         return true;
       }
-      if (activeTabItem) {
-        const parentList = listById.get(activeTabItem.listId);
-        handleSelectScope(
-          parentList
-            ? { kind: "list", listId: parentList.id }
-            : { kind: "smart", status: "inbox" },
-        );
-        return true;
-      }
-      return false;
+      setMobileRootPickerOpen(true);
+      return true;
     },
   );
 
@@ -4063,7 +4067,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const pickerSearchResults = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q || hasOpenTabs) {
+    if (!q || !showEmptyPicker) {
       return { lists: [] as ListCollection[], items: [] as ListItem[] };
     }
     const matchedLists = flattenedLists
@@ -4099,7 +4103,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     return { lists: matchedLists, items: matchedItems };
   }, [
     search,
-    hasOpenTabs,
+    showEmptyPicker,
     flattenedLists,
     listTreeIndex.byId,
     workspace.listItems,
@@ -4364,7 +4368,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           }))
         }
         mobileTitle={
-          !hasOpenTabs
+          showEmptyPicker
             ? "Lists"
             : activeTabItem
               ? activeTabItem.title?.trim() || "Untitled Item"
@@ -4372,13 +4376,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }
         onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
         onOpenSearch={() => setQuickSwitcherOpen(true)}
-        mobileCanGoBack={canGoBack}
-        onMobileGoBack={handleGoBack}
+        mobileCanGoBack={!showEmptyPicker && hasOpenTabs}
+        onMobileGoBack={() => {
+          if (canGoBack) {
+            handleGoBack();
+          } else {
+            setMobileRootPickerOpen(true);
+          }
+        }}
         canGoBack={canGoBack}
         canGoForward={canGoForward}
         onGoBack={handleGoBack}
         onGoForward={handleGoForward}
         onSelectTab={(tabId) => {
+          setMobileRootPickerOpen(false);
           setActiveTabId(tabId);
           const target = tabs.find((t) => t.id === tabId);
           const dest = getActiveDestination(target);
@@ -4398,7 +4409,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       />
 
       {/* ================= PINNED TWO-TIER TOP CHROME + STICKY COMPOSER ================= */}
-      {hasOpenTabs && !activeTabItem && (
+      {!showEmptyPicker && !activeTabItem && (
         <div className="shrink-0 relative z-20">
           {/* Tier 1: Title Bar + Canvas Sub-Tabs + Inspector + Overflow */}
           <header
@@ -5823,7 +5834,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       )}
 
       {/* ================= FULL-HEIGHT SPLIT BODY ================= */}
-      {activeTabItem ? (
+      {!showEmptyPicker && activeTabItem ? (
         <div className="flex-1 min-h-0 flex overflow-hidden">
           <div
             className={`flex-1 min-w-0 min-h-0 flex overflow-hidden ${
@@ -6019,7 +6030,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </aside>
           )}
         </div>
-      ) : !hasOpenTabs ? (
+      ) : showEmptyPicker ? (
         <EmptyTabsPickerPage
           title="Lists"
           subtitle={`${activeLists.length} ${

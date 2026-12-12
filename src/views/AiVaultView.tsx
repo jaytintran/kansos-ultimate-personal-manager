@@ -577,6 +577,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   );
   const [splitChatId, setSplitChatId] = useState<string | null>(null);
   const [mobileTreeDrawerOpen, setMobileTreeDrawerOpen] = useState(false);
+  const [mobileRootPickerOpen, setMobileRootPickerOpen] = useState(false);
   const [newTabHubOpen, setNewTabHubOpen] = useState(false);
 
   const tabsRef = useRef(tabs);
@@ -698,6 +699,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     }
   }, [tabs, activeTabId, overviewScope]);
 
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+
   // Close mobile tree drawer if viewport grows to desktop
   useEffect(() => {
     if (
@@ -708,10 +713,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     }
     const mq = window.matchMedia("(min-width: 1024px)");
     const handleChange = () => {
+      setIsDesktop(mq.matches);
       if (mq.matches) {
         setMobileTreeDrawerOpen(false);
+        setMobileRootPickerOpen(false);
       }
     };
+    handleChange();
     mq.addEventListener("change", handleChange);
     return () => mq.removeEventListener("change", handleChange);
   }, []);
@@ -890,6 +898,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   }, [splitChatId, chatById]);
 
   const hasOpenTabs = tabs.length > 0;
+  const showMobileRootPicker = !isDesktop && hasOpenTabs && mobileRootPickerOpen;
+  const showEmptyPicker = !hasOpenTabs || showMobileRootPicker;
 
   const displayScope = useMemo<AiVaultScope>(() => {
     if (activeDest?.kind === "scope") {
@@ -993,6 +1003,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         const shouldActivate = options.activate ?? true;
         setTabs((prev) => [...prev, nextTab]);
         if (shouldActivate) {
+          setMobileRootPickerOpen(false);
           setActiveTabId(nextTab.id);
           if (destination.kind === "scope") {
             setSplitChatId(null);
@@ -1005,6 +1016,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
       if (currTabs.length === 0) {
         const firstTab = createSingleTab(destination);
+        setMobileRootPickerOpen(false);
         setTabs([firstTab]);
         setActiveTabId(firstTab.id);
         if (destination.kind === "scope") {
@@ -1025,6 +1037,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             : tab,
         ),
       );
+      setMobileRootPickerOpen(false);
       setActiveTabId(targetTabId);
       if (destination.kind === "scope") {
         setSplitChatId(null);
@@ -1101,19 +1114,15 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     setSelectedIds(new Set());
   });
   useBackHandler(
-    hasOpenTabs &&
-      (canGoBack || Boolean(activeChat) || displayScope.kind !== "all"),
+    hasOpenTabs && !showMobileRootPicker,
     BACK_PRIORITY.SUBSCREEN,
     () => {
       if (canGoBack) {
         handleGoBack();
         return true;
       }
-      if (activeChat || displayScope.kind !== "all") {
-        navigateAiTab({ kind: "scope", scope: { kind: "all" } });
-        return true;
-      }
-      return false;
+      setMobileRootPickerOpen(true);
+      return true;
     },
   );
 
@@ -1127,6 +1136,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       const idx = prev.findIndex((t) => t.id === tabId);
       if (idx === -1) return prev;
       const next = prev.filter((t) => t.id !== tabId);
+      if (next.length === 0) {
+        setMobileRootPickerOpen(false);
+      }
       if (activeTabIdRef.current === tabId) {
         const fallback = next[idx] ?? next[idx - 1] ?? null;
         setActiveTabId(fallback?.id ?? null);
@@ -1146,6 +1158,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
   const handleCloseAllTabs = useCallback(() => {
     setSplitChatId(null);
+    setMobileRootPickerOpen(false);
     setTabs([]);
     setActiveTabId(null);
     setOverviewScope({ kind: "all" });
@@ -1161,6 +1174,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         history: [...src.history],
         historyIndex: src.historyIndex,
       };
+      setMobileRootPickerOpen(false);
       setActiveTabId(copy.id);
       return [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
     });
@@ -3791,7 +3805,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
   const pickerSearchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q || hasOpenTabs) return { folders: [] as AiChatFolder[], chats: [] as AiChatRecord[] };
+    if (!q || !showEmptyPicker) return { folders: [] as AiChatFolder[], chats: [] as AiChatRecord[] };
     const matchedFolders = sortedFoldersList.filter((f) => {
       const crumb = getAiFolderBreadcrumb(folders, f.id)
         .map((x) => x.name)
@@ -3827,7 +3841,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     return { folders: matchedFolders, chats: matchedChats };
   }, [
     searchQuery,
-    hasOpenTabs,
+    showEmptyPicker,
     sortedFoldersList,
     folders,
     chats,
@@ -3844,7 +3858,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         chats={chats}
         folders={folders}
         scope={displayScope}
-        isScopeActiveOnCanvas={hasOpenTabs && !activeChat}
+        isScopeActiveOnCanvas={!showEmptyPicker && hasOpenTabs && !activeChat}
         width={prefs.sidebarWidth}
         isCollapsedDesktop={prefs.sidebarCollapsedDesktop}
         expandedFolders={prefs.expandedFolders}
@@ -3901,7 +3915,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             }))
           }
           mobileTitle={
-            !hasOpenTabs
+            showEmptyPicker
               ? "AI Vault"
               : activeChat
                 ? activeChat.title || "Untitled AI Chat"
@@ -3909,19 +3923,22 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           }
           onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
           onOpenSearch={() => setQuickSwitcherOpen(true)}
-          mobileCanGoBack={hasOpenTabs && (canGoBack || Boolean(activeChat))}
+          mobileCanGoBack={!showEmptyPicker && hasOpenTabs}
           onMobileGoBack={() => {
             if (canGoBack) {
               handleGoBack();
-            } else if (activeChat) {
-              handleSelectScope(displayScope);
+            } else {
+              setMobileRootPickerOpen(true);
             }
           }}
           canGoBack={canGoBack}
           canGoForward={canGoForward}
           onGoBack={handleGoBack}
           onGoForward={handleGoForward}
-          onSelectTab={(tabId) => setActiveTabId(tabId)}
+          onSelectTab={(tabId) => {
+            setMobileRootPickerOpen(false);
+            setActiveTabId(tabId);
+          }}
           onCloseTab={handleCloseTab}
           onCloseOtherTabs={handleCloseOtherTabs}
           onCloseAllTabs={handleCloseAllTabs}
@@ -3932,7 +3949,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           tabSheetTitle="Open AI Vault Tabs"
         />
 
-        {activeChat ? (
+        {!showEmptyPicker && activeChat ? (
           <div
             className={`flex-1 min-h-0 flex ${
               splitChat ? "lg:grid lg:grid-cols-2 lg:divide-x lg:divide-[var(--border-subtle)]" : ""
@@ -4068,7 +4085,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               </div>
             )}
           </div>
-        ) : !hasOpenTabs ? (
+        ) : showEmptyPicker ? (
           <EmptyTabsPickerPage
             title="AI Vault"
             subtitle={`${folders.length} ${
@@ -6218,7 +6235,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           chats={chats}
           folders={folders}
           scope={displayScope}
-          isScopeActiveOnCanvas={hasOpenTabs && !activeChat}
+          isScopeActiveOnCanvas={!showEmptyPicker && hasOpenTabs && !activeChat}
           expandedFolders={prefs.expandedFolders}
           onToggleExpandFolder={(folderId) =>
             updatePrefs((prev) => ({

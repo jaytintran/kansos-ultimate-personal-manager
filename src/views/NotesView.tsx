@@ -606,6 +606,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     string | null
   >(initialTabState.overviewDrilledParentId);
   const [mobileTreeDrawerOpen, setMobileTreeDrawerOpen] = useState(false);
+  const [mobileRootPickerOpen, setMobileRootPickerOpen] = useState(false);
   const [newTabHubOpen, setNewTabHubOpen] = useState(false);
   const [splitNoteId, setSplitNoteId] = useState<string | null>(null);
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(() => {
@@ -807,6 +808,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
   });
 
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+
   useEffect(() => {
     if (
       typeof window === "undefined" ||
@@ -816,8 +821,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
     const mq = window.matchMedia("(min-width: 1024px)");
     const handleViewportChange = () => {
+      setIsDesktop(mq.matches);
       if (mq.matches) {
         setMobileTreeDrawerOpen(false);
+        setMobileRootPickerOpen(false);
       }
     };
     handleViewportChange();
@@ -1291,8 +1298,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   // Strict canvas-only active markers for left sidebar & mobile drawer
   const hasOpenTabs = tabs.length > 0;
-  const activeCanvasNoteId = activeTabNote ? activeTabNote.id : null;
-  const isScopeActiveOnCanvas = hasOpenTabs && !activeTabNote;
+  const showMobileRootPicker = !isDesktop && hasOpenTabs && mobileRootPickerOpen;
+  const showEmptyPicker = !hasOpenTabs || showMobileRootPicker;
+  const activeCanvasNoteId = !showEmptyPicker && activeTabNote ? activeTabNote.id : null;
+  const isScopeActiveOnCanvas = !showEmptyPicker && hasOpenTabs && !activeTabNote;
 
   const effectiveScope: NotesScope = useMemo(() => {
     if (activeDest?.kind === "scope") return activeDest.scope;
@@ -1882,6 +1891,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         const shouldActivate = options.activate ?? true;
         setTabs((prev) => [...prev, nextTab]);
         if (shouldActivate) {
+          setMobileRootPickerOpen(false);
           setActiveTabId(nextTab.id);
           if (destination.kind === "note") {
             setFocusedNoteId(destination.noteId);
@@ -1895,6 +1905,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
       if (currTabs.length === 0) {
         const firstTab = createSingleTab(destination);
+        setMobileRootPickerOpen(false);
         setTabs([firstTab]);
         setActiveTabId(firstTab.id);
         if (destination.kind === "note") {
@@ -1918,6 +1929,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             : tab,
         ),
       );
+      setMobileRootPickerOpen(false);
       setActiveTabId(targetTabId);
       if (destination.kind === "note") {
         setFocusedNoteId(destination.noteId);
@@ -2024,6 +2036,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const idx = prev.findIndex((t) => t.id === tabId);
       if (idx === -1) return prev;
       const next = prev.filter((t) => t.id !== tabId);
+      if (next.length === 0) {
+        setMobileRootPickerOpen(false);
+      }
       if (activeTabIdRef.current === tabId) {
         const fallback = next[idx] ?? next[idx - 1] ?? null;
         setActiveTabId(fallback?.id ?? null);
@@ -2043,6 +2058,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleCloseAllTabs = useCallback(() => {
     setSplitNoteId(null);
+    setMobileRootPickerOpen(false);
     setTabs([]);
     setActiveTabId(null);
     setOverviewScope({ kind: "all" });
@@ -2059,6 +2075,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         history: [...src.history],
         historyIndex: src.historyIndex,
       };
+      setMobileRootPickerOpen(false);
       setActiveTabId(copy.id);
       return [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
     });
@@ -2200,34 +2217,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setSelectedNoteIds(new Set());
   });
   useBackHandler(
-    hasOpenTabs &&
-      (canGoBack ||
-        Boolean(drilledParentId) ||
-        Boolean(activeTabNote) ||
-        effectiveScope.kind !== "all"),
+    hasOpenTabs && !showMobileRootPicker,
     BACK_PRIORITY.SUBSCREEN,
     () => {
       if (canGoBack) {
         handleGoBack();
         return true;
       }
-      if (drilledParentId) {
-        if (tabsRef.current.length === 0) {
-          setOverviewDrilledParentId(null);
-        } else {
-          navigateNotesTab({
-            kind: "scope",
-            scope: effectiveScope,
-            drilledParentId: null,
-          });
-        }
-        return true;
-      }
-      if (activeTabNote || effectiveScope.kind !== "all") {
-        navigateNotesTab({ kind: "scope", scope: { kind: "all" } });
-        return true;
-      }
-      return false;
+      setMobileRootPickerOpen(true);
+      return true;
     },
   );
 
@@ -4627,7 +4625,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           desktopSidebarCollapsed={sidebarCollapsedDesktop}
           onToggleDesktopSidebar={() => setSidebarCollapsedDesktop((c) => !c)}
           mobileTitle={
-            !hasOpenTabs
+            showEmptyPicker
               ? "Notes"
               : activeTabNote
                 ? activeTabNote.title?.trim() || "Untitled Note"
@@ -4637,12 +4635,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
           }
           onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
           onOpenSearch={() => setQuickSwitcherOpen(true)}
-          mobileCanGoBack={hasOpenTabs && (canGoBack || Boolean(drilledParentNote))}
+          mobileCanGoBack={!showEmptyPicker && hasOpenTabs}
           onMobileGoBack={() => {
             if (canGoBack) {
               handleGoBack();
-            } else if (drilledParentNote) {
-              handleSetDrilledParent(null);
+            } else {
+              setMobileRootPickerOpen(true);
             }
           }}
           canGoBack={canGoBack}
@@ -4650,6 +4648,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           onGoBack={handleGoBack}
           onGoForward={handleGoForward}
           onSelectTab={(tabId) => {
+            setMobileRootPickerOpen(false);
             setActiveTabId(tabId);
             const target = tabs.find((t) => t.id === tabId);
             const dest = getActiveDestination(target);
@@ -4669,7 +4668,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           tabSheetTitle="Notes Tabs"
         />
 
-        {activeTabNote ? (
+        {!showEmptyPicker && activeTabNote ? (
           splitTabNote ? (
             <div
               className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x overflow-hidden"
@@ -4811,7 +4810,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               onClearSearchHighlight={handleClearSearchHighlight}
             />
           )
-        ) : !hasOpenTabs ? (
+        ) : showEmptyPicker ? (
           <EmptyTabsPickerPage
             title="Notes"
             subtitle={`${notebooks.length} ${
@@ -8798,7 +8797,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       </div>
 
       {/* Right Docked Connection Map (Tree & Anytype Graph — browser views only; active tabs use NotesReaderInspector) */}
-      {hasOpenTabs && !activeTabNote && (
+      {!showEmptyPicker && !activeTabNote && (
         <NotesConnectionMap
           allNotes={allNotes}
           notebooks={notebooks}

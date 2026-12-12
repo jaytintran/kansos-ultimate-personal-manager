@@ -72,10 +72,10 @@ export const EmptyTabsPickerPage: React.FC<EmptyTabsPickerPageProps> = ({
       className="flex-1 min-h-0 overflow-y-auto"
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-9 lg:py-11 space-y-6 sm:space-y-7 pb-16">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-11 space-y-5 sm:space-y-6 lg:space-y-7 pb-16">
         {/* Identity Header + Search */}
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="lg:space-y-4">
+          <div className="hidden lg:flex items-center gap-3 min-w-0">
             <div
               className="h-10 w-10 rounded-xl border flex items-center justify-center shrink-0"
               style={{
