@@ -71,7 +71,6 @@ import {
   LibraryWorkspaceTab,
   type ActiveLibraryFilter,
 } from "../components/library/LibrarySidebar";
-import { MetadataDrawer } from "../components/library/MetadataDrawer";
 import { MobileBookActionSheet } from "../components/library/MobileBookActionSheet";
 import { MobileBookList } from "../components/library/MobileBookList";
 import { MobileFilterSortSheet } from "../components/library/MobileFilterSortSheet";
@@ -307,7 +306,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const lastClickedBookIdRef = useRef<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectedBookId, setInspectedBookId] = useState<string | null>(null);
-  const [editingBookId, setEditingBookId] = useState<string | null>(null);
   const [booksPendingDelete, setBooksPendingDelete] = useState<BookRecord[]>(
     [],
   );
@@ -469,14 +467,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   useBackHandler(mobileFilterSheetOpen, BACK_PRIORITY.SHEET, () => {
     setMobileFilterSheetOpen(false);
   });
-  useBackHandler(
-    inspectorOpen || Boolean(editingBookId),
-    BACK_PRIORITY.SHEET,
-    () => {
-      setEditingBookId(null);
-      setInspectorOpen(false);
-    },
-  );
+  useBackHandler(inspectorOpen, BACK_PRIORITY.SHEET, () => {
+    setInspectorOpen(false);
+  });
   useBackHandler(mobileWorkspaceOpen, BACK_PRIORITY.SHEET, () => {
     setMobileWorkspaceOpen(false);
   });
@@ -1017,14 +1010,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         ? (books.find((b) => b.id === inspectedBookId) ?? null)
         : null,
     [inspectedBookId, books],
-  );
-
-  const editingBook = useMemo(
-    () =>
-      editingBookId
-        ? (books.find((b) => b.id === editingBookId) ?? null)
-        : null,
-    [editingBookId, books],
   );
 
   // Open a book in a Reader tab (optionally jumping straight to a chapter/page)
@@ -2937,10 +2922,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setInspectorOpen(true);
   }, []);
 
-  const handleEditBookStable = useCallback((book: BookRecord) => {
-    setEditingBookId(book.id);
-  }, []);
-
   const handleRelinkBookStable = useMemo(
     () =>
       isAndroidApp
@@ -3431,8 +3412,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       setInspectedBookId(visibleBooks[0].id);
                     }
                   }}
-                  title="Toggle Book Inspector pane"
-                  aria-label="Toggle Book Inspector"
+                  title="Open Book Details & Metadata"
+                  aria-label="Open Book Details & Metadata"
                   className={`hidden md:inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                     inspectorOpen
                       ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
@@ -3440,7 +3421,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   }`}
                 >
                   <PanelRight className="w-3.5 h-3.5" />
-                  <span className="hidden lg:inline">Inspector</span>
+                  <span className="hidden lg:inline">Details</span>
                 </button>
               )}
 
@@ -4240,7 +4221,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                 }}
                                 onOpenBook={handleOpenBookStable}
                                 onInspectBook={handleInspectBookStable}
-                                onEditBook={handleEditBookStable}
                                 onRelinkBook={handleRelinkBookStable}
                                 onDownloadBook={handleDownloadBookStable}
                                 onToggleFavorite={handleToggleFavorite}
@@ -4272,7 +4252,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                 onReorderBooks={handleReorderBooks}
                                 onOpenBook={handleOpenBookStable}
                                 onInspectBook={handleInspectBookStable}
-                                onEditBook={handleEditBookStable}
                                 onToggleFavorite={handleToggleFavorite}
                                 onRelinkBook={handleRelinkBookStable}
                                 onDownloadBook={handleDownloadBookStable}
@@ -4305,7 +4284,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                 canDownloadCloudBooks={isBookSyncConfigured}
                                 onOpenBook={handleOpenBookStable}
                                 onInspectBook={handleInspectBookStable}
-                                onEditBook={handleEditBookStable}
                                 onRelinkBook={handleRelinkBookStable}
                                 onDownloadBook={handleDownloadBookStable}
                                 onToggleFavorite={handleToggleFavorite}
@@ -4340,7 +4318,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               onReorderBooks={handleReorderBooks}
                               onOpenBook={handleOpenBookStable}
                               onInspectBook={handleInspectBookStable}
-                              onEditBook={handleEditBookStable}
                               onRelinkBook={handleRelinkBookStable}
                               onDownloadBook={handleDownloadBookStable}
                               onToggleFavorite={handleToggleFavorite}
@@ -4393,7 +4370,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           />
         </div>
 
-        {/* Split Book Inspector (Desktop xl+ docked, tablet drawer, mobile bottom sheet) */}
+        {/* Unified Book Details & Metadata Drawer (Desktop slide-over, mobile full-screen sheet) */}
         <BookInspector
           book={inspectedBook}
           isOpen={inspectorOpen}
@@ -4409,6 +4386,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           }
           folders={folders}
           categories={categories}
+          existingTags={existingTagNames}
           highlights={
             inspectedBook
               ? highlights.filter((h) => h.bookId === inspectedBook.id)
@@ -4422,7 +4400,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onClose={() => setInspectorOpen(false)}
           onOpenBook={(book, unitIndex) => handleOpenBook(book, unitIndex)}
           onUpdateBook={handleUpdateBook}
-          onEditMetadata={(book) => setEditingBookId(book.id)}
+          onSaveMetadata={(updated) => {
+            handleUpdateBook(updated);
+            notify("Metadata saved", "success");
+          }}
+          onReplaceFile={handleReplaceBookFile}
           onRelinkBook={
             isAndroidApp ? (book) => void handleRelinkBook(book) : undefined
           }
@@ -4432,6 +4414,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               refreshMissingBookIds(),
             )
           }
+          onCreateFolder={(name) => handleCreateFolder(name)}
+          onCreateCategory={handleCreateCategory}
           onDeleteBook={(bookId) => {
             const target = books.find((b) => b.id === bookId);
             if (target) setBooksPendingDelete([target]);
@@ -4475,7 +4459,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           setInspectedBookId(book.id);
           setInspectorOpen(true);
         }}
-        onEditMetadata={(book) => setEditingBookId(book.id)}
         onBulkEditBooks={(ids) => {
           setSelectedIds(new Set(ids));
           setBulkEditOpen(true);
@@ -4563,37 +4546,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         />
       )}
 
-      {/* Full Metadata & Cover Customizer Drawer */}
-      {editingBook && (
-        <MetadataDrawer
-          book={editingBook}
-          isMissing={missingBookIds.has(editingBook.id)}
-          isBrokenAndroidLink={brokenAndroidBookIds.has(editingBook.id)}
-          canDownloadCloudBooks={isBookSyncConfigured}
-          onDownloadBook={(book) => void downloadBook(book)}
-          folders={folders}
-          categories={categories}
-          existingTags={existingTagNames}
-          onSave={(updated) => {
-            handleUpdateBook(updated);
-            setEditingBookId(null);
-            notify("Metadata saved", "success");
-          }}
-          onReplaceFile={handleReplaceBookFile}
-          onRelinkBook={
-            isAndroidApp ? (book) => void handleRelinkBook(book) : undefined
-          }
-          onDelete={(bookId) => {
-            setEditingBookId(null);
-            const target = books.find((b) => b.id === bookId);
-            if (target) setBooksPendingDelete([target]);
-          }}
-          onCreateFolder={(name) => handleCreateFolder(name)}
-          onCreateCategory={handleCreateCategory}
-          onClose={() => setEditingBookId(null)}
-        />
-      )}
-
       {/* Add Books to View Folder Modal */}
       {addingBooksToViewFolder && (
         <AddBooksToFolderModal
@@ -4661,7 +4613,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         onDeleteBooks={handleDeleteBooksConfirmed}
         onEditMetadata={(book) => {
           setStorageManagerOpen(false);
-          setEditingBookId(book.id);
+          setInspectedBookId(book.id);
+          setInspectorOpen(true);
         }}
         onImportBooks={() => {
           setStorageManagerOpen(false);
@@ -4740,7 +4693,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         }}
         onOrganizeBook={(book) => setOrganizeTargetIds([book.id])}
         onToggleFavorite={handleToggleFavorite}
-        onEditMetadata={(book) => setEditingBookId(book.id)}
         onSelectBook={(book) => handleToggleSelectBook(book.id, false)}
         onRemoveFromViewFolder={
           drilledViewFolder

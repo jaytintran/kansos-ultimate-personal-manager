@@ -930,8 +930,8 @@ export const StorageManagerModal: React.FC<StorageManagerModalProps> = ({
                           type="button"
                           disabled={Boolean(replacingBookId || deletingBookId)}
                           onClick={() => onEditMetadata(book)}
-                          title="Edit metadata"
-                          aria-label={`Edit metadata for ${book.title}`}
+                          title="Book details & metadata"
+                          aria-label={`Details and metadata for ${book.title}`}
                           className="p-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />

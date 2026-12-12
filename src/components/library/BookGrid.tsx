@@ -8,7 +8,6 @@ import {
   Link2,
   Loader2,
   MoreHorizontal,
-  Pencil,
   Star,
   X,
 } from "lucide-react";
@@ -44,7 +43,6 @@ interface BookGridProps {
   ) => void;
   onOpenBook: (book: BookRecord) => void;
   onInspectBook: (book: BookRecord) => void;
-  onEditBook: (book: BookRecord) => void;
   onToggleFavorite: (book: BookRecord) => void;
   onToggleSelect: (bookId: string, shiftKey: boolean) => void;
   onRemoveFromFolder?: (book: BookRecord) => void;
@@ -88,7 +86,6 @@ interface BookGridCardProps {
   shouldSuppressClick?: () => boolean;
   onOpenBook: (book: BookRecord) => void;
   onInspectBook: (book: BookRecord) => void;
-  onEditBook: (book: BookRecord) => void;
   onToggleFavorite: (book: BookRecord) => void;
   onToggleSelect: (bookId: string, shiftKey: boolean) => void;
   onRemoveFromFolder?: (book: BookRecord) => void;
@@ -120,7 +117,6 @@ const BookGridCard = React.memo<BookGridCardProps>(
     shouldSuppressClick,
     onOpenBook,
     onInspectBook,
-    onEditBook,
     onToggleFavorite,
     onToggleSelect,
     onRemoveFromFolder,
@@ -298,8 +294,8 @@ const BookGridCard = React.memo<BookGridCardProps>(
             </button>
             <button
               type="button"
-              title="Inspect book details"
-              aria-label={`Inspect ${book.title}`}
+              title="Book details & metadata"
+              aria-label={`Details and metadata for ${book.title}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onInspectBook(book);
@@ -307,18 +303,6 @@ const BookGridCard = React.memo<BookGridCardProps>(
               className="w-7 h-7 rounded flex items-center justify-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
             >
               <Info className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              title="Edit metadata"
-              aria-label={`Edit metadata for ${book.title}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onEditBook(book);
-              }}
-              className="w-7 h-7 rounded flex items-center justify-center bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-            >
-              <Pencil className="w-3.5 h-3.5" />
             </button>
             {onRemoveFromFolder && (
               <button
@@ -541,7 +525,6 @@ export const BookGrid: React.FC<BookGridProps> = React.memo(
     shouldSuppressClick,
     onOpenBook,
     onInspectBook,
-    onEditBook,
     onToggleFavorite,
     onToggleSelect,
     onRemoveFromFolder,
@@ -571,24 +554,9 @@ export const BookGrid: React.FC<BookGridProps> = React.memo(
           onToggleSelect(book.id, e.shiftKey);
           return;
         }
-        const isDesktopInspector =
-          inspectorOpen &&
-          typeof window !== "undefined" &&
-          window.innerWidth >= 1280;
-        if (isDesktopInspector) {
-          onInspectBook(book);
-        } else {
-          onOpenBook(book);
-        }
+        onOpenBook(book);
       },
-      [
-        shouldSuppressClick,
-        isSelectionMode,
-        onToggleSelect,
-        inspectorOpen,
-        onInspectBook,
-        onOpenBook,
-      ],
+      [shouldSuppressClick, isSelectionMode, onToggleSelect, onOpenBook],
     );
 
     return (
@@ -629,7 +597,6 @@ export const BookGrid: React.FC<BookGridProps> = React.memo(
               shouldSuppressClick={shouldSuppressClick}
               onOpenBook={onOpenBook}
               onInspectBook={onInspectBook}
-              onEditBook={onEditBook}
               onToggleFavorite={onToggleFavorite}
               onToggleSelect={onToggleSelect}
               onRemoveFromFolder={onRemoveFromFolder}

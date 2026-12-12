@@ -212,8 +212,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: "action-inspector",
         section: "Actions",
-        title: inspectorOpen ? "Hide Book Inspector" : "Show Book Inspector",
-        subtitle: "Toggle right-side detail pane",
+        title: inspectorOpen ? "Close Book Details & Metadata" : "Open Book Details & Metadata",
+        subtitle: "View synopsis, edit metadata, cover & highlights",
         icon: <PanelRight className="w-4 h-4 text-[var(--text-secondary)]" />,
         onExecute: () => {
           onToggleInspector();

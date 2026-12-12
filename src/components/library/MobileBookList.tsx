@@ -8,7 +8,6 @@ import {
   Link2,
   Loader2,
   MoreHorizontal,
-  Pencil,
   Star,
 } from "lucide-react";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -41,7 +40,6 @@ interface MobileBookListProps {
   ) => void;
   onOpenBook: (book: BookRecord) => void;
   onInspectBook?: (book: BookRecord) => void;
-  onEditBook?: (book: BookRecord) => void;
   onToggleFavorite?: (book: BookRecord) => void;
   onQuickAction: (book: BookRecord) => void;
   onToggleSelect: (bookId: string, shiftKey: boolean) => void;
@@ -76,7 +74,6 @@ interface MobileBookListRowProps {
   shouldSuppressClick?: () => boolean;
   onOpenBook: (book: BookRecord) => void;
   onInspectBook?: (book: BookRecord) => void;
-  onEditBook?: (book: BookRecord) => void;
   onToggleFavorite?: (book: BookRecord) => void;
   onQuickAction: (book: BookRecord) => void;
   onToggleSelect: (bookId: string, shiftKey: boolean) => void;
@@ -113,7 +110,6 @@ const MobileBookListRow = React.memo<MobileBookListRowProps>(
     shouldSuppressClick,
     onOpenBook,
     onInspectBook,
-    onEditBook,
     onToggleFavorite,
     onQuickAction,
     onToggleSelect,
@@ -163,16 +159,7 @@ const MobileBookListRow = React.memo<MobileBookListRowProps>(
             onToggleSelect(book.id, e.shiftKey);
             return;
           }
-          const isDesktopInspector =
-            inspectorOpen &&
-            onInspectBook &&
-            typeof window !== "undefined" &&
-            window.innerWidth >= 1280;
-          if (isDesktopInspector) {
-            onInspectBook(book);
-          } else {
-            onOpenBook(book);
-          }
+          onOpenBook(book);
         }}
         onDoubleClick={() => {
           if (!isGripDraggingActive() && !shouldSuppressClick?.()) {
@@ -406,23 +393,12 @@ const MobileBookListRow = React.memo<MobileBookListRowProps>(
           {onInspectBook && (
             <button
               type="button"
-              title="Inspect book details"
-              aria-label={`Inspect ${book.title}`}
+              title="Book details & metadata"
+              aria-label={`Details and metadata for ${book.title}`}
               onClick={() => onInspectBook(book)}
               className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
             >
               <Info className="w-4 h-4" />
-            </button>
-          )}
-          {onEditBook && (
-            <button
-              type="button"
-              title="Edit metadata"
-              aria-label={`Edit metadata for ${book.title}`}
-              onClick={() => onEditBook(book)}
-              className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-            >
-              <Pencil className="w-4 h-4" />
             </button>
           )}
           {!isSelectionMode && (
@@ -476,7 +452,6 @@ export const MobileBookList: React.FC<MobileBookListProps> = React.memo(
     onReorderBooks,
     onOpenBook,
     onInspectBook,
-    onEditBook,
     onToggleFavorite,
     onQuickAction,
     onToggleSelect,
@@ -680,7 +655,6 @@ export const MobileBookList: React.FC<MobileBookListProps> = React.memo(
               shouldSuppressClick={shouldSuppressClick}
               onOpenBook={onOpenBook}
               onInspectBook={onInspectBook}
-              onEditBook={onEditBook}
               onToggleFavorite={onToggleFavorite}
               onQuickAction={onQuickAction}
               onToggleSelect={onToggleSelect}

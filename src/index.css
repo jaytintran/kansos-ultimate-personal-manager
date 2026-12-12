@@ -2721,3 +2721,60 @@ html.kanso-android-backgrounded *::after {
   height: 0;
 }
 
+.kanso-synopsis-inline .kanso-rich-content,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror {
+  font-size: 0.8125rem;
+  line-height: 1.65;
+  min-height: 3.3rem;
+}
+
+.kanso-synopsis-inline .kanso-rich-content p,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror p {
+  margin: 0 0 0.45rem 0;
+}
+
+.kanso-synopsis-inline .kanso-rich-content p:last-child,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror p:last-child,
+.kanso-synopsis-inline .kanso-rich-content > *:last-child,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror > *:last-child {
+  margin-bottom: 0;
+}
+
+.kanso-synopsis-inline .kanso-rich-content h1,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror h1 {
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.35;
+  margin: 0.65rem 0 0.3rem 0;
+}
+
+.kanso-synopsis-inline .kanso-rich-content h2,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.38;
+  margin: 0.55rem 0 0.25rem 0;
+}
+
+.kanso-synopsis-inline .kanso-rich-content h3,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 0.45rem 0 0.2rem 0;
+}
+
+.kanso-synopsis-inline .kanso-rich-content > *:first-child,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror > *:first-child {
+  margin-top: 0;
+}
+
+.kanso-synopsis-inline .kanso-rich-content ul,
+.kanso-synopsis-inline .kanso-rich-content ol,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror ul,
+.kanso-synopsis-inline .kanso-notion-editor .ProseMirror ol {
+  margin: 0.25rem 0 0.45rem 0;
+  padding-left: 1.25rem;
+}
+
+

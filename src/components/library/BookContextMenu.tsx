@@ -13,7 +13,6 @@ import {
   FolderPlus,
   Info,
   Minus,
-  Pencil,
   Search,
   SlidersHorizontal,
   Star,
@@ -61,7 +60,6 @@ interface BookContextMenuProps {
   onDownloadBook?: (book: BookRecord) => void;
   onOffloadBooks?: (bookIds: string[]) => void;
   onInspectBook: (book: BookRecord) => void;
-  onEditMetadata: (book: BookRecord) => void;
   onBulkEditBooks: (bookIds: string[]) => void;
   onOrganizeBooks: (bookIds: string[]) => void;
   onToggleViewFolderMembership: (
@@ -96,7 +94,6 @@ type MenuItemId =
   | "open"
   | "download"
   | "inspect"
-  | "edit"
   | "folders"
   | "remove-folder"
   | "bulk-edit"
@@ -122,7 +119,6 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
   onDownloadBook,
   onOffloadBooks,
   onInspectBook,
-  onEditMetadata,
   onBulkEditBooks,
   onOrganizeBooks,
   onToggleViewFolderMembership,
@@ -246,7 +242,7 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
     if (!isMulti) {
       ids.push("open");
       if (canShowDownload) ids.push("download");
-      ids.push("inspect", "edit");
+      ids.push("inspect");
     }
     ids.push("folders");
     if (activeFolderRemovalName && onRemoveFromCurrentFolder) {
@@ -389,10 +385,6 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
         break;
       case "inspect":
         onInspectBook(primaryBook);
-        onClose();
-        break;
-      case "edit":
-        onEditMetadata(primaryBook);
         onClose();
         break;
       case "folders":
@@ -712,26 +704,7 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
               >
                 <span className="inline-flex items-center gap-2.5 min-w-0">
                   <Info className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
-                  <span>Inspect Details</span>
-                </span>
-              </button>
-
-              <button
-                ref={(el) => {
-                  triggerRefs.current.edit = el;
-                }}
-                type="button"
-                role="menuitem"
-                onMouseEnter={() => {
-                  setFocusedIndex(visibleItemIds.indexOf("edit"));
-                  scheduleSubmenu(null);
-                }}
-                onClick={() => activateMainItem("edit")}
-                className={itemBaseClass("edit")}
-              >
-                <span className="inline-flex items-center gap-2.5 min-w-0">
-                  <Pencil className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
-                  <span>Edit Metadata...</span>
+                  <span>Details &amp; Metadata...</span>
                 </span>
               </button>
 

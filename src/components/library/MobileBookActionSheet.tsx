@@ -10,7 +10,6 @@ import {
   Info,
   Link2,
   Loader2,
-  Pencil,
   Star,
   Trash2,
 } from "lucide-react";
@@ -34,7 +33,6 @@ interface MobileBookActionSheetProps {
   onInspectBook: (book: BookRecord) => void;
   onOrganizeBook: (book: BookRecord) => void;
   onToggleFavorite: (book: BookRecord) => void;
-  onEditMetadata: (book: BookRecord) => void;
   onSelectBook: (book: BookRecord) => void;
   onRemoveFromViewFolder?: (book: BookRecord) => void;
   onDeleteBook: (bookId: string) => void;
@@ -55,7 +53,6 @@ export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
   onInspectBook,
   onOrganizeBook,
   onToggleFavorite,
-  onEditMetadata,
   onSelectBook,
   onRemoveFromViewFolder,
   onDeleteBook,
@@ -187,7 +184,7 @@ export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
           className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--text-primary)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
         >
           <Info className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          <span>Book Details, Cover &amp; Notes</span>
+          <span>Book Details &amp; Metadata</span>
         </button>
 
         <button
@@ -220,18 +217,6 @@ export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
           <span>
             {book.isFavorite ? "Remove from Favorites" : "Add to Favorites"}
           </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            handleClose();
-            onEditMetadata(book);
-          }}
-          className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--text-primary)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
-        >
-          <Pencil className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          <span>Edit Metadata</span>
         </button>
 
         <button

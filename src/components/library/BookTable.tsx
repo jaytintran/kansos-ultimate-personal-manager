@@ -10,7 +10,6 @@ import {
   Info,
   Link2,
   Loader2,
-  Pencil,
   Star,
 } from "lucide-react";
 import React, { useMemo } from "react";
@@ -59,7 +58,6 @@ interface BookTableProps {
   onToggleSelectAll: () => void;
   onOpenBook: (book: BookRecord) => void;
   onInspectBook: (book: BookRecord) => void;
-  onEditBook: (book: BookRecord) => void;
   onRelinkBook?: (book: BookRecord) => void;
   onDownloadBook?: (book: BookRecord) => void;
   onToggleFavorite: (book: BookRecord) => void;
@@ -86,7 +84,6 @@ interface BookTableRowProps {
   onToggleSelect: (bookId: string, shiftKey: boolean) => void;
   onOpenBook: (book: BookRecord) => void;
   onInspectBook: (book: BookRecord) => void;
-  onEditBook: (book: BookRecord) => void;
   onRelinkBook?: (book: BookRecord) => void;
   onDownloadBook?: (book: BookRecord) => void;
   onToggleFavorite: (book: BookRecord) => void;
@@ -114,7 +111,6 @@ const BookTableRow = React.memo<BookTableRowProps>(
     onToggleSelect,
     onOpenBook,
     onInspectBook,
-    onEditBook,
     onRelinkBook,
     onDownloadBook,
     onToggleFavorite,
@@ -145,7 +141,7 @@ const BookTableRow = React.memo<BookTableRowProps>(
         }}
         onClick={() => {
           if (shouldSuppressClick?.()) return;
-          if (inspectorOpen) onInspectBook(book);
+          onInspectBook(book);
         }}
         onDoubleClick={() => {
           if (!shouldSuppressClick?.()) onOpenBook(book);
@@ -208,8 +204,7 @@ const BookTableRow = React.memo<BookTableRowProps>(
                 onClick={(e) => {
                   e.stopPropagation();
                   if (shouldSuppressClick?.()) return;
-                  if (inspectorOpen) onInspectBook(book);
-                  else onOpenBook(book);
+                  onOpenBook(book);
                 }}
                 className="block w-full font-sans text-sm font-medium text-[var(--text-primary)] hover:text-[var(--accent)] truncate text-left cursor-pointer"
               >
@@ -333,20 +328,11 @@ const BookTableRow = React.memo<BookTableRowProps>(
             <button
               type="button"
               onClick={() => onInspectBook(book)}
-              title="Inspect book details"
-              aria-label={`Inspect ${book.title}`}
+              title="Book details & metadata"
+              aria-label={`Details and metadata for ${book.title}`}
               className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] cursor-pointer"
             >
               <Info className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onEditBook(book)}
-              title="Edit metadata"
-              aria-label={`Edit metadata for ${book.title}`}
-              className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] cursor-pointer"
-            >
-              <Pencil className="w-3.5 h-3.5" />
             </button>
             {isMissing && isBrokenAndroid && onRelinkBook && (
               <button
@@ -417,7 +403,6 @@ export const BookTable: React.FC<BookTableProps> = React.memo(
     onToggleSelectAll,
     onOpenBook,
     onInspectBook,
-    onEditBook,
     onRelinkBook,
     onDownloadBook,
     onToggleFavorite,
@@ -563,7 +548,6 @@ export const BookTable: React.FC<BookTableProps> = React.memo(
                   onToggleSelect={onToggleSelect}
                   onOpenBook={onOpenBook}
                   onInspectBook={onInspectBook}
-                  onEditBook={onEditBook}
                   onRelinkBook={onRelinkBook}
                   onDownloadBook={onDownloadBook}
                   onToggleFavorite={onToggleFavorite}

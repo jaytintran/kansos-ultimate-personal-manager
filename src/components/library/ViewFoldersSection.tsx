@@ -954,8 +954,7 @@ const FolderCarouselRow: React.FC<CarouselRowProps> = React.memo(({
                 <div
                   onClick={() => {
                     if (shouldSuppressClick?.()) return;
-                    if (inspectorOpen) onInspectBook(book);
-                    else onOpenBook(book);
+                    onOpenBook(book);
                   }}
                   onDoubleClick={() => {
                     if (!shouldSuppressClick?.()) onOpenBook(book);
@@ -1010,8 +1009,7 @@ const FolderCarouselRow: React.FC<CarouselRowProps> = React.memo(({
                   type="button"
                   onClick={() => {
                     if (shouldSuppressClick?.()) return;
-                    if (inspectorOpen) onInspectBook(book);
-                    else onOpenBook(book);
+                    onOpenBook(book);
                   }}
                   onDoubleClick={() => {
                     if (!shouldSuppressClick?.()) onOpenBook(book);
