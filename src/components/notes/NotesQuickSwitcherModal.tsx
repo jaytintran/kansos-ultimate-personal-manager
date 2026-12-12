@@ -464,7 +464,7 @@ export const NotesQuickSwitcherModal: React.FC<
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-start justify-center pt-[10vh] px-4"
+      className="fixed inset-0 z-[70] flex items-end sm:items-start justify-center sm:pt-[10vh] sm:px-4"
       role="dialog"
       aria-modal="true"
       aria-label="Master Search"
@@ -474,17 +474,20 @@ export const NotesQuickSwitcherModal: React.FC<
         onClick={onClose}
       />
       <div
-        className="relative z-10 w-full max-w-2xl rounded-2xl border overflow-hidden"
+        className="relative z-10 w-full h-[100dvh] sm:h-auto sm:max-h-[82vh] sm:max-w-2xl sm:rounded-2xl sm:border overflow-hidden flex flex-col-reverse sm:flex-col animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
-        {/* Search Input */}
+        {/* Search Input (bottom-pinned on mobile for thumb reach, top on desktop) */}
         <div
-          className="px-3.5 h-12 flex items-center gap-2.5 border-b"
-          style={{ borderColor: "var(--border-subtle)" }}
+          className="px-3.5 py-2.5 sm:py-0 sm:h-12 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:pb-0 flex items-center gap-2.5 border-t sm:border-t-0 sm:border-b shrink-0"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-surface)",
+          }}
         >
           <Search
             className="w-4 h-4 shrink-0"
@@ -521,8 +524,8 @@ export const NotesQuickSwitcherModal: React.FC<
                 }
               }
             }}
-            placeholder="Master Search: find exact words across pages, titles, notebooks..."
-            className="flex-1 min-w-0 bg-transparent text-sm outline-none"
+            placeholder="Master Search: pages, text, notebooks..."
+            className="flex-1 min-w-0 bg-transparent text-base sm:text-sm outline-none"
             style={{ color: "var(--text-primary)" }}
           />
           {query && (
@@ -530,7 +533,7 @@ export const NotesQuickSwitcherModal: React.FC<
               type="button"
               onClick={() => setQuery("")}
               aria-label="Clear search query"
-              className="h-6 px-2 rounded text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-8 sm:h-6 px-2.5 sm:px-2 rounded-md text-xs sm:text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
               style={{ color: "var(--text-muted)" }}
             >
               Clear
@@ -540,7 +543,7 @@ export const NotesQuickSwitcherModal: React.FC<
             type="button"
             onClick={onClose}
             aria-label="Close Master Search"
-            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
           >
             <X className="w-4 h-4" />
@@ -550,7 +553,7 @@ export const NotesQuickSwitcherModal: React.FC<
         {/* Results */}
         <div
           ref={listRef}
-          className={`max-h-[60vh] overflow-y-auto p-2 ${
+          className={`flex-1 min-h-0 sm:max-h-[60vh] overflow-y-auto p-2.5 sm:p-2 ${
             hasActiveQuery ? "space-y-1.5" : "space-y-0.5"
           }`}
         >
@@ -784,16 +787,46 @@ export const NotesQuickSwitcherModal: React.FC<
           )}
         </div>
 
-        {/* Footer Hint */}
+        {/* Mobile Top Bar / Desktop Footer Hint */}
         <div
-          className="px-3.5 py-2 border-t flex items-center justify-between text-[11px]"
+          className="px-4 py-3 sm:px-3.5 sm:py-2 border-b sm:border-b-0 sm:border-t flex items-center justify-between gap-2 shrink-0"
           style={{
             borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-surface)",
             color: "var(--text-muted)",
           }}
         >
-          <span>Up/Down to navigate · Enter to open</span>
-          <span>Ctrl+Enter opens note in new tab</span>
+          <div className="flex sm:hidden items-center justify-between w-full gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Search
+                className="w-4 h-4 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <span
+                className="font-display text-sm font-semibold truncate"
+                style={{ color: "var(--text-primary)" }}
+              >
+                Master Search
+              </span>
+              <span className="text-[11px] font-mono tabular-nums">
+                {filteredItems.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Master Search"
+              className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="hidden sm:flex items-center justify-between w-full text-[11px]">
+            <span>Up/Down to navigate · Enter to open</span>
+            <span>Ctrl+Enter opens note in new tab</span>
+          </div>
         </div>
       </div>
     </div>

@@ -70,6 +70,12 @@ import {
   type NewTabHubQuickAction,
 } from "../components/workspace/NewTabHubModal";
 import { MobileTreeDrawer } from "../components/workspace/MobileTreeDrawer";
+import {
+  EmptyTabsPickerPage,
+  type EmptyPickerFolderCard,
+  type EmptyPickerQuickAction,
+  type EmptyPickerRecentCard,
+} from "../components/workspace/EmptyTabsPickerPage";
 import type { SplitPickerCandidate } from "../components/workspace/SplitPanePicker";
 import {
   canTabGoBack,
@@ -883,6 +889,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     }
   }, [splitChatId, chatById]);
 
+  const hasOpenTabs = tabs.length > 0;
+
   const displayScope = useMemo<AiVaultScope>(() => {
     if (activeDest?.kind === "scope") {
       if (
@@ -1093,7 +1101,8 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     setSelectedIds(new Set());
   });
   useBackHandler(
-    canGoBack || Boolean(activeChat) || displayScope.kind !== "all",
+    hasOpenTabs &&
+      (canGoBack || Boolean(activeChat) || displayScope.kind !== "all"),
     BACK_PRIORITY.SUBSCREEN,
     () => {
       if (canGoBack) {
@@ -3679,6 +3688,153 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       });
   }, [chats, folderById]);
 
+  const sortedFoldersList = useMemo(
+    () =>
+      [...folders].sort(
+        (a, b) =>
+          (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+          a.name.localeCompare(b.name),
+      ),
+    [folders],
+  );
+
+  const emptyPickerQuickActions = useMemo<EmptyPickerQuickAction[]>(
+    () => [
+      {
+        id: "ai-picker-new-chat",
+        label: "New AI Chat",
+        description: "Start a blank thread",
+        icon: <Plus className="w-4 h-4" />,
+        accent: true,
+        onClick: () => void handleCreateBlankChatInFolder(null),
+      },
+      {
+        id: "ai-picker-import",
+        label: "Import Transcript",
+        description: "Markdown, text, or JSON",
+        icon: <Upload className="w-4 h-4" />,
+        onClick: () => openImportModal({ mode: "paste" }),
+      },
+      {
+        id: "ai-picker-new-folder",
+        label: "New Folder",
+        description: "Group conversations",
+        icon: <FolderPlus className="w-4 h-4" />,
+        onClick: () =>
+          setFolderModal({
+            mode: "create",
+            parentId: null,
+            name: "",
+            icon: "Folder",
+          }),
+      },
+      {
+        id: "ai-picker-all-chats",
+        label: "All AI Chats",
+        description: `${chats.length} ${chats.length === 1 ? "chat" : "chats"}`,
+        icon: <Layers className="w-4 h-4" />,
+        onClick: () =>
+          handleSelectScope({ kind: "all" }, { newTab: true, activate: true }),
+      },
+    ],
+    [handleCreateBlankChatInFolder, openImportModal, chats.length, handleSelectScope],
+  );
+
+  const emptyPickerFolders = useMemo<EmptyPickerFolderCard[]>(() => {
+    return sortedFoldersList.map((f) => {
+      const count = folderStatsById.get(f.id)?.recursiveCount ?? 0;
+      const parentName = f.parentId ? folderById.get(f.parentId)?.name : undefined;
+      return {
+        id: f.id,
+        title: f.name,
+        subtitle: parentName,
+        meta: `${count} ${count === 1 ? "chat" : "chats"}`,
+        icon: <NotePageIcon icon={f.icon || "Folder"} className="w-4 h-4" />,
+        onClick: () => {
+          setSearchQuery("");
+          handleSelectScope(
+            { kind: "folder", folderId: f.id },
+            { newTab: true, activate: true },
+          );
+        },
+      };
+    });
+  }, [sortedFoldersList, folderStatsById, folderById, handleSelectScope]);
+
+  const emptyPickerRecents = useMemo<EmptyPickerRecentCard[]>(() => {
+    return [...chats]
+      .sort((a, b) =>
+        (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt),
+      )
+      .slice(0, 12)
+      .map((c) => {
+        const pInfo = AI_PLATFORM_META[c.platform] || AI_PLATFORM_META.other;
+        const fName = c.folderId ? folderById.get(c.folderId)?.name : null;
+        return {
+          id: c.id,
+          title: c.title?.trim() || "Untitled AI Chat",
+          subtitle: fName || c.model || pInfo.label,
+          meta: `${c.turnCount}t · ${formatAiChatDate(c.chatDate || c.createdAt)}`,
+          icon: (
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: pInfo.dotColor }}
+            />
+          ),
+          badge: c.favorite ? (
+            <Star className="w-3 h-3 shrink-0 fill-amber-400 text-amber-400" />
+          ) : undefined,
+          onClick: () => openChatTab(c.id, { newTab: true, activate: true }),
+        };
+      });
+  }, [chats, folderById, openChatTab]);
+
+  const pickerSearchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || hasOpenTabs) return { folders: [] as AiChatFolder[], chats: [] as AiChatRecord[] };
+    const matchedFolders = sortedFoldersList.filter((f) => {
+      const crumb = getAiFolderBreadcrumb(folders, f.id)
+        .map((x) => x.name)
+        .join(" / ")
+        .toLowerCase();
+      return f.name.toLowerCase().includes(q) || crumb.includes(q);
+    });
+    const matchedChats = [...chats]
+      .filter((chat) => {
+        const body = bodiesById.get(chat.id);
+        const metaMatch = [
+          chat.title,
+          chat.model,
+          chat.topic || "",
+          chat.tags.join(" "),
+          chat.previewPrompt || "",
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(q);
+        if (searchScope === "prompts") {
+          return Boolean(body?.searchPromptText?.includes(q) || metaMatch);
+        }
+        if (searchScope === "replies") {
+          return Boolean(body?.searchReplyText?.includes(q) || metaMatch);
+        }
+        return Boolean(body?.searchText?.includes(q) || metaMatch);
+      })
+      .sort((a, b) =>
+        (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt),
+      )
+      .slice(0, 32);
+    return { folders: matchedFolders, chats: matchedChats };
+  }, [
+    searchQuery,
+    hasOpenTabs,
+    sortedFoldersList,
+    folders,
+    chats,
+    bodiesById,
+    searchScope,
+  ]);
+
   return (
     <div
       className="flex-1 min-h-0 h-full lg:h-dvh flex overflow-hidden"
@@ -3688,7 +3844,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         chats={chats}
         folders={folders}
         scope={displayScope}
-        isScopeActiveOnCanvas={!activeChat}
+        isScopeActiveOnCanvas={hasOpenTabs && !activeChat}
         width={prefs.sidebarWidth}
         isCollapsedDesktop={prefs.sidebarCollapsedDesktop}
         expandedFolders={prefs.expandedFolders}
@@ -3743,10 +3899,16 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               sidebarCollapsedDesktop: !p.sidebarCollapsedDesktop,
             }))
           }
-          mobileTitle={activeChat ? activeChat.title || "Untitled AI Chat" : scopeTitle}
+          mobileTitle={
+            !hasOpenTabs
+              ? "AI Vault"
+              : activeChat
+                ? activeChat.title || "Untitled AI Chat"
+                : scopeTitle
+          }
           onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
           onOpenSearch={() => setQuickSwitcherOpen(true)}
-          mobileCanGoBack={canGoBack || Boolean(activeChat)}
+          mobileCanGoBack={hasOpenTabs && (canGoBack || Boolean(activeChat))}
           onMobileGoBack={() => {
             if (canGoBack) {
               handleGoBack();
@@ -3905,6 +4067,235 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               </div>
             )}
           </div>
+        ) : !hasOpenTabs ? (
+          <EmptyTabsPickerPage
+            title="AI Vault"
+            subtitle={`${folders.length} ${
+              folders.length === 1 ? "folder" : "folders"
+            } · ${chats.length} ${chats.length === 1 ? "conversation" : "conversations"}`}
+            icon={<Brain className="w-5 h-5" />}
+            searchSlot={
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className="flex-1 min-w-[220px] h-11 pl-3 pr-1.5 rounded-xl border flex items-center gap-2"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  <Search
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search folders, titles, prompts, replies, code, tags..."
+                    className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm outline-none"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      aria-label="Clear search"
+                      className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <div
+                    className="h-4 w-px shrink-0"
+                    style={{ backgroundColor: "var(--border-subtle)" }}
+                  />
+                  <select
+                    value={searchScope}
+                    onChange={(e) =>
+                      setSearchScope(e.target.value as AiVaultSearchScope)
+                    }
+                    aria-label="Search scope"
+                    className="h-7 px-1.5 rounded text-xs font-medium bg-transparent outline-none cursor-pointer shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <option value="all">All text</option>
+                    <option value="prompts">Prompts</option>
+                    <option value="replies">Replies</option>
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setQuickSwitcherOpen(true)}
+                  title="Quick Switcher (Ctrl+K)"
+                  className="hidden md:inline-flex h-11 px-3 rounded-xl border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <kbd className="text-[11px] font-mono">⌘K</kbd>
+                </button>
+              </div>
+            }
+            isSearching={Boolean(searchQuery.trim())}
+            searchResultsContent={
+              <div className="space-y-5">
+                {pickerSearchResults.folders.length > 0 && (
+                  <section aria-label="Matching folders" className="space-y-2">
+                    <h2
+                      className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Folders ({pickerSearchResults.folders.length})
+                    </h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                      {pickerSearchResults.folders.map((f) => {
+                        const count =
+                          folderStatsById.get(f.id)?.recursiveCount ?? 0;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => {
+                              setSearchQuery("");
+                              handleSelectScope(
+                                { kind: "folder", folderId: f.id },
+                                { newTab: true, activate: true },
+                              );
+                            }}
+                            className="rounded-xl border p-3 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-center gap-2.5 min-w-0"
+                            style={{
+                              backgroundColor: "var(--bg-surface)",
+                              borderColor: "var(--border-subtle)",
+                            }}
+                          >
+                            <NotePageIcon
+                              icon={f.icon || "Folder"}
+                              className="w-4 h-4 shrink-0"
+                              style={{ color: "var(--accent)" }}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold truncate">
+                                {f.name}
+                              </div>
+                              <div
+                                className="text-[11px] font-mono tabular-nums"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {count} {count === 1 ? "chat" : "chats"}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                <section aria-label="Matching conversations" className="space-y-2">
+                  <h2
+                    className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Conversations ({pickerSearchResults.chats.length})
+                  </h2>
+                  {pickerSearchResults.chats.length === 0 ? (
+                    <div
+                      className="rounded-xl border border-dashed px-4 py-10 text-center text-xs"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      No conversations match &ldquo;{searchQuery.trim()}&rdquo;.
+                    </div>
+                  ) : (
+                    <div
+                      className="rounded-xl border overflow-hidden divide-y divide-[var(--border-subtle)]"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                    >
+                      {pickerSearchResults.chats.map((chat) => {
+                        const pInfo =
+                          AI_PLATFORM_META[chat.platform] ||
+                          AI_PLATFORM_META.other;
+                        const folderLabel = chat.folderId
+                          ? folderById.get(chat.folderId)?.name || "Folder"
+                          : "Unfiled";
+                        const snippet = extractSearchSnippet(
+                          bodiesById.get(chat.id),
+                          searchQuery,
+                          searchScope,
+                        );
+                        return (
+                          <button
+                            key={chat.id}
+                            type="button"
+                            onClick={() =>
+                              openChatTab(chat.id, {
+                                newTab: true,
+                                activate: true,
+                              })
+                            }
+                            className="w-full px-3.5 py-2.5 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: pInfo.dotColor }}
+                                />
+                                <span
+                                  className="text-xs font-semibold truncate"
+                                  style={{ color: "var(--text-primary)" }}
+                                >
+                                  {chat.title?.trim() || "Untitled AI Chat"}
+                                </span>
+                              </div>
+                              <span
+                                className="text-[11px] font-mono tabular-nums shrink-0"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {folderLabel} · {chat.turnCount}t ·{" "}
+                                {formatAiChatDate(
+                                  chat.chatDate || chat.createdAt,
+                                )}
+                              </span>
+                            </div>
+                            {snippet && (
+                              <p
+                                className="text-[11.5px] leading-relaxed line-clamp-2 pl-4.5"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                <HighlightedSnippet
+                                  text={snippet}
+                                  query={searchQuery}
+                                />
+                              </p>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
+            }
+            quickActions={emptyPickerQuickActions}
+            foldersSectionTitle="Folders"
+            folders={emptyPickerFolders}
+            foldersEmptyMessage="No folders yet. Create one to organize your AI conversations."
+            recentsSectionTitle="Recent Conversations"
+            recents={emptyPickerRecents}
+            recentsEmptyMessage="No AI conversations saved yet."
+          />
         ) : (
           <div
             className="relative flex-1 min-h-0 flex flex-col overflow-hidden"
@@ -5826,7 +6217,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           chats={chats}
           folders={folders}
           scope={displayScope}
-          isScopeActiveOnCanvas={!activeChat}
+          isScopeActiveOnCanvas={hasOpenTabs && !activeChat}
           expandedFolders={prefs.expandedFolders}
           onToggleExpandFolder={(folderId) =>
             updatePrefs((prev) => ({

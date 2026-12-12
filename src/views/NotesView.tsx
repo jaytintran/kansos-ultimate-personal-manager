@@ -80,6 +80,12 @@ import {
   type NewTabHubQuickAction,
 } from "../components/workspace/NewTabHubModal";
 import { MobileTreeDrawer } from "../components/workspace/MobileTreeDrawer";
+import {
+  EmptyTabsPickerPage,
+  type EmptyPickerFolderCard,
+  type EmptyPickerQuickAction,
+  type EmptyPickerRecentCard,
+} from "../components/workspace/EmptyTabsPickerPage";
 import type { SplitPickerCandidate } from "../components/workspace/SplitPanePicker";
 import {
   canTabGoBack,
@@ -1284,8 +1290,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
   );
 
   // Strict canvas-only active markers for left sidebar & mobile drawer
+  const hasOpenTabs = tabs.length > 0;
   const activeCanvasNoteId = activeTabNote ? activeTabNote.id : null;
-  const isScopeActiveOnCanvas = !activeTabNote;
+  const isScopeActiveOnCanvas = hasOpenTabs && !activeTabNote;
 
   const effectiveScope: NotesScope = useMemo(() => {
     if (activeDest?.kind === "scope") return activeDest.scope;
@@ -2193,7 +2200,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setSelectedNoteIds(new Set());
   });
   useBackHandler(
-    canGoBack || Boolean(drilledParentId) || Boolean(activeTabNote) || effectiveScope.kind !== "all",
+    hasOpenTabs &&
+      (canGoBack ||
+        Boolean(drilledParentId) ||
+        Boolean(activeTabNote) ||
+        effectiveScope.kind !== "all"),
     BACK_PRIORITY.SUBSCREEN,
     () => {
       if (canGoBack) {
@@ -4407,6 +4418,138 @@ export const NotesView: React.FC<NotesViewProps> = ({
       });
   }, [allNotes, notebookMap]);
 
+  const emptyPickerQuickActions = useMemo<EmptyPickerQuickAction[]>(
+    () => [
+      {
+        id: "picker-new-note",
+        label: "New Page",
+        description: "Start writing in a new tab",
+        icon: <Plus className="w-4 h-4" />,
+        accent: true,
+        onClick: () =>
+          handleCreateNoteDirect({
+            newTab: true,
+            notebookId: null,
+            parentId: null,
+          }),
+      },
+      {
+        id: "picker-template",
+        label: "From Template",
+        description: "Meeting, daily, or study",
+        icon: <LayoutTemplate className="w-4 h-4" />,
+        onClick: () => setTemplateModalOpen(true),
+      },
+      {
+        id: "picker-new-notebook",
+        label: "New Notebook",
+        description: "Create a folder collection",
+        icon: <FolderPlus className="w-4 h-4" />,
+        onClick: () =>
+          setNotebookModal({
+            mode: "create",
+            name: "",
+            icon: "BookOpen",
+            parentId: null,
+          }),
+      },
+      {
+        id: "picker-all-notes",
+        label: "All Notes",
+        description: `${nonTimelineNotes.length} pages`,
+        icon: <BookOpen className="w-4 h-4" />,
+        onClick: () =>
+          handleSelectScope({ kind: "all" }, { newTab: true, activate: true }),
+      },
+    ],
+    [handleCreateNoteDirect, nonTimelineNotes.length, handleSelectScope],
+  );
+
+  const emptyPickerFolders = useMemo<EmptyPickerFolderCard[]>(() => {
+    const cards: EmptyPickerFolderCard[] = [];
+    for (const sp of spaces) {
+      cards.push({
+        id: `space:${sp.id}`,
+        title: sp.name,
+        subtitle: "Space",
+        icon: (
+          <DynamicIcon
+            name={resolveSpaceOrNotebookIcon(sp.icon, "LayoutGrid")}
+            className="w-4 h-4"
+          />
+        ),
+        onClick: () =>
+          handleSelectScope(
+            { kind: "space", spaceId: sp.id },
+            { newTab: true, activate: true },
+          ),
+      });
+    }
+    for (const nb of notebooks) {
+      const count = notebookCounts.counts.get(nb.id) || 0;
+      const parentName = nb.parentId
+        ? notebookMap.get(nb.parentId)?.name
+        : undefined;
+      cards.push({
+        id: `nb:${nb.id}`,
+        title: nb.name,
+        subtitle: parentName,
+        meta: `${count} ${count === 1 ? "page" : "pages"}`,
+        icon: (
+          <DynamicIcon
+            name={resolveNotebookIconName(nb.icon)}
+            className="w-4 h-4"
+          />
+        ),
+        onClick: () =>
+          handleSelectScope(
+            { kind: "notebook", notebookId: nb.id },
+            { newTab: true, activate: true },
+          ),
+      });
+    }
+    return cards;
+  }, [spaces, notebooks, notebookCounts.counts, notebookMap, handleSelectScope]);
+
+  const emptyPickerRecents = useMemo<EmptyPickerRecentCard[]>(() => {
+    return [...allNotes]
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime(),
+      )
+      .slice(0, 12)
+      .map((n) => {
+        const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
+        const dateLabel = formatCompactDayHeading(
+          toLocalDateKey(n.updatedAt || n.createdAt),
+        );
+        return {
+          id: n.id,
+          title: n.title?.trim() || "Untitled Note",
+          subtitle: nb?.name || "Unfiled",
+          meta: dateLabel,
+          icon: n.icon ? (
+            <NotePageIcon
+              icon={n.icon}
+              className="w-4 h-4"
+              style={{ color: "var(--accent)" }}
+            />
+          ) : (
+            <FileText
+              className="w-4 h-4"
+              style={{ color: "var(--text-muted)" }}
+            />
+          ),
+          badge: n.pinned ? (
+            <Pin className="w-3 h-3 shrink-0" style={{ color: "var(--accent)" }} />
+          ) : undefined,
+          onClick: () =>
+            handleOpenNoteById(n.id, { newTab: true, activate: true }),
+        };
+      });
+  }, [allNotes, notebookMap, handleOpenNoteById]);
+
   return (
     <div className="h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden">
       {/* Desktop Resizable/Collapsible Left Sidebar */}
@@ -4484,15 +4627,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
           desktopSidebarCollapsed={sidebarCollapsedDesktop}
           onToggleDesktopSidebar={() => setSidebarCollapsedDesktop((c) => !c)}
           mobileTitle={
-            activeTabNote
-              ? activeTabNote.title?.trim() || "Untitled Note"
-              : drilledParentNote
-                ? drilledParentNote.title?.trim() || "Untitled Note"
-                : scopeTitle
+            !hasOpenTabs
+              ? "Notes"
+              : activeTabNote
+                ? activeTabNote.title?.trim() || "Untitled Note"
+                : drilledParentNote
+                  ? drilledParentNote.title?.trim() || "Untitled Note"
+                  : scopeTitle
           }
           onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
           onOpenSearch={() => setQuickSwitcherOpen(true)}
-          mobileCanGoBack={canGoBack || Boolean(drilledParentNote)}
+          mobileCanGoBack={hasOpenTabs && (canGoBack || Boolean(drilledParentNote))}
           onMobileGoBack={() => {
             if (canGoBack) {
               handleGoBack();
@@ -4666,6 +4811,55 @@ export const NotesView: React.FC<NotesViewProps> = ({
               onClearSearchHighlight={handleClearSearchHighlight}
             />
           )
+        ) : !hasOpenTabs ? (
+          <EmptyTabsPickerPage
+            title="Notes"
+            subtitle={`${notebooks.length} ${
+              notebooks.length === 1 ? "notebook" : "notebooks"
+            } · ${allNotes.length} ${allNotes.length === 1 ? "page" : "pages"}`}
+            icon={<BookOpen className="w-5 h-5" />}
+            searchSlot={
+              <button
+                type="button"
+                onClick={() => setQuickSwitcherOpen(true)}
+                className="w-full h-11 px-3.5 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors hover:bg-[var(--bg-surface-hover)] hover:border-[var(--border-strong)] cursor-pointer"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <Search
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <span
+                    className="text-xs sm:text-sm truncate"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Master Search: find exact words across pages, titles, notebooks...
+                  </span>
+                </span>
+                <kbd
+                  className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-mono shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-canvas)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  Ctrl+K
+                </kbd>
+              </button>
+            }
+            quickActions={emptyPickerQuickActions}
+            foldersSectionTitle="Notebooks & Spaces"
+            folders={emptyPickerFolders}
+            foldersEmptyMessage="No notebooks yet. Create a notebook to group related pages."
+            recentsSectionTitle="Recent Pages"
+            recents={emptyPickerRecents}
+            recentsEmptyMessage="No pages yet. Create a new page above to get started."
+          />
         ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Pinned Header + Search/Sort Toolbar */}
@@ -8604,7 +8798,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       </div>
 
       {/* Right Docked Connection Map (Tree & Anytype Graph — browser views only; active tabs use NotesReaderInspector) */}
-      {!activeTabNote && (
+      {hasOpenTabs && !activeTabNote && (
         <NotesConnectionMap
           allNotes={allNotes}
           notebooks={notebooks}

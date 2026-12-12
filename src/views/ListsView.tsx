@@ -75,6 +75,12 @@ import {
   type NewTabHubQuickAction,
 } from "../components/workspace/NewTabHubModal";
 import { MobileTreeDrawer } from "../components/workspace/MobileTreeDrawer";
+import {
+  EmptyTabsPickerPage,
+  type EmptyPickerFolderCard,
+  type EmptyPickerQuickAction,
+  type EmptyPickerRecentCard,
+} from "../components/workspace/EmptyTabsPickerPage";
 import type { SplitPickerCandidate } from "../components/workspace/SplitPanePicker";
 import {
   canTabGoBack,
@@ -1107,8 +1113,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
       ? activeLists.find((l) => l.id === scope.listId) || null
       : null;
   const linkedContextList = activeTabItem ? activeTabItemList : currentList;
+  const hasOpenTabs = tabs.length > 0;
   const scopeKey = getScopeStorageKey(scope);
-  const isScopeActiveOnCanvas = !activeTabItem;
+  const isScopeActiveOnCanvas = hasOpenTabs && !activeTabItem;
 
   useEffect(() => {
     setEditingHeaderListId(null);
@@ -2424,7 +2431,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setSelectedIds(new Set());
   });
   useBackHandler(
-    canGoBack || Boolean(activeTabItem),
+    hasOpenTabs && (canGoBack || Boolean(activeTabItem)),
     BACK_PRIORITY.SUBSCREEN,
     () => {
       if (canGoBack) {
@@ -3962,6 +3969,144 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [workspace.listItems, listById],
   );
 
+  const emptyPickerQuickActions = useMemo<EmptyPickerQuickAction[]>(
+    () => [
+      {
+        id: "lists-picker-new-item",
+        label: "New Item",
+        description: "Pick a list & add item",
+        icon: <Plus className="w-4 h-4" />,
+        accent: true,
+        onClick: () => setTargetListPickerOpen(true),
+      },
+      {
+        id: "lists-picker-new-list",
+        label: "New List",
+        description: "Create a list collection",
+        icon: <FolderPlus className="w-4 h-4" />,
+        onClick: openCreateListModal,
+      },
+      {
+        id: "lists-picker-inbox",
+        label: "All Inbox",
+        description: `${globalStatusCounts.inbox || 0} items`,
+        icon: <Inbox className="w-4 h-4" />,
+        onClick: () =>
+          handleSelectScope(
+            { kind: "smart", status: "inbox" },
+            { newTab: true, activate: true },
+          ),
+      },
+      {
+        id: "lists-picker-processing",
+        label: "In Progress",
+        description: `${globalStatusCounts.processing || 0} items`,
+        icon: <Clock className="w-4 h-4" />,
+        onClick: () =>
+          handleSelectScope(
+            { kind: "smart", status: "processing" },
+            { newTab: true, activate: true },
+          ),
+      },
+    ],
+    [globalStatusCounts.inbox, globalStatusCounts.processing, handleSelectScope],
+  );
+
+  const emptyPickerFolders = useMemo<EmptyPickerFolderCard[]>(() => {
+    return flattenedLists.map(({ list, depth }) => {
+      const count = listItemCountsByCollection.get(list.id) || 0;
+      const parentTitle =
+        depth > 0 && list.parentId
+          ? listById.get(list.parentId)?.title
+          : undefined;
+      return {
+        id: list.id,
+        title: list.title,
+        subtitle: parentTitle,
+        meta: `${count} ${count === 1 ? "item" : "items"}`,
+        accentColor: list.color || "#4f46e5",
+        icon: <CollectionIcon name={list.icon} className="w-4 h-4" />,
+        onClick: () => {
+          setSearch("");
+          handleSelectScope(
+            { kind: "list", listId: list.id },
+            { newTab: true, activate: true },
+          );
+        },
+      };
+    });
+  }, [flattenedLists, listItemCountsByCollection, listById, handleSelectScope]);
+
+  const emptyPickerRecents = useMemo<EmptyPickerRecentCard[]>(() => {
+    return [...workspace.listItems]
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime(),
+      )
+      .slice(0, 12)
+      .map((item) => {
+        const itemList = listById.get(item.listId);
+        const stMeta = STATUS_META[item.status] || STATUS_META.inbox;
+        const StIcon = stMeta.icon;
+        return {
+          id: item.id,
+          title: item.title?.trim() || "Untitled Item",
+          subtitle: itemList?.title || stMeta.label,
+          meta: stMeta.chipLabel,
+          icon: <StIcon className="w-4 h-4" style={{ color: stMeta.color }} />,
+          onClick: () =>
+            handleOpenItemTab(item.id, { newTab: true, activate: true }),
+        };
+      });
+  }, [workspace.listItems, listById, handleOpenItemTab]);
+
+  const pickerSearchResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q || hasOpenTabs) {
+      return { lists: [] as ListCollection[], items: [] as ListItem[] };
+    }
+    const matchedLists = flattenedLists
+      .filter(({ list }) => {
+        const ancestors = getListAncestors(list.id, listTreeIndex.byId)
+          .map((l) => l.title)
+          .join(" ")
+          .toLowerCase();
+        return list.title.toLowerCase().includes(q) || ancestors.includes(q);
+      })
+      .map(({ list }) => list);
+    const matchedItems = [...workspace.listItems]
+      .filter((item) => {
+        const listTitle = listById.get(item.listId)?.title.toLowerCase() || "";
+        const bodyHay =
+          listItemBodiesMap.get(item.id)?.searchText ??
+          (item.content ? item.content : item.contentPreview || "");
+        return (
+          item.title.toLowerCase().includes(q) ||
+          (item.subtitle || "").toLowerCase().includes(q) ||
+          (item.url || "").toLowerCase().includes(q) ||
+          bodyHay.toLowerCase().includes(q) ||
+          listTitle.includes(q) ||
+          (item.tags || []).some((t) => t.toLowerCase().includes(q))
+        );
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime(),
+      )
+      .slice(0, 32);
+    return { lists: matchedLists, items: matchedItems };
+  }, [
+    search,
+    hasOpenTabs,
+    flattenedLists,
+    listTreeIndex.byId,
+    workspace.listItems,
+    listById,
+    listItemBodiesMap,
+  ]);
+
   const renderInlineSublistsSection = () => {
     if (!currentList || !effectiveHasSublists) return null;
     const isFiltering = sublistFilter !== "all";
@@ -4219,9 +4364,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
           }))
         }
         mobileTitle={
-          activeTabItem
-            ? activeTabItem.title?.trim() || "Untitled Item"
-            : listsScopeTitle
+          !hasOpenTabs
+            ? "Lists"
+            : activeTabItem
+              ? activeTabItem.title?.trim() || "Untitled Item"
+              : listsScopeTitle
         }
         onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
         onOpenSearch={() => setQuickSwitcherOpen(true)}
@@ -4251,7 +4398,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       />
 
       {/* ================= PINNED TWO-TIER TOP CHROME + STICKY COMPOSER ================= */}
-      {!activeTabItem && (
+      {hasOpenTabs && !activeTabItem && (
         <div className="shrink-0 relative z-20">
           {/* Tier 1: Title Bar + Canvas Sub-Tabs + Inspector + Overflow */}
           <header
@@ -5872,6 +6019,202 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </aside>
           )}
         </div>
+      ) : !hasOpenTabs ? (
+        <EmptyTabsPickerPage
+          title="Lists"
+          subtitle={`${activeLists.length} ${
+            activeLists.length === 1 ? "list" : "lists"
+          } · ${workspace.listItems.length} ${
+            workspace.listItems.length === 1 ? "item" : "items"
+          }`}
+          icon={<ListIcon className="w-5 h-5" />}
+          searchSlot={
+            <div
+              className="flex items-center gap-2 h-11 px-3 rounded-xl border w-full"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <Search
+                className="w-4 h-4 shrink-0"
+                style={{ color: "var(--accent)" }}
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter items, tags, URLs, or lists..."
+                className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm outline-none"
+                style={{ color: "var(--text-primary)" }}
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear search"
+                  className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setQuickSwitcherOpen(true)}
+                title="Open Quick Switcher (Ctrl+K)"
+                className="hidden sm:inline-flex h-6 px-2 rounded border text-[11px] font-mono items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: "var(--bg-canvas)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <span>Ctrl+K</span>
+              </button>
+            </div>
+          }
+          isSearching={Boolean(search.trim())}
+          searchResultsContent={
+            <div className="space-y-5">
+              {pickerSearchResults.lists.length > 0 && (
+                <section aria-label="Matching lists" className="space-y-2">
+                  <h2
+                    className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Lists ({pickerSearchResults.lists.length})
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                    {pickerSearchResults.lists.map((list) => {
+                      const count = listItemCountsByCollection.get(list.id) || 0;
+                      return (
+                        <button
+                          key={list.id}
+                          type="button"
+                          onClick={() => {
+                            setSearch("");
+                            handleSelectScope(
+                              { kind: "list", listId: list.id },
+                              { newTab: true, activate: true },
+                            );
+                          }}
+                          className="rounded-xl border p-3 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-center gap-2.5 min-w-0"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <CollectionIcon
+                            name={list.icon}
+                            className="w-4 h-4 shrink-0"
+                            style={{ color: list.color || "#4f46e5" }}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold truncate">
+                              {list.title}
+                            </div>
+                            <div
+                              className="text-[11px] font-mono tabular-nums"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {count} {count === 1 ? "item" : "items"}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              <section aria-label="Matching items" className="space-y-2">
+                <h2
+                  className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Items ({pickerSearchResults.items.length})
+                </h2>
+                {pickerSearchResults.items.length === 0 ? (
+                  <div
+                    className="rounded-xl border border-dashed px-4 py-10 text-center text-xs"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    No items match &ldquo;{search.trim()}&rdquo;.
+                  </div>
+                ) : (
+                  <div
+                    className="rounded-xl border overflow-hidden divide-y divide-[var(--border-subtle)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {pickerSearchResults.items.map((item) => {
+                      const itemList = listById.get(item.listId);
+                      const stMeta =
+                        STATUS_META[item.status] || STATUS_META.inbox;
+                      const StIcon = stMeta.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() =>
+                            handleOpenItemTab(item.id, {
+                              newTab: true,
+                              activate: true,
+                            })
+                          }
+                          className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors min-w-0"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <StIcon
+                              className="w-4 h-4 shrink-0"
+                              style={{ color: stMeta.color }}
+                            />
+                            <div className="min-w-0">
+                              <div
+                                className="text-xs font-medium truncate"
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {item.title?.trim() || "Untitled Item"}
+                              </div>
+                              {(item.subtitle || item.url) && (
+                                <div
+                                  className="text-[11px] truncate"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {item.subtitle || item.url}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <span
+                            className="text-[11px] font-mono shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {itemList?.title || stMeta.chipLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          }
+          quickActions={emptyPickerQuickActions}
+          foldersSectionTitle="Lists & Sublists"
+          folders={emptyPickerFolders}
+          foldersEmptyMessage="No lists yet. Create a list to organize items, links, or projects."
+          recentsSectionTitle="Recent Items"
+          recents={emptyPickerRecents}
+          recentsEmptyMessage="No list items yet."
+        />
       ) : !currentList && !isSmartScope ? (
         <div className="flex-1 flex items-center justify-center p-6">
           <div
