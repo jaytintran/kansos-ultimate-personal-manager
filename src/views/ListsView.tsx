@@ -4177,12 +4177,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
             },
           }))
         }
-        onCollapseDesktop={() =>
-          setLocalState((prev) => ({
-            ...prev,
-            sidebarCollapsedDesktop: true,
-          }))
-        }
         onSidebarWidthChange={(w) =>
           setLocalState((prev) => ({ ...prev, sidebarWidth: w }))
         }

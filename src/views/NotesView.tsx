@@ -4423,7 +4423,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
         openTabIds={openTabIds}
         sidebarWidth={sidebarWidth}
         isCollapsedDesktop={sidebarCollapsedDesktop}
-        onCollapseDesktop={() => setSidebarCollapsedDesktop(true)}
         onSidebarWidthChange={setSidebarWidth}
         onSelectScope={handleSelectScope}
         onOpenNote={handleOpenNoteById}

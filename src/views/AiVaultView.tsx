@@ -25,6 +25,7 @@ import {
   MoreHorizontal,
   Plus,
   Search,
+  Settings2,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -3701,7 +3702,6 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           }))
         }
         onWidthChange={(w) => updatePrefs({ sidebarWidth: w })}
-        onCollapseDesktop={() => updatePrefs({ sidebarCollapsedDesktop: true })}
         onSelectScope={handleSelectScope}
         onCreateFolder={(parentId) =>
           setFolderModal({
@@ -5777,6 +5777,49 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         onClose={() => setMobileTreeDrawerOpen(false)}
         title="AI Vault Workspace"
         subtitle={`${folders.length} folders · ${chats.length} chats`}
+        headerActions={
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileTreeDrawerOpen(false);
+                setGlobalDisplayOpen(true);
+              }}
+              title="Global Reader Display settings"
+              aria-label="Global Reader Display settings"
+              className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Settings2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileTreeDrawerOpen(false);
+                openImportModal({ mode: "paste" });
+              }}
+              title="Import Markdown / JSON transcript"
+              aria-label="Import transcript"
+              className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Upload className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileTreeDrawerOpen(false);
+                void handleCreateBlankChat();
+              }}
+              title="New blank AI thread"
+              aria-label="New AI thread"
+              className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+        }
       >
         <AiVaultWorkspaceTree
           isMobile

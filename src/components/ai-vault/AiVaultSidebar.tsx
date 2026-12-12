@@ -7,7 +7,6 @@ import {
   Hash,
   Inbox,
   Layers,
-  PanelLeftClose,
   Pencil,
   Plus,
   Settings2,
@@ -82,7 +81,6 @@ interface AiVaultSidebarProps extends AiVaultWorkspaceTreeProps {
   width: number;
   isCollapsedDesktop: boolean;
   onWidthChange: (width: number) => void;
-  onCollapseDesktop: () => void;
 }
 
 const FOLDER_DRAG_MIME = "application/x-kanso-ai-folder-id";
@@ -118,7 +116,6 @@ function hasDraggedChats(dt: DataTransfer): boolean {
 export const AiVaultWorkspaceTree: React.FC<
   AiVaultWorkspaceTreeProps & {
     isMobile?: boolean;
-    onCollapseDesktop?: () => void;
   }
 > = ({
   chats,
@@ -127,7 +124,6 @@ export const AiVaultWorkspaceTree: React.FC<
   isScopeActiveOnCanvas = true,
   expandedFolders: expandedFoldersProp,
   onToggleExpandFolder,
-  onCollapseDesktop,
   onSelectScope,
   onCreateFolder,
   onEditFolder,
@@ -502,68 +498,60 @@ export const AiVaultWorkspaceTree: React.FC<
   return (
     <div
       className="h-full flex flex-col select-none"
-      style={{ backgroundColor: "var(--bg-sidebar)" }}
+      style={isMobile ? undefined : { backgroundColor: "var(--bg-sidebar)" }}
     >
-      {/* Header */}
-      <div
-        className="h-12 px-3 flex items-center justify-between gap-1.5 border-b shrink-0"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <span className="text-xs font-semibold tracking-tight truncate pl-0.5">
-          AI Vault
-        </span>
-        <div className="flex items-center gap-0.5 shrink-0">
-          {onOpenDisplaySettings && (
-            <button
-              type="button"
-              onClick={onOpenDisplaySettings}
-              title="Global Reader Display settings"
-              aria-label="Global Reader Display settings"
-              className="h-8 w-8 lg:h-7 lg:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <Settings2 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onOpenImport && (
-            <button
-              type="button"
-              onClick={onOpenImport}
-              title="Import Markdown / JSON transcript"
-              aria-label="Import transcript"
-              className="h-8 w-8 lg:h-7 lg:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <Upload className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onNewChat && (
-            <button
-              type="button"
-              onClick={onNewChat}
-              title="New blank AI thread"
-              aria-label="New AI thread"
-              className="h-8 lg:h-7 px-2 lg:px-1.5 flex items-center gap-1 rounded-md text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-              style={{ color: "var(--accent)" }}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New</span>
-            </button>
-          )}
-          {!isMobile && onCollapseDesktop && (
-            <button
-              type="button"
-              onClick={onCollapseDesktop}
-              title="Collapse sidebar"
-              aria-label="Collapse AI Vault sidebar"
-              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <PanelLeftClose className="w-3.5 h-3.5" />
-            </button>
-          )}
+      {/* Desktop Header */}
+      {!isMobile && (
+        <div
+          className="h-9 px-3 flex items-center justify-between gap-2 border-b shrink-0"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <span
+            className="text-xs font-semibold tracking-wide uppercase truncate"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Workspace
+          </span>
+          <div className="flex items-center gap-0.5 shrink-0">
+            {onOpenDisplaySettings && (
+              <button
+                type="button"
+                onClick={onOpenDisplaySettings}
+                title="Global Reader Display settings"
+                aria-label="Global Reader Display settings"
+                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onOpenImport && (
+              <button
+                type="button"
+                onClick={onOpenImport}
+                title="Import Markdown / JSON transcript"
+                aria-label="Import transcript"
+                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <Upload className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onNewChat && (
+              <button
+                type="button"
+                onClick={onNewChat}
+                title="New blank AI thread"
+                aria-label="New AI thread"
+                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Scrollable Sections */}
       <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2.5 space-y-4">
@@ -1030,7 +1018,6 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   width,
   isCollapsedDesktop,
   onWidthChange,
-  onCollapseDesktop,
   ...treeProps
 }) => {
   const resizingRef = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -1070,7 +1057,6 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
         <AiVaultWorkspaceTree
           {...treeProps}
           isMobile={false}
-          onCollapseDesktop={onCollapseDesktop}
         />
       </div>
       <div

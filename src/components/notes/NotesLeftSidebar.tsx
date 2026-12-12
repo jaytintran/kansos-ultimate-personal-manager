@@ -17,7 +17,6 @@ import {
   Library,
   ListChecks,
   MoreVertical,
-  PanelLeftClose,
   Pencil,
   Pin,
   Plus,
@@ -145,7 +144,6 @@ export interface NotesWorkspaceTreeProps {
 interface NotesLeftSidebarProps extends NotesWorkspaceTreeProps {
   sidebarWidth: number;
   isCollapsedDesktop: boolean;
-  onCollapseDesktop: () => void;
   onSidebarWidthChange: (width: number) => void;
 }
 
@@ -2581,7 +2579,6 @@ export const NotesWorkspaceTab = NotesWorkspaceTree;
 export const NotesLeftSidebar: React.FC<NotesLeftSidebarProps> = ({
   sidebarWidth,
   isCollapsedDesktop,
-  onCollapseDesktop,
   onSidebarWidthChange,
   ...treeProps
 }) => {
@@ -2617,22 +2614,22 @@ export const NotesLeftSidebar: React.FC<NotesLeftSidebarProps> = ({
         className="relative h-full flex flex-col border-r shrink-0 select-none"
         style={{
           width: sidebarWidth,
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-sidebar)",
           borderColor: "var(--border-subtle)",
         }}
       >
         {/* Sidebar Top Bar */}
         <div
-          className="h-12 px-3 flex items-center justify-between gap-2 border-b shrink-0"
+          className="h-9 px-3 flex items-center justify-between gap-2 border-b shrink-0"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <span
-            className="text-xs font-semibold tracking-wide uppercase"
+            className="text-xs font-semibold tracking-wide uppercase truncate"
             style={{ color: "var(--text-muted)" }}
           >
             Workspace
           </span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5 shrink-0">
             {treeProps.onOpenGlobalDisplay && (
               <button
                 type="button"
@@ -2674,16 +2671,6 @@ export const NotesLeftSidebar: React.FC<NotesLeftSidebarProps> = ({
               style={{ color: "var(--text-secondary)" }}
             >
               <Plus className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onCollapseDesktop}
-              title="Collapse sidebar"
-              aria-label="Collapse notes sidebar"
-              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <PanelLeftClose className="w-4 h-4" />
             </button>
           </div>
         </div>
