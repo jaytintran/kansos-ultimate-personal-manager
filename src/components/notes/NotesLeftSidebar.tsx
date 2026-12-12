@@ -41,7 +41,6 @@ import {
 } from "../../lib/noteSpaceUtils";
 import { isVisibleOnTimeline } from "../../utils/date";
 import type { Entry, NoteNotebook, NoteSpace } from "../../types";
-import { makeNotebookTabKey, makeSpaceTabKey } from "./NotesTabStrip";
 import { SidebarNotebookRow, SidebarPageRow } from "./NotesSidebarRows";
 
 export const DEFAULT_NOTES_SIDEBAR_WIDTH = 252;
@@ -245,14 +244,14 @@ const NotesWorkspaceTreeBody: React.FC<
   scope,
   isScopeActiveOnCanvas,
   activeCanvasNoteId,
-  pinnedScopeKeys = [],
+  pinnedScopeKeys: _pinnedScopeKeys = [],
   openTabIds = [],
-  previewTabKey = null,
+  previewTabKey: _previewTabKey = null,
   onSelectScope,
   onOpenNote,
   onOpenQuickSwitcher,
-  onPinScopeTab,
-  onUnpinScopeTab,
+  onPinScopeTab: _onPinScopeTab,
+  onUnpinScopeTab: _onUnpinScopeTab,
   onCreateNote,
   onOpenTemplateModal,
   onRenameNote,
@@ -360,10 +359,6 @@ const NotesWorkspaceTreeBody: React.FC<
     return raw;
   }, [allNotes]);
 
-  const pinnedScopeKeySet = useMemo(
-    () => new Set(pinnedScopeKeys),
-    [pinnedScopeKeys],
-  );
   const openTabIdSet = useMemo(() => new Set(openTabIds), [openTabIds]);
 
   const spaceMatchedCountMap = useMemo(() => {
@@ -400,7 +395,6 @@ const NotesWorkspaceTreeBody: React.FC<
     onReorderNotebook,
     onOpenNote,
     onSelectScope,
-    onPinScopeTab,
     onCreateNote,
   });
   callbacksRef.current = {
@@ -413,7 +407,6 @@ const NotesWorkspaceTreeBody: React.FC<
     onReorderNotebook,
     onOpenNote,
     onSelectScope,
-    onPinScopeTab,
     onCreateNote,
   };
 
@@ -724,14 +717,13 @@ const NotesWorkspaceTreeBody: React.FC<
     (noteId: string, newTab: boolean) => {
       callbacksRef.current.onOpenNote(noteId, {
         newTab,
-        preview: !isTab && !newTab,
       });
     },
-    [isTab],
+    [],
   );
 
   const handleOpenNoteDoubleClick = useCallback((noteId: string) => {
-    callbacksRef.current.onOpenNote(noteId, { preview: false });
+    callbacksRef.current.onOpenNote(noteId, { newTab: false });
   }, []);
 
   const handleOpenMobilePageMenu = useCallback(
@@ -905,14 +897,17 @@ const NotesWorkspaceTreeBody: React.FC<
   }, []);
 
   const handleSelectNotebookClick = useCallback(
-    (nbId: string, _modKey: boolean) => {
-      callbacksRef.current.onSelectScope({ kind: "notebook", notebookId: nbId });
+    (nbId: string, modKey: boolean) => {
+      callbacksRef.current.onSelectScope(
+        { kind: "notebook", notebookId: nbId },
+        { newTab: modKey },
+      );
     },
     [],
   );
 
   const handleSelectNotebookDoubleClick = useCallback((_nbId: string) => {
-    // Double-clicking a notebook does not pin or create a tab
+    // Double-clicking a notebook does not alter selection behavior
   }, []);
 
   const handleCreateNoteInNotebook = useCallback(
@@ -971,7 +966,7 @@ const NotesWorkspaceTreeBody: React.FC<
           isExpanded={isExpanded}
           isActiveOnCanvas={isActiveOnCanvas}
           isOpenTab={isOpenTab}
-          isPreview={previewTabKey === note.id && !isOpenTab}
+          isPreview={false}
           dropMode={pageDropTarget?.id === note.id ? pageDropTarget.mode : null}
           isRenaming={isRenaming}
           renamingTitle={isRenaming ? renamingNoteTitle : ""}
@@ -1028,7 +1023,6 @@ const NotesWorkspaceTreeBody: React.FC<
       isScopeActiveOnCanvas &&
       scope.kind === "notebook" &&
       scope.notebookId === nb.id;
-    const isPinnedTab = pinnedScopeKeySet.has(makeNotebookTabKey(nb.id));
     const allChildNotebooks = notebookChildrenMap.get(nb.id) ?? [];
     const childNotebooks = visibleSearchNotebookIds
       ? allChildNotebooks.filter((c) => visibleSearchNotebookIds.has(c.id))
@@ -1054,7 +1048,7 @@ const NotesWorkspaceTreeBody: React.FC<
           hasBranch={hasBranch}
           isNbExpanded={isNbExpanded}
           isActiveOnCanvas={isActiveOnCanvas}
-          isPinnedTab={isPinnedTab}
+          isPinnedTab={false}
           isPreview={false}
           isDropHover={dropHighlightKey === `nb:${nb.id}`}
           dropMode={nbDropTarget?.id === nb.id ? nbDropTarget.mode : null}
@@ -1324,7 +1318,18 @@ const NotesWorkspaceTreeBody: React.FC<
                       <button
                         key={item.kind}
                         type="button"
-                        onClick={() => onSelectScope({ kind: item.kind })}
+                        onClick={(e) =>
+                          onSelectScope(
+                            { kind: item.kind },
+                            { newTab: e.ctrlKey || e.metaKey },
+                          )
+                        }
+                        onAuxClick={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            onSelectScope({ kind: item.kind }, { newTab: true });
+                          }
+                        }}
                         onDragOver={(e) => {
                           if (!("isDropUnfiled" in item)) return;
                           if (!hasDraggedNoteType(e.dataTransfer.types)) return;
@@ -1436,8 +1441,6 @@ const NotesWorkspaceTreeBody: React.FC<
                         isScopeActiveOnCanvas &&
                         scope.kind === "space" &&
                         scope.spaceId === sp.id;
-                      const tabKey = makeSpaceTabKey(sp.id);
-                      const isPinnedTab = pinnedScopeKeySet.has(tabKey);
                       const count = spaceMatchedCountMap.get(sp.id) ?? 0;
                       const dropKey = `space:${sp.id}`;
                       const isItemDropHover = dropHighlightKey === dropKey;
@@ -1569,13 +1572,28 @@ const NotesWorkspaceTreeBody: React.FC<
                               y: e.clientY,
                             });
                           }}
-                          onClick={() =>
-                            onSelectScope({ kind: "space", spaceId: sp.id })
+                          onClick={(e) =>
+                            onSelectScope(
+                              { kind: "space", spaceId: sp.id },
+                              { newTab: e.ctrlKey || e.metaKey },
+                            )
                           }
+                          onAuxClick={(e) => {
+                            if (e.button === 1) {
+                              e.preventDefault();
+                              onSelectScope(
+                                { kind: "space", spaceId: sp.id },
+                                { newTab: true },
+                              );
+                            }
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
                               e.preventDefault();
-                              onSelectScope({ kind: "space", spaceId: sp.id });
+                              onSelectScope(
+                                { kind: "space", spaceId: sp.id },
+                                { newTab: e.ctrlKey || e.metaKey },
+                              );
                             }
                           }}
                           title={sp.description || sp.name}
@@ -1635,50 +1653,21 @@ const NotesWorkspaceTreeBody: React.FC<
                           </span>
 
                           <span className="flex items-center gap-1 shrink-0">
-                            {!isTab && (
+                            {!isTab && onEditSpace && (
                               <span className="hidden lg:inline-flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                                {onPinScopeTab && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      if (isPinnedTab) {
-                                        onUnpinScopeTab?.(tabKey);
-                                      } else {
-                                        onPinScopeTab(tabKey);
-                                      }
-                                    }}
-                                    title={isPinnedTab ? "Unpin tab" : "Pin tab"}
-                                    aria-label={
-                                      isPinnedTab
-                                        ? `Unpin ${sp.name}`
-                                        : `Pin ${sp.name}`
-                                    }
-                                    className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                    style={{
-                                      color: isPinnedTab
-                                        ? "var(--accent)"
-                                        : "var(--text-muted)",
-                                    }}
-                                  >
-                                    <Pin className="w-3 h-3" />
-                                  </button>
-                                )}
-                                {onEditSpace && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onEditSpace(sp);
-                                    }}
-                                    title="Edit space"
-                                    aria-label={`Edit ${sp.name}`}
-                                    className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                                    style={{ color: "var(--text-muted)" }}
-                                  >
-                                    <Pencil className="w-3 h-3" />
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onEditSpace(sp);
+                                  }}
+                                  title="Edit space"
+                                  aria-label={`Edit ${sp.name}`}
+                                  className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
                               </span>
                             )}
                             {isTab && (
@@ -1924,7 +1913,12 @@ const NotesWorkspaceTreeBody: React.FC<
       >
         <button
           type="button"
-          onClick={() => onSelectScope({ kind: "archive" })}
+          onClick={(e) =>
+            onSelectScope(
+              { kind: "archive" },
+              { newTab: e.ctrlKey || e.metaKey },
+            )
+          }
           title="Archive"
           className={`w-full flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] rounded-lg ${
             isTab
@@ -2181,33 +2175,19 @@ const NotesWorkspaceTreeBody: React.FC<
               </>
             ) : rowContextMenu.kind === "space" ? (
               <>
-                {onPinScopeTab && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = rowContextMenu.space;
-                      const tabKey = makeSpaceTabKey(target.id);
-                      const isPinned = pinnedScopeKeySet.has(tabKey);
-                      setRowContextMenu(null);
-                      if (isPinned) {
-                        onUnpinScopeTab?.(tabKey);
-                      } else {
-                        onPinScopeTab(tabKey);
-                      }
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Pin className="w-3.5 h-3.5 opacity-75" />
-                    <span>
-                      {pinnedScopeKeySet.has(
-                        makeSpaceTabKey(rowContextMenu.space.id),
-                      )
-                        ? "Unpin Tab"
-                        : "Pin Tab"}
-                    </span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = rowContextMenu.space;
+                    setRowContextMenu(null);
+                    onSelectScope({ kind: "space", spaceId: target.id }, { newTab: true });
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                  <span>Open in New Tab</span>
+                </button>
                 {onEditSpace && (
                   <button
                     type="button"
@@ -2241,33 +2221,19 @@ const NotesWorkspaceTreeBody: React.FC<
               </>
             ) : (
               <>
-                {onPinScopeTab && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = rowContextMenu.notebook;
-                      const tabKey = makeNotebookTabKey(target.id);
-                      const isPinned = pinnedScopeKeySet.has(tabKey);
-                      setRowContextMenu(null);
-                      if (isPinned) {
-                        onUnpinScopeTab?.(tabKey);
-                      } else {
-                        onPinScopeTab(tabKey);
-                      }
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <Pin className="w-3.5 h-3.5 opacity-75" />
-                    <span>
-                      {pinnedScopeKeySet.has(
-                        makeNotebookTabKey(rowContextMenu.notebook.id),
-                      )
-                        ? "Unpin Tab"
-                        : "Pin Tab"}
-                    </span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = rowContextMenu.notebook;
+                    setRowContextMenu(null);
+                    onSelectScope({ kind: "notebook", notebookId: target.id }, { newTab: true });
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                  <span>Open in New Tab</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -2478,34 +2444,20 @@ const NotesWorkspaceTreeBody: React.FC<
                 </>
               ) : mobileActionMenu.kind === "space" ? (
                 <>
-                  {onPinScopeTab && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        const target = mobileActionMenu.space;
-                        const tabKey = makeSpaceTabKey(target.id);
-                        const isPinned = pinnedScopeKeySet.has(tabKey);
-                        setMobileActionMenu(null);
-                        if (isPinned) {
-                          onUnpinScopeTab?.(tabKey);
-                        } else {
-                          onPinScopeTab(tabKey);
-                        }
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <Pin className="w-3.5 h-3.5 opacity-75" />
-                      <span>
-                        {pinnedScopeKeySet.has(
-                          makeSpaceTabKey(mobileActionMenu.space.id),
-                        )
-                          ? "Unpin Tab"
-                          : "Pin Tab"}
-                      </span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = mobileActionMenu.space;
+                      setMobileActionMenu(null);
+                      onSelectScope({ kind: "space", spaceId: target.id }, { newTab: true });
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                    <span>Open in New Tab</span>
+                  </button>
                   {onEditSpace && (
                     <button
                       type="button"
@@ -2618,99 +2570,13 @@ const NotesWorkspaceTreeBody: React.FC<
   );
 };
 
-export const NotesWorkspaceTab: React.FC<NotesWorkspaceTreeProps> = (props) => {
-  const {
-    scope,
-    onCreateNote,
-    onOpenTemplateModal,
-    onOpenGlobalDisplay,
-    onCreateNotebook,
-  } = props;
+export const NotesWorkspaceTree: React.FC<
+  NotesWorkspaceTreeProps & { variant?: "sidebar" | "tab" }
+> = ({ variant = "tab", ...props }) => (
+  <NotesWorkspaceTreeBody {...props} variant={variant} />
+);
 
-  return (
-    <div
-      className="lg:hidden flex-1 min-h-0 flex flex-col overflow-hidden"
-      style={{ backgroundColor: "var(--bg-canvas)" }}
-    >
-      {/* Pinned Workspace Tab Header */}
-      <header
-        className="shrink-0 relative z-20 px-4 sm:px-6 pt-4 pb-3 border-b bg-[var(--bg-canvas)] flex items-center justify-between gap-3"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <h1 className="font-display text-lg font-semibold tracking-tight leading-tight">
-          Workspace
-        </h1>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {onOpenGlobalDisplay && (
-            <button
-              type="button"
-              onClick={onOpenGlobalDisplay}
-              title="Global page display"
-              aria-label="Global page display"
-              className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {onOpenTemplateModal && (
-            <button
-              type="button"
-              onClick={() => onOpenTemplateModal()}
-              title="New note from template"
-              aria-label="New note from template"
-              className="h-8 w-8 rounded-lg border flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <LayoutTemplate className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onCreateNotebook(null)}
-            className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Notebook</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onCreateNote({
-                notebookId: scope.kind === "notebook" ? scope.notebookId : null,
-                parentId: null,
-              })
-            }
-            className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            style={{
-              backgroundColor: "var(--accent)",
-              color: "var(--accent-fg)",
-            }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Note</span>
-          </button>
-        </div>
-      </header>
-
-      <NotesWorkspaceTreeBody {...props} variant="tab" />
-    </div>
-  );
-};
+export const NotesWorkspaceTab = NotesWorkspaceTree;
 
 export const NotesLeftSidebar: React.FC<NotesLeftSidebarProps> = ({
   sidebarWidth,

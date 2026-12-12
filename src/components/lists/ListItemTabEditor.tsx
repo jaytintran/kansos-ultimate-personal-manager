@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor } from "@tiptap/react";
 import {
-  ArrowLeft,
-  ArrowRight,
   ArrowUpRight,
   Bookmark,
   BookOpen,
@@ -17,7 +15,6 @@ import {
   Link2,
   ListChecks,
   Loader2,
-  PanelLeftOpen,
   PanelRight,
   PanelTop,
   Play,
@@ -27,6 +24,10 @@ import {
   Type,
   X,
 } from "lucide-react";
+import {
+  SplitPanePicker,
+  type SplitPickerCandidate,
+} from "../workspace/SplitPanePicker";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useListItemContent } from "../../lib/bodyStore";
@@ -178,19 +179,14 @@ function buildMetaSnapshot(src: {
 interface ListItemTabEditorProps {
   item: ListItem;
   lists: ListCollection[];
-  sidebarCollapsedDesktop: boolean;
   linkedPaneOpenDesktop: boolean;
   isSplitView?: boolean;
   isSecondaryPane?: boolean;
-  canSplit?: boolean;
-  canGoBack?: boolean;
-  canGoForward?: boolean;
-  onGoBack?: () => void;
-  onGoForward?: () => void;
+  splitPickerOpenTabs?: SplitPickerCandidate[];
+  splitPickerWorkspaceItems?: SplitPickerCandidate[];
+  onSelectSplitTarget?: (targetItemId: string) => void;
   onOpenQuickSwitcher?: () => void;
-  onToggleSplit?: () => void;
   onCloseSplitPane?: () => void;
-  onExpandDesktopSidebar: () => void;
   onToggleDesktopLinkedPane: () => void;
   onSelectParentListHome: (listId: string) => void;
   playLaunchRequest?: { itemId: string; nonce: number } | null;
@@ -202,19 +198,14 @@ interface ListItemTabEditorProps {
 export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
   item,
   lists,
-  sidebarCollapsedDesktop,
   linkedPaneOpenDesktop,
   isSplitView = false,
   isSecondaryPane = false,
-  canSplit = false,
-  canGoBack = false,
-  canGoForward = false,
-  onGoBack,
-  onGoForward,
+  splitPickerOpenTabs = [],
+  splitPickerWorkspaceItems = [],
+  onSelectSplitTarget,
   onOpenQuickSwitcher,
-  onToggleSplit,
   onCloseSplitPane,
-  onExpandDesktopSidebar,
   onToggleDesktopLinkedPane,
   onSelectParentListHome,
   playLaunchRequest,
@@ -744,53 +735,9 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
         }}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          {!isSecondaryPane && sidebarCollapsedDesktop && (
-            <button
-              type="button"
-              onClick={onExpandDesktopSidebar}
-              title="Show lists sidebar"
-              aria-label="Show lists sidebar"
-              className="hidden lg:flex h-7 w-7 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <PanelLeftOpen className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {!isSecondaryPane && (onGoBack || onGoForward) && (
-            <div className="flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                onClick={onGoBack}
-                disabled={!canGoBack}
-                title="Back"
-                aria-label="Go back"
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onGoForward}
-                disabled={!canGoForward}
-                title="Forward"
-                aria-label="Go forward"
-                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <ArrowRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              </button>
-            </div>
-          )}
-
           <nav
             aria-label="List item breadcrumb"
-            className="flex items-center gap-1.5 text-xs min-w-0 overflow-hidden"
+            className="flex-1 min-w-0 overflow-x-auto no-scrollbar touch-pan-x whitespace-nowrap flex items-center gap-1.5 text-xs"
             style={{ color: "var(--text-muted)" }}
           >
             {ancestorChain.map((anc) => (
@@ -801,7 +748,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     flushSave();
                     onSelectParentListHome(anc.id);
                   }}
-                  className="inline-flex items-center gap-1.5 max-w-[140px] hover:underline cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 hover:underline cursor-pointer shrink-0 whitespace-nowrap"
                   style={{ color: "var(--text-secondary)" }}
                   title={`Go to ${anc.title}`}
                 >
@@ -810,13 +757,13 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     className="w-3.5 h-3.5 shrink-0"
                     style={{ color: anc.color || "#4f46e5" }}
                   />
-                  <span className="truncate">{anc.title}</span>
+                  <span>{anc.title}</span>
                 </button>
                 <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
               </React.Fragment>
             ))}
             <span
-              className="truncate font-medium"
+              className="font-medium shrink-0 whitespace-nowrap"
               style={{ color: "var(--text-primary)" }}
             >
               {title.trim() || "Untitled Item"}
@@ -962,29 +909,20 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             </button>
           )}
 
-          {!isSecondaryPane && canSplit && onToggleSplit && (
-            <button
-              type="button"
-              onClick={onToggleSplit}
-              title={isSplitView ? "Close Split View" : "Compare in Split View"}
-              aria-label="Toggle Split View"
-              aria-pressed={isSplitView}
-              className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors cursor-pointer mr-0.5"
-              style={{
-                backgroundColor: isSplitView
-                  ? "var(--accent-soft)"
-                  : "var(--bg-surface)",
-                borderColor: isSplitView
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-                color: isSplitView
-                  ? "var(--accent)"
-                  : "var(--text-secondary)",
-              }}
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span>Split</span>
-            </button>
+          {!isSecondaryPane && onSelectSplitTarget && onCloseSplitPane && (
+            <SplitPanePicker
+              isSplitActive={isSplitView}
+              openTabCandidates={splitPickerOpenTabs}
+              workspaceCandidates={splitPickerWorkspaceItems}
+              workspaceSectionLabel="All List Items"
+              onSelectSplitTarget={onSelectSplitTarget}
+              onCloseSplitPane={onCloseSplitPane}
+              buttonClassName={`h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer mr-0.5 ${
+                isSplitView
+                  ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]"
+                  : "bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-hover)]"
+              }`}
+            />
           )}
 
           {isSecondaryPane && onCloseSplitPane && (

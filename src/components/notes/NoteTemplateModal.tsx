@@ -32,7 +32,7 @@ export const NoteTemplateModal: React.FC<NoteTemplateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="note-template-modal-title"
@@ -42,18 +42,21 @@ export const NoteTemplateModal: React.FC<NoteTemplateModalProps> = ({
         onClick={onClose}
       />
       <div
-        className="relative z-10 w-full sm:max-w-2xl max-h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl border-t border-x sm:border overflow-hidden pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
+        className="relative z-10 w-full max-w-2xl max-h-[90dvh] sm:max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-2xl border overflow-hidden animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-strong)',
           boxShadow: 'var(--shadow-popover)',
         }}
       >
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+        <div className="sm:hidden flex justify-center pt-2.5 pb-1 shrink-0">
+          <div
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: 'var(--border-strong)' }}
+          />
         </div>
         <div
-          className="px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0"
+          className="px-5 py-3.5 sm:py-4 border-b flex items-center justify-between gap-3 shrink-0"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -87,14 +90,14 @@ export const NoteTemplateModal: React.FC<NoteTemplateModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close templates dialog"
-            className="h-8 w-8 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
+            className="h-9 w-9 sm:h-8 sm:w-8 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
             style={{ color: 'var(--text-muted)' }}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="p-4 sm:p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
           {NOTE_TEMPLATES.map((tpl) => {
             const coverStyle = resolveCoverStyle(tpl.coverPreset);
             return (

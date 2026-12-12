@@ -1012,7 +1012,7 @@ export const NotesDatabaseHome: React.FC<NotesDatabaseHomeProps> = ({
       {/* Starter Templates Modal */}
       {templateModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Choose a Note Template"
@@ -1022,15 +1022,18 @@ export const NotesDatabaseHome: React.FC<NotesDatabaseHomeProps> = ({
             onClick={() => setTemplateModalOpen(false)}
           />
           <div
-            className="relative z-10 w-full sm:max-w-xl max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 animate-folio-sheet-up sm:animate-none"
+            className="relative z-10 w-full max-w-xl max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
-            <div className="sm:hidden -mt-2 pb-1 flex justify-center">
-              <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+            <div className="sm:hidden flex justify-center -mt-2 mb-1">
+              <div
+                className="w-10 h-1 rounded-full"
+                style={{ backgroundColor: "var(--border-strong)" }}
+              />
             </div>
             <div className="flex items-center justify-between">
               <div>
@@ -1047,7 +1050,7 @@ export const NotesDatabaseHome: React.FC<NotesDatabaseHomeProps> = ({
               <button
                 type="button"
                 onClick={() => setTemplateModalOpen(false)}
-                className="h-8 w-8 rounded-lg flex items-center justify-center"
+                className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg flex items-center justify-center"
                 style={{ color: "var(--text-muted)" }}
                 aria-label="Close templates"
               >

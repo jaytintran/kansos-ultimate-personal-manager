@@ -1,10 +1,8 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlignLeft,
   Archive,
   ArrowDown,
-  ArrowLeft,
-  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   BookOpen,
@@ -37,7 +35,6 @@ import {
   MoreHorizontal,
   MoreVertical,
   Network,
-  PanelLeftOpen,
   PanelRight,
   Pencil,
   Pin,
@@ -71,16 +68,30 @@ import {
   MIN_NOTES_SIDEBAR_WIDTH,
   NotesLeftSidebar,
   NotesScope,
-  NotesWorkspaceTab,
+  NotesWorkspaceTree,
 } from "../components/notes/NotesLeftSidebar";
 import {
-  isScopeTabKey,
-  makeNotebookTabKey,
-  makeSpaceTabKey,
-  NotesTabStrip,
-  parseNotebookTabKey,
-  parseSpaceTabKey,
-} from "../components/notes/NotesTabStrip";
+  SingleTabStrip,
+  type SingleTabDisplayItem,
+} from "../components/workspace/SingleTabStrip";
+import {
+  NewTabHubModal,
+  type NewTabHubItem,
+  type NewTabHubQuickAction,
+} from "../components/workspace/NewTabHubModal";
+import { MobileTreeDrawer } from "../components/workspace/MobileTreeDrawer";
+import type { SplitPickerCandidate } from "../components/workspace/SplitPanePicker";
+import {
+  canTabGoBack,
+  canTabGoForward,
+  createSingleTab,
+  generateSingleTabId,
+  getActiveDestination,
+  pushDestinationToTab,
+  reorderSingleTabs,
+  stepTabHistory,
+  type SingleTabRecord,
+} from "../components/workspace/singleTabTypes";
 import { NotesQuickSwitcherModal } from "../components/notes/NotesQuickSwitcherModal";
 import { NotebooksSmartCanvas } from "../components/notes/NotebooksSmartCanvas";
 import { NoteSpaceCanvas } from "../components/notes/NoteSpaceCanvas";
@@ -149,7 +160,6 @@ import {
   getNoteEffectiveMeta,
 } from "../lib/notePreviewCache";
 import type { CrossViewBacklink } from "../lib/crossViewBacklinks";
-import type { ViewTabSessionBridge } from "../types/workspaceTabs";
 
 type NoteSort =
   | "custom"
@@ -215,21 +225,18 @@ const CONN_OPEN_KEY = "kanso_notes_conn_open_v1";
 const CONN_MODE_KEY = "kanso_notes_conn_mode_v1";
 const INSPECTOR_TAB_KEY = "kanso_notes_inspector_tab_v1";
 const WORKSPACE_STATE_STORAGE_KEY = "kanso_notes_workspace_state_v1";
+const SINGLE_TABS_STORAGE_KEY = "kanso_notes_single_tabs_v2";
 const NOTES_BATCH_SIZE = 48;
 
-type NotesHistoryEntry =
-  | { kind: "scope"; scope: NotesScope }
+type NotesDestination =
+  | { kind: "scope"; scope: NotesScope; drilledParentId?: string | null }
   | { kind: "note"; noteId: string };
 
-interface PersistedNotesWorkspaceState {
-  scope: NotesScope;
-  drilledParentId: string | null;
-  pinnedScopeKeys: string[];
-  pinnedNotebookIds?: string[];
-  openTabIds: string[];
+interface PersistedNotesSingleTabState {
+  tabs: SingleTabRecord<NotesDestination>[];
   activeTabId: string | null;
-  previewTabKey?: string | null;
-  previewAnchorKey?: string | null;
+  overviewScope: NotesScope;
+  overviewDrilledParentId: string | null;
 }
 
 function isValidNotesScope(raw: unknown): raw is NotesScope {
@@ -275,167 +282,183 @@ function isSameScope(a: NotesScope, b: NotesScope): boolean {
   return true;
 }
 
-function serializeNotesScopeKey(s: NotesScope): string {
-  if (s.kind === "notebook") return `notebook:${s.notebookId}`;
-  if (s.kind === "space") return `space:${s.spaceId}`;
-  return `smart:${s.kind}`;
-}
-
-function parseNotesScopeKey(raw: string | null | undefined): NotesScope | null {
-  if (!raw) return null;
-  if (raw.startsWith("notebook:")) {
-    const notebookId = raw.slice("notebook:".length);
-    return notebookId ? { kind: "notebook", notebookId } : null;
+function isValidNotesDestination(raw: unknown): raw is NotesDestination {
+  if (!raw || typeof raw !== "object") return false;
+  const cand = raw as {
+    kind?: unknown;
+    scope?: unknown;
+    drilledParentId?: unknown;
+    noteId?: unknown;
+  };
+  if (cand.kind === "note") {
+    return typeof cand.noteId === "string" && cand.noteId.length > 0;
   }
-  if (raw.startsWith("space:")) {
-    const spaceId = raw.slice("space:".length);
-    return spaceId ? { kind: "space", spaceId } : null;
+  if (cand.kind === "scope") {
+    return isValidNotesScope(cand.scope);
   }
-  if (raw.startsWith("smart:")) {
-    const kind = raw.slice("smart:".length);
-    if (
-      kind === "all" ||
-      kind === "notebooks" ||
-      kind === "timeline" ||
-      kind === "book_notes" ||
-      kind === "list_notes" ||
-      kind === "unfiled" ||
-      kind === "archive"
-    ) {
-      return { kind };
-    }
-  }
-  return null;
-}
-
-function resolveNotesScopeTitle(
-  s: NotesScope,
-  notebookMap: Map<string, NoteNotebook>,
-  spaceMap: Map<string, NoteSpace>,
-): string {
-  if (s.kind === "space") {
-    return spaceMap.get(s.spaceId)?.name?.trim() || "Space";
-  }
-  if (s.kind === "notebook") {
-    return notebookMap.get(s.notebookId)?.name?.trim() || "Notebook";
-  }
-  switch (s.kind) {
-    case "notebooks":
-      return "Notebooks";
-    case "timeline":
-      return "Timeline Notes";
-    case "book_notes":
-      return "Book Notes";
-    case "list_notes":
-      return "From Lists";
-    case "unfiled":
-      return "Unfiled Notes";
-    case "archive":
-      return "Archived Notes";
-    default:
-      return "All Notes";
-  }
-}
-
-function isSameHistoryEntry(a: NotesHistoryEntry, b: NotesHistoryEntry): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "note" && b.kind === "note") return a.noteId === b.noteId;
-  if (a.kind === "scope" && b.kind === "scope") return isSameScope(a.scope, b.scope);
   return false;
 }
 
-function loadPersistedNotesWorkspaceState(): PersistedNotesWorkspaceState {
-  const fallback: PersistedNotesWorkspaceState = {
+function isSameNotesDestination(a: NotesDestination, b: NotesDestination): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "note" && b.kind === "note") {
+    return a.noteId === b.noteId;
+  }
+  if (a.kind === "scope" && b.kind === "scope") {
+    return (
+      isSameScope(a.scope, b.scope) &&
+      (a.drilledParentId ?? null) === (b.drilledParentId ?? null)
+    );
+  }
+  return false;
+}
+
+function loadPersistedNotesSingleTabState(): PersistedNotesSingleTabState {
+  const defaultTab = createSingleTab<NotesDestination>({
+    kind: "scope",
     scope: { kind: "all" },
-    drilledParentId: null,
-    pinnedScopeKeys: [],
-    openTabIds: [],
-    activeTabId: null,
+  });
+  const freshFallback: PersistedNotesSingleTabState = {
+    tabs: [defaultTab],
+    activeTabId: defaultTab.id,
+    overviewScope: { kind: "all" },
+    overviewDrilledParentId: null,
   };
+
   try {
-    const raw = localStorage.getItem(WORKSPACE_STATE_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<PersistedNotesWorkspaceState>;
-    const scope: NotesScope = isValidNotesScope(parsed?.scope)
-      ? parsed.scope
-      : { kind: "all" };
-    const drilledParentId =
-      typeof parsed?.drilledParentId === "string" && parsed.drilledParentId
-        ? parsed.drilledParentId
-        : null;
-
-    let pinnedScopeKeys: string[] = [];
-    if (Array.isArray(parsed?.pinnedScopeKeys)) {
-      pinnedScopeKeys = Array.from(
-        new Set(
-          parsed.pinnedScopeKeys.filter(
-            (key): key is string =>
-              typeof key === "string" &&
-              Boolean(parseNotebookTabKey(key) || parseSpaceTabKey(key)),
-          ),
-        ),
-      );
-    } else if (Array.isArray(parsed?.pinnedNotebookIds)) {
-      pinnedScopeKeys = Array.from(
-        new Set(
-          parsed.pinnedNotebookIds
-            .filter((id): id is string => typeof id === "string" && id.length > 0)
-            .map((id) => makeNotebookTabKey(id)),
-        ),
-      );
+    const rawV2 = localStorage.getItem(SINGLE_TABS_STORAGE_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<PersistedNotesSingleTabState>;
+      const validTabs: SingleTabRecord<NotesDestination>[] = Array.isArray(parsed?.tabs)
+        ? parsed.tabs
+            .map((t): SingleTabRecord<NotesDestination> | null => {
+              if (!t || typeof t !== "object" || typeof t.id !== "string" || !t.id) {
+                return null;
+              }
+              const history = Array.isArray(t.history)
+                ? t.history.filter(isValidNotesDestination)
+                : [];
+              if (history.length === 0) return null;
+              const rawIdx =
+                typeof t.historyIndex === "number" && Number.isFinite(t.historyIndex)
+                  ? Math.floor(t.historyIndex)
+                  : history.length - 1;
+              return {
+                id: t.id,
+                history,
+                historyIndex: Math.max(0, Math.min(rawIdx, history.length - 1)),
+              };
+            })
+            .filter((t): t is SingleTabRecord<NotesDestination> => Boolean(t))
+        : [];
+      const overviewScope = isValidNotesScope(parsed?.overviewScope)
+        ? parsed.overviewScope
+        : { kind: "all" as const };
+      const overviewDrilledParentId =
+        typeof parsed?.overviewDrilledParentId === "string" &&
+        parsed.overviewDrilledParentId
+          ? parsed.overviewDrilledParentId
+          : null;
+      const activeTabId =
+        typeof parsed?.activeTabId === "string" &&
+        validTabs.some((t) => t.id === parsed.activeTabId)
+          ? parsed.activeTabId
+          : validTabs[0]?.id ?? null;
+      return {
+        tabs: validTabs,
+        activeTabId,
+        overviewScope,
+        overviewDrilledParentId,
+      };
     }
 
-    const openTabIds = Array.isArray(parsed?.openTabIds)
-      ? Array.from(
-          new Set(
-            parsed.openTabIds.filter(
-              (id): id is string => typeof id === "string" && id.length > 0,
-            ),
-          ),
-        )
-      : [];
-    const rawPreview =
-      typeof parsed?.previewTabKey === "string" && parsed.previewTabKey
-        ? parsed.previewTabKey
-        : null;
-    const previewTabKey: string | null =
-      rawPreview && !isScopeTabKey(rawPreview) && !openTabIds.includes(rawPreview)
-        ? rawPreview
-        : null;
-    const rawAnchor =
-      typeof parsed?.previewAnchorKey === "string" && parsed.previewAnchorKey
-        ? parsed.previewAnchorKey
-        : null;
-    const previewAnchorKey =
-      previewTabKey &&
-      rawAnchor &&
-      (pinnedScopeKeys.includes(rawAnchor) || openTabIds.includes(rawAnchor))
-        ? rawAnchor
-        : null;
-    const rawActive =
-      typeof parsed?.activeTabId === "string" ? parsed.activeTabId : null;
-    let activeTabId: string | null = null;
-    if (rawActive) {
-      if (parseNotebookTabKey(rawActive) || parseSpaceTabKey(rawActive)) {
-        activeTabId = pinnedScopeKeys.includes(rawActive) ? rawActive : null;
-      } else if (
-        !isScopeTabKey(rawActive) &&
-        (openTabIds.includes(rawActive) || rawActive === previewTabKey)
-      ) {
-        activeTabId = rawActive;
+    // One-time migration from legacy v1 workspace state
+    const rawLegacy = localStorage.getItem(WORKSPACE_STATE_STORAGE_KEY);
+    if (rawLegacy) {
+      const parsed = JSON.parse(rawLegacy) as {
+        scope?: unknown;
+        drilledParentId?: unknown;
+        pinnedScopeKeys?: unknown;
+        openTabIds?: unknown;
+        activeTabId?: unknown;
+      };
+      const overviewScope: NotesScope = isValidNotesScope(parsed?.scope)
+        ? parsed.scope
+        : { kind: "all" };
+      const overviewDrilledParentId =
+        typeof parsed?.drilledParentId === "string" && parsed.drilledParentId
+          ? parsed.drilledParentId
+          : null;
+
+      const migratedTabs: SingleTabRecord<NotesDestination>[] = [];
+      let migratedActiveId: string | null = null;
+      const legacyActive =
+        typeof parsed?.activeTabId === "string" ? parsed.activeTabId : null;
+
+      if (Array.isArray(parsed?.pinnedScopeKeys)) {
+        for (const key of parsed.pinnedScopeKeys) {
+          if (typeof key !== "string") continue;
+          if (key.startsWith("nb:")) {
+            const nbId = key.slice(3);
+            if (nbId) {
+              const tab = createSingleTab<NotesDestination>({
+                kind: "scope",
+                scope: { kind: "notebook", notebookId: nbId },
+              });
+              migratedTabs.push(tab);
+              if (legacyActive === key) migratedActiveId = tab.id;
+            }
+          } else if (key.startsWith("sp:")) {
+            const spId = key.slice(3);
+            if (spId) {
+              const tab = createSingleTab<NotesDestination>({
+                kind: "scope",
+                scope: { kind: "space", spaceId: spId },
+              });
+              migratedTabs.push(tab);
+              if (legacyActive === key) migratedActiveId = tab.id;
+            }
+          }
+        }
       }
+
+      if (Array.isArray(parsed?.openTabIds)) {
+        for (const id of parsed.openTabIds) {
+          if (typeof id !== "string" || !id) continue;
+          const tab = createSingleTab<NotesDestination>({
+            kind: "note",
+            noteId: id,
+          });
+          migratedTabs.push(tab);
+          if (legacyActive === id) migratedActiveId = tab.id;
+        }
+      }
+
+      if (migratedTabs.length === 0) {
+        const initTab = createSingleTab<NotesDestination>({
+          kind: "scope",
+          scope: overviewScope,
+          drilledParentId: overviewDrilledParentId,
+        });
+        return {
+          tabs: [initTab],
+          activeTabId: initTab.id,
+          overviewScope,
+          overviewDrilledParentId,
+        };
+      }
+
+      return {
+        tabs: migratedTabs,
+        activeTabId: migratedActiveId ?? migratedTabs[0]?.id ?? null,
+        overviewScope,
+        overviewDrilledParentId,
+      };
     }
-    return {
-      scope,
-      drilledParentId,
-      pinnedScopeKeys,
-      openTabIds,
-      activeTabId,
-      previewTabKey,
-      previewAnchorKey,
-    };
+
+    return freshFallback;
   } catch {
-    return fallback;
+    return freshFallback;
   }
 }
 
@@ -517,7 +540,6 @@ interface NotesViewProps {
   selectNoteHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
   isSelectedNoteRef?: React.MutableRefObject<((noteId: string) => boolean) | null>;
   moveNoteHandlerRef?: React.MutableRefObject<((noteId: string) => void) | null>;
-  tabSession?: ViewTabSessionBridge;
 }
 
 export const NotesView: React.FC<NotesViewProps> = ({
@@ -532,7 +554,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   selectNoteHandlerRef,
   isSelectedNoteRef,
   moveNoteHandlerRef,
-  tabSession,
 }) => {
   const {
     workspace,
@@ -564,102 +585,39 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [workspace.noteSpaces],
   );
 
-  const isTabActive = tabSession ? tabSession.isActive : true;
-  const isTabActiveRef = useRef(isTabActive);
-  isTabActiveRef.current = isTabActive;
-  const tabSessionRef = useRef(tabSession);
-  tabSessionRef.current = tabSession;
-  const initialTabNotesState = tabSession?.initialViewState?.notes;
+  const initialTabState = useMemo(loadPersistedNotesSingleTabState, []);
 
-  const initialWorkspaceState = useMemo(() => {
-    const base = loadPersistedNotesWorkspaceState();
-    if (!initialTabNotesState) return base;
-    const hydratedScope = isValidNotesScope(initialTabNotesState.scope)
-      ? initialTabNotesState.scope
-      : base.scope;
-    return {
-      scope: hydratedScope,
-      drilledParentId:
-        initialTabNotesState.drilledParentId !== undefined
-          ? initialTabNotesState.drilledParentId
-          : base.drilledParentId,
-      pinnedScopeKeys: Array.isArray(initialTabNotesState.pinnedScopeKeys)
-        ? initialTabNotesState.pinnedScopeKeys
-        : base.pinnedScopeKeys,
-      openTabIds: Array.isArray(initialTabNotesState.openTabIds)
-        ? initialTabNotesState.openTabIds
-        : base.openTabIds,
-      activeTabId:
-        initialTabNotesState.activeTabId !== undefined
-          ? initialTabNotesState.activeTabId
-          : base.activeTabId,
-      previewTabKey:
-        initialTabNotesState.previewTabKey !== undefined
-          ? initialTabNotesState.previewTabKey
-          : base.previewTabKey,
-      previewAnchorKey:
-        initialTabNotesState.previewAnchorKey !== undefined
-          ? initialTabNotesState.previewAnchorKey
-          : base.previewAnchorKey,
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const [scope, setScope] = useState<NotesScope>(initialWorkspaceState.scope);
-  const [drilledParentId, setDrilledParentId] = useState<string | null>(
-    initialWorkspaceState.drilledParentId,
-  );
-  const [pinnedScopeKeys, setPinnedScopeKeys] = useState<string[]>(
-    initialWorkspaceState.pinnedScopeKeys,
-  );
-  const [openTabIds, setOpenTabIds] = useState<string[]>(
-    initialWorkspaceState.openTabIds,
+  const [tabs, setTabs] = useState<SingleTabRecord<NotesDestination>[]>(
+    initialTabState.tabs,
   );
   const [activeTabId, setActiveTabId] = useState<string | null>(
-    initialWorkspaceState.activeTabId,
+    initialTabState.activeTabId,
   );
-  const [previewTabKey, setPreviewTabKey] = useState<string | null>(
-    initialWorkspaceState.previewTabKey ?? null,
+  const [overviewScope, setOverviewScope] = useState<NotesScope>(
+    initialTabState.overviewScope,
   );
-  const [previewAnchorKey, setPreviewAnchorKey] = useState<string | null>(
-    initialWorkspaceState.previewAnchorKey ?? null,
-  );
-  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(min-width: 1024px)").matches
-      : true,
-  );
-  const isDesktopViewportRef = useRef(isDesktopViewport);
-  isDesktopViewportRef.current = isDesktopViewport;
-  const [splitNoteId, setSplitNoteId] = useState<string | null>(
-    () => initialTabNotesState?.splitNoteId ?? null,
-  );
+  const [overviewDrilledParentId, setOverviewDrilledParentId] = useState<
+    string | null
+  >(initialTabState.overviewDrilledParentId);
+  const [mobileTreeDrawerOpen, setMobileTreeDrawerOpen] = useState(false);
+  const [newTabHubOpen, setNewTabHubOpen] = useState(false);
+  const [splitNoteId, setSplitNoteId] = useState<string | null>(null);
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(() => {
-    const initActive = initialWorkspaceState.activeTabId;
-    return initActive && !isScopeTabKey(initActive) ? initActive : null;
+    const initTab =
+      initialTabState.tabs.find((t) => t.id === initialTabState.activeTabId) ??
+      initialTabState.tabs[0];
+    const dest = getActiveDestination(initTab);
+    return dest?.kind === "note" ? dest.noteId : null;
   });
-  const pinnedScopeKeysRef = useRef(pinnedScopeKeys);
-  pinnedScopeKeysRef.current = pinnedScopeKeys;
-  const openTabIdsRef = useRef(openTabIds);
-  openTabIdsRef.current = openTabIds;
+
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
-  const previewTabKeyRef = useRef(previewTabKey);
-  previewTabKeyRef.current = previewTabKey;
-  const previewAnchorKeyRef = useRef(previewAnchorKey);
-  previewAnchorKeyRef.current = previewAnchorKey;
-  const lastCanvasPointerDownRef = useRef<{
-    x: number;
-    y: number;
-    ts: number;
-  } | null>(null);
-  const lastCanvasNoteOpenRef = useRef<{
-    noteId: string;
-    x: number;
-    y: number;
-    ts: number;
-  } | null>(null);
-  const hasReconciledInitialTabRef = useRef(false);
+  const overviewScopeRef = useRef(overviewScope);
+  overviewScopeRef.current = overviewScope;
+  const overviewDrilledParentIdRef = useRef(overviewDrilledParentId);
+  overviewDrilledParentIdRef.current = overviewDrilledParentId;
   const searchHighlightNonceRef = useRef(1);
   const [searchHighlightRequest, setSearchHighlightRequest] =
     useState<NoteSearchHighlightRequest | null>(null);
@@ -668,15 +626,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
       prev && prev.nonce === nonce ? null : prev,
     );
   }, []);
-  const [search, setSearch] = useState(() => initialTabNotesState?.search ?? "");
-  const [selectedTag, setSelectedTag] = useState<string>(
-    () => initialTabNotesState?.selectedTag ?? "all",
-  );
+  const [search, setSearch] = useState("");
+  const [selectedTag, setSelectedTag] = useState<string>("all");
 
   const [sortBy, setSortBy] = useState<NoteSort>(() => {
-    if (initialTabNotesState?.sortBy) {
-      return initialTabNotesState.sortBy as NoteSort;
-    }
     try {
       const saved = localStorage.getItem(SORT_STORAGE_KEY) as NoteSort | null;
       return saved || "pinned";
@@ -685,9 +638,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
   });
   const [sortDir, setSortDir] = useState<NoteSortDir>(() => {
-    if (initialTabNotesState?.sortDir) {
-      return initialTabNotesState.sortDir;
-    }
     try {
       const saved = localStorage.getItem(SORT_DIR_STORAGE_KEY);
       if (saved === "asc" || saved === "desc") return saved;
@@ -793,9 +743,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   >({});
   const [visibleLimit, setVisibleLimit] = useState<number>(NOTES_BATCH_SIZE);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
-  const mainScrollTopRef = useRef<number>(
-    initialTabNotesState?.mainScrollTop ?? 0,
-  );
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [notebookLinkedFilter, setNotebookLinkedFilter] = useState<
     "all" | "books" | "lists"
@@ -834,36 +781,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [canScrollShelfLeft, setCanScrollShelfLeft] = useState(false);
   const [canScrollShelfRight, setCanScrollShelfRight] = useState(false);
 
-  const [navHistory, setNavHistory] = useState<NotesHistoryEntry[]>(() => {
-    const initActive = initialWorkspaceState.activeTabId;
-    if (initActive && !isScopeTabKey(initActive)) {
-      return [{ kind: "note", noteId: initActive }];
-    }
-    const initNbId = parseNotebookTabKey(initActive);
-    if (initNbId) {
-      return [{ kind: "scope", scope: { kind: "notebook", notebookId: initNbId } }];
-    }
-    return [{ kind: "scope", scope: initialWorkspaceState.scope }];
-  });
-  const [navIndex, setNavIndex] = useState(0);
-  const navHistoryRef = useRef(navHistory);
-  navHistoryRef.current = navHistory;
-  const navIndexRef = useRef(navIndex);
-  navIndexRef.current = navIndex;
-  const suppressHistoryPushRef = useRef(false);
-
-  const pushHistory = useCallback((entry: NotesHistoryEntry) => {
-    if (suppressHistoryPushRef.current) return;
-    const prev = navHistoryRef.current;
-    const idx = navIndexRef.current;
-    const current = prev[idx];
-    if (current && isSameHistoryEntry(current, entry)) return;
-    const sliced = prev.slice(0, idx + 1);
-    const next = [...sliced, entry].slice(-50);
-    setNavHistory(next);
-    setNavIndex(next.length - 1);
-  }, []);
-
   // Left sidebar & right connection map layout preferences
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
@@ -883,9 +800,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return false;
     }
   });
-  const [isWorkspaceTab, setIsWorkspaceTab] = useState(false);
 
-  const mobileShrinkPreviewCleanupRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (
       typeof window === "undefined" ||
@@ -895,11 +810,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
     const mq = window.matchMedia("(min-width: 1024px)");
     const handleViewportChange = () => {
-      setIsDesktopViewport(mq.matches);
       if (mq.matches) {
-        setIsWorkspaceTab(false);
-      } else {
-        mobileShrinkPreviewCleanupRef.current();
+        setMobileTreeDrawerOpen(false);
       }
     };
     handleViewportChange();
@@ -908,9 +820,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, []);
 
   const [connOpenDesktop, setConnOpenDesktop] = useState<boolean>(() => {
-    if (typeof initialTabNotesState?.connOpenDesktop === "boolean") {
-      return initialTabNotesState.connOpenDesktop;
-    }
     try {
       return localStorage.getItem(CONN_OPEN_KEY) === "true";
     } catch {
@@ -926,9 +835,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     }
   });
   const [inspectorTab, setInspectorTab] = useState<NotesInspectorTab>(() => {
-    if (initialTabNotesState?.inspectorTab) {
-      return initialTabNotesState.inspectorTab;
-    }
     try {
       return localStorage.getItem(INSPECTOR_TAB_KEY) === "connections"
         ? "connections"
@@ -1019,7 +925,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [clearAllDragStates]);
 
   useEffect(() => {
-    if (tabSessionRef.current) return;
     try {
       localStorage.setItem(SORT_STORAGE_KEY, sortBy);
     } catch {
@@ -1028,7 +933,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [sortBy]);
 
   useEffect(() => {
-    if (tabSessionRef.current) return;
     try {
       localStorage.setItem(SORT_DIR_STORAGE_KEY, sortDir);
     } catch {
@@ -1108,7 +1012,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [sidebarCollapsedDesktop]);
 
   useEffect(() => {
-    if (tabSessionRef.current) return;
     try {
       localStorage.setItem(CONN_OPEN_KEY, String(connOpenDesktop));
     } catch {
@@ -1117,7 +1020,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [connOpenDesktop]);
 
   useEffect(() => {
-    if (tabSessionRef.current) return;
     try {
       localStorage.setItem(CONN_MODE_KEY, connMode);
     } catch {
@@ -1126,7 +1028,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [connMode]);
 
   useEffect(() => {
-    if (tabSessionRef.current) return;
     try {
       localStorage.setItem(INSPECTOR_TAB_KEY, inspectorTab);
     } catch {
@@ -1164,60 +1065,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
     };
   }, []);
 
-  // Reset to 'all' if the selected notebook or space is deleted & drop deleted pinned scope tabs
+  // Reset deleted notebook or space references across overviewScope
   useEffect(() => {
     if (
-      scope.kind === "notebook" &&
-      !notebooks.some((nb) => nb.id === scope.notebookId)
+      overviewScope.kind === "notebook" &&
+      !notebooks.some((nb) => nb.id === overviewScope.notebookId)
     ) {
-      setScope({ kind: "all" });
-      setDrilledParentId(null);
+      setOverviewScope({ kind: "all" });
+      setOverviewDrilledParentId(null);
     }
     if (
-      scope.kind === "space" &&
-      !spaces.some((sp) => sp.id === scope.spaceId)
+      overviewScope.kind === "space" &&
+      !spaces.some((sp) => sp.id === overviewScope.spaceId)
     ) {
-      setScope({ kind: "all" });
-      setDrilledParentId(null);
+      setOverviewScope({ kind: "all" });
+      setOverviewDrilledParentId(null);
     }
-    const validNbIds = new Set(notebooks.map((nb) => nb.id));
-    const validSpaceIds = new Set(spaces.map((sp) => sp.id));
-    setPinnedScopeKeys((prev) => {
-      const next = prev.filter((key) => {
-        const nbId = parseNotebookTabKey(key);
-        if (nbId) return validNbIds.has(nbId);
-        const spId = parseSpaceTabKey(key);
-        if (spId) return validSpaceIds.has(spId);
-        return false;
-      });
-      return next.length === prev.length ? prev : next;
-    });
-    const activeNbId = parseNotebookTabKey(activeTabId);
-    if (activeNbId && !validNbIds.has(activeNbId)) {
-      setActiveTabId(null);
-    }
-    const activeSpId = parseSpaceTabKey(activeTabId);
-    if (activeSpId && !validSpaceIds.has(activeSpId)) {
-      setActiveTabId(null);
-    }
-    const previewNbId = parseNotebookTabKey(previewTabKey);
-    const previewSpId = parseSpaceTabKey(previewTabKey);
-    if (
-      (previewNbId && !validNbIds.has(previewNbId)) ||
-      (previewSpId && !validSpaceIds.has(previewSpId))
-    ) {
-      setPreviewTabKey(null);
-      setPreviewAnchorKey(null);
-    }
-    const anchorNbId = parseNotebookTabKey(previewAnchorKey);
-    const anchorSpId = parseSpaceTabKey(previewAnchorKey);
-    if (
-      (anchorNbId && !validNbIds.has(anchorNbId)) ||
-      (anchorSpId && !validSpaceIds.has(anchorSpId))
-    ) {
-      setPreviewAnchorKey(null);
-    }
-  }, [notebooks, spaces, scope, activeTabId, previewTabKey, previewAnchorKey]);
+  }, [notebooks, spaces, overviewScope]);
 
   const notebookMap = useMemo(() => {
     const map = new Map<string, NoteNotebook>();
@@ -1277,227 +1141,139 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return counts;
   }, [allNotes, noteById]);
 
-  // Clear drill-down if parent note no longer exists
+  // Reconcile single tabs & split pane with live notes/notebooks/spaces
   useEffect(() => {
-    if (drilledParentId && !noteById.has(drilledParentId)) {
-      setDrilledParentId(null);
-    }
-  }, [drilledParentId, noteById]);
-
-  // Reconcile open tabs, preview tab, split pane & active tab with live notes (drop deleted notes)
-  useEffect(() => {
-    const filteredIds = openTabIds.filter((id) => anyNoteById.has(id));
-    const isScopeActive = isScopeTabKey(activeTabId);
-    const currPreview = previewTabKeyRef.current;
-    const isPreviewNoteValid =
-      Boolean(currPreview) &&
-      !isScopeTabKey(currPreview) &&
-      anyNoteById.has(currPreview!);
-    const isInitialPass = !hasReconciledInitialTabRef.current;
-    hasReconciledInitialTabRef.current = true;
-
-    if (currPreview && !isScopeTabKey(currPreview)) {
-      if (!anyNoteById.has(currPreview) || filteredIds.includes(currPreview)) {
-        setPreviewTabKey(null);
-        setPreviewAnchorKey(null);
+    const isDestValid = (dest: NotesDestination): boolean => {
+      if (dest.kind === "note") return anyNoteById.has(dest.noteId);
+      if (dest.scope.kind === "notebook") {
+        return notebookMap.has(dest.scope.notebookId);
       }
+      if (dest.scope.kind === "space") {
+        return spaceMap.has(dest.scope.spaceId);
+      }
+      return true;
+    };
+
+    if (overviewDrilledParentId && !noteById.has(overviewDrilledParentId)) {
+      setOverviewDrilledParentId(null);
     }
 
-    if (
-      previewAnchorKeyRef.current &&
-      !isScopeTabKey(previewAnchorKeyRef.current) &&
-      !filteredIds.includes(previewAnchorKeyRef.current)
-    ) {
-      setPreviewAnchorKey(null);
-    }
+    setTabs((prev) => {
+      let changed = false;
+      const nextTabs: SingleTabRecord<NotesDestination>[] = [];
 
-    if (filteredIds.length !== openTabIds.length) {
-      let nextActive = activeTabId;
-      if (
-        activeTabId &&
-        !isScopeActive &&
-        !anyNoteById.has(activeTabId) &&
-        !(activeTabId === currPreview && isPreviewNoteValid)
-      ) {
-        if (isInitialPass) {
-          nextActive = null;
-        } else {
-          const prevIndex = openTabIds.indexOf(activeTabId);
-          nextActive =
-            filteredIds[prevIndex] ??
-            filteredIds[prevIndex - 1] ??
-            filteredIds[0] ??
-            null;
+      for (const tab of prev) {
+        const mappedHistory: NotesDestination[] = [];
+        let newIdx = tab.historyIndex;
+
+        for (let i = 0; i < tab.history.length; i++) {
+          const item = tab.history[i];
+          if (isDestValid(item)) {
+            if (
+              item.kind === "scope" &&
+              item.drilledParentId &&
+              !noteById.has(item.drilledParentId)
+            ) {
+              changed = true;
+              mappedHistory.push({ kind: "scope", scope: item.scope });
+            } else {
+              mappedHistory.push(item);
+            }
+          } else {
+            changed = true;
+            if (i <= tab.historyIndex) {
+              newIdx -= 1;
+            }
+          }
         }
+
+        if (mappedHistory.length === 0) {
+          changed = true;
+          continue;
+        }
+
+        const clampedIdx = Math.max(0, Math.min(newIdx, mappedHistory.length - 1));
+        if (clampedIdx !== tab.historyIndex || mappedHistory.length !== tab.history.length) {
+          changed = true;
+        }
+        nextTabs.push({
+          ...tab,
+          history: mappedHistory,
+          historyIndex: clampedIdx,
+        });
       }
-      setOpenTabIds(filteredIds);
-      setActiveTabId(nextActive);
-    } else if (
-      activeTabId &&
-      !isScopeActive &&
-      !filteredIds.includes(activeTabId) &&
-      !(activeTabId === currPreview && isPreviewNoteValid)
-    ) {
-      setActiveTabId(null);
-    }
 
-    if (splitNoteId && (!filteredIds.includes(splitNoteId) || splitNoteId === activeTabId)) {
-      setSplitNoteId(null);
-    }
-  }, [anyNoteById, openTabIds, activeTabId, splitNoteId]);
+      if (!changed) return prev;
+      return nextTabs;
+    });
+  }, [anyNoteById, noteById, notebookMap, spaceMap, overviewDrilledParentId]);
 
-  // Keep focused note in sync with active canvas note tab (for connection map)
+  const activeTab = useMemo(() => {
+    if (tabs.length === 0) return null;
+    return (activeTabId ? tabs.find((t) => t.id === activeTabId) : null) ?? tabs[0];
+  }, [tabs, activeTabId]);
+
   useEffect(() => {
-    if (activeTabId && !isScopeTabKey(activeTabId)) {
-      setFocusedNoteId(activeTabId);
-    }
-  }, [activeTabId]);
-
-  // Persist local-only workspace state (NOT synced via GitHub Gist)
-  useEffect(() => {
-    if (tabSessionRef.current) {
-      tabSessionRef.current.onSyncViewState({
-        notes: {
-          scope,
-          drilledParentId,
-          pinnedScopeKeys,
-          openTabIds,
-          activeTabId,
-          previewTabKey,
-          previewAnchorKey,
-          splitNoteId,
-          search,
-          selectedTag,
-          sortBy,
-          sortDir,
-          connOpenDesktop,
-          inspectorTab,
-          mainScrollTop: mainScrollTopRef.current,
-        },
-      });
+    if (tabs.length === 0) {
+      if (activeTabId !== null) setActiveTabId(null);
       return;
     }
-    try {
-      const payload: PersistedNotesWorkspaceState = {
-        scope,
-        drilledParentId,
-        pinnedScopeKeys,
-        openTabIds,
-        activeTabId,
-        previewTabKey,
-        previewAnchorKey,
-      };
-      localStorage.setItem(
-        WORKSPACE_STATE_STORAGE_KEY,
-        JSON.stringify(payload),
-      );
-    } catch {
-      // Ignore storage failures
+    if (!activeTabId || !tabs.some((t) => t.id === activeTabId)) {
+      setActiveTabId(tabs[0].id);
     }
-  }, [
-    scope,
-    drilledParentId,
-    pinnedScopeKeys,
-    openTabIds,
-    activeTabId,
-    previewTabKey,
-    previewAnchorKey,
-    splitNoteId,
-    search,
-    selectedTag,
-    sortBy,
-    sortDir,
-    connOpenDesktop,
-    inspectorTab,
-  ]);
+  }, [tabs, activeTabId]);
 
-  // Restore scroll position when this tab becomes active again (e.g. after display:none or LRU rehydration)
-  useLayoutEffect(() => {
-    if (!isTabActive) return;
-    const saved = mainScrollTopRef.current;
-    if (saved <= 0) return;
-    const raf = requestAnimationFrame(() => {
-      if (mainScrollRef.current) {
-        mainScrollRef.current.scrollTop = saved;
-      }
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [isTabActive]);
-
-  const openNotes = useMemo(
-    () =>
-      openTabIds
-        .map((id) => anyNoteById.get(id))
-        .filter((n): n is Entry => Boolean(n)),
-    [openTabIds, anyNoteById],
-  );
-
-  const previewNote = useMemo(
-    () =>
-      previewTabKey && !isScopeTabKey(previewTabKey)
-        ? anyNoteById.get(previewTabKey) ?? null
-        : null,
-    [previewTabKey, anyNoteById],
-  );
-
-  const activePinnedNotebookId = parseNotebookTabKey(activeTabId);
-  const activePinnedNotebook = activePinnedNotebookId
-    ? notebookMap.get(activePinnedNotebookId) ?? null
-    : null;
-  const activePinnedSpaceId = parseSpaceTabKey(activeTabId);
-  const activePinnedSpace = activePinnedSpaceId
-    ? spaceMap.get(activePinnedSpaceId) ?? null
-    : null;
+  const activeDest = useMemo(() => getActiveDestination(activeTab), [activeTab]);
 
   const activeTabNote = useMemo(
     () =>
-      activeTabId && !isScopeTabKey(activeTabId)
-        ? anyNoteById.get(activeTabId) ?? null
+      activeDest?.kind === "note"
+        ? anyNoteById.get(activeDest.noteId) ?? null
         : null,
-    [activeTabId, anyNoteById],
+    [activeDest, anyNoteById],
   );
 
-  const effectiveScope: NotesScope = useMemo(() => {
-    if (activePinnedNotebook) {
-      return { kind: "notebook", notebookId: activePinnedNotebook.id };
-    }
-    if (activePinnedSpace) {
-      return { kind: "space", spaceId: activePinnedSpace.id };
-    }
-    return scope;
-  }, [activePinnedNotebook, activePinnedSpace, scope]);
-
-  const currentScopeKey = serializeNotesScopeKey(effectiveScope);
-  const currentScopeTitle = useMemo(
-    () => resolveNotesScopeTitle(effectiveScope, notebookMap, spaceMap),
-    [effectiveScope, notebookMap, spaceMap],
-  );
-
-  const lastReportedScopeKeyRef = useRef<string | null>(null);
-  const suppressNextTabReportRef = useRef(false);
-  const hasReportedInitialTabRef = useRef(false);
   useEffect(() => {
-    const session = tabSessionRef.current;
-    if (!session) return;
-    const scopeChanged =
-      lastReportedScopeKeyRef.current !== null &&
-      lastReportedScopeKeyRef.current !== currentScopeKey;
-    const shouldPush =
-      hasReportedInitialTabRef.current &&
-      !suppressNextTabReportRef.current &&
-      scopeChanged;
-    hasReportedInitialTabRef.current = true;
-    suppressNextTabReportRef.current = false;
-    lastReportedScopeKeyRef.current = currentScopeKey;
+    if (
+      splitNoteId &&
+      (!anyNoteById.has(splitNoteId) || splitNoteId === activeTabNote?.id)
+    ) {
+      setSplitNoteId(null);
+    }
+  }, [splitNoteId, anyNoteById, activeTabNote?.id]);
 
-    session.onReportActiveEntity({
-      entityId: activeTabNote?.id ?? null,
-      scopeKey: currentScopeKey,
-      title: currentScopeTitle,
-      icon: { kind: "view", view: "notes" },
-      pushHistory: shouldPush,
-    });
-  }, [currentScopeKey, currentScopeTitle, activeTabNote?.id]);
+  // Keep focused note in sync with active canvas note tab (for connection map)
+  useEffect(() => {
+    if (activeTabNote) {
+      setFocusedNoteId(activeTabNote.id);
+    }
+  }, [activeTabNote]);
+
+  // Persist local-only single-tab state (NOT synced via GitHub Gist)
+  useEffect(() => {
+    try {
+      const payload: PersistedNotesSingleTabState = {
+        tabs,
+        activeTabId,
+        overviewScope,
+        overviewDrilledParentId,
+      };
+      localStorage.setItem(SINGLE_TABS_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage failures
+    }
+  }, [tabs, activeTabId, overviewScope, overviewDrilledParentId]);
+
+  const openNoteIdsSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const tab of tabs) {
+      const dest = getActiveDestination(tab);
+      if (dest?.kind === "note") set.add(dest.noteId);
+    }
+    return set;
+  }, [tabs]);
+
+  const openTabIds = useMemo(() => Array.from(openNoteIdsSet), [openNoteIdsSet]);
 
   const splitTabNote = useMemo(
     () =>
@@ -1507,10 +1283,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [splitNoteId, activeTabNote, anyNoteById],
   );
 
-  // Strict canvas-only active markers for left sidebar & workspace tab
-  const activeCanvasNoteId =
-    !isWorkspaceTab && activeTabNote ? activeTabNote.id : null;
-  const isScopeActiveOnCanvas = !isWorkspaceTab && !activeTabNote;
+  // Strict canvas-only active markers for left sidebar & mobile drawer
+  const activeCanvasNoteId = activeTabNote ? activeTabNote.id : null;
+  const isScopeActiveOnCanvas = !activeTabNote;
+
+  const effectiveScope: NotesScope = useMemo(() => {
+    if (activeDest?.kind === "scope") return activeDest.scope;
+    if (!activeTab) return overviewScope;
+    return { kind: "all" };
+  }, [activeDest, activeTab, overviewScope]);
+
+  const drilledParentId: string | null = useMemo(() => {
+    if (activeDest?.kind === "scope") return activeDest.drilledParentId ?? null;
+    if (!activeTab) return overviewDrilledParentId;
+    return null;
+  }, [activeDest, activeTab, overviewDrilledParentId]);
 
   const currentViewScopeKey = drilledParentId
     ? `page:${drilledParentId}`
@@ -2071,131 +1858,84 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return Array.from(groups.values());
   }, [effectiveScope.kind, filteredNotes, listItemById, listById]);
 
-  const resolvePreviewAnchor = useCallback((): string | null => {
-    const currActive = activeTabIdRef.current;
-    const currPreview = previewTabKeyRef.current;
-    if (
-      currActive &&
-      currActive !== currPreview &&
-      (pinnedScopeKeysRef.current.includes(currActive) ||
-        openTabIdsRef.current.includes(currActive))
-    ) {
-      return currActive;
-    }
-    const existingAnchor = previewAnchorKeyRef.current;
-    if (
-      existingAnchor &&
-      (pinnedScopeKeysRef.current.includes(existingAnchor) ||
-        openTabIdsRef.current.includes(existingAnchor))
-    ) {
-      return existingAnchor;
-    }
-    return null;
-  }, []);
-
-  const promoteNotesPreviewTab = useCallback(
-    (targetKey?: string | null) => {
-      const keyToPromote = targetKey ?? previewTabKeyRef.current;
-      if (!keyToPromote || keyToPromote !== previewTabKeyRef.current) return;
-      if (isScopeTabKey(keyToPromote)) return;
-      const anchor = previewAnchorKeyRef.current;
-      setPreviewTabKey(null);
-      setPreviewAnchorKey(null);
-
-      if (!anyNoteById.has(keyToPromote)) return;
-      setOpenTabIds((prev) => {
-        if (prev.includes(keyToPromote)) return prev;
-        const anchorIdx = anchor ? prev.indexOf(anchor) : -1;
-        if (anchorIdx >= 0) {
-          return [
-            ...prev.slice(0, anchorIdx + 1),
-            keyToPromote,
-            ...prev.slice(anchorIdx + 1),
-          ];
-        }
-        return [...prev, keyToPromote];
-      });
-    },
-    [anyNoteById],
-  );
-
-  mobileShrinkPreviewCleanupRef.current = () => {
-    const currPreview = previewTabKeyRef.current;
-    if (!currPreview) return;
-    if (isScopeTabKey(currPreview)) {
-      setPreviewTabKey(null);
-      setPreviewAnchorKey(null);
-      if (activeTabIdRef.current === currPreview) {
-        setActiveTabId(null);
+  const navigateNotesTab = useCallback(
+    (
+      destination: NotesDestination,
+      options?: { newTab?: boolean; activate?: boolean },
+    ) => {
+      if (destination.kind === "scope") {
+        setSplitNoteId((prev) => (options?.newTab && !(options?.activate ?? true) ? prev : null));
       }
-    } else {
-      promoteNotesPreviewTab(currPreview);
-    }
-  };
 
-  const handlePinScopeTab = useCallback(
-    (tabKey: string) => {
-      const nbId = parseNotebookTabKey(tabKey);
-      const spId = parseSpaceTabKey(tabKey);
-      if (nbId && notebookMap.has(nbId)) {
-        pushHistory({ kind: "scope", scope: { kind: "notebook", notebookId: nbId } });
-      } else if (spId && spaceMap.has(spId)) {
-        pushHistory({ kind: "scope", scope: { kind: "space", spaceId: spId } });
-      } else {
+      const currTabs = tabsRef.current;
+      const currActiveId = activeTabIdRef.current;
+
+      if (options?.newTab) {
+        const nextTab = createSingleTab(destination);
+        const shouldActivate = options.activate ?? true;
+        setTabs((prev) => [...prev, nextTab]);
+        if (shouldActivate) {
+          setActiveTabId(nextTab.id);
+          if (destination.kind === "note") {
+            setFocusedNoteId(destination.noteId);
+          } else {
+            setSplitNoteId(null);
+            setFocusedRowIndex(-1);
+          }
+        }
         return;
       }
-      setPinnedScopeKeys((prev) =>
-        prev.includes(tabKey) ? prev : [...prev, tabKey],
+
+      if (currTabs.length === 0) {
+        const firstTab = createSingleTab(destination);
+        setTabs([firstTab]);
+        setActiveTabId(firstTab.id);
+        if (destination.kind === "note") {
+          setFocusedNoteId(destination.noteId);
+        } else {
+          setSplitNoteId(null);
+          setFocusedRowIndex(-1);
+        }
+        return;
+      }
+
+      const targetTabId =
+        currActiveId && currTabs.some((t) => t.id === currActiveId)
+          ? currActiveId
+          : currTabs[0].id;
+
+      setTabs((prev) =>
+        prev.map((tab) =>
+          tab.id === targetTabId
+            ? pushDestinationToTab(tab, destination, isSameNotesDestination)
+            : tab,
+        ),
       );
-      setDrilledParentId(null);
-      setActiveTabId(tabKey);
-      setSplitNoteId(null);
-      setIsWorkspaceTab(false);
+      setActiveTabId(targetTabId);
+      if (destination.kind === "note") {
+        setFocusedNoteId(destination.noteId);
+      } else {
+        setSplitNoteId(null);
+        setFocusedRowIndex(-1);
+      }
     },
-    [notebookMap, spaceMap, pushHistory],
+    [],
   );
 
   const handleSelectScope = useCallback(
     (
       nextScope: NotesScope,
-      _options?: { preview?: boolean; newTab?: boolean },
+      options?: { preview?: boolean; newTab?: boolean; activate?: boolean },
     ) => {
-      if (nextScope.kind === "notebook") {
-        const scopeKey = makeNotebookTabKey(nextScope.notebookId);
-        if (pinnedScopeKeysRef.current.includes(scopeKey)) {
-          setScope(nextScope);
-          setDrilledParentId(null);
-          setActiveTabId(scopeKey);
-          setSplitNoteId(null);
-          setIsWorkspaceTab(false);
-          setFocusedRowIndex(-1);
-          pushHistory({ kind: "scope", scope: nextScope });
-          return;
-        }
-      }
-      if (nextScope.kind === "space") {
-        const scopeKey = makeSpaceTabKey(nextScope.spaceId);
-        if (pinnedScopeKeysRef.current.includes(scopeKey)) {
-          setScope(nextScope);
-          setDrilledParentId(null);
-          setActiveTabId(scopeKey);
-          setSplitNoteId(null);
-          setIsWorkspaceTab(false);
-          setFocusedRowIndex(-1);
-          pushHistory({ kind: "scope", scope: nextScope });
-          return;
-        }
-      }
-
-      setScope(nextScope);
-      setDrilledParentId(null);
-      setActiveTabId(null);
-      setSplitNoteId(null);
-      setIsWorkspaceTab(false);
-      setFocusedRowIndex(-1);
-      pushHistory({ kind: "scope", scope: nextScope });
+      navigateNotesTab(
+        { kind: "scope", scope: nextScope, drilledParentId: null },
+        {
+          newTab: options?.newTab,
+          activate: options?.activate ?? true,
+        },
+      );
     },
-    [pushHistory],
+    [navigateNotesTab],
   );
 
   const handleJumpToBrowserScope = useCallback(
@@ -2203,17 +1943,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
       targetScope: NotesScope,
       options?: { newTab?: boolean; preview?: boolean },
     ) => {
-      if (options?.newTab && targetScope.kind === "notebook") {
-        handlePinScopeTab(makeNotebookTabKey(targetScope.notebookId));
-        return;
-      }
-      if (options?.newTab && targetScope.kind === "space") {
-        handlePinScopeTab(makeSpaceTabKey(targetScope.spaceId));
-        return;
-      }
-      handleSelectScope(targetScope);
+      navigateNotesTab(
+        { kind: "scope", scope: targetScope, drilledParentId: null },
+        {
+          newTab: options?.newTab,
+          activate: true,
+        },
+      );
     },
-    [handlePinScopeTab, handleSelectScope],
+    [navigateNotesTab],
   );
 
   const handleOpenNoteById = useCallback(
@@ -2224,134 +1962,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
         activate?: boolean;
         preview?: boolean;
         preserveSearchHighlight?: boolean;
-        fromExternalJump?: boolean;
       },
     ) => {
-      const targetNote = anyNoteById.get(noteId);
-      if (!targetNote) return;
-
-      const session = tabSessionRef.current;
-      if (
-        session &&
-        !options?.fromExternalJump &&
-        (options?.newTab || session.isPinned)
-      ) {
-        const targetScope: NotesScope = targetNote.notebookId
-          ? { kind: "notebook", notebookId: targetNote.notebookId }
-          : targetNote.archived
-            ? { kind: "archive" }
-            : effectiveScope;
-        const targetScopeKey = serializeNotesScopeKey(targetScope);
-        const targetScopeTitle = resolveNotesScopeTitle(
-          targetScope,
-          notebookMap,
-          spaceMap,
-        );
-        const intercepted = session.onInterceptOpenLink({
-          view: "notes",
-          entityId: noteId,
-          scopeKey: targetScopeKey,
-          title: targetScopeTitle,
-          icon: { kind: "view", view: "notes" },
-          newTab: Boolean(options?.newTab),
-          activate: options?.activate,
-        });
-        if (intercepted) return;
-      }
-
+      if (!anyNoteById.has(noteId)) return;
       if (!options?.preserveSearchHighlight) {
         setSearchHighlightRequest(null);
       }
-      const currOpen = openTabIdsRef.current;
-      const currPreview = previewTabKeyRef.current;
-
-      // Ctrl+Click opens in a normal background tab by default (activate defaults to false when newTab is true)
-      if (options?.newTab) {
-        const shouldActivate = options.activate ?? false;
-        if (currPreview === noteId) {
-          setPreviewTabKey(null);
-          setPreviewAnchorKey(null);
-        }
-        if (!currOpen.includes(noteId)) {
-          setOpenTabIds((prev) =>
-            prev.includes(noteId) ? prev : [...prev, noteId],
-          );
-        }
-        if (shouldActivate) {
-          setFocusedNoteId(noteId);
-          setActiveTabId(noteId);
-          setIsWorkspaceTab(false);
-          pushHistory({ kind: "note", noteId });
-        }
-        return;
-      }
-
-      const wasInCanvasBrowser =
-        !activeTabIdRef.current || isScopeTabKey(activeTabIdRef.current);
-
-      setFocusedNoteId(noteId);
-      setIsWorkspaceTab(false);
-      pushHistory({ kind: "note", noteId });
-
-      // Already open as normal tab: focus without disturbing any active preview tab
-      if (currOpen.includes(noteId)) {
-        lastCanvasNoteOpenRef.current = null;
-        setActiveTabId(noteId);
-        return;
-      }
-
-      // Desktop single-click: open / replace shared reusable Preview Tab
-      if (isDesktopViewportRef.current && options?.preview !== false) {
-        const ptr = lastCanvasPointerDownRef.current;
-        if (
-          wasInCanvasBrowser &&
-          ptr &&
-          (ptr.x !== 0 || ptr.y !== 0) &&
-          performance.now() - ptr.ts < 500
-        ) {
-          lastCanvasNoteOpenRef.current = {
-            noteId,
-            x: ptr.x,
-            y: ptr.y,
-            ts: ptr.ts,
-          };
-        } else {
-          lastCanvasNoteOpenRef.current = null;
-        }
-        const anchor = resolvePreviewAnchor();
-        setPreviewAnchorKey(anchor);
-        setPreviewTabKey(noteId);
-        setActiveTabId(noteId);
-        return;
-      }
-
-      lastCanvasNoteOpenRef.current = null;
-
-      // Desktop double-click or mobile: open / promote to a normal tab (not pinned)
-      const anchor = previewAnchorKeyRef.current;
-      const wasPreviewing = currPreview === noteId;
-      if (wasPreviewing) {
-        setPreviewTabKey(null);
-        setPreviewAnchorKey(null);
-      }
-
-      setOpenTabIds((prev) => {
-        if (prev.includes(noteId)) return prev;
-        if (wasPreviewing && anchor) {
-          const anchorIdx = prev.indexOf(anchor);
-          if (anchorIdx >= 0) {
-            return [
-              ...prev.slice(0, anchorIdx + 1),
-              noteId,
-              ...prev.slice(anchorIdx + 1),
-            ];
-          }
-        }
-        return [...prev, noteId];
-      });
-      setActiveTabId(noteId);
+      navigateNotesTab(
+        { kind: "note", noteId },
+        {
+          newTab: options?.newTab,
+          activate: options?.newTab ? (options.activate ?? false) : true,
+        },
+      );
     },
-    [anyNoteById, effectiveScope, notebookMap, spaceMap, pushHistory, resolvePreviewAnchor],
+    [anyNoteById, navigateNotesTab],
   );
 
   useEffect(() => {
@@ -2373,149 +1998,103 @@ export const NotesView: React.FC<NotesViewProps> = ({
       pushToast("Linked note no longer exists", "neutral");
       return;
     }
-    if (previewTabKeyRef.current === noteJumpRequest.noteId) {
-      setPreviewTabKey(null);
-      setPreviewAnchorKey(null);
+    handleOpenNoteById(noteJumpRequest.noteId, {
+      newTab: tabsRef.current.length === 0 ? false : true,
+      activate: true,
+    });
+  }, [noteJumpRequest, anyNoteById, pushToast, handleOpenNoteById]);
+
+  const handleCloseTab = useCallback((tabId: string) => {
+    const closingTab = tabsRef.current.find((t) => t.id === tabId);
+    const closingDest = getActiveDestination(closingTab);
+    if (closingDest?.kind === "note") {
+      setSearchHighlightRequest((prev) =>
+        prev && prev.noteId === closingDest.noteId ? null : prev,
+      );
+      setSplitNoteId((prev) => (prev === closingDest.noteId ? null : prev));
     }
-    setFocusedNoteId(noteJumpRequest.noteId);
-    setOpenTabIds((prev) =>
-      prev.includes(noteJumpRequest.noteId)
-        ? prev
-        : [...prev, noteJumpRequest.noteId],
-    );
-    setActiveTabId(noteJumpRequest.noteId);
-    setIsWorkspaceTab(false);
-    pushHistory({ kind: "note", noteId: noteJumpRequest.noteId });
-  }, [noteJumpRequest, anyNoteById, pushToast, pushHistory]);
-
-  const lastConsumedSessionJumpNonceRef = useRef<number | null>(null);
-  useEffect(() => {
-    const req = tabSession?.externalJumpRequest;
-    if (!req || req.view !== "notes") return;
-    if (lastConsumedSessionJumpNonceRef.current === req.nonce) return;
-    lastConsumedSessionJumpNonceRef.current = req.nonce;
-
-    suppressNextTabReportRef.current = true;
-    if (req.returnToRoot) {
-      setDrilledParentId(null);
-      setActiveTabId(null);
-      setFocusedNoteId(null);
-      setSplitNoteId(null);
-      setIsWorkspaceTab(false);
-      return;
-    }
-
-    const parsedScope = parseNotesScopeKey(req.scopeKey);
-    if (parsedScope) {
-      setScope(parsedScope);
-      setDrilledParentId(null);
-      setIsWorkspaceTab(false);
-    }
-
-    if (req.entityId) {
-      if (anyNoteById.has(req.entityId)) {
-        handleOpenNoteById(req.entityId, {
-          preview: false,
-          fromExternalJump: true,
-        });
-      } else {
-        setActiveTabId(null);
-      }
-    } else {
-      setActiveTabId(null);
-      setFocusedNoteId(null);
-    }
-  }, [tabSession?.externalJumpRequest, anyNoteById, handleOpenNoteById]);
-
-  const handleCloseTab = useCallback((tabKey: string) => {
-    lastCanvasNoteOpenRef.current = null;
-    setSearchHighlightRequest((prev) =>
-      prev && prev.noteId === tabKey ? null : prev,
-    );
-    if (previewTabKeyRef.current === tabKey) {
-      const permanentTabs = [
-        ...pinnedScopeKeysRef.current,
-        ...openTabIdsRef.current,
-      ];
-      const anchor = previewAnchorKeyRef.current;
-      const fallback =
-        anchor && permanentTabs.includes(anchor)
-          ? anchor
-          : permanentTabs[permanentTabs.length - 1] ?? null;
-      setPreviewTabKey(null);
-      setPreviewAnchorKey(null);
-      if (activeTabIdRef.current === tabKey) {
-        setActiveTabId(fallback);
-        setIsWorkspaceTab(false);
-      }
-      return;
-    }
-
-    if (previewAnchorKeyRef.current === tabKey) {
-      setPreviewAnchorKey(null);
-    }
-
-    if (isScopeTabKey(tabKey)) {
-      setPinnedScopeKeys((prev) => prev.filter((k) => k !== tabKey));
-      if (activeTabIdRef.current === tabKey) {
-        setActiveTabId(null);
-        setIsWorkspaceTab(false);
-      }
-      return;
-    }
-
-    setSplitNoteId((prev) => (prev === tabKey ? null : prev));
-    setOpenTabIds((prev) => {
-      const idx = prev.indexOf(tabKey);
+    setTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === tabId);
       if (idx === -1) return prev;
-      const next = prev.filter((id) => id !== tabKey);
-      if (activeTabIdRef.current === tabKey) {
-        const fallbackId = next[idx] ?? next[idx - 1] ?? null;
-        setActiveTabId(fallbackId);
-        setIsWorkspaceTab(false);
+      const next = prev.filter((t) => t.id !== tabId);
+      if (activeTabIdRef.current === tabId) {
+        const fallback = next[idx] ?? next[idx - 1] ?? null;
+        setActiveTabId(fallback?.id ?? null);
+        if (!fallback) {
+          setSplitNoteId(null);
+        }
       }
       return next;
     });
   }, []);
 
-  const handleCloseOtherNoteTabs = useCallback((keepNoteId: string) => {
+  const handleCloseOtherTabs = useCallback((keepTabId: string) => {
     setSplitNoteId(null);
-    if (previewTabKeyRef.current === keepNoteId) {
-      setPreviewTabKey(null);
-      setPreviewAnchorKey(null);
-      setOpenTabIds([keepNoteId]);
-    } else {
-      if (
-        previewTabKeyRef.current &&
-        !isScopeTabKey(previewTabKeyRef.current)
-      ) {
-        setPreviewTabKey(null);
-        setPreviewAnchorKey(null);
-      }
-      setOpenTabIds((prev) => (prev.includes(keepNoteId) ? [keepNoteId] : []));
-    }
-    setActiveTabId(keepNoteId);
-    setIsWorkspaceTab(false);
+    setTabs((prev) => prev.filter((t) => t.id === keepTabId));
+    setActiveTabId(keepTabId);
   }, []);
 
   const handleCloseAllTabs = useCallback(() => {
     setSplitNoteId(null);
-    setOpenTabIds([]);
-    if (
-      previewTabKeyRef.current &&
-      !isScopeTabKey(previewTabKeyRef.current)
-    ) {
-      setPreviewTabKey(null);
-      setPreviewAnchorKey(null);
-    }
-    if (
-      activeTabIdRef.current &&
-      !isScopeTabKey(activeTabIdRef.current)
-    ) {
-      setActiveTabId(null);
-    }
-    setIsWorkspaceTab(false);
+    setTabs([]);
+    setActiveTabId(null);
+    setOverviewScope({ kind: "all" });
+    setOverviewDrilledParentId(null);
   }, []);
+
+  const handleDuplicateTab = useCallback((tabId: string) => {
+    setTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === tabId);
+      if (idx === -1) return prev;
+      const src = prev[idx];
+      const copy: SingleTabRecord<NotesDestination> = {
+        id: generateSingleTabId(),
+        history: [...src.history],
+        historyIndex: src.historyIndex,
+      };
+      setActiveTabId(copy.id);
+      return [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
+    });
+  }, []);
+
+  const handleSelectSplitNote = useCallback(
+    (targetNoteId: string) => {
+      if (!anyNoteById.has(targetNoteId)) return;
+      if (activeTabNote?.id === targetNoteId) {
+        pushToast("Pick a different note for the right split pane", "neutral");
+        return;
+      }
+      setSplitNoteId(targetNoteId);
+    },
+    [anyNoteById, activeTabNote?.id, pushToast],
+  );
+
+  const handleToggleSplitTab = useCallback(
+    (tabId: string) => {
+      const targetTab = tabsRef.current.find((t) => t.id === tabId);
+      const dest = getActiveDestination(targetTab);
+      if (!dest || dest.kind !== "note") {
+        pushToast("Select a note tab to compare side by side", "neutral");
+        return;
+      }
+      if (splitNoteId === dest.noteId) {
+        setSplitNoteId(null);
+        return;
+      }
+      if (!activeTabNote) {
+        setTabs((prev) => prev);
+        setActiveTabId(tabId);
+        setSplitNoteId(null);
+        return;
+      }
+      if (dest.noteId === activeTabNote.id) {
+        setSplitNoteId(null);
+        return;
+      }
+      setSplitNoteId(dest.noteId);
+    },
+    [splitNoteId, activeTabNote, pushToast],
+  );
 
   const handleToggleSplitNote = useCallback(
     (noteId: string) => {
@@ -2523,212 +2102,127 @@ export const NotesView: React.FC<NotesViewProps> = ({
         setSplitNoteId(null);
         return;
       }
-      const currOpen = openTabIdsRef.current;
-      const currActive = activeTabIdRef.current;
-      if (currActive === noteId) {
-        const other = currOpen.find((id) => id !== noteId);
-        if (!other) {
-          pushToast("Open another note tab to compare side by side", "neutral");
-          return;
-        }
-        setSplitNoteId(other);
+      if (activeTabNote && activeTabNote.id !== noteId) {
+        setSplitNoteId(noteId);
         return;
       }
-      if (!currActive || isScopeTabKey(currActive)) {
-        const fallbackPrimary = currOpen.find((id) => id !== noteId);
-        if (fallbackPrimary) {
-          setActiveTabId(fallbackPrimary);
-          setSplitNoteId(noteId);
-        } else {
-          setActiveTabId(noteId);
-          setSplitNoteId(null);
-        }
-        setIsWorkspaceTab(false);
-        return;
-      }
-      setSplitNoteId(noteId);
+      handleOpenNoteById(noteId, { newTab: false });
     },
-    [splitNoteId, pushToast],
+    [splitNoteId, activeTabNote, handleOpenNoteById],
   );
 
-  const canGoBack = navIndex > 0;
-  const canGoForward = navIndex < navHistory.length - 1;
-
-  const applyHistoryEntry = useCallback(
-    (entry: NotesHistoryEntry) => {
-      suppressHistoryPushRef.current = true;
-      setIsWorkspaceTab(false);
-      if (entry.kind === "scope") {
-        const nextScope: NotesScope =
-          entry.scope.kind === "notebook" &&
-          !notebookMap.has(entry.scope.notebookId)
-            ? { kind: "all" }
-            : entry.scope.kind === "space" &&
-                !spaceMap.has(entry.scope.spaceId)
-              ? { kind: "all" }
-              : entry.scope;
-        setScope(nextScope);
-        setDrilledParentId(null);
-        setSplitNoteId(null);
-        if (
-          nextScope.kind === "notebook" &&
-          pinnedScopeKeysRef.current.includes(makeNotebookTabKey(nextScope.notebookId))
-        ) {
-          setActiveTabId(makeNotebookTabKey(nextScope.notebookId));
-        } else if (
-          nextScope.kind === "space" &&
-          pinnedScopeKeysRef.current.includes(makeSpaceTabKey(nextScope.spaceId))
-        ) {
-          setActiveTabId(makeSpaceTabKey(nextScope.spaceId));
-        } else {
-          setActiveTabId(null);
-        }
-      } else if (anyNoteById.has(entry.noteId)) {
-        if (openTabIdsRef.current.includes(entry.noteId)) {
-          setActiveTabId(entry.noteId);
-        } else if (isDesktopViewportRef.current) {
-          setPreviewTabKey(entry.noteId);
-          setActiveTabId(entry.noteId);
-        } else {
-          setOpenTabIds((prev) =>
-            prev.includes(entry.noteId) ? prev : [...prev, entry.noteId],
-          );
-          setActiveTabId(entry.noteId);
-        }
-        setFocusedNoteId(entry.noteId);
-      } else {
-        setActiveTabId(null);
-      }
-      window.setTimeout(() => {
-        suppressHistoryPushRef.current = false;
-      }, 0);
-    },
-    [anyNoteById, notebookMap, spaceMap],
-  );
+  const canGoBack = canTabGoBack(activeTab);
+  const canGoForward = canTabGoForward(activeTab);
 
   const handleGoBack = useCallback(() => {
-    if (navIndexRef.current <= 0) return;
-    const nextIdx = navIndexRef.current - 1;
-    setNavIndex(nextIdx);
-    const target = navHistoryRef.current[nextIdx];
-    if (target) applyHistoryEntry(target);
-  }, [applyHistoryEntry]);
+    const currTab = activeTab;
+    if (!currTab || !canTabGoBack(currTab)) return;
+    setTabs((prev) =>
+      prev.map((t) => (t.id === currTab.id ? stepTabHistory(t, -1) : t)),
+    );
+  }, [activeTab]);
 
   const handleGoForward = useCallback(() => {
-    if (navIndexRef.current >= navHistoryRef.current.length - 1) return;
-    const nextIdx = navIndexRef.current + 1;
-    setNavIndex(nextIdx);
-    const target = navHistoryRef.current[nextIdx];
-    if (target) applyHistoryEntry(target);
-  }, [applyHistoryEntry]);
+    const currTab = activeTab;
+    if (!currTab || !canTabGoForward(currTab)) return;
+    setTabs((prev) =>
+      prev.map((t) => (t.id === currTab.id ? stepTabHistory(t, 1) : t)),
+    );
+  }, [activeTab]);
 
-  useBackHandler(isTabActive && Boolean(notebookCardMenu), BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(Boolean(notebookCardMenu), BACK_PRIORITY.POPOVER, () => {
     setNotebookCardMenu(null);
   });
-  useBackHandler(isTabActive && displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
     setDisplayPopoverOpen(false);
   });
-  useBackHandler(isTabActive && headerMoreOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(headerMoreOpen, BACK_PRIORITY.POPOVER, () => {
     setHeaderMoreOpen(false);
   });
-  useBackHandler(isTabActive && spaceNewNotePickerOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(spaceNewNotePickerOpen, BACK_PRIORITY.POPOVER, () => {
     setSpaceNewNotePickerOpen(false);
   });
-  useBackHandler(isTabActive && breadcrumbMoreOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(breadcrumbMoreOpen, BACK_PRIORITY.POPOVER, () => {
     setBreadcrumbMoreOpen(false);
   });
-  useBackHandler(isTabActive && Boolean(openColumnMenu), BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(Boolean(openColumnMenu), BACK_PRIORITY.POPOVER, () => {
     setOpenColumnMenu(null);
   });
-  useBackHandler(isTabActive && Boolean(openTablePropsMenuKey), BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(Boolean(openTablePropsMenuKey), BACK_PRIORITY.POPOVER, () => {
     setOpenTablePropsMenuKey(null);
   });
-  useBackHandler(isTabActive && Boolean(iconPickerTarget), BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(Boolean(iconPickerTarget), BACK_PRIORITY.POPOVER, () => {
     setIconPickerTarget(null);
   });
-  useBackHandler(isTabActive && headerIconPickerOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(headerIconPickerOpen, BACK_PRIORITY.POPOVER, () => {
     setHeaderIconPickerOpen(false);
   });
 
-  useBackHandler(isTabActive && Boolean(branchPrompt), BACK_PRIORITY.CONFIRM, () => {
+  useBackHandler(Boolean(branchPrompt), BACK_PRIORITY.CONFIRM, () => {
     setBranchPrompt(null);
   });
 
-  useBackHandler(isTabActive && Boolean(notebookModal), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(Boolean(notebookModal), BACK_PRIORITY.MODAL, () => {
     setNotebookModal(null);
   });
-  useBackHandler(isTabActive && Boolean(spaceModal), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(Boolean(spaceModal), BACK_PRIORITY.MODAL, () => {
     setSpaceModal(null);
   });
-  useBackHandler(isTabActive && templateModalOpen, BACK_PRIORITY.MODAL, () => {
+  useBackHandler(templateModalOpen, BACK_PRIORITY.MODAL, () => {
     setTemplateModalOpen(false);
   });
-  useBackHandler(isTabActive && globalDisplayOpen, BACK_PRIORITY.MODAL, () => {
+  useBackHandler(globalDisplayOpen, BACK_PRIORITY.MODAL, () => {
     setGlobalDisplayOpen(false);
   });
-  useBackHandler(isTabActive && quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
+  useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
     setQuickSwitcherOpen(false);
   });
-  useBackHandler(isTabActive && Boolean(moveModalNoteIds), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(Boolean(moveModalNoteIds), BACK_PRIORITY.MODAL, () => {
     setMoveModalNoteIds(null);
   });
 
-  useBackHandler(isTabActive && mobileConnOpen, BACK_PRIORITY.SHEET, () => {
+  useBackHandler(mobileConnOpen, BACK_PRIORITY.SHEET, () => {
     setMobileConnOpen(false);
   });
-  useBackHandler(isTabActive && Boolean(mobileActionNoteId), BACK_PRIORITY.SHEET, () => {
+  useBackHandler(Boolean(mobileActionNoteId), BACK_PRIORITY.SHEET, () => {
     setMobileActionNoteId(null);
   });
 
-  useBackHandler(isTabActive && selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
+  useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
     setSelectionMode(false);
     setSelectedNoteIds(new Set());
   });
-  useBackHandler(isTabActive && isWorkspaceTab, BACK_PRIORITY.SUBSCREEN, () => {
-    setIsWorkspaceTab(false);
-  });
-  useBackHandler(isTabActive && Boolean(activeTabId), BACK_PRIORITY.SUBSCREEN, () => {
-    setActiveTabId(null);
-  });
   useBackHandler(
-    isTabActive && !activeTabId && Boolean(drilledParentId),
-    BACK_PRIORITY.SUBSCREEN,
-    () => {
-      setDrilledParentId(null);
-    },
-  );
-  useBackHandler(
-    isTabActive && !activeTabId && !drilledParentId && (canGoBack || scope.kind !== "all"),
+    canGoBack || Boolean(drilledParentId) || Boolean(activeTabNote) || effectiveScope.kind !== "all",
     BACK_PRIORITY.SUBSCREEN,
     () => {
       if (canGoBack) {
         handleGoBack();
         return true;
       }
-      if (scope.kind !== "all") {
-        setScope({ kind: "all" });
+      if (drilledParentId) {
+        if (tabsRef.current.length === 0) {
+          setOverviewDrilledParentId(null);
+        } else {
+          navigateNotesTab({
+            kind: "scope",
+            scope: effectiveScope,
+            drilledParentId: null,
+          });
+        }
+        return true;
+      }
+      if (activeTabNote || effectiveScope.kind !== "all") {
+        navigateNotesTab({ kind: "scope", scope: { kind: "all" } });
         return true;
       }
       return false;
     },
   );
 
-  const handleReorderNoteTabs = useCallback(
+  const handleReorderSingleTabs = useCallback(
     (draggedId: string, targetId: string, position: "before" | "after") => {
-      if (!draggedId || !targetId || draggedId === targetId) return;
-      setOpenTabIds((prev) => {
-        if (!prev.includes(draggedId) || !prev.includes(targetId)) return prev;
-        const remaining = prev.filter((id) => id !== draggedId);
-        const targetIndex = remaining.indexOf(targetId);
-        if (targetIndex === -1) return prev;
-        const insertIndex =
-          position === "before" ? targetIndex : targetIndex + 1;
-        return [
-          ...remaining.slice(0, insertIndex),
-          draggedId,
-          ...remaining.slice(insertIndex),
-        ];
-      });
+      setTabs((prev) => reorderSingleTabs(prev, draggedId, targetId, position));
     },
     [],
   );
@@ -2739,6 +2233,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       parentId?: string | null;
       title?: string;
       syncToTimeline?: boolean;
+      newTab?: boolean;
     }) => {
       const created = addNotePage({
         title: options?.title ?? "",
@@ -2751,12 +2246,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
           false,
       });
       setFocusedNoteId(created.id);
-      setOpenTabIds((prev) => [...prev, created.id]);
-      setActiveTabId(created.id);
-      setIsWorkspaceTab(false);
+      navigateNotesTab(
+        { kind: "note", noteId: created.id },
+        { newTab: options?.newTab ?? false, activate: true },
+      );
       return created;
     },
-    [addNotePage, workspace.settings.defaultNoteTimelineSync],
+    [addNotePage, workspace.settings.defaultNoteTimelineSync, navigateNotesTab],
   );
 
   const handleDuplicateNote = useCallback(
@@ -2764,12 +2260,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const copy = duplicateNotePage(note.id);
       if (copy) {
         setFocusedNoteId(copy.id);
-        setOpenTabIds((prev) => [...prev, copy.id]);
-        setActiveTabId(copy.id);
-        setIsWorkspaceTab(false);
+        navigateNotesTab(
+          { kind: "note", noteId: copy.id },
+          { newTab: true, activate: true },
+        );
       }
     },
-    [duplicateNotePage],
+    [duplicateNotePage, navigateNotesTab],
   );
 
   const handleNestNoteUnderParent = useCallback(
@@ -3170,10 +2667,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     return ordered;
   }, [activeSpaceResolved, notebookChildrenMap]);
 
-  const isActiveSpacePinnedTab = activeSpace
-    ? pinnedScopeKeys.includes(makeSpaceTabKey(activeSpace.id))
-    : false;
-
   const drilledParentNote = drilledParentId
     ? noteById.get(drilledParentId) || null
     : null;
@@ -3211,9 +2704,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
         syncToTimeline: workspace.settings.defaultNoteTimelineSync ?? false,
       });
       setFocusedNoteId(created.id);
-      setOpenTabIds((prev) => [...prev, created.id]);
-      setActiveTabId(created.id);
-      setIsWorkspaceTab(false);
+      navigateNotesTab(
+        { kind: "note", noteId: created.id },
+        { newTab: false, activate: true },
+      );
       setTemplateModalOpen(false);
       setTemplateModalNotebookId(undefined);
     },
@@ -3259,7 +2753,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleDeleteNotebook = (nb: NoteNotebook) => {
     deleteNoteNotebook(nb.id);
-    if (scope.kind === "notebook" && scope.notebookId === nb.id) {
+    if (effectiveScope.kind === "notebook" && effectiveScope.notebookId === nb.id) {
       handleSelectScope({ kind: "all" });
     }
   };
@@ -3277,7 +2771,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   const handleDeleteSpace = (sp: NoteSpace) => {
     deleteNoteSpace(sp.id);
-    if (scope.kind === "space" && scope.spaceId === sp.id) {
+    if (effectiveScope.kind === "space" && effectiveScope.spaceId === sp.id) {
       handleSelectScope({ kind: "all" });
     }
   };
@@ -3681,7 +3175,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   hasMoreVisibleNotesRef.current = hasMoreVisibleNotes;
 
   useEffect(() => {
-    if (!hasMoreVisibleNotes || activeTabNote || isWorkspaceTab) return;
+    if (!hasMoreVisibleNotes || activeTabNote) return;
     const sentinel = loadMoreSentinelRef.current;
     if (!sentinel || typeof IntersectionObserver === "undefined") return;
     const root = mainScrollRef.current;
@@ -3703,13 +3197,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     hasMoreVisibleNotes,
     expandedTotalNotesCount,
     activeTabNote,
-    isWorkspaceTab,
   ]);
 
   const handleMainScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    mainScrollTopRef.current = el.scrollTop;
     if (!hasMoreVisibleNotesRef.current) return;
+    const el = e.currentTarget;
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 520) {
       setVisibleLimit((prev) =>
         prev < expandedTotalNotesCountRef.current
@@ -4002,14 +3494,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [toggleNoteSelection],
   );
 
-  const handleItemAuxClick = useCallback(
-    (noteId: string, e: React.MouseEvent) => {
-      if (e.button !== 1) return;
-      handleOpenNoteByIdRef.current(noteId, { newTab: true });
-    },
-    [],
-  );
-
   const handleItemDoubleClick = useCallback(
     (noteId: string, e: React.MouseEvent) => {
       if (selectionModeRef.current || e.shiftKey) return;
@@ -4048,9 +3532,27 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setIconPickerTarget(null);
   }, []);
 
-  const handleDrillParentNote = useCallback((noteId: string) => {
-    setDrilledParentId(noteId);
-  }, []);
+  const handleSetDrilledParent = useCallback(
+    (noteId: string | null) => {
+      if (tabsRef.current.length === 0) {
+        setOverviewDrilledParentId(noteId);
+        return;
+      }
+      navigateNotesTab({
+        kind: "scope",
+        scope: effectiveScope,
+        drilledParentId: noteId,
+      });
+    },
+    [effectiveScope, navigateNotesTab],
+  );
+
+  const handleDrillParentNote = useCallback(
+    (noteId: string) => {
+      handleSetDrilledParent(noteId);
+    },
+    [handleSetDrilledParent],
+  );
 
   const handleRestoreArchivedNote = useCallback(
     (noteId: string) => {
@@ -4246,7 +3748,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   // Global Quick Switcher shortcut (Ctrl+K / Cmd+K) inside NotesView
   useEffect(() => {
-    if (!isTabActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -4255,15 +3756,15 @@ export const NotesView: React.FC<NotesViewProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isTabActive]);
+  }, []);
 
   // Keyboard ArrowUp / ArrowDown / Enter navigation in Quiet Lists
   useEffect(() => {
     if (
-      !isTabActive ||
       viewMode !== "list" ||
       activeTabNote ||
-      isWorkspaceTab ||
+      mobileTreeDrawerOpen ||
+      newTabHubOpen ||
       quickSwitcherOpen ||
       notebookModal ||
       spaceModal ||
@@ -4333,10 +3834,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    isTabActive,
     viewMode,
     activeTabNote,
-    isWorkspaceTab,
+    mobileTreeDrawerOpen,
+    newTabHubOpen,
     quickSwitcherOpen,
     notebookModal,
     spaceModal,
@@ -4497,10 +3998,417 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   ? "Archived Notes"
                   : "All Notes";
 
+  const singleTabDisplayItems = useMemo<SingleTabDisplayItem[]>(() => {
+    const parseDroppedIds = (dt: DataTransfer): string[] => {
+      const rawMulti = dt.getData("application/x-kanso-note-ids");
+      if (rawMulti) {
+        try {
+          const parsed = JSON.parse(rawMulti);
+          if (Array.isArray(parsed)) {
+            const cleaned = parsed.filter(
+              (id): id is string => typeof id === "string" && id.length > 0,
+            );
+            if (cleaned.length > 0) return cleaned;
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+      const single =
+        dt.getData("application/x-kanso-note-id") || activeDragNoteIdRef.current;
+      if (single) {
+        const multi = activeDragNoteIdsRef.current;
+        if (multi.length > 1 && multi.includes(single)) return multi;
+        return [single];
+      }
+      return [];
+    };
+
+    return tabs.map((tab): SingleTabDisplayItem => {
+      const dest = getActiveDestination(tab);
+      if (!dest) {
+        return {
+          tabId: tab.id,
+          title: "All Notes",
+          icon: <BookOpen className="w-3.5 h-3.5 opacity-80" />,
+        };
+      }
+      if (dest.kind === "note") {
+        const n = anyNoteById.get(dest.noteId);
+        const nb = n?.notebookId ? notebookMap.get(n.notebookId) : null;
+        const parent = n?.parentId ? noteById.get(n.parentId) : null;
+        return {
+          tabId: tab.id,
+          title: n?.title?.trim() || "Untitled Note",
+          subtitle: parent
+            ? parent.title || "Untitled Note"
+            : nb?.name || (n?.archived ? "Archived" : undefined),
+          icon: n?.icon ? (
+            <NotePageIcon icon={n.icon} className="w-3.5 h-3.5" />
+          ) : (
+            <FileText className="w-3.5 h-3.5 opacity-80" />
+          ),
+          isSplitPartner: Boolean(
+            splitTabNote &&
+              n &&
+              splitTabNote.id === n.id &&
+              activeTabNote?.id !== n.id,
+          ),
+          strikethrough: Boolean(n?.archived),
+        };
+      }
+
+      const drilled = dest.drilledParentId
+        ? noteById.get(dest.drilledParentId)
+        : null;
+      const sc = dest.scope;
+      if (sc.kind === "notebook") {
+        const nb = notebookMap.get(sc.notebookId);
+        return {
+          tabId: tab.id,
+          title: nb?.name || "Notebook",
+          subtitle: drilled ? drilled.title || "Untitled Note" : "Notebook",
+          icon: (
+            <DynamicIcon
+              name={resolveNotebookIconName(nb?.icon)}
+              className="w-3.5 h-3.5"
+              style={{ color: "var(--accent)" }}
+            />
+          ),
+          dropTarget: {
+            acceptsMimeTypes: [
+              "application/x-kanso-note-id",
+              "application/x-kanso-note-ids",
+            ],
+            onDropDataTransfer: (dt) => {
+              const ids = parseDroppedIds(dt);
+              clearAllDragStates();
+              if (ids.length > 0) {
+                handleMoveNoteToNotebook(ids.length === 1 ? ids[0] : ids, sc.notebookId, {
+                  clearParent: true,
+                });
+              }
+            },
+          },
+        };
+      }
+      if (sc.kind === "space") {
+        const sp = spaceMap.get(sc.spaceId);
+        return {
+          tabId: tab.id,
+          title: sp?.name || "Space",
+          subtitle: "Space",
+          icon: (
+            <DynamicIcon
+              name={resolveSpaceOrNotebookIcon(sp?.icon, "LayoutGrid")}
+              className="w-3.5 h-3.5"
+              style={{ color: "var(--accent)" }}
+            />
+          ),
+          dropTarget: {
+            acceptsMimeTypes: [
+              "application/x-kanso-note-id",
+              "application/x-kanso-note-ids",
+            ],
+            onDropDataTransfer: (dt) => {
+              const ids = parseDroppedIds(dt);
+              clearAllDragStates();
+              if (ids.length > 0) {
+                handleAddItemToSpace(sc.spaceId, { noteIds: ids });
+              }
+            },
+          },
+        };
+      }
+      if (sc.kind === "unfiled") {
+        return {
+          tabId: tab.id,
+          title: "Unfiled",
+          subtitle: drilled ? drilled.title || "Untitled Note" : undefined,
+          icon: <FolderOpen className="w-3.5 h-3.5 opacity-80" />,
+          dropTarget: {
+            acceptsMimeTypes: [
+              "application/x-kanso-note-id",
+              "application/x-kanso-note-ids",
+            ],
+            onDropDataTransfer: (dt) => {
+              const ids = parseDroppedIds(dt);
+              clearAllDragStates();
+              if (ids.length > 0) {
+                handleMoveNoteToNotebook(ids.length === 1 ? ids[0] : ids, null, {
+                  clearParent: true,
+                });
+              }
+            },
+          },
+        };
+      }
+      if (sc.kind === "notebooks") {
+        return {
+          tabId: tab.id,
+          title: "Notebooks",
+          icon: <FolderTree className="w-3.5 h-3.5 opacity-80" />,
+        };
+      }
+      if (sc.kind === "timeline") {
+        return {
+          tabId: tab.id,
+          title: "Timeline",
+          subtitle: drilled ? drilled.title || "Untitled Note" : undefined,
+          icon: <CalendarDays className="w-3.5 h-3.5 opacity-80" />,
+        };
+      }
+      if (sc.kind === "book_notes") {
+        return {
+          tabId: tab.id,
+          title: "Book Notes",
+          icon: <Library className="w-3.5 h-3.5 opacity-80" />,
+        };
+      }
+      if (sc.kind === "list_notes") {
+        return {
+          tabId: tab.id,
+          title: "From Lists",
+          icon: <ListChecks className="w-3.5 h-3.5 opacity-80" />,
+        };
+      }
+      if (sc.kind === "archive") {
+        return {
+          tabId: tab.id,
+          title: "Archive",
+          icon: <Archive className="w-3.5 h-3.5 opacity-80" />,
+        };
+      }
+      return {
+        tabId: tab.id,
+        title: "All Notes",
+        subtitle: drilled ? drilled.title || "Untitled Note" : undefined,
+        icon: <BookOpen className="w-3.5 h-3.5 opacity-80" />,
+      };
+    });
+  }, [
+    tabs,
+    anyNoteById,
+    notebookMap,
+    noteById,
+    spaceMap,
+    splitTabNote,
+    activeTabNote?.id,
+    clearAllDragStates,
+    handleMoveNoteToNotebook,
+    handleAddItemToSpace,
+  ]);
+
+  const splitPickerOpenTabs = useMemo<SplitPickerCandidate[]>(() => {
+    const candidates: SplitPickerCandidate[] = [];
+    const seen = new Set<string>();
+    for (const tab of tabs) {
+      if (tab.id === activeTab?.id) continue;
+      const dest = getActiveDestination(tab);
+      if (!dest || dest.kind !== "note") continue;
+      if (dest.noteId === activeTabNote?.id || seen.has(dest.noteId)) continue;
+      const n = anyNoteById.get(dest.noteId);
+      if (!n) continue;
+      seen.add(n.id);
+      const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
+      candidates.push({
+        id: n.id,
+        title: n.title?.trim() || "Untitled Note",
+        subtitle: nb?.name || "All Notes",
+        icon: n.icon ? (
+          <NotePageIcon icon={n.icon} className="w-3.5 h-3.5" />
+        ) : (
+          <FileText className="w-3.5 h-3.5 opacity-75" />
+        ),
+      });
+    }
+    return candidates;
+  }, [tabs, activeTab?.id, activeTabNote?.id, anyNoteById, notebookMap]);
+
+  const splitPickerWorkspaceNotes = useMemo<SplitPickerCandidate[]>(() => {
+    return allNotes
+      .filter((n) => n.id !== activeTabNote?.id)
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime(),
+      )
+      .map((n) => {
+        const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
+        return {
+          id: n.id,
+          title: n.title?.trim() || "Untitled Note",
+          subtitle: nb?.name || "Unfiled",
+          icon: n.icon ? (
+            <NotePageIcon icon={n.icon} className="w-3.5 h-3.5" />
+          ) : (
+            <FileText className="w-3.5 h-3.5 opacity-75" />
+          ),
+        };
+      });
+  }, [allNotes, activeTabNote?.id, notebookMap]);
+
+  const newTabHubQuickActions = useMemo<NewTabHubQuickAction[]>(
+    () => [
+      {
+        id: "new-note",
+        label: "New Note",
+        icon: <Plus className="w-3.5 h-3.5" />,
+        accent: true,
+        onTrigger: () =>
+          handleCreateNoteDirect({
+            newTab: true,
+            notebookId: activeNotebook ? activeNotebook.id : null,
+            parentId: drilledParentNote ? drilledParentNote.id : null,
+          }),
+      },
+      {
+        id: "new-notebook",
+        label: "New Notebook",
+        icon: <FolderPlus className="w-3.5 h-3.5" />,
+        onTrigger: () =>
+          setNotebookModal({
+            mode: "create",
+            name: "",
+            icon: "BookOpen",
+            parentId: null,
+          }),
+      },
+      {
+        id: "new-template",
+        label: "From Template",
+        icon: <LayoutTemplate className="w-3.5 h-3.5" />,
+        onTrigger: () => setTemplateModalOpen(true),
+      },
+    ],
+    [handleCreateNoteDirect, activeNotebook, drilledParentNote],
+  );
+
+  const newTabHubSmartViews = useMemo<NewTabHubItem<NotesDestination>[]>(
+    () => [
+      {
+        key: "sv-all",
+        title: "All Notes",
+        subtitle: `${nonTimelineNotes.length} notes`,
+        icon: <BookOpen className="w-4 h-4" />,
+        destination: { kind: "scope", scope: { kind: "all" } },
+      },
+      {
+        key: "sv-notebooks",
+        title: "Notebooks",
+        subtitle: `${notebooks.length} notebooks`,
+        icon: <FolderTree className="w-4 h-4" />,
+        destination: { kind: "scope", scope: { kind: "notebooks" } },
+      },
+      {
+        key: "sv-timeline",
+        title: "Timeline Notes",
+        subtitle: `${timelineNotes.length} notes`,
+        icon: <CalendarDays className="w-4 h-4" />,
+        destination: { kind: "scope", scope: { kind: "timeline" } },
+      },
+      {
+        key: "sv-books",
+        title: "Book Notes",
+        subtitle: `${bookNotes.length} notes`,
+        icon: <Library className="w-4 h-4" />,
+        destination: { kind: "scope", scope: { kind: "book_notes" } },
+      },
+      {
+        key: "sv-lists",
+        title: "From Lists",
+        subtitle: `${listNotes.length} notes`,
+        icon: <ListChecks className="w-4 h-4" />,
+        destination: { kind: "scope", scope: { kind: "list_notes" } },
+      },
+      {
+        key: "sv-unfiled",
+        title: "Unfiled",
+        subtitle: `${notebookCounts.unfiled} notes`,
+        icon: <FolderOpen className="w-4 h-4" />,
+        destination: { kind: "scope", scope: { kind: "unfiled" } },
+      },
+      {
+        key: "sv-archive",
+        title: "Archive",
+        subtitle: `${archivedNotes.length} archived`,
+        icon: <Archive className="w-4 h-4" />,
+        destination: { kind: "scope", scope: { kind: "archive" } },
+      },
+    ],
+    [
+      nonTimelineNotes.length,
+      notebooks.length,
+      timelineNotes.length,
+      bookNotes.length,
+      listNotes.length,
+      notebookCounts.unfiled,
+      archivedNotes.length,
+    ],
+  );
+
+  const newTabHubContainers = useMemo<NewTabHubItem<NotesDestination>[]>(() => {
+    const items: NewTabHubItem<NotesDestination>[] = [];
+    for (const sp of spaces) {
+      items.push({
+        key: `sp-${sp.id}`,
+        title: sp.name,
+        subtitle: "Space",
+        icon: (
+          <DynamicIcon
+            name={resolveSpaceOrNotebookIcon(sp.icon, "LayoutGrid")}
+            className="w-4 h-4"
+          />
+        ),
+        destination: { kind: "scope", scope: { kind: "space", spaceId: sp.id } },
+      });
+    }
+    for (const nb of notebooks) {
+      const count = notebookCounts.counts.get(nb.id) || 0;
+      items.push({
+        key: `nb-${nb.id}`,
+        title: nb.name,
+        subtitle: `${count} ${count === 1 ? "note" : "notes"}`,
+        icon: (
+          <DynamicIcon
+            name={resolveNotebookIconName(nb.icon)}
+            className="w-4 h-4"
+          />
+        ),
+        destination: {
+          kind: "scope",
+          scope: { kind: "notebook", notebookId: nb.id },
+        },
+      });
+    }
+    return items;
+  }, [spaces, notebooks, notebookCounts.counts]);
+
+  const newTabHubRecentNotes = useMemo<NewTabHubItem<NotesDestination>[]>(() => {
+    return [...allNotes]
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime(),
+      )
+      .map((n) => {
+        const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
+        return {
+          key: `note-${n.id}`,
+          title: n.title?.trim() || "Untitled Note",
+          subtitle: nb?.name || "Unfiled",
+          icon: n.icon ? (
+            <NotePageIcon icon={n.icon} className="w-3.5 h-3.5" />
+          ) : (
+            <FileText className="w-3.5 h-3.5" />
+          ),
+          destination: { kind: "note", noteId: n.id },
+        };
+      });
+  }, [allNotes, notebookMap]);
+
   return (
-    <div
-      className={`h-full flex-1 min-h-0 ${tabSession ? "" : "lg:h-dvh"} flex overflow-hidden`}
-    >
+    <div className="h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden">
       {/* Desktop Resizable/Collapsible Left Sidebar */}
       <NotesLeftSidebar
         allNotes={allNotes}
@@ -4512,9 +4420,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         scope={effectiveScope}
         isScopeActiveOnCanvas={isScopeActiveOnCanvas}
         activeCanvasNoteId={activeCanvasNoteId}
-        pinnedScopeKeys={pinnedScopeKeys}
         openTabIds={openTabIds}
-        previewTabKey={previewTabKey}
         sidebarWidth={sidebarWidth}
         isCollapsedDesktop={sidebarCollapsedDesktop}
         onCollapseDesktop={() => setSidebarCollapsedDesktop(true)}
@@ -4522,8 +4428,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
         onSelectScope={handleSelectScope}
         onOpenNote={handleOpenNoteById}
         onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-        onPinScopeTab={handlePinScopeTab}
-        onUnpinScopeTab={handleCloseTab}
         onCreateNote={handleCreateNoteDirect}
         onOpenTemplateModal={(nbId) => {
           setTemplateModalNotebookId(nbId);
@@ -4573,155 +4477,55 @@ export const NotesView: React.FC<NotesViewProps> = ({
       />
 
       {/* Center Notes Studio Canvas */}
-      <div
-        className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative"
-        onMouseDownCapture={(e) => {
-          const target = e.target as HTMLElement | null;
-          if (target?.closest('[role="tablist"]')) return;
-          if (!activeTabNote) {
-            lastCanvasPointerDownRef.current = {
-              x: e.clientX,
-              y: e.clientY,
-              ts: performance.now(),
-            };
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative">
+        <SingleTabStrip
+          ariaLabel="Open notes tabs"
+          tabs={singleTabDisplayItems}
+          activeTabId={activeTab?.id ?? null}
+          desktopSidebarCollapsed={sidebarCollapsedDesktop}
+          onToggleDesktopSidebar={() => setSidebarCollapsedDesktop((c) => !c)}
+          mobileTitle={
+            activeTabNote
+              ? activeTabNote.title?.trim() || "Untitled Note"
+              : drilledParentNote
+                ? drilledParentNote.title?.trim() || "Untitled Note"
+                : scopeTitle
           }
-        }}
-        onClickCapture={(e) => {
-          const target = e.target as HTMLElement | null;
-          if (target?.closest('[role="tablist"]')) return;
-          const pending = lastCanvasNoteOpenRef.current;
-          if (!pending) return;
-          if (
-            activeTabNote &&
-            previewTabKeyRef.current === pending.noteId &&
-            performance.now() - pending.ts < 450 &&
-            Math.hypot(e.clientX - pending.x, e.clientY - pending.y) < 18
-          ) {
-            lastCanvasNoteOpenRef.current = null;
-            promoteNotesPreviewTab(pending.noteId);
-          } else if (performance.now() - pending.ts >= 450) {
-            lastCanvasNoteOpenRef.current = null;
-          }
-        }}
-      >
-        <NotesTabStrip
-          pinnedScopeKeys={pinnedScopeKeys}
-          notebookMap={notebookMap}
-          spaceMap={spaceMap}
-          openNotes={openNotes}
-          activeTabKey={activeTabId}
-          previewTabKey={previewTabKey}
-          previewNote={previewNote}
-          previewAnchorKey={previewAnchorKey}
-          splitNoteId={splitNoteId}
-          isWorkspaceActive={isWorkspaceTab}
-          onSelectWorkspace={() => {
-            lastCanvasNoteOpenRef.current = null;
-            setIsWorkspaceTab(true);
-          }}
-          onSelectTab={(tabKey) => {
-            lastCanvasNoteOpenRef.current = null;
-            setIsWorkspaceTab(false);
-            setActiveTabId(tabKey);
-            const nbId = parseNotebookTabKey(tabKey);
-            const spId = parseSpaceTabKey(tabKey);
-            if (nbId) {
-              pushHistory({ kind: "scope", scope: { kind: "notebook", notebookId: nbId } });
-            } else if (spId) {
-              pushHistory({ kind: "scope", scope: { kind: "space", spaceId: spId } });
-            } else {
-              pushHistory({ kind: "note", noteId: tabKey });
+          onOpenMobileTreeDrawer={() => setMobileTreeDrawerOpen(true)}
+          onOpenSearch={() => setQuickSwitcherOpen(true)}
+          mobileCanGoBack={canGoBack || Boolean(drilledParentNote)}
+          onMobileGoBack={() => {
+            if (canGoBack) {
+              handleGoBack();
+            } else if (drilledParentNote) {
+              handleSetDrilledParent(null);
             }
           }}
-          onPromotePreviewTab={promoteNotesPreviewTab}
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          onGoBack={handleGoBack}
+          onGoForward={handleGoForward}
+          onSelectTab={(tabId) => {
+            setActiveTabId(tabId);
+            const target = tabs.find((t) => t.id === tabId);
+            const dest = getActiveDestination(target);
+            if (dest?.kind === "note") {
+              setFocusedNoteId(dest.noteId);
+            } else {
+              setSplitNoteId(null);
+            }
+          }}
           onCloseTab={handleCloseTab}
-          onCloseOtherNoteTabs={handleCloseOtherNoteTabs}
+          onCloseOtherTabs={handleCloseOtherTabs}
           onCloseAllTabs={handleCloseAllTabs}
-          onReorderNoteTabs={handleReorderNoteTabs}
-          onCreateNoteTab={() =>
-            handleCreateNoteDirect({
-              notebookId: activeNotebook ? activeNotebook.id : null,
-              parentId: drilledParentNote ? drilledParentNote.id : null,
-            })
-          }
-          onToggleSplitNote={handleToggleSplitNote}
-          onDropNoteToNotebook={(noteId, nbId) =>
-            handleMoveNoteToNotebook(noteId, nbId, { clearParent: true })
-          }
-          onDropNoteToSpace={(noteId, spId) =>
-            handleAddItemToSpace(spId, {
-              noteIds: Array.isArray(noteId) ? noteId : [noteId],
-            })
-          }
+          onDuplicateTab={handleDuplicateTab}
+          onReorderTabs={handleReorderSingleTabs}
+          onOpenNewTabHub={() => setNewTabHubOpen(true)}
+          onToggleSplitTab={handleToggleSplitTab}
+          tabSheetTitle="Notes Tabs"
         />
 
-        {isWorkspaceTab ? (
-          <NotesWorkspaceTab
-            allNotes={allNotes}
-            archivedNotesCount={archivedNotes.length}
-            bookNotesCount={bookNotes.length}
-            listNotesCount={listNotes.length}
-            notebooks={notebooks}
-            spaces={spaces}
-            scope={effectiveScope}
-            isScopeActiveOnCanvas={isScopeActiveOnCanvas}
-            activeCanvasNoteId={activeCanvasNoteId}
-            pinnedScopeKeys={pinnedScopeKeys}
-            openTabIds={openTabIds}
-            previewTabKey={previewTabKey}
-            onSelectScope={handleSelectScope}
-            onOpenNote={handleOpenNoteById}
-            onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-            onPinScopeTab={handlePinScopeTab}
-            onUnpinScopeTab={handleCloseTab}
-            onCreateNote={handleCreateNoteDirect}
-            onOpenTemplateModal={(nbId) => {
-              setTemplateModalNotebookId(nbId);
-              setTemplateModalOpen(true);
-            }}
-            onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
-            onRenameNote={(noteId, newTitle) => updateEntry(noteId, { title: newTitle })}
-            onUpdateNoteIcon={(noteId, icon) => updateEntry(noteId, { icon })}
-            onDuplicateNote={handleDuplicateNote}
-            onTogglePinNote={(note) => {
-              updateEntry(note.id, { pinned: !note.pinned });
-              pushToast(note.pinned ? "Note unpinned" : "Note pinned", "success");
-            }}
-            onDeleteNote={(note) => requestDeleteOrArchiveNote(note, "delete")}
-            onCreateNotebook={(parentId = null) =>
-              setNotebookModal({
-                mode: "create",
-                name: "",
-                icon: "BookOpen",
-                parentId,
-              })
-            }
-            onEditNotebook={(nb) =>
-              setNotebookModal({
-                mode: "edit",
-                notebook: nb,
-                name: nb.name,
-                icon: resolveNotebookIconName(nb.icon),
-                parentId: nb.parentId ?? null,
-              })
-            }
-            onRenameNotebook={(nbId, name) => updateNoteNotebook(nbId, { name })}
-            onUpdateNotebookIcon={(nbId, icon) => updateNoteNotebook(nbId, { icon })}
-            onDeleteNotebook={handleDeleteNotebook}
-            externalDraggedNoteId={draggingNoteId}
-            onRequestMoveNote={(noteId) => setMoveModalNoteIds([noteId])}
-            onNestNotebookUnderParent={handleNestNotebookUnderParent}
-            onNestNoteUnderParent={handleNestNoteUnderParent}
-            onMoveNoteToNotebook={handleMoveNoteToNotebook}
-            onReorderNotebook={reorderNoteNotebooks}
-            onReorderNoteSibling={handleReorderNoteSibling}
-            onCreateSpace={() => setSpaceModal({ mode: "create" })}
-            onEditSpace={(sp) => setSpaceModal({ mode: "edit", space: sp })}
-            onDeleteSpace={handleDeleteSpace}
-            onReorderSpace={reorderNoteSpaces}
-            onAddItemToSpace={handleAddItemToSpace}
-          />
-        ) : activeTabNote ? (
+        {activeTabNote ? (
           splitTabNote ? (
             <div
               className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x overflow-hidden"
@@ -4749,13 +4553,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onJumpToAiChat={onJumpToAiChat}
                 onRequestMoveNote={(n) => setMoveModalNoteIds([n.id])}
                 isSplitView
-                canSplit={openNotes.length > 1}
-                canGoBack={canGoBack}
-                canGoForward={canGoForward}
-                onGoBack={handleGoBack}
-                onGoForward={handleGoForward}
+                splitPickerOpenTabs={splitPickerOpenTabs}
+                splitPickerWorkspaceNotes={splitPickerWorkspaceNotes}
+                onSelectSplitNote={handleSelectSplitNote}
                 onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-                onToggleSplit={() => setSplitNoteId(null)}
+                onCloseSplitPane={() => setSplitNoteId(null)}
                 onExpandDesktopSidebar={() => setSidebarCollapsedDesktop(false)}
                 onToggleDesktopConnections={() => setConnOpenDesktop((v) => !v)}
                 onOpenMobileConnections={() => setMobileConnOpen(true)}
@@ -4763,7 +4565,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onCloseMobileConnections={() => setMobileConnOpen(false)}
                 onOpenNoteTab={handleOpenNoteById}
                 onJumpToBrowserScope={handleJumpToBrowserScope}
-                onCanvasInteract={() => promoteNotesPreviewTab(activeTabNote.id)}
                 onCreateNoteTab={handleCreateNoteDirect}
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}
@@ -4798,7 +4599,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onOpenMobileConnections={() => setMobileConnOpen(true)}
                 onOpenNoteTab={handleOpenNoteById}
                 onJumpToBrowserScope={handleJumpToBrowserScope}
-                onCanvasInteract={() => promoteNotesPreviewTab(splitTabNote.id)}
                 onCreateNoteTab={handleCreateNoteDirect}
                 onOpenTimestamps={onOpenTimestamps}
                 onJumpToBookLocation={onJumpToBookLocation}
@@ -4838,41 +4638,38 @@ export const NotesView: React.FC<NotesViewProps> = ({
               onToggleAiChatLink={toggleAiChatNoteLink}
               onJumpToAiChat={onJumpToAiChat}
               onRequestMoveNote={(n) => setMoveModalNoteIds([n.id])}
-              canSplit={openNotes.length > 1}
-              canGoBack={canGoBack}
-              canGoForward={canGoForward}
-              onGoBack={handleGoBack}
-              onGoForward={handleGoForward}
+              splitPickerOpenTabs={splitPickerOpenTabs}
+              splitPickerWorkspaceNotes={splitPickerWorkspaceNotes}
+              onSelectSplitNote={handleSelectSplitNote}
+              onCloseSplitPane={() => setSplitNoteId(null)}
               onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-              onToggleSplit={() => handleToggleSplitNote(activeTabNote.id)}
               onExpandDesktopSidebar={() => setSidebarCollapsedDesktop(false)}
               onToggleDesktopConnections={() => setConnOpenDesktop((v) => !v)}
               onOpenMobileConnections={() => setMobileConnOpen(true)}
               onCloseDesktopConnections={() => setConnOpenDesktop(false)}
               onCloseMobileConnections={() => setMobileConnOpen(false)}
-                onOpenNoteTab={handleOpenNoteById}
-                onJumpToBrowserScope={handleJumpToBrowserScope}
-                onCanvasInteract={() => promoteNotesPreviewTab(activeTabNote.id)}
-                onCreateNoteTab={handleCreateNoteDirect}
-                onOpenTimestamps={onOpenTimestamps}
-                onJumpToBookLocation={onJumpToBookLocation}
-                onJumpToListItem={onJumpToListItem}
-                onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
-                onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
-                onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
-                onDuplicateNote={handleDuplicateNote}
-                onRestoreNote={(noteId) => {
-                  archiveNotePage(noteId, false, "promote");
-                  pushToast("Note restored", "success");
-                }}
-                onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
-                searchHighlightRequest={searchHighlightRequest}
-                onClearSearchHighlight={handleClearSearchHighlight}
-              />
-            )
-          ) : (
+              onOpenNoteTab={handleOpenNoteById}
+              onJumpToBrowserScope={handleJumpToBrowserScope}
+              onCreateNoteTab={handleCreateNoteDirect}
+              onOpenTimestamps={onOpenTimestamps}
+              onJumpToBookLocation={onJumpToBookLocation}
+              onJumpToListItem={onJumpToListItem}
+              onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
+              onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
+              onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
+              onDuplicateNote={handleDuplicateNote}
+              onRestoreNote={(noteId) => {
+                archiveNotePage(noteId, false, "promote");
+                pushToast("Note restored", "success");
+              }}
+              onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
+              searchHighlightRequest={searchHighlightRequest}
+              onClearSearchHighlight={handleClearSearchHighlight}
+            />
+          )
+        ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          {/* Pinned Header + Mobile Notebooks Strip + Search/Sort Toolbar */}
+          {/* Pinned Header + Search/Sort Toolbar */}
           <div
             className="shrink-0 relative z-20 px-4 sm:px-6 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] space-y-3"
             style={{ borderColor: "var(--border-subtle)" }}
@@ -4889,63 +4686,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 activeSpace ? "items-start" : "items-center"
               }`}
             >
-              {/* Desktop collapsed sidebar reopen */}
-              {sidebarCollapsedDesktop && (
-                <button
-                  type="button"
-                  onClick={() => setSidebarCollapsedDesktop(false)}
-                  title="Show notes sidebar"
-                  aria-label="Show notes sidebar"
-                  className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <PanelLeftOpen className="w-4 h-4" />
-                </button>
-              )}
-
-              {/* Back / Forward Navigation History */}
-              <div
-                data-no-preview-promote="true"
-                className={`inline-flex items-center gap-0.5 shrink-0 ${
-                  activeSpace ? "mt-0.5" : ""
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={handleGoBack}
-                  disabled={!canGoBack}
-                  title="Back"
-                  aria-label="Navigate back"
-                  className="h-7 w-7 flex items-center justify-center rounded-md border transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={handleGoForward}
-                  disabled={!canGoForward}
-                  title="Forward"
-                  aria-label="Navigate forward"
-                  className="h-7 w-7 flex items-center justify-center rounded-md border transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
               <div
                 className={`flex gap-2 min-w-0 ${
                   activeSpace ? "items-start" : "items-center"
@@ -5242,64 +4982,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
               {/* Space-specific header actions merged into single top bar */}
               {effectiveScope.kind === "space" && activeSpace && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const spaceTabKey = makeSpaceTabKey(activeSpace.id);
-                      if (isActiveSpacePinnedTab) {
-                        handleCloseTab(spaceTabKey);
-                      } else {
-                        handlePinScopeTab(spaceTabKey);
-                      }
-                    }}
-                    aria-label={
-                      isActiveSpacePinnedTab
-                        ? "Unpin Space tab"
-                        : "Pin Space tab"
-                    }
-                    title={
-                      isActiveSpacePinnedTab
-                        ? "Unpin tab from strip"
-                        : "Pin space as tab"
-                    }
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: isActiveSpacePinnedTab
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                      borderColor: isActiveSpacePinnedTab
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                      color: isActiveSpacePinnedTab
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                    }}
-                  >
-                    <Pin className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">
-                      {isActiveSpacePinnedTab ? "Pinned" : "Pin Tab"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSpaceModal({ mode: "edit", space: activeSpace })
-                    }
-                    aria-label={`Edit ${activeSpace.name} Space`}
-                    title="Edit Space"
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: "var(--bg-surface)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <Pencil className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Edit Space</span>
-                  </button>
-                </>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSpaceModal({ mode: "edit", space: activeSpace })
+                  }
+                  aria-label={`Edit ${activeSpace.name} Space`}
+                  title="Edit Space"
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <Pencil className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Edit Space</span>
+                </button>
               )}
 
               {/* Secondary Header Menu (Templates, New Notebook, New Space) */}
@@ -5510,457 +5209,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </div>
           </header>
 
-          {/* MOBILE ONLY (< lg): Horizontal Scrolling Notebooks Strip */}
-          <nav
-            aria-label="Notebooks"
-            className="lg:hidden flex items-center gap-1 overflow-x-auto no-scrollbar border-b"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
-            <button
-              type="button"
-              onClick={() => handleSelectScope({ kind: "all" })}
-              className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
-              style={{
-                borderColor:
-                  effectiveScope.kind === "all" ? "var(--accent)" : "transparent",
-                color:
-                  effectiveScope.kind === "all"
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                backgroundColor:
-                  effectiveScope.kind === "all" ? "var(--accent-soft)" : "transparent",
-              }}
-            >
-              <BookOpen
-                className="w-3.5 h-3.5 shrink-0"
-                style={{
-                  color:
-                    effectiveScope.kind === "all"
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                }}
-              />
-              <span className={effectiveScope.kind === "all" ? "font-semibold" : ""}>
-                All Notes
-              </span>
-              <span className="font-mono tabular-nums text-[11px] opacity-75">
-                {nonTimelineNotes.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSelectScope({ kind: "notebooks" })}
-              className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
-              style={{
-                borderColor:
-                  effectiveScope.kind === "notebooks" ? "var(--accent)" : "transparent",
-                color:
-                  effectiveScope.kind === "notebooks"
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                backgroundColor:
-                  effectiveScope.kind === "notebooks" ? "var(--accent-soft)" : "transparent",
-              }}
-            >
-              <FolderTree
-                className="w-3.5 h-3.5 shrink-0"
-                style={{
-                  color:
-                    effectiveScope.kind === "notebooks"
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                }}
-              />
-              <span className={effectiveScope.kind === "notebooks" ? "font-semibold" : ""}>
-                Notebooks
-              </span>
-              <span className="font-mono tabular-nums text-[11px] opacity-75">
-                {notebooks.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSelectScope({ kind: "timeline" })}
-              className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
-              style={{
-                borderColor:
-                  effectiveScope.kind === "timeline" ? "var(--accent)" : "transparent",
-                color:
-                  effectiveScope.kind === "timeline"
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                backgroundColor:
-                  effectiveScope.kind === "timeline"
-                    ? "var(--accent-soft)"
-                    : "transparent",
-              }}
-            >
-              <CalendarDays
-                className="w-3.5 h-3.5 shrink-0"
-                style={{
-                  color:
-                    effectiveScope.kind === "timeline"
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                }}
-              />
-              <span className={effectiveScope.kind === "timeline" ? "font-semibold" : ""}>
-                Timeline
-              </span>
-              <span className="font-mono tabular-nums text-[11px] opacity-75">
-                {timelineNotes.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSelectScope({ kind: "book_notes" })}
-              className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
-              style={{
-                borderColor:
-                  effectiveScope.kind === "book_notes" ? "var(--accent)" : "transparent",
-                color:
-                  effectiveScope.kind === "book_notes"
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                backgroundColor:
-                  effectiveScope.kind === "book_notes"
-                    ? "var(--accent-soft)"
-                    : "transparent",
-              }}
-            >
-              <Library
-                className="w-3.5 h-3.5 shrink-0"
-                style={{
-                  color:
-                    effectiveScope.kind === "book_notes"
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                }}
-              />
-              <span className={effectiveScope.kind === "book_notes" ? "font-semibold" : ""}>
-                Book Notes
-              </span>
-              <span className="font-mono tabular-nums text-[11px] opacity-75">
-                {bookNotes.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSelectScope({ kind: "list_notes" })}
-              className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
-              style={{
-                borderColor:
-                  effectiveScope.kind === "list_notes" ? "var(--accent)" : "transparent",
-                color:
-                  effectiveScope.kind === "list_notes"
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                backgroundColor:
-                  effectiveScope.kind === "list_notes"
-                    ? "var(--accent-soft)"
-                    : "transparent",
-              }}
-            >
-              <ListChecks
-                className="w-3.5 h-3.5 shrink-0"
-                style={{
-                  color:
-                    effectiveScope.kind === "list_notes"
-                      ? "var(--accent)"
-                      : "var(--text-muted)",
-                }}
-              />
-              <span className={effectiveScope.kind === "list_notes" ? "font-semibold" : ""}>
-                From Lists
-              </span>
-              <span className="font-mono tabular-nums text-[11px] opacity-75">
-                {listNotes.length}
-              </span>
-            </button>
-
-            {spaces.map((sp) => {
-              const active =
-                effectiveScope.kind === "space" && effectiveScope.spaceId === sp.id;
-              const iconName = resolveSpaceOrNotebookIcon(sp.icon, "LayoutGrid");
-              return (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => handleSelectScope({ kind: "space", spaceId: sp.id })}
-                  className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-colors whitespace-nowrap"
-                  style={{
-                    borderColor: active ? "var(--accent)" : "transparent",
-                    color: active ? "var(--text-primary)" : "var(--text-secondary)",
-                    backgroundColor: active ? "var(--accent-soft)" : "transparent",
-                  }}
-                >
-                  <DynamicIcon
-                    name={iconName}
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{
-                      color: active ? "var(--accent)" : "var(--text-muted)",
-                    }}
-                  />
-                  <span className={active ? "font-semibold" : ""}>{sp.name}</span>
-                </button>
-              );
-            })}
-
-            {notebooks.map((nb) => {
-              const active =
-                effectiveScope.kind === "notebook" && effectiveScope.notebookId === nb.id;
-              const count = notebookCounts.counts.get(nb.id) || 0;
-              const iconName = resolveNotebookIconName(nb.icon);
-              const isBeingDragged = draggingNotebookId === nb.id;
-              const isNoteDropHover = noteFileDropTargetId === nb.id;
-              const isNbDropTarget = notebookDropTarget?.notebookId === nb.id;
-
-              return (
-                <div
-                  key={nb.id}
-                  ref={(el) => {
-                    if (el) notebookTabRefs.current.set(nb.id, el);
-                    else notebookTabRefs.current.delete(nb.id);
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData("application/x-kanso-notebook-id", nb.id);
-                    e.dataTransfer.effectAllowed = "move";
-                    activeDragNotebookIdRef.current = nb.id;
-                    setDraggingNotebookId(nb.id);
-                  }}
-                  onDragEnd={clearAllDragStates}
-                  onDragOver={(e) => {
-                    const types = e.dataTransfer.types;
-                    if (hasNotesDragMime(types)) {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      setNoteFileDropTargetId(nb.id);
-                      return;
-                    }
-                    if (types.includes("application/x-kanso-notebook-id")) {
-                      if (activeDragNotebookIdRef.current === nb.id) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const position: "before" | "after" =
-                        e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                      setNotebookDropTarget((prev) =>
-                        prev?.notebookId === nb.id && prev.position === position
-                          ? prev
-                          : { notebookId: nb.id, position },
-                      );
-                    }
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setNoteFileDropTargetId((prev) =>
-                        prev === nb.id ? null : prev,
-                      );
-                      setNotebookDropTarget((prev) =>
-                        prev?.notebookId === nb.id ? null : prev,
-                      );
-                    }
-                  }}
-                  onDrop={(e) => {
-                    const types = e.dataTransfer.types;
-                    if (hasNotesDragMime(types)) {
-                      const noteIds = extractNotesDragIds(
-                        e,
-                        activeDragNoteIdRef.current,
-                        activeDragNoteIdsRef.current,
-                      );
-                      clearAllDragStates();
-                      if (noteIds.length === 0) return;
-                      e.preventDefault();
-                      handleMoveNoteToNotebook(
-                        noteIds.length === 1 ? noteIds[0] : noteIds,
-                        nb.id,
-                      );
-                      return;
-                    }
-                    if (types.includes("application/x-kanso-notebook-id")) {
-                      const draggedNbId =
-                        e.dataTransfer.getData("application/x-kanso-notebook-id") ||
-                        activeDragNotebookIdRef.current;
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const position: "before" | "after" =
-                        e.clientX < rect.left + rect.width / 2 ? "before" : "after";
-                      clearAllDragStates();
-                      if (!draggedNbId || draggedNbId === nb.id) return;
-                      e.preventDefault();
-                      reorderNoteNotebooks(draggedNbId, nb.id, position);
-                    }
-                  }}
-                  onClick={() =>
-                    handleSelectScope({ kind: "notebook", notebookId: nb.id })
-                  }
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      handleSelectScope({ kind: "notebook", notebookId: nb.id });
-                    }
-                  }}
-                  className={`relative h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap cursor-pointer ${
-                    isBeingDragged ? "opacity-45" : ""
-                  } ${
-                    isNoteDropHover
-                      ? "ring-1 ring-inset ring-[var(--accent)] rounded-t-md"
-                      : ""
-                  }`}
-                  style={{
-                    borderColor:
-                      isNoteDropHover || active ? "var(--accent)" : "transparent",
-                    color:
-                      isNoteDropHover || active
-                        ? "var(--text-primary)"
-                        : "var(--text-secondary)",
-                    backgroundColor:
-                      isNoteDropHover || active
-                        ? "var(--accent-soft)"
-                        : "transparent",
-                  }}
-                >
-                  {isNbDropTarget && (
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute top-1.5 bottom-1.5 w-[2.5px] rounded-full bg-[var(--accent)] z-20 ${
-                        notebookDropTarget.position === "before"
-                          ? "left-0"
-                          : "right-0"
-                      }`}
-                    />
-                  )}
-                  <DynamicIcon name={iconName} className="w-3.5 h-3.5 shrink-0" />
-                  <span className={active ? "font-semibold" : ""}>{nb.name}</span>
-                  <span className="font-mono tabular-nums text-[11px] opacity-75">
-                    {count}
-                  </span>
-                </div>
-              );
-            })}
-
-            {(notebookCounts.unfiled > 0 || draggingNoteId !== null) && (
-              <button
-                ref={(el) => {
-                  if (el) notebookTabRefs.current.set("__unfiled__", el);
-                  else notebookTabRefs.current.delete("__unfiled__");
-                }}
-                type="button"
-                onDragOver={(e) => {
-                  if (!hasNotesDragMime(e.dataTransfer.types)) {
-                    return;
-                  }
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  setNoteFileDropTargetId("__unfiled__");
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                    setNoteFileDropTargetId((prev) =>
-                      prev === "__unfiled__" ? null : prev,
-                    );
-                  }
-                }}
-                onDrop={(e) => {
-                  if (!hasNotesDragMime(e.dataTransfer.types)) {
-                    return;
-                  }
-                  const noteIds = extractNotesDragIds(
-                    e,
-                    activeDragNoteIdRef.current,
-                    activeDragNoteIdsRef.current,
-                  );
-                  clearAllDragStates();
-                  if (noteIds.length === 0) return;
-                  e.preventDefault();
-                  handleMoveNoteToNotebook(
-                    noteIds.length === 1 ? noteIds[0] : noteIds,
-                    null,
-                    { clearParent: true },
-                  );
-                }}
-                onClick={() => handleSelectScope({ kind: "unfiled" })}
-                className={`h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap cursor-pointer ${
-                  noteFileDropTargetId === "__unfiled__"
-                    ? "ring-1 ring-inset ring-[var(--accent)] rounded-t-md"
-                    : ""
-                }`}
-                style={{
-                  borderColor:
-                    noteFileDropTargetId === "__unfiled__" ||
-                    effectiveScope.kind === "unfiled"
-                      ? "var(--accent)"
-                      : "transparent",
-                  color:
-                    noteFileDropTargetId === "__unfiled__" ||
-                    effectiveScope.kind === "unfiled"
-                      ? "var(--text-primary)"
-                      : "var(--text-secondary)",
-                  backgroundColor:
-                    noteFileDropTargetId === "__unfiled__" ||
-                    effectiveScope.kind === "unfiled"
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                }}
-              >
-                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                <span className={effectiveScope.kind === "unfiled" ? "font-semibold" : ""}>
-                  Unfiled
-                </span>
-                <span className="font-mono tabular-nums text-[11px] opacity-75">
-                  {notebookCounts.unfiled}
-                </span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => handleSelectScope({ kind: "archive" })}
-              className="h-10 px-3 inline-flex items-center gap-2 text-xs font-medium shrink-0 border-b-2 transition-all whitespace-nowrap"
-              style={{
-                borderColor:
-                  effectiveScope.kind === "archive" ? "var(--accent)" : "transparent",
-                color:
-                  effectiveScope.kind === "archive"
-                    ? "var(--text-primary)"
-                    : "var(--text-secondary)",
-                backgroundColor:
-                  effectiveScope.kind === "archive" ? "var(--accent-soft)" : "transparent",
-              }}
-            >
-              <Archive className="w-3.5 h-3.5 shrink-0" />
-              <span>Archive</span>
-              <span className="font-mono tabular-nums text-[11px] opacity-75">
-                {archivedNotes.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setNotebookModal({
-                  mode: "create",
-                  name: "",
-                  icon: "BookOpen",
-                  parentId: null,
-                })
-              }
-              className="h-8 px-2.5 ml-1 my-1 rounded-lg text-xs font-medium inline-flex items-center gap-1 shrink-0 transition-colors hover:bg-[var(--bg-surface-subtle)]"
-              style={{ color: "var(--text-muted)" }}
-              title="New notebook"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New</span>
-            </button>
-          </nav>
-
           {/* Interactive Breadcrumb Bar: Path + Root/Nested + Grid/Table Switcher + Notebook Actions Menu */}
           {(activeNotebook || drilledParentNote) && (
             <div
@@ -6010,7 +5258,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     />
                     <button
                       type="button"
-                      onClick={() => setDrilledParentId(null)}
+                      onClick={() => handleSetDrilledParent(null)}
                       className={`truncate max-w-[180px] hover:underline cursor-pointer ${
                         !drilledParentNote ? "font-semibold" : ""
                       }`}
@@ -6031,7 +5279,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     />
                     <button
                       type="button"
-                      onClick={() => setDrilledParentId(null)}
+                      onClick={() => handleSetDrilledParent(null)}
                       className={`hover:underline cursor-pointer ${
                         !drilledParentNote ? "font-semibold" : ""
                       }`}
@@ -6063,7 +5311,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                               ? handleOpenNoteById(anc.id, {
                                   newTab: e.ctrlKey || e.metaKey,
                                 })
-                              : setDrilledParentId(anc.id)
+                              : handleSetDrilledParent(anc.id)
                           }
                           className={`truncate max-w-[180px] hover:underline cursor-pointer ${
                             isLast ? "font-semibold" : ""
@@ -7068,7 +6316,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   onDragLeaveNote={handleItemDragLeave}
                   onDropNote={handleGridCardDrop}
                   onClickNote={handleItemClick}
-                  onAuxClickNote={handleItemAuxClick}
                   onDoubleClickNote={handleItemDoubleClick}
                   onContextMenuNote={handleItemContextMenu}
                   onLongPressNote={handleOpenMobileNoteSheet}
@@ -7548,7 +6795,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   onDragLeaveNote={handleItemDragLeave}
                   onDropRow={handleListRowDrop}
                   onClickNote={handleItemClick}
-                  onAuxClickNote={handleItemAuxClick}
                   onDoubleClickNote={handleItemDoubleClick}
                   onContextMenuNote={handleItemContextMenu}
                   onLongPressNote={handleOpenMobileNoteSheet}
@@ -9403,7 +8649,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       {/* Create / Edit Notebook Modal */}
       {notebookModal && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
         >
@@ -9413,15 +8659,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
           />
           <form
             onSubmit={handleSaveNotebookModal}
-            className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 max-h-[88dvh] overflow-y-auto animate-folio-sheet-up sm:animate-none"
+            className="relative z-10 w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
-            <div className="sm:hidden -mt-2 pb-1 flex justify-center">
-              <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+            <div className="sm:hidden flex justify-center -mt-2 mb-1">
+              <div
+                className="w-10 h-1 rounded-full"
+                style={{ backgroundColor: "var(--border-strong)" }}
+              />
             </div>
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-bold">
@@ -9434,6 +8683,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onClick={() => setNotebookModal(null)}
                 className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md"
                 style={{ color: "var(--text-muted)" }}
+                aria-label="Close"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -9454,7 +8704,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 }
                 placeholder="e.g. Learning, Design Notes, Personal Journal..."
                 autoFocus
-                className="w-full h-9 px-3 rounded-lg border text-sm outline-none"
+                className="w-full h-10 sm:h-9 px-3 rounded-lg border text-sm outline-none"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -9478,7 +8728,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     parentId: e.target.value || null,
                   })
                 }
-                className="w-full h-9 px-3 rounded-lg border text-sm outline-none"
+                className="w-full h-10 sm:h-9 px-3 rounded-lg border text-sm outline-none"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -9542,7 +8792,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setNotebookModal(null)}
-                className="h-8 px-3 rounded-lg border text-xs font-medium"
+                className="h-9 sm:h-8 px-3.5 sm:px-3 rounded-lg border text-xs font-medium"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -9554,7 +8804,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               <button
                 type="submit"
                 disabled={!notebookModal.name.trim()}
-                className="h-8 px-3.5 rounded-lg text-xs font-semibold disabled:opacity-40"
+                className="h-9 sm:h-8 px-4 sm:px-3.5 rounded-lg text-xs font-semibold disabled:opacity-40"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
@@ -9583,24 +8833,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
           <button
             type="button"
             onClick={() => {
-              const tabKey = makeNotebookTabKey(notebookCardMenu.notebook.id);
-              if (pinnedScopeKeys.includes(tabKey)) {
-                handleCloseTab(tabKey);
-              } else {
-                handlePinScopeTab(tabKey);
-              }
+              handleSelectScope(
+                { kind: "notebook", notebookId: notebookCardMenu.notebook.id },
+                { newTab: true, activate: true },
+              );
               setNotebookCardMenu(null);
             }}
             className="w-full px-2.5 py-1.5 rounded-lg text-left flex items-center gap-2 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
           >
-            <Pin className="w-3.5 h-3.5 opacity-75" />
-            <span>
-              {pinnedScopeKeys.includes(
-                makeNotebookTabKey(notebookCardMenu.notebook.id),
-              )
-                ? "Unpin Tab"
-                : "Pin Tab"}
-            </span>
+            <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+            <span>Open in New Tab</span>
           </button>
           <button
             type="button"
@@ -9807,6 +9049,130 @@ export const NotesView: React.FC<NotesViewProps> = ({
           />
         );
       })()}
+
+      {/* Mobile Workspace Tree Drawer (≡ Button on < lg) */}
+      <MobileTreeDrawer
+        isOpen={mobileTreeDrawerOpen}
+        onClose={() => setMobileTreeDrawerOpen(false)}
+        title="Notes Workspace"
+        subtitle={`${notebooks.length} notebooks · ${allNotes.length} notes`}
+      >
+        <NotesWorkspaceTree
+          variant="tab"
+          allNotes={allNotes}
+          archivedNotesCount={archivedNotes.length}
+          bookNotesCount={bookNotes.length}
+          listNotesCount={listNotes.length}
+          notebooks={notebooks}
+          spaces={spaces}
+          scope={effectiveScope}
+          isScopeActiveOnCanvas={isScopeActiveOnCanvas}
+          activeCanvasNoteId={activeCanvasNoteId}
+          openTabIds={openTabIds}
+          onSelectScope={(nextScope, opts) => {
+            setMobileTreeDrawerOpen(false);
+            handleSelectScope(nextScope, opts);
+          }}
+          onOpenNote={(noteId, opts) => {
+            setMobileTreeDrawerOpen(false);
+            handleOpenNoteById(noteId, opts);
+          }}
+          onOpenQuickSwitcher={() => {
+            setMobileTreeDrawerOpen(false);
+            setQuickSwitcherOpen(true);
+          }}
+          onCreateNote={(opts) => {
+            setMobileTreeDrawerOpen(false);
+            return handleCreateNoteDirect(opts);
+          }}
+          onOpenTemplateModal={(nbId) => {
+            setMobileTreeDrawerOpen(false);
+            setTemplateModalNotebookId(nbId);
+            setTemplateModalOpen(true);
+          }}
+          onOpenGlobalDisplay={() => {
+            setMobileTreeDrawerOpen(false);
+            setGlobalDisplayOpen(true);
+          }}
+          onRenameNote={(noteId, newTitle) => updateEntry(noteId, { title: newTitle })}
+          onUpdateNoteIcon={(noteId, icon) => updateEntry(noteId, { icon })}
+          onDuplicateNote={(n) => {
+            setMobileTreeDrawerOpen(false);
+            handleDuplicateNote(n);
+          }}
+          onTogglePinNote={(note) => {
+            updateEntry(note.id, { pinned: !note.pinned });
+            pushToast(note.pinned ? "Note unpinned" : "Note pinned", "success");
+          }}
+          onDeleteNote={(note) => {
+            setMobileTreeDrawerOpen(false);
+            requestDeleteOrArchiveNote(note, "delete");
+          }}
+          onCreateNotebook={(parentId = null) => {
+            setMobileTreeDrawerOpen(false);
+            setNotebookModal({
+              mode: "create",
+              name: "",
+              icon: "BookOpen",
+              parentId,
+            });
+          }}
+          onEditNotebook={(nb) => {
+            setMobileTreeDrawerOpen(false);
+            setNotebookModal({
+              mode: "edit",
+              notebook: nb,
+              name: nb.name,
+              icon: resolveNotebookIconName(nb.icon),
+              parentId: nb.parentId ?? null,
+            });
+          }}
+          onRenameNotebook={(nbId, name) => updateNoteNotebook(nbId, { name })}
+          onUpdateNotebookIcon={(nbId, icon) => updateNoteNotebook(nbId, { icon })}
+          onDeleteNotebook={(nb) => {
+            setMobileTreeDrawerOpen(false);
+            handleDeleteNotebook(nb);
+          }}
+          externalDraggedNoteId={draggingNoteId}
+          onRequestMoveNote={(noteId) => {
+            setMobileTreeDrawerOpen(false);
+            setMoveModalNoteIds([noteId]);
+          }}
+          onNestNotebookUnderParent={handleNestNotebookUnderParent}
+          onNestNoteUnderParent={handleNestNoteUnderParent}
+          onMoveNoteToNotebook={handleMoveNoteToNotebook}
+          onReorderNotebook={reorderNoteNotebooks}
+          onReorderNoteSibling={handleReorderNoteSibling}
+          onCreateSpace={() => {
+            setMobileTreeDrawerOpen(false);
+            setSpaceModal({ mode: "create" });
+          }}
+          onEditSpace={(sp) => {
+            setMobileTreeDrawerOpen(false);
+            setSpaceModal({ mode: "edit", space: sp });
+          }}
+          onDeleteSpace={handleDeleteSpace}
+          onReorderSpace={reorderNoteSpaces}
+          onAddItemToSpace={handleAddItemToSpace}
+        />
+      </MobileTreeDrawer>
+
+      {/* New Tab Hub Modal (+ Button) */}
+      <NewTabHubModal<NotesDestination>
+        isOpen={newTabHubOpen}
+        onClose={() => setNewTabHubOpen(false)}
+        title="Open in New Notes Tab"
+        searchPlaceholder="Search notes, notebooks, spaces, or views..."
+        quickActions={newTabHubQuickActions}
+        smartViews={newTabHubSmartViews}
+        containers={newTabHubContainers}
+        containerSectionLabel="Spaces & Notebooks"
+        recentItems={newTabHubRecentNotes}
+        recentSectionLabel="Recent Notes"
+        onSelectDestination={(dest) =>
+          navigateNotesTab(dest, { newTab: true, activate: true })
+        }
+      />
     </div>
   );
 };

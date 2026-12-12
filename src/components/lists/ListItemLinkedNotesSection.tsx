@@ -73,18 +73,17 @@ const AttachNotesToListItemModal: React.FC<AttachNotesToListItemModalProps> = ({
         onClick={onClose}
       />
       <div
-        className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border overflow-hidden flex flex-col max-h-[85dvh] sm:max-h-[75dvh] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 animate-folio-sheet-up sm:animate-none"
+        className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t border-x sm:border overflow-hidden flex flex-col max-h-[85dvh] sm:max-h-[75dvh] pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
-        <div className="flex justify-center sm:hidden pt-2.5 pb-1 shrink-0">
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
           <span
             className="w-10 h-1 rounded-full"
             style={{ backgroundColor: "var(--border-strong)" }}
-            aria-hidden="true"
           />
         </div>
         <div

@@ -39,11 +39,13 @@ interface AiVaultQuickSwitcherModalProps {
   onClose: () => void;
   chats: AiChatRecord[];
   folders: AiChatFolder[];
-  onSelectScope: (scope: AiVaultScope) => void;
-  onPinScopeTab?: (scope: AiVaultScope) => void;
+  onSelectScope: (
+    scope: AiVaultScope,
+    options?: { newTab?: boolean; activate?: boolean },
+  ) => void;
   onOpenChatTab: (
     chatId: string,
-    options?: { activate?: boolean; preview?: boolean },
+    options?: { newTab?: boolean; activate?: boolean },
   ) => void;
 }
 
@@ -55,7 +57,6 @@ export const AiVaultQuickSwitcherModal: React.FC<
   chats,
   folders,
   onSelectScope,
-  onPinScopeTab,
   onOpenChatTab,
 }) => {
   const [query, setQuery] = useState("");
@@ -257,18 +258,14 @@ export const AiVaultQuickSwitcherModal: React.FC<
   const activateItem = (item: QuickSwitcherItem, modKey: boolean) => {
     if (item.kind === "chat" && item.chatId) {
       onOpenChatTab(item.chatId, {
-        activate: !modKey,
-        preview: !modKey,
+        newTab: modKey,
+        activate: true,
       });
       onClose();
       return;
     }
     if (item.scope) {
-      if (modKey && onPinScopeTab) {
-        onPinScopeTab(item.scope);
-      } else {
-        onSelectScope(item.scope);
-      }
+      onSelectScope(item.scope, { newTab: modKey });
       onClose();
     }
   };
@@ -473,7 +470,7 @@ export const AiVaultQuickSwitcherModal: React.FC<
           }}
         >
           <span>Up/Down to move · Enter to open</span>
-          <span>Ctrl+Enter to pin scope or open background tab</span>
+          <span>Ctrl+Enter to open in new tab</span>
         </div>
       </div>
     </div>

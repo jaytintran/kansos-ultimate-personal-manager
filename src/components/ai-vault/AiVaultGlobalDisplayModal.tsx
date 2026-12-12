@@ -189,26 +189,29 @@ export const AiVaultGlobalDisplayModal: React.FC<
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center lg:justify-start lg:items-start lg:pl-[268px] lg:pt-12 p-0 sm:p-4 overscroll-none"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center lg:justify-start lg:items-start lg:pl-[268px] lg:pt-12 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Global Reader Display Settings"
     >
       <div
-        className="fixed inset-0 bg-black/35 lg:bg-black/10"
+        className="fixed inset-0 bg-black/35 sm:bg-black/25 lg:bg-black/10"
         onClick={onClose}
       />
 
       <div
-        className="relative z-10 w-full sm:max-w-[380px] max-h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl border-t border-x sm:border overflow-hidden pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
+        className="relative z-10 w-full max-w-full sm:max-w-[380px] max-h-[88dvh] sm:max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-2xl border overflow-hidden pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+          <div
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: "var(--border-strong)" }}
+          />
         </div>
         <div
           className="shrink-0 px-4 py-3 border-b flex items-center justify-between gap-2"
@@ -237,7 +240,7 @@ export const AiVaultGlobalDisplayModal: React.FC<
               type="button"
               onClick={handleResetAll}
               title="Reset all reader display defaults"
-              className="h-7 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-9 sm:h-7 px-2.5 sm:px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--accent)" }}
             >
               <RotateCcw className="w-3 h-3" />
@@ -247,7 +250,7 @@ export const AiVaultGlobalDisplayModal: React.FC<
               type="button"
               onClick={onClose}
               aria-label="Close reader display settings"
-              className="h-7 w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
               <X className="w-4 h-4" />

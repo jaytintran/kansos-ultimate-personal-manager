@@ -4,7 +4,16 @@ import { buildListTreeIndex, getListAncestors } from "../../lib/listTree";
 import type { ListCollection, ListItem, ListItemStatus } from "../../types";
 import { ListIcon as CollectionIcon } from "../IconLibrary";
 import type { ListsSidebarScope } from "./ListsLeftSidebar";
-import type { StatusMetaEntry } from "./ListsTabStrip";
+
+export interface StatusMetaEntry {
+  label: string;
+  chipLabel: string;
+  color: string;
+  icon: React.ComponentType<{
+    className?: string;
+    style?: React.CSSProperties;
+  }>;
+}
 
 interface QuickSwitcherItem {
   id: string;
@@ -27,8 +36,10 @@ interface ListsQuickSwitcherModalProps {
   statusMeta: Record<ListItemStatus, StatusMetaEntry>;
   globalStatusCounts: Record<ListItemStatus, number>;
   listItemCounts: Map<string, number>;
-  onSelectScope: (scope: ListsSidebarScope) => void;
-  onPinScopeTab?: (scope: ListsSidebarScope) => void;
+  onSelectScope: (
+    scope: ListsSidebarScope,
+    options?: { newTab?: boolean; activate?: boolean },
+  ) => void;
   onOpenItemTab: (itemId: string, options?: { newTab?: boolean }) => void;
 }
 
@@ -42,7 +53,6 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
   globalStatusCounts,
   listItemCounts,
   onSelectScope,
-  onPinScopeTab,
   onOpenItemTab,
 }) => {
   const [query, setQuery] = useState("");
@@ -168,11 +178,7 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
       return;
     }
     if (item.scope) {
-      if (modKey && onPinScopeTab) {
-        onPinScopeTab(item.scope);
-      } else {
-        onSelectScope(item.scope);
-      }
+      onSelectScope(item.scope, { newTab: modKey, activate: true });
       onClose();
     }
   };
@@ -348,7 +354,7 @@ export const ListsQuickSwitcherModal: React.FC<ListsQuickSwitcherModalProps> = (
           }}
         >
           <span>Up/Down to move · Enter to open</span>
-          <span>Ctrl+Enter to pin scope or open background tab</span>
+          <span>Ctrl+Enter to open in new tab</span>
         </div>
       </div>
     </div>

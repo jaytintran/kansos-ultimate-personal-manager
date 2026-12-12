@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Editor } from "@tiptap/react";
 import {
   Archive,
-  ArrowLeft,
-  ArrowRight,
   ArrowUpRight,
   BookOpen,
   Calendar,
@@ -11,7 +9,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Columns2,
   Copy,
   Eye,
   GitBranch,
@@ -20,7 +17,6 @@ import {
   ListChecks,
   ListTree,
   MoveHorizontal,
-  PanelLeftOpen,
   PanelRight,
   Pin,
   Plus,
@@ -104,6 +100,10 @@ import {
   NotebookPropertyPicker,
   ParentPagePropertyPicker,
 } from "./NoteLocationPickers";
+import {
+  SplitPanePicker,
+  type SplitPickerCandidate,
+} from "../workspace/SplitPanePicker";
 
 const PROPS_OPEN_STORAGE_KEY = "kanso_note_tab_props_open_v1";
 const FULL_WIDTH_MAP_STORAGE_KEY = "kanso_note_tab_full_width_map_v1";
@@ -190,15 +190,12 @@ interface NoteTabEditorProps {
   onRequestMoveNote?: (note: Entry) => void;
   isSplitView?: boolean;
   isSecondaryPane?: boolean;
-  canSplit?: boolean;
-  canGoBack?: boolean;
-  canGoForward?: boolean;
-  onGoBack?: () => void;
-  onGoForward?: () => void;
+  splitPickerOpenTabs?: SplitPickerCandidate[];
+  splitPickerWorkspaceNotes?: SplitPickerCandidate[];
+  onSelectSplitNote?: (noteId: string) => void;
   onOpenQuickSwitcher?: () => void;
-  onToggleSplit?: () => void;
   onCloseSplitPane?: () => void;
-  onExpandDesktopSidebar: () => void;
+  onExpandDesktopSidebar?: () => void;
   onToggleDesktopConnections: () => void;
   onOpenMobileConnections: () => void;
   onCloseDesktopConnections?: () => void;
@@ -251,7 +248,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   entryBodyMap,
   listItemBodyMap,
   contactBodyMap,
-  sidebarCollapsedDesktop,
+  sidebarCollapsedDesktop: _sidebarCollapsedDesktop,
   connOpenDesktop,
   connOpenMobile = false,
   connMode = "tree",
@@ -267,15 +264,12 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onRequestMoveNote,
   isSplitView = false,
   isSecondaryPane = false,
-  canSplit = false,
-  canGoBack = false,
-  canGoForward = false,
-  onGoBack,
-  onGoForward,
+  splitPickerOpenTabs = [],
+  splitPickerWorkspaceNotes = [],
+  onSelectSplitNote,
   onOpenQuickSwitcher,
-  onToggleSplit,
   onCloseSplitPane,
-  onExpandDesktopSidebar,
+  onExpandDesktopSidebar: _onExpandDesktopSidebar,
   onToggleDesktopConnections,
   onOpenMobileConnections,
   onCloseDesktopConnections,
@@ -1350,50 +1344,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         }}
       >
         <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto sm:flex-1">
-          {sidebarCollapsedDesktop && !isSecondaryPane && (
-            <button
-              type="button"
-              onClick={onExpandDesktopSidebar}
-              title="Show notes sidebar"
-              aria-label="Show notes sidebar"
-              className="hidden lg:flex h-7 w-7 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <PanelLeftOpen className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {!isSecondaryPane && (onGoBack || onGoForward) && (
-            <div className="hidden sm:inline-flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                disabled={!canGoBack}
-                onClick={onGoBack}
-                title="Back"
-                aria-label="Go back"
-                className="h-7 w-7 rounded-md inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={!canGoForward}
-                onClick={onGoForward}
-                title="Forward"
-                aria-label="Go forward"
-                className="h-7 w-7 rounded-md inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
           {/* Navigable Ancestor Breadcrumb Trail (interactive chevrons + horizontal scroll on mobile) */}
           <nav
             ref={breadcrumbNavRef}
@@ -1419,7 +1369,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                       { newTab: e.ctrlKey || e.metaKey },
                     );
                   }}
-                  title={`Jump to ${ancNb.name} · Ctrl+Click to pin tab`}
+                  title={`Jump to ${ancNb.name} · Ctrl+Click for new tab`}
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap"
                   style={{ color: "var(--text-secondary)" }}
                 >
@@ -1450,8 +1400,8 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               }}
               title={
                 activeNotebookObj
-                  ? `Jump to ${activeNotebookObj.name} in Notes Browser · Ctrl+Click to pin tab`
-                  : "Jump to All Notes in Notes Browser"
+                  ? `Jump to ${activeNotebookObj.name} · Ctrl+Click for new tab`
+                  : "Jump to All Notes · Ctrl+Click for new tab"
               }
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap"
               style={{ color: "var(--text-secondary)" }}
@@ -1687,7 +1637,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
               onClick={onOpenQuickSwitcher}
               title="Master Search (Ctrl+K)"
               aria-label="Master Search"
-              className="inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
@@ -1699,30 +1649,15 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             </button>
           )}
 
-          {!isSecondaryPane && canSplit && onToggleSplit && (
-            <button
-              type="button"
-              onClick={onToggleSplit}
-              aria-pressed={isSplitView}
-              title={
-                isSplitView
-                  ? "Close Split View"
-                  : "Compare with another open tab (Split View)"
-              }
-              className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-              style={{
-                backgroundColor: isSplitView
-                  ? "var(--accent-soft)"
-                  : "var(--bg-surface)",
-                borderColor: isSplitView
-                  ? "var(--accent)"
-                  : "var(--border-subtle)",
-                color: isSplitView ? "var(--accent)" : "var(--text-secondary)",
-              }}
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">Split</span>
-            </button>
+          {!isSecondaryPane && onSelectSplitNote && (
+            <SplitPanePicker
+              isSplitActive={Boolean(isSplitView)}
+              openTabCandidates={splitPickerOpenTabs}
+              workspaceCandidates={splitPickerWorkspaceNotes}
+              workspaceSectionLabel="All Notes"
+              onSelectSplitTarget={onSelectSplitNote}
+              onCloseSplitPane={onCloseSplitPane || (() => {})}
+            />
           )}
 
           {isSecondaryPane && onCloseSplitPane && (

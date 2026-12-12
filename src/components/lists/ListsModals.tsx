@@ -88,18 +88,17 @@ export const DeleteListConfirmModal: React.FC<DeleteListConfirmModalProps> = ({
         onClick={onCancel}
       />
       <div
-        className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 max-h-[88dvh] overflow-y-auto animate-folio-sheet-up sm:animate-none"
+        className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t border-x sm:border px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-5 space-y-4 max-h-[85dvh] overflow-y-auto animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
-        <div className="flex justify-center sm:hidden -mt-2 mb-1">
+        <div className="sm:hidden flex justify-center pb-0.5">
           <span
             className="w-10 h-1 rounded-full"
             style={{ backgroundColor: "var(--border-strong)" }}
-            aria-hidden="true"
           />
         </div>
         <div className="flex items-start justify-between gap-3">
@@ -136,7 +135,7 @@ export const DeleteListConfirmModal: React.FC<DeleteListConfirmModalProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md cursor-pointer shrink-0"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             aria-label="Cancel"
           >
@@ -191,7 +190,7 @@ export const DeleteListConfirmModal: React.FC<DeleteListConfirmModalProps> = ({
               <select
                 value={targetListId}
                 onChange={(e) => setTargetListId(e.target.value)}
-                className="flex-1 min-w-0 h-10 sm:h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border text-xs outline-none cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-canvas)",
                   borderColor: "var(--border-subtle)",
@@ -208,7 +207,7 @@ export const DeleteListConfirmModal: React.FC<DeleteListConfirmModalProps> = ({
                 type="button"
                 disabled={!targetListId}
                 onClick={() => onDelete(targetListId, "keep")}
-                className="h-10 sm:h-8 px-3 rounded-lg text-xs font-semibold shrink-0 disabled:opacity-40 cursor-pointer"
+                className="h-8 px-3 rounded-lg text-xs font-semibold shrink-0 disabled:opacity-40 cursor-pointer"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
@@ -224,7 +223,7 @@ export const DeleteListConfirmModal: React.FC<DeleteListConfirmModalProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="h-10 sm:h-8 px-3.5 sm:px-3 rounded-lg border text-xs font-medium cursor-pointer"
+            className="h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
@@ -238,7 +237,7 @@ export const DeleteListConfirmModal: React.FC<DeleteListConfirmModalProps> = ({
               <button
                 type="button"
                 onClick={() => onDelete(undefined, "keep")}
-                className="h-10 sm:h-8 px-3.5 sm:px-3 rounded-lg border text-xs font-semibold cursor-pointer"
+                className="h-8 px-3 rounded-lg border text-xs font-semibold cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-strong)",
@@ -250,7 +249,7 @@ export const DeleteListConfirmModal: React.FC<DeleteListConfirmModalProps> = ({
               <button
                 type="button"
                 onClick={() => onDelete(undefined, "delete")}
-                className="h-10 sm:h-8 px-4 sm:px-3.5 rounded-lg text-xs font-semibold cursor-pointer"
+                className="h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer"
                 style={{
                   backgroundColor: "var(--danger)",
                   color: "#ffffff",
@@ -263,7 +262,7 @@ export const DeleteListConfirmModal: React.FC<DeleteListConfirmModalProps> = ({
             <button
               type="button"
               onClick={() => onDelete(undefined, "keep")}
-              className="h-10 sm:h-8 px-4 sm:px-3.5 rounded-lg text-xs font-semibold cursor-pointer"
+              className="h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer"
               style={{
                 backgroundColor: "var(--danger)",
                 color: "#ffffff",
@@ -326,18 +325,17 @@ export const AttachLinkedEntriesModal: React.FC<
         onClick={onClose}
       />
       <div
-        className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border overflow-hidden flex flex-col max-h-[85dvh] sm:max-h-[75dvh] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 animate-folio-sheet-up sm:animate-none"
+        className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t border-x sm:border overflow-hidden flex flex-col max-h-[85dvh] sm:max-h-[75dvh] pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
-        <div className="flex justify-center sm:hidden pt-2.5 pb-1 shrink-0">
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
           <span
             className="w-10 h-1 rounded-full"
             style={{ backgroundColor: "var(--border-strong)" }}
-            aria-hidden="true"
           />
         </div>
         <div
@@ -350,7 +348,7 @@ export const AttachLinkedEntriesModal: React.FC<
           <button
             type="button"
             onClick={onClose}
-            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md cursor-pointer shrink-0"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >
             <X className="w-4 h-4" />

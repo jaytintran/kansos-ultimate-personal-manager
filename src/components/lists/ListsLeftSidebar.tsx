@@ -6,7 +6,6 @@ import {
   FolderPlus,
   PanelLeftClose,
   Pencil,
-  Pin,
   Plus,
   Search,
   Trash2,
@@ -16,7 +15,6 @@ import { ListIcon as CollectionIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
 import { buildListTreeIndex, wouldCreateListCycle } from "../../lib/listTree";
 import type { ListCollection, ListItemStatus } from "../../types";
-import { makeListTabKey, makeSmartStatusTabKey } from "./ListsTabStrip";
 
 export const DEFAULT_LISTS_SIDEBAR_WIDTH = 252;
 export const MIN_LISTS_SIDEBAR_WIDTH = 200;
@@ -25,6 +23,11 @@ export const MAX_LISTS_SIDEBAR_WIDTH = 380;
 export type ListsSidebarScope =
   | { kind: "list"; listId: string }
   | { kind: "smart"; status: ListItemStatus };
+
+export interface ListsSelectOptions {
+  newTab?: boolean;
+  activate?: boolean;
+}
 
 export interface ListsWorkspaceTreeProps {
   lists: ListCollection[];
@@ -50,8 +53,10 @@ export interface ListsWorkspaceTreeProps {
   expandedListIds: Record<string, boolean>;
   onToggleExpandList: (listId: string) => void;
   onToggleSection: (section: "smart" | "lists") => void;
-  onSelectScope: (scope: ListsSidebarScope) => void;
-  onPinScopeTab?: (tabKey: string) => void;
+  onSelectScope: (
+    scope: ListsSidebarScope,
+    options?: ListsSelectOptions,
+  ) => void;
   onCreateList: () => void;
   onCreateSublist: (parentList: ListCollection) => void;
   onEditList: (list: ListCollection) => void;
@@ -80,7 +85,7 @@ interface ListsLeftSidebarProps extends ListsWorkspaceTreeProps {
   onSidebarWidthChange: (width: number) => void;
 }
 
-const ListsWorkspaceTreeBody: React.FC<
+export const ListsWorkspaceTree: React.FC<
   ListsWorkspaceTreeProps & { variant: "sidebar" | "tab" }
 > = ({
   variant,
@@ -97,7 +102,6 @@ const ListsWorkspaceTreeBody: React.FC<
   onToggleExpandList,
   onToggleSection,
   onSelectScope,
-  onPinScopeTab,
   onCreateList,
   onCreateSublist,
   onEditList,
@@ -502,11 +506,23 @@ const ListsWorkspaceTreeBody: React.FC<
                 role="button"
                 tabIndex={0}
                 onClick={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
-                    onPinScopeTab(makeListTabKey(list.id));
+                  if (e.ctrlKey || e.metaKey) {
+                    onSelectScope(
+                      { kind: "list", listId: list.id },
+                      { newTab: true, activate: false },
+                    );
                     return;
                   }
                   onSelectScope({ kind: "list", listId: list.id });
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    onSelectScope(
+                      { kind: "list", listId: list.id },
+                      { newTab: true, activate: false },
+                    );
+                  }
                 }}
                 onDoubleClick={(e) => {
                   if (!onRenameList) return;
@@ -517,8 +533,11 @@ const ListsWorkspaceTreeBody: React.FC<
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
-                      onPinScopeTab(makeListTabKey(list.id));
+                    if (e.ctrlKey || e.metaKey) {
+                      onSelectScope(
+                        { kind: "list", listId: list.id },
+                        { newTab: true, activate: false },
+                      );
                     } else {
                       onSelectScope({ kind: "list", listId: list.id });
                     }
@@ -702,7 +721,6 @@ const ListsWorkspaceTreeBody: React.FC<
                       key={st}
                       type="button"
                       onContextMenu={(e) => {
-                        if (!onPinScopeTab) return;
                         e.preventDefault();
                         setSmartRowContextMenu({
                           status: st,
@@ -749,11 +767,23 @@ const ListsWorkspaceTreeBody: React.FC<
                         onChangeItemStatus(itemId, st);
                       }}
                       onClick={(e) => {
-                        if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
-                          onPinScopeTab(makeSmartStatusTabKey(st));
+                        if (e.ctrlKey || e.metaKey) {
+                          onSelectScope(
+                            { kind: "smart", status: st },
+                            { newTab: true, activate: false },
+                          );
                           return;
                         }
                         onSelectScope({ kind: "smart", status: st });
+                      }}
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          onSelectScope(
+                            { kind: "smart", status: st },
+                            { newTab: true, activate: false },
+                          );
+                        }
                       }}
                       className={`flex items-center justify-between gap-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                         isTab
@@ -915,21 +945,22 @@ const ListsWorkspaceTreeBody: React.FC<
               <ExternalLink className="w-3.5 h-3.5 opacity-75" />
               <span>Open List</span>
             </button>
-            {onPinScopeTab && (
-              <button
-                type="button"
-                onClick={() => {
-                  const target = listRowContextMenu.list;
-                  setListRowContextMenu(null);
-                  onPinScopeTab(makeListTabKey(target.id));
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <Pin className="w-3.5 h-3.5 opacity-75" />
-                <span>Pin as Tab</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                const target = listRowContextMenu.list;
+                setListRowContextMenu(null);
+                onSelectScope(
+                  { kind: "list", listId: target.id },
+                  { newTab: true, activate: true },
+                );
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+              <span>Open in New Tab</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1028,61 +1059,26 @@ const ListsWorkspaceTreeBody: React.FC<
               <ExternalLink className="w-3.5 h-3.5 opacity-75" />
               <span>Open View</span>
             </button>
-            {onPinScopeTab && (
-              <button
-                type="button"
-                onClick={() => {
-                  const st = smartRowContextMenu.status;
-                  setSmartRowContextMenu(null);
-                  onPinScopeTab(makeSmartStatusTabKey(st));
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <Pin className="w-3.5 h-3.5 opacity-75" />
-                <span>Pin as Tab</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                const st = smartRowContextMenu.status;
+                setSmartRowContextMenu(null);
+                onSelectScope(
+                  { kind: "smart", status: st },
+                  { newTab: true, activate: true },
+                );
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+              <span>Open in New Tab</span>
+            </button>
           </div>
         </div>
       )}
     </>
-  );
-};
-
-export const ListsWorkspaceTab: React.FC<ListsWorkspaceTreeProps> = (props) => {
-  const { onCreateList } = props;
-
-  return (
-    <div
-      className="lg:hidden flex-1 min-h-0 flex flex-col overflow-hidden"
-      style={{ backgroundColor: "var(--bg-canvas)" }}
-    >
-      {/* Pinned Workspace Tab Header */}
-      <header
-        className="shrink-0 relative z-20 px-4 sm:px-6 pt-4 pb-3 border-b bg-[var(--bg-canvas)] flex items-center justify-between gap-3"
-        style={{ borderColor: "var(--border-subtle)" }}
-      >
-        <h1 className="font-display text-lg font-semibold tracking-tight leading-tight">
-          Workspace
-        </h1>
-
-        <button
-          type="button"
-          onClick={onCreateList}
-          className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-          style={{
-            backgroundColor: "var(--accent)",
-            color: "var(--accent-fg)",
-          }}
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New List</span>
-        </button>
-      </header>
-
-      <ListsWorkspaceTreeBody {...props} variant="tab" />
-    </div>
   );
 };
 
@@ -1165,7 +1161,7 @@ export const ListsLeftSidebar: React.FC<ListsLeftSidebarProps> = ({
           </div>
         </div>
 
-        <ListsWorkspaceTreeBody {...treeProps} variant="sidebar" />
+        <ListsWorkspaceTree {...treeProps} variant="sidebar" />
 
         {/* Desktop Drag-Resize Divider */}
         <div

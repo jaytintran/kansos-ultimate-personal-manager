@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpDown,
   Check,
@@ -15,10 +15,10 @@ import {
   Search,
   Star,
   Trash2,
+  User,
   Users,
   X,
 } from "lucide-react";
-import { BottomSheet } from "../components/ui/BottomSheet";
 import { ContactAvatar } from "../components/contacts/ContactAvatar";
 import { ContactImportExportModal } from "../components/contacts/ContactImportExportModal";
 import { ContactInspector } from "../components/contacts/ContactInspector";
@@ -27,6 +27,7 @@ import {
   type ContactsScope,
 } from "../components/contacts/ContactsLeftSidebar";
 import { ContactUpcomingStrip } from "../components/contacts/ContactUpcomingStrip";
+import { BottomSheet } from "../components/ui/BottomSheet";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
   buildMailtoHref,
@@ -133,23 +134,35 @@ export const ContactsView: React.FC = () => {
   const [newCircleName, setNewCircleName] = useState("");
   const [newCircleColor, setNewCircleColor] = useState(CIRCLE_SWATCHES[0]);
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
-  const [rowActionContactId, setRowActionContactId] = useState<string | null>(
-    null,
-  );
-  const rowLongPressTimerRef = React.useRef<number | null>(null);
-  const rowLongPressSuppressClickRef = React.useRef(false);
+  const [actionSheetContactId, setActionSheetContactId] = useState<
+    string | null
+  >(null);
+  const [confirmDeleteSheetContactId, setConfirmDeleteSheetContactId] =
+    useState<string | null>(null);
+  const rowLongPressTimerRef = useRef<number | null>(null);
+  const rowLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const rowLongPressTriggeredIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rowLongPressTimerRef.current !== null) {
+        window.clearTimeout(rowLongPressTimerRef.current);
+      }
+    };
+  }, []);
 
   useBackHandler(mobileHeaderMenuOpen, BACK_PRIORITY.POPOVER, () => {
     setMobileHeaderMenuOpen(false);
-  });
-  useBackHandler(Boolean(rowActionContactId), BACK_PRIORITY.SHEET, () => {
-    setRowActionContactId(null);
   });
   useBackHandler(importExportOpen, BACK_PRIORITY.MODAL, () => {
     setImportExportOpen(false);
   });
   useBackHandler(circlesModalOpen, BACK_PRIORITY.MODAL, () => {
     setCirclesModalOpen(false);
+  });
+  useBackHandler(Boolean(actionSheetContactId), BACK_PRIORITY.SHEET, () => {
+    setActionSheetContactId(null);
+    setConfirmDeleteSheetContactId(null);
   });
   useBackHandler(mobileInspectorOpen, BACK_PRIORITY.SHEET, () => {
     setMobileInspectorOpen(false);
@@ -806,44 +819,73 @@ export const ContactsView: React.FC = () => {
                     key={c.id}
                     role="button"
                     tabIndex={0}
+                    onTouchStart={(e) => {
+                      if (e.touches.length !== 1) return;
+                      const target = e.target as HTMLElement | null;
+                      if (target?.closest("button, a")) return;
+                      const t = e.touches[0];
+                      rowLongPressStartRef.current = { x: t.clientX, y: t.clientY };
+                      rowLongPressTriggeredIdRef.current = null;
+                      if (rowLongPressTimerRef.current !== null) {
+                        window.clearTimeout(rowLongPressTimerRef.current);
+                      }
+                      rowLongPressTimerRef.current = window.setTimeout(() => {
+                        rowLongPressTimerRef.current = null;
+                        rowLongPressTriggeredIdRef.current = c.id;
+                        setConfirmDeleteSheetContactId(null);
+                        setActionSheetContactId(c.id);
+                      }, 480);
+                    }}
+                    onTouchMove={(e) => {
+                      if (
+                        !rowLongPressStartRef.current ||
+                        rowLongPressTimerRef.current === null ||
+                        e.touches.length !== 1
+                      ) {
+                        return;
+                      }
+                      const t = e.touches[0];
+                      if (
+                        Math.hypot(
+                          t.clientX - rowLongPressStartRef.current.x,
+                          t.clientY - rowLongPressStartRef.current.y,
+                        ) > 10
+                      ) {
+                        window.clearTimeout(rowLongPressTimerRef.current);
+                        rowLongPressTimerRef.current = null;
+                      }
+                    }}
+                    onTouchEnd={() => {
+                      if (rowLongPressTimerRef.current !== null) {
+                        window.clearTimeout(rowLongPressTimerRef.current);
+                        rowLongPressTimerRef.current = null;
+                      }
+                      rowLongPressStartRef.current = null;
+                    }}
+                    onTouchCancel={() => {
+                      if (rowLongPressTimerRef.current !== null) {
+                        window.clearTimeout(rowLongPressTimerRef.current);
+                        rowLongPressTimerRef.current = null;
+                      }
+                      rowLongPressStartRef.current = null;
+                    }}
+                    onClick={() => {
+                      if (rowLongPressTriggeredIdRef.current === c.id) {
+                        rowLongPressTriggeredIdRef.current = null;
+                        return;
+                      }
+                      handleSelectContact(c.id);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setConfirmDeleteSheetContactId(null);
+                      setActionSheetContactId(c.id);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         handleSelectContact(c.id);
                       }
-                    }}
-                    onClick={() => {
-                      if (rowLongPressSuppressClickRef.current) {
-                        rowLongPressSuppressClickRef.current = false;
-                        return;
-                      }
-                      handleSelectContact(c.id);
-                    }}
-                    onTouchStart={() => {
-                      if (rowLongPressTimerRef.current) {
-                        window.clearTimeout(rowLongPressTimerRef.current);
-                      }
-                      rowLongPressSuppressClickRef.current = false;
-                      rowLongPressTimerRef.current = window.setTimeout(() => {
-                        rowLongPressSuppressClickRef.current = true;
-                        setRowActionContactId(c.id);
-                      }, 460);
-                    }}
-                    onTouchEnd={() => {
-                      if (rowLongPressTimerRef.current) {
-                        window.clearTimeout(rowLongPressTimerRef.current);
-                        rowLongPressTimerRef.current = null;
-                      }
-                    }}
-                    onTouchMove={() => {
-                      if (rowLongPressTimerRef.current) {
-                        window.clearTimeout(rowLongPressTimerRef.current);
-                        rowLongPressTimerRef.current = null;
-                      }
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setRowActionContactId(c.id);
                     }}
                     className="group relative min-h-[56px] px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-hover)] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--accent)] cursor-pointer"
                     style={{
@@ -997,6 +1039,21 @@ export const ContactsView: React.FC = () => {
                         </button>
                       </div>
 
+                      {/* Mobile Consolidated Row Actions Button */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteSheetContactId(null);
+                          setActionSheetContactId(c.id);
+                        }}
+                        aria-label={`Actions for ${displayName}`}
+                        className="sm:hidden h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] shrink-0 cursor-pointer"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </button>
+
                       {/* Freshness Status (Dot + Explicit Text) */}
                       <div
                         className="inline-flex items-center gap-1.5 min-w-[54px] justify-end text-[11px] font-mono tabular-nums"
@@ -1009,20 +1066,6 @@ export const ContactsView: React.FC = () => {
                         />
                         <span>{freshness.shortLabel}</span>
                       </div>
-
-                      {/* Mobile Consolidated Row Actions Trigger */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRowActionContactId(c.id);
-                        }}
-                        aria-label={`Actions for ${displayName}`}
-                        className="sm:hidden h-9 w-9 -mr-1.5 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] shrink-0 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <MoreHorizontal className="w-4 h-4" />
-                      </button>
                     </div>
                   </div>
                 );
@@ -1101,16 +1144,13 @@ export const ContactsView: React.FC = () => {
             aria-hidden="true"
           />
           <div
-            className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border overflow-hidden pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
+            className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border overflow-hidden pb-safe sm:pb-0"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
-            <div className="sm:hidden pt-2.5 pb-1 flex justify-center">
-              <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
-            </div>
             <div
               className="flex items-center justify-between px-4 py-3.5 border-b"
               style={{
@@ -1160,13 +1200,13 @@ export const ContactsView: React.FC = () => {
                     Add
                   </button>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
+                <div className="flex items-center flex-wrap gap-2">
                   {CIRCLE_SWATCHES.map((hex) => (
                     <button
                       key={hex}
                       type="button"
                       onClick={() => setNewCircleColor(hex)}
-                      className={`w-9 h-9 sm:w-6 sm:h-6 rounded-full border-2 cursor-pointer ${
+                      className={`w-8 h-8 sm:w-6 sm:h-6 rounded-full border-2 cursor-pointer ${
                         newCircleColor === hex ? "scale-110" : "opacity-75"
                       }`}
                       style={{
@@ -1205,7 +1245,7 @@ export const ContactsView: React.FC = () => {
                               color: e.target.value,
                             })
                           }
-                          className="w-9 h-9 sm:w-6 sm:h-6 rounded cursor-pointer border-0 bg-transparent shrink-0"
+                          className="w-8 h-8 sm:w-6 sm:h-6 rounded cursor-pointer border-0 bg-transparent shrink-0"
                           aria-label={`Color for ${cir.name}`}
                         />
                         <input
@@ -1236,7 +1276,7 @@ export const ContactsView: React.FC = () => {
                         style={{ color: "var(--text-muted)" }}
                         title="Delete circle"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                       </button>
                     </div>
                   );
@@ -1247,118 +1287,271 @@ export const ContactsView: React.FC = () => {
         </div>
       )}
 
-      {/* Mobile Contact Row Action BottomSheet */}
+      {/* Consolidated Contact Quick Action Bottom Sheet (Mobile Long-Press / ... Button) */}
       {(() => {
-        const actionContact = rowActionContactId
-          ? contacts.find((item) => item.id === rowActionContactId) ?? null
+        const sheetContact = actionSheetContactId
+          ? contacts.find((c) => c.id === actionSheetContactId) ?? null
           : null;
-        if (!actionContact) return null;
-        const actionName = getContactDisplayName(actionContact);
-        const actionPhone = getPrimaryLabeledValue(actionContact.phones);
-        const actionEmail = getPrimaryLabeledValue(actionContact.emails);
-        const actionCopy = getContactPrimaryCopyTarget(actionContact);
+        const sheetName = sheetContact
+          ? getContactDisplayName(sheetContact)
+          : "";
+        const sheetRoleCompany = sheetContact
+          ? [sheetContact.jobTitle, sheetContact.company]
+              .filter(Boolean)
+              .join(" · ")
+          : "";
+        const sheetPhone = sheetContact
+          ? getPrimaryLabeledValue(sheetContact.phones)
+          : undefined;
+        const sheetEmail = sheetContact
+          ? getPrimaryLabeledValue(sheetContact.emails)
+          : undefined;
+        const sheetCopy = sheetContact
+          ? getContactPrimaryCopyTarget(sheetContact)
+          : null;
+        const closeSheet = () => {
+          setActionSheetContactId(null);
+          setConfirmDeleteSheetContactId(null);
+        };
+
         return (
           <BottomSheet
-            isOpen
-            onClose={() => setRowActionContactId(null)}
-            title={actionName}
+            isOpen={Boolean(sheetContact)}
+            onClose={closeSheet}
+            ariaLabel={sheetName ? `Actions for ${sheetName}` : "Contact actions"}
+            title={sheetName}
             subtitle={
-              actionContact.jobTitle ||
-              actionContact.company ||
-              CLOSENESS_TIER_META[actionContact.closeness].label
+              sheetContact
+                ? sheetRoleCompany ||
+                  CLOSENESS_TIER_META[sheetContact.closeness].label
+                : undefined
             }
-            ariaLabel={`Actions for ${actionName}`}
+            maxHeightClass="max-h-[80dvh]"
           >
-            <div className="p-2.5 space-y-1 text-sm">
-              {actionPhone && (
-                <a
-                  href={buildTelHref(actionPhone.value)}
-                  onClick={() => setRowActionContactId(null)}
-                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
+            {sheetContact && (
+              <div className="p-3 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const id = sheetContact.id;
+                    closeSheet();
+                    handleSelectContact(id);
+                  }}
+                  className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
                 >
-                  <Phone className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                  <span className="truncate">Call {actionPhone.value}</span>
-                </a>
-              )}
-              {actionEmail && (
-                <a
-                  href={buildMailtoHref(actionEmail.value)}
-                  onClick={() => setRowActionContactId(null)}
-                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                >
-                  <Mail className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                  <span className="truncate">Email {actionEmail.value}</span>
-                </a>
-              )}
-              {actionCopy && (
+                  <User
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <span>Open Profile</span>
+                </button>
+
+                {sheetPhone && (
+                  <a
+                    href={buildTelHref(sheetPhone.value)}
+                    onClick={closeSheet}
+                    className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-3 min-w-0">
+                      <Phone
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>Call</span>
+                    </span>
+                    <span
+                      className="text-xs font-mono truncate"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {sheetPhone.value}
+                    </span>
+                  </a>
+                )}
+
+                {sheetEmail && (
+                  <a
+                    href={buildMailtoHref(sheetEmail.value)}
+                    onClick={closeSheet}
+                    className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-3 min-w-0">
+                      <Mail
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>Email</span>
+                    </span>
+                    <span
+                      className="text-xs font-mono truncate max-w-[180px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {sheetEmail.value}
+                    </span>
+                  </a>
+                )}
+
+                {sheetCopy && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      void handleCopyPrimaryFromRow(e, sheetContact);
+                      closeSheet();
+                    }}
+                    className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-3 min-w-0">
+                      <Copy
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: "var(--text-secondary)" }}
+                      />
+                      <span>Copy {sheetCopy.label}</span>
+                    </span>
+                    <span
+                      className="text-xs font-mono truncate max-w-[160px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {sheetCopy.value}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={(e) => {
-                    void handleCopyPrimaryFromRow(e, actionContact);
-                    setRowActionContactId(null);
+                    handleRowCheckIn(e, sheetContact);
+                    closeSheet();
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-surface-hover)] text-left text-[var(--text-primary)] cursor-pointer"
+                  className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
                 >
-                  <Copy className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-                  <span className="truncate">Copy {actionCopy.label}</span>
+                  <CheckCircle2
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--success)" }}
+                  />
+                  <span>Log Check-in Today</span>
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  handleRowCheckIn(e, actionContact);
-                  setRowActionContactId(null);
-                }}
-                className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-surface-hover)] text-left text-[var(--text-primary)] cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4 text-[var(--success)] shrink-0" />
-                <span>Log Check-in Today</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  updateContact(actionContact.id, {
-                    favorite: !actionContact.favorite,
-                  });
-                  setRowActionContactId(null);
-                }}
-                className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-surface-hover)] text-left text-[var(--text-primary)] cursor-pointer"
-              >
-                <Star className="w-4 h-4 text-[var(--warning)] shrink-0" />
-                <span>
-                  {actionContact.favorite
-                    ? "Remove from Favorites"
-                    : "Mark as Favorite"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRowActionContactId(null);
-                  handleSelectContact(actionContact.id);
-                }}
-                className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-surface-hover)] text-left text-[var(--text-primary)] cursor-pointer"
-              >
-                <Users className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-                <span>Open Full Profile</span>
-              </button>
-              <div
-                className="my-1 border-t"
-                style={{ borderColor: "var(--border-subtle)" }}
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setRowActionContactId(null);
-                  deleteContact(actionContact.id);
-                  pushToast(`Removed ${actionName}`, "neutral");
-                }}
-                className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 hover:bg-[var(--bg-surface-hover)] text-left text-[var(--danger)] cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4 shrink-0" />
-                <span>Delete Contact</span>
-              </button>
-            </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateContact(sheetContact.id, {
+                      favorite: !sheetContact.favorite,
+                    });
+                    pushToast(
+                      sheetContact.favorite
+                        ? `Removed ${sheetName} from favorites`
+                        : `Added ${sheetName} to favorites`,
+                      "success",
+                    );
+                    closeSheet();
+                  }}
+                  className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <Star
+                    className={`w-4 h-4 shrink-0 ${
+                      sheetContact.favorite ? "fill-current" : ""
+                    }`}
+                    style={{
+                      color: sheetContact.favorite
+                        ? "var(--warning)"
+                        : "var(--text-secondary)",
+                    }}
+                  />
+                  <span>
+                    {sheetContact.favorite
+                      ? "Remove from Favorites"
+                      : "Add to Favorites"}
+                  </span>
+                </button>
+
+                {confirmDeleteSheetContactId === sheetContact.id ? (
+                  <div
+                    className="rounded-xl border p-3 space-y-2.5"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--danger)",
+                    }}
+                  >
+                    <p
+                      className="text-xs font-medium"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      Delete {sheetName}? This cannot be undone.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteSheetContactId(null)}
+                        className="flex-1 h-9 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deleteContact(sheetContact.id);
+                          pushToast(`Deleted ${sheetName}`, "neutral");
+                          closeSheet();
+                        }}
+                        className="flex-1 h-9 rounded-lg text-xs font-semibold text-white cursor-pointer"
+                        style={{ backgroundColor: "var(--danger)" }}
+                      >
+                        Confirm Delete
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmDeleteSheetContactId(sheetContact.id)
+                    }
+                    className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--danger)",
+                    }}
+                  >
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span>Delete Contact</span>
+                  </button>
+                )}
+              </div>
+            )}
           </BottomSheet>
         );
       })()}

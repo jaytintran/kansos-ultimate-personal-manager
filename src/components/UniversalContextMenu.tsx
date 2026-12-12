@@ -15,6 +15,7 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   FileText,
   FolderInput,
   FolderOpen,
@@ -970,18 +971,21 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
                   <span>Open Folder</span>
                 </button>
               )}
-              {aiHandlers?.pinScopeTab && (
+              {aiHandlers && (
                 <button
                   type="button"
                   onClick={() => {
-                    aiHandlers.pinScopeTab?.({ kind: 'folder', folderId: freshAiFolder.id });
+                    aiHandlers.selectScope(
+                      { kind: 'folder', folderId: freshAiFolder.id },
+                      { newTab: true },
+                    );
                     onClose();
                   }}
                   className={btnCls}
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  <Pin className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>Pin as Tab</span>
+                  <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Open in New Tab</span>
                 </button>
               )}
               {aiHandlers && (
@@ -1065,18 +1069,21 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
                   <span>Filter by Topic</span>
                 </button>
               )}
-              {aiHandlers?.pinScopeTab && (
+              {aiHandlers && (
                 <button
                   type="button"
                   onClick={() => {
-                    aiHandlers.pinScopeTab?.({ kind: 'topic', topic: record.topic });
+                    aiHandlers.selectScope(
+                      { kind: 'topic', topic: record.topic },
+                      { newTab: true },
+                    );
                     onClose();
                   }}
                   className={btnCls}
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  <Pin className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>Pin as Tab</span>
+                  <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Open in New Tab</span>
                 </button>
               )}
               <button
@@ -1143,18 +1150,21 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
                   <span>Filter by Tag</span>
                 </button>
               )}
-              {aiHandlers?.pinScopeTab && (
+              {aiHandlers && (
                 <button
                   type="button"
                   onClick={() => {
-                    aiHandlers.pinScopeTab?.({ kind: 'tag', tag: record.tag });
+                    aiHandlers.selectScope(
+                      { kind: 'tag', tag: record.tag },
+                      { newTab: true },
+                    );
                     onClose();
                   }}
                   className={btnCls}
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  <Pin className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>Pin as Tab</span>
+                  <ExternalLink className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                  <span>Open in New Tab</span>
                 </button>
               )}
               <button

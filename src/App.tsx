@@ -61,13 +61,6 @@ import {
   WorkspaceProvider,
 } from "./context/WorkspaceContext";
 import {
-  isWorkspaceTabView,
-  useWorkspaceTabs,
-  WorkspaceTabsProvider,
-} from "./contexts/WorkspaceTabsContext";
-import { WorkspaceTabViewport } from "./components/workspace/WorkspaceTabViewport";
-import type { WorkspaceTabView } from "./types/workspaceTabs";
-import {
   emitDomainJump,
   type CrossViewBacklink,
 } from "./lib/crossViewBacklinks";
@@ -350,10 +343,7 @@ const KansoShell: React.FC = () => {
   activeViewRef.current = activeView;
   const viewHistoryRef = useRef<ViewId[]>([]);
 
-  // Track whether Tabbed Workspace (Notes/Lists/AI Vault), Library, Streamer, and Audio have ever been opened
-  const [hasVisitedTabbedWorkspace, setHasVisitedTabbedWorkspace] = useState(
-    isWorkspaceTabView(initialView),
-  );
+  // Track whether Library, Streamer, and Audio have ever been opened, so we can keep them mounted -> audio keeps running | book tabs persist
   const [hasVisitedStreamer, setHasVisitedStreamer] = useState(
     initialView === "streamer",
   );
@@ -363,31 +353,6 @@ const KansoShell: React.FC = () => {
   const [hasVisitedAudio, setHasVisitedAudio] = useState(
     initialView === "audio",
   );
-  const workspaceTabs = useWorkspaceTabs();
-  const workspaceTabsRef = useRef(workspaceTabs);
-  workspaceTabsRef.current = workspaceTabs;
-
-  // Capture modifier / middle-click intent globally so deeply nested cross-view links honor Cmd/Ctrl+Click & middle-click
-  const lastModifierJumpRef = useRef<{ newTab: boolean; ts: number } | null>(
-    null,
-  );
-  useEffect(() => {
-    const capture = (e: MouseEvent | PointerEvent) => {
-      const wantsNewTab = Boolean(
-        e.metaKey || e.ctrlKey || ("button" in e && e.button === 1),
-      );
-      lastModifierJumpRef.current = {
-        newTab: wantsNewTab,
-        ts: performance.now(),
-      };
-    };
-    window.addEventListener("pointerdown", capture, true);
-    window.addEventListener("auxclick", capture, true);
-    return () => {
-      window.removeEventListener("pointerdown", capture, true);
-      window.removeEventListener("auxclick", capture, true);
-    };
-  }, []);
 
   const [streamerPlayback, setStreamerPlayback] =
     useState<StreamerPlaybackSummary>({
@@ -414,6 +379,7 @@ const KansoShell: React.FC = () => {
   });
   const [streamerMiniCollapsed, setStreamerMiniCollapsed] = useState(false);
   const [audioMiniCollapsed, setAudioMiniCollapsed] = useState(false);
+  const [mobileDockCollapsed, setMobileDockCollapsed] = useState(false);
   const audioControllerRef = useRef<AudioControllerHandle | null>(null);
 
   // Shared Global Systems: Polymorphic DetailSheet, UniversalContextMenu, TimestampsModal
@@ -577,9 +543,6 @@ const KansoShell: React.FC = () => {
 
   const activateViewDirect = useCallback((view: ViewId) => {
     preloadView(view);
-    if (isWorkspaceTabView(view)) {
-      setHasVisitedTabbedWorkspace(true);
-    }
     if (view === "streamer") {
       setHasVisitedStreamer(true);
     }
@@ -595,14 +558,6 @@ const KansoShell: React.FC = () => {
     setActiveView(view);
   }, []);
 
-  const syncShellViewFromTabs = useCallback(
-    (view: ViewId) => {
-      if (activeViewRef.current === view) return;
-      activateViewDirect(view);
-    },
-    [activateViewDirect],
-  );
-
   const navigateToView = useCallback(
     (view: ViewId) => {
       const current = activeViewRef.current;
@@ -614,11 +569,6 @@ const KansoShell: React.FC = () => {
             stack.splice(0, stack.length - 25);
           }
         }
-      }
-      if (isWorkspaceTabView(view)) {
-        const wt = workspaceTabsRef.current;
-        const viewActiveTab = wt.getActiveTabForView(view);
-        wt.activateTab(viewActiveTab.id);
       }
       activateViewDirect(view);
     },
@@ -777,7 +727,7 @@ const KansoShell: React.FC = () => {
   );
 
   const handleJumpToNote = useCallback(
-    (noteId: string, opts?: { newTab?: boolean }) => {
+    (noteId: string) => {
       const targetNote = workspace.entries.find(
         (e) => e.id === noteId && e.type === "note",
       );
@@ -785,273 +735,54 @@ const KansoShell: React.FC = () => {
         pushToast("This note is no longer in Notes", "error");
         return;
       }
-      const modClick =
-        Boolean(opts?.newTab) ||
-        Boolean(
-          lastModifierJumpRef.current &&
-            lastModifierJumpRef.current.newTab &&
-            performance.now() - lastModifierJumpRef.current.ts < 450,
-        );
-      const wt = workspaceTabsRef.current;
-      const targetTab = wt.getActiveTabForView("notes");
-      const targetNotebookName = targetNote.notebookId
-        ? (workspace.noteNotebooks ?? [])
-            .find((nb) => nb.id === targetNote.notebookId)
-            ?.name?.trim()
-        : null;
-      const scopeKey = targetNote.notebookId
-        ? `notebook:${targetNote.notebookId}`
-        : targetNote.archived
-          ? "smart:archive"
-          : "smart:all";
-      const scopeTitle =
-        targetNotebookName ||
-        (targetNote.archived ? "Archived Notes" : "All Notes");
-
-      if (modClick) {
-        wt.openNewTab({
-          view: "notes",
-          entityId: targetNote.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "notes" },
-          isHomePicker: false,
-          activate: false,
-          afterTabId: targetTab.id,
-          initialViewState: {
-            notes: {
-              scope: targetNote.notebookId
-                ? { kind: "notebook", notebookId: targetNote.notebookId }
-                : targetNote.archived
-                  ? { kind: "archive" }
-                  : { kind: "all" },
-              openTabIds: [targetNote.id],
-              activeTabId: targetNote.id,
-            },
-          },
-        });
-        pushToast("Opened in new tab", "neutral");
-        return;
-      }
-
       setDetailTarget(null);
       setMoreSheetOpen(false);
-      setHasVisitedTabbedWorkspace(true);
-
-      if (
-        targetTab.isPinned &&
-        (targetTab.isHomePicker || targetTab.entityId !== targetNote.id)
-      ) {
-        const created = wt.openNewTab({
-          view: "notes",
-          entityId: targetNote.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "notes" },
-          isHomePicker: false,
-          activate: true,
-          afterTabId: targetTab.id,
-        });
-        wt.issueJumpRequest(created.id, "notes", targetNote.id, { scopeKey });
-      } else {
-        wt.navigateTab(targetTab.id, {
-          view: "notes",
-          entityId: targetNote.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "notes" },
-          isHomePicker: false,
-        });
-        wt.activateTab(targetTab.id);
-        wt.issueJumpRequest(targetTab.id, "notes", targetNote.id, { scopeKey });
-      }
-
-      activateViewDirect("notes");
+      setActiveView("notes");
+      noteJumpNonceRef.current += 1;
+      setNoteJumpRequest({
+        noteId: targetNote.id,
+        nonce: noteJumpNonceRef.current,
+      });
     },
-    [workspace.entries, workspace.noteNotebooks, pushToast, activateViewDirect],
+    [workspace.entries, pushToast],
   );
 
   const handleJumpToListItem = useCallback(
-    (listItemId: string, opts?: { newTab?: boolean }) => {
+    (listItemId: string) => {
       const targetItem = workspace.listItems.find((i) => i.id === listItemId);
       if (!targetItem) {
         pushToast("This list item is no longer in Lists", "error");
         return;
       }
-      const modClick =
-        Boolean(opts?.newTab) ||
-        Boolean(
-          lastModifierJumpRef.current &&
-            lastModifierJumpRef.current.newTab &&
-            performance.now() - lastModifierJumpRef.current.ts < 450,
-        );
-      const wt = workspaceTabsRef.current;
-      const targetTab = wt.getActiveTabForView("lists");
-      const listTitle = targetItem.listId
-        ? workspace.lists
-            .find((l) => l.id === targetItem.listId)
-            ?.title?.trim()
-        : null;
-      const statusLabelMap: Record<string, string> = {
-        inbox: "Inbox",
-        processing: "In Progress",
-        done: "Completed",
-        evergreen: "Evergreen",
-        "maybe-later": "Maybe Later",
-        dropped: "Dropped",
-      };
-      const scopeKey = targetItem.listId
-        ? `list:${targetItem.listId}`
-        : `smart:${targetItem.status || "inbox"}`;
-      const scopeTitle =
-        listTitle || statusLabelMap[targetItem.status] || "Inbox";
-
-      if (modClick) {
-        wt.openNewTab({
-          view: "lists",
-          entityId: targetItem.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "lists" },
-          isHomePicker: false,
-          activate: false,
-          afterTabId: targetTab.id,
-          initialViewState: {
-            lists: {
-              scope: targetItem.listId
-                ? { kind: "list", listId: targetItem.listId }
-                : { kind: "smart", status: targetItem.status || "inbox" },
-              openTabIds: [targetItem.id],
-              activeTabKey: targetItem.id,
-            },
-          },
-        });
-        pushToast("Opened in new tab", "neutral");
-        return;
-      }
-
       setDetailTarget(null);
       setMoreSheetOpen(false);
-      setHasVisitedTabbedWorkspace(true);
-
-      if (
-        targetTab.isPinned &&
-        (targetTab.isHomePicker || targetTab.entityId !== targetItem.id)
-      ) {
-        const created = wt.openNewTab({
-          view: "lists",
-          entityId: targetItem.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "lists" },
-          isHomePicker: false,
-          activate: true,
-          afterTabId: targetTab.id,
-        });
-        wt.issueJumpRequest(created.id, "lists", targetItem.id, { scopeKey });
-      } else {
-        wt.navigateTab(targetTab.id, {
-          view: "lists",
-          entityId: targetItem.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "lists" },
-          isHomePicker: false,
-        });
-        wt.activateTab(targetTab.id);
-        wt.issueJumpRequest(targetTab.id, "lists", targetItem.id, { scopeKey });
-      }
-
-      activateViewDirect("lists");
+      setActiveView("lists");
+      listItemJumpNonceRef.current += 1;
+      setListItemJumpRequest({
+        listItemId: targetItem.id,
+        nonce: listItemJumpNonceRef.current,
+      });
     },
-    [workspace.listItems, workspace.lists, pushToast, activateViewDirect],
+    [workspace.listItems, pushToast],
   );
 
   const handleJumpToAiChat = useCallback(
-    (chatId: string, opts?: { newTab?: boolean }) => {
+    (chatId: string) => {
       const target = (workspace.aiChats ?? []).find((c) => c.id === chatId);
       if (!target) {
         pushToast("This AI chat is no longer in AI Vault", "error");
         return;
       }
-      const modClick =
-        Boolean(opts?.newTab) ||
-        Boolean(
-          lastModifierJumpRef.current &&
-            lastModifierJumpRef.current.newTab &&
-            performance.now() - lastModifierJumpRef.current.ts < 450,
-        );
-      const wt = workspaceTabsRef.current;
-      const targetTab = wt.getActiveTabForView("ai-vault");
-      const folderName = target.folderId
-        ? (workspace.aiChatFolders ?? [])
-            .find((f) => f.id === target.folderId)
-            ?.name?.trim()
-        : null;
-      const scopeKey = target.folderId
-        ? `ai:folder:${target.folderId}`
-        : "ai:all";
-      const scopeTitle = folderName || "All AI Chats";
-
-      if (modClick) {
-        wt.openNewTab({
-          view: "ai-vault",
-          entityId: target.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "ai-vault" },
-          isHomePicker: false,
-          activate: false,
-          afterTabId: targetTab.id,
-          initialViewState: {
-            aiVault: {
-              scope: target.folderId
-                ? { kind: "folder", folderId: target.folderId }
-                : { kind: "all" },
-              openTabIds: [target.id],
-              activeTabKey: target.id,
-            },
-          },
-        });
-        pushToast("Opened in new tab", "neutral");
-        return;
-      }
-
       setDetailTarget(null);
       setMoreSheetOpen(false);
-      setHasVisitedTabbedWorkspace(true);
-
-      if (
-        targetTab.isPinned &&
-        (targetTab.isHomePicker || targetTab.entityId !== target.id)
-      ) {
-        const created = wt.openNewTab({
-          view: "ai-vault",
-          entityId: target.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "ai-vault" },
-          isHomePicker: false,
-          activate: true,
-          afterTabId: targetTab.id,
-        });
-        wt.issueJumpRequest(created.id, "ai-vault", target.id, { scopeKey });
-      } else {
-        wt.navigateTab(targetTab.id, {
-          view: "ai-vault",
-          entityId: target.id,
-          scopeKey,
-          title: scopeTitle,
-          icon: { kind: "view", view: "ai-vault" },
-          isHomePicker: false,
-        });
-        wt.activateTab(targetTab.id);
-        wt.issueJumpRequest(targetTab.id, "ai-vault", target.id, { scopeKey });
-      }
-
-      activateViewDirect("ai-vault");
+      setActiveView("ai-vault");
+      aiVaultJumpNonceRef.current += 1;
+      setAiVaultJumpRequest({
+        chatId: target.id,
+        nonce: aiVaultJumpNonceRef.current,
+      });
     },
-    [workspace.aiChats, workspace.aiChatFolders, pushToast, activateViewDirect],
+    [workspace.aiChats, pushToast],
   );
 
   const handleOpenDetail = useCallback(
@@ -2693,10 +2424,46 @@ const KansoShell: React.FC = () => {
                 onOpenContextMenu={handleOpenContextMenu}
               />
             )}
+            {activeView === "notes" && (
+              <NotesView
+                onOpenContextMenu={handleOpenContextMenu}
+                onJumpToBookLocation={handleJumpToBookLocation}
+                onJumpToListItem={handleJumpToListItem}
+                onJumpToAiChat={handleJumpToAiChat}
+                onJumpToCrossViewBacklink={handleJumpToCrossViewBacklink}
+                noteJumpRequest={noteJumpRequest}
+                onOpenTimestamps={handleOpenTimestamps}
+                openTabHandlerRef={notesOpenTabHandlerRef}
+                selectNoteHandlerRef={notesSelectNoteHandlerRef}
+                isSelectedNoteRef={notesIsSelectedRef}
+                moveNoteHandlerRef={notesMoveNoteHandlerRef}
+              />
+            )}
+            {activeView === "ai-vault" && (
+              <AiVaultView
+                onOpenContextMenu={handleOpenContextMenu}
+                contextHandlersRef={aiVaultContextHandlersRef}
+                onJumpToNote={handleJumpToNote}
+                onJumpToBookLocation={handleJumpToBookLocation}
+                aiVaultJumpRequest={aiVaultJumpRequest}
+              />
+            )}
             {activeView === "events" && (
               <EventsView
                 onOpenDetail={handleOpenDetail}
                 onOpenContextMenu={handleOpenContextMenu}
+              />
+            )}
+            {activeView === "lists" && (
+              <ListsView
+                onOpenDetail={handleOpenDetail}
+                onOpenContextMenu={handleOpenContextMenu}
+                onJumpToBookLocation={handleJumpToBookLocation}
+                onJumpToNote={handleJumpToNote}
+                listItemJumpRequest={listItemJumpRequest}
+                selectItemHandlerRef={listsSelectItemHandlerRef}
+                isSelectedItemRef={listsIsSelectedRef}
+                openTabHandlerRef={listsOpenTabHandlerRef}
               />
             )}
             {activeView === "dossier" && <DossierView />}
@@ -2705,34 +2472,6 @@ const KansoShell: React.FC = () => {
             {activeView === "languages" && <LanguagesView />}
           </Suspense>
         </ViewErrorBoundary>
-        {hasVisitedTabbedWorkspace && (
-          <ViewErrorBoundary viewKey="workspace-tabs">
-            <WorkspaceTabViewport
-              shellActiveView={activeView}
-              isTabbedViewVisible={isWorkspaceTabView(activeView)}
-              onSyncShellView={syncShellViewFromTabs}
-              onOpenDetail={handleOpenDetail}
-              onOpenContextMenu={handleOpenContextMenu}
-              onJumpToBookLocation={handleJumpToBookLocation}
-              onJumpToNote={handleJumpToNote}
-              onJumpToListItem={handleJumpToListItem}
-              onJumpToAiChat={handleJumpToAiChat}
-              onJumpToCrossViewBacklink={handleJumpToCrossViewBacklink}
-              onOpenTimestamps={handleOpenTimestamps}
-              noteJumpRequest={noteJumpRequest}
-              listItemJumpRequest={listItemJumpRequest}
-              aiVaultJumpRequest={aiVaultJumpRequest}
-              notesOpenTabHandlerRef={notesOpenTabHandlerRef}
-              notesSelectNoteHandlerRef={notesSelectNoteHandlerRef}
-              notesIsSelectedRef={notesIsSelectedRef}
-              notesMoveNoteHandlerRef={notesMoveNoteHandlerRef}
-              listsOpenTabHandlerRef={listsOpenTabHandlerRef}
-              listsSelectItemHandlerRef={listsSelectItemHandlerRef}
-              listsIsSelectedRef={listsIsSelectedRef}
-              aiVaultContextHandlersRef={aiVaultContextHandlersRef}
-            />
-          </ViewErrorBoundary>
-        )}
         {hasVisitedLibrary && !navConfig.hiddenSet.has("library") && (
           <div
             className={
@@ -2811,54 +2550,352 @@ const KansoShell: React.FC = () => {
         )}
       </main>
 
-      {/* Mobile Docked Strip (Background Media & Sync Status) directly above Bottom Nav */}
+      {/* Mobile Docked Media & Sync Strip (Prevents overlap with sticky view bars & FABs) */}
       {(() => {
-        const showMobileStreamer =
+        const hasMobileStreamerDock =
           activeView !== "streamer" && showStreamerAudioControls;
-        const showMobileAudio =
+        const hasMobileAudioDock =
           activeView !== "audio" &&
           hasVisitedAudio &&
           audioPlayback.activeCount > 0;
-        const showMobileAutoPush =
+        const hasMobilePushDock =
           autoPushIndicatorOn &&
           autoPushIndicatorStyle === "floating-card" &&
           autoPushStatus.phase !== "idle";
-        const showMobileAutoPull =
+        const hasMobilePullDock =
           autoPullIndicatorOn &&
           autoPullIndicatorStyle === "floating-card" &&
           autoPullStatus.phase !== "idle";
 
         if (
-          !showMobileStreamer &&
-          !showMobileAudio &&
-          !showMobileAutoPush &&
-          !showMobileAutoPull
+          !hasMobileStreamerDock &&
+          !hasMobileAudioDock &&
+          !hasMobilePushDock &&
+          !hasMobilePullDock
         ) {
           return null;
         }
 
+        if (mobileDockCollapsed) {
+          const primaryIsAudio = hasMobileAudioDock;
+          const primaryIsStreamer = !primaryIsAudio && hasMobileStreamerDock;
+          return (
+            <div
+              role="region"
+              aria-label="Docked playback and sync status"
+              className="lg:hidden shrink-0 z-30 border-t px-3 h-10 flex items-center justify-between gap-2"
+              style={{
+                backgroundColor: "var(--bg-elevated)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  if (primaryIsAudio) navigateToView("audio");
+                  else if (primaryIsStreamer) navigateToView("streamer");
+                  else setMobileDockCollapsed(false);
+                }}
+                className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+              >
+                {primaryIsAudio ? (
+                  <Headphones
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                ) : primaryIsStreamer ? (
+                  <MonitorPlay
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                ) : (
+                  <RefreshCw
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                )}
+                <span className="text-xs font-medium truncate text-[var(--text-primary)]">
+                  {primaryIsAudio
+                    ? audioPlayback.primaryTitle || "Kanso Audio"
+                    : primaryIsStreamer
+                      ? streamerPlayback.primaryTitle || "Kanso Streamer"
+                      : hasMobilePushDock
+                        ? `Sync · ${autoPushStatus.phase}`
+                        : `Sync · ${autoPullStatus.phase}`}
+                </span>
+              </button>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {primaryIsAudio && (
+                  <button
+                    type="button"
+                    onClick={() => audioControllerRef.current?.togglePauseAll()}
+                    className="h-8 w-8 flex items-center justify-center rounded-lg cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                    aria-label={
+                      audioPlayback.isAllPaused ? "Play audio" : "Pause audio"
+                    }
+                  >
+                    {audioPlayback.isAllPaused ? (
+                      <Play className="w-3.5 h-3.5 ml-0.5" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+                {primaryIsStreamer && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      streamerControllerRef.current?.togglePauseAll()
+                    }
+                    className="h-8 w-8 flex items-center justify-center rounded-lg cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                    aria-label={
+                      streamerPlayback.isAllPaused
+                        ? "Resume streams"
+                        : "Pause streams"
+                    }
+                  >
+                    {streamerPlayback.isAllPaused ? (
+                      <Play className="w-3.5 h-3.5 ml-0.5" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMobileDockCollapsed(false)}
+                  className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  aria-label="Expand docked bar"
+                >
+                  <ChevronUp className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          );
+        }
+
         return (
           <div
-            className="lg:hidden shrink-0 z-30 border-t px-2.5 py-1.5 space-y-1.5"
+            role="region"
+            aria-label="Docked playback and sync controls"
+            className="lg:hidden shrink-0 z-30 border-t divide-y"
             style={{
-              backgroundColor: "var(--bg-surface)",
+              backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            {showMobileAutoPush && (
+            {hasMobileStreamerDock && (
+              <div
+                className="flex items-center justify-between gap-2 px-3 py-1.5"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => navigateToView("streamer")}
+                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                >
+                  <div
+                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <MonitorPlay className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate text-[var(--text-primary)]">
+                      {streamerPlayback.primaryTitle || "Kanso Streamer"}
+                    </div>
+                    <div className="text-[11px] truncate text-[var(--text-muted)] font-mono tabular-nums">
+                      {streamerPlayback.primarySubtitle ||
+                        `${streamerPlayback.playingCount}/${streamerPlayback.activeCount} playing`}
+                    </div>
+                  </div>
+                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      streamerControllerRef.current?.togglePauseAll()
+                    }
+                    className="h-9 w-9 flex items-center justify-center rounded-lg cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                    aria-label={
+                      streamerPlayback.isAllPaused
+                        ? "Resume streams"
+                        : "Pause streams"
+                    }
+                  >
+                    {streamerPlayback.isAllPaused ? (
+                      <Play className="w-3.5 h-3.5 ml-0.5" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      streamerControllerRef.current?.toggleViewMute()
+                    }
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    style={{
+                      color: streamerPlayback.isViewMuted
+                        ? "var(--danger)"
+                        : "var(--text-secondary)",
+                    }}
+                    aria-label={
+                      streamerPlayback.isViewMuted
+                        ? "Unmute Streamer"
+                        : "Mute Streamer"
+                    }
+                  >
+                    {streamerPlayback.isViewMuted ? (
+                      <VolumeX className="w-4 h-4" />
+                    ) : (
+                      <Volume2 className="w-4 h-4" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => streamerControllerRef.current?.stopAll()}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--danger)] text-[var(--text-secondary)] cursor-pointer"
+                    aria-label="Stop all streams"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileDockCollapsed(true)}
+                    className="h-9 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    aria-label="Collapse docked bar"
+                  >
+                    <ChevronDown className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {hasMobileAudioDock && (
+              <div
+                className="flex items-center justify-between gap-2 px-3 py-1.5"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => navigateToView("audio")}
+                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                >
+                  {audioPlayback.primaryCoverDataUrl ? (
+                    <img
+                      src={audioPlayback.primaryCoverDataUrl}
+                      alt={audioPlayback.primaryTitle || "Audio"}
+                      className="w-8 h-8 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
+                    />
+                  ) : (
+                    <div
+                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
+                      style={{
+                        backgroundColor: "var(--accent-soft)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      <Headphones className="w-4 h-4" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate text-[var(--text-primary)]">
+                      {audioPlayback.primaryTitle || "Kanso Audio"}
+                      {audioPlayback.activeCount > 1
+                        ? ` (+${audioPlayback.activeCount - 1})`
+                        : ""}
+                    </div>
+                    <div className="text-[11px] truncate text-[var(--text-muted)] font-mono tabular-nums">
+                      {audioPlayback.primaryArtist || "Audio Studio"} ·{" "}
+                      {formatAudioDuration(audioPlayback.currentTime)}
+                      {audioPlayback.duration > 0
+                        ? ` / ${formatAudioDuration(audioPlayback.duration)}`
+                        : ""}
+                    </div>
+                  </div>
+                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => audioControllerRef.current?.prevTrack()}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                    aria-label="Previous audio track"
+                  >
+                    <SkipBack className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => audioControllerRef.current?.togglePauseAll()}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                    aria-label={
+                      audioPlayback.isAllPaused ? "Play audio" : "Pause audio"
+                    }
+                  >
+                    {audioPlayback.isAllPaused ? (
+                      <Play className="w-3.5 h-3.5 ml-0.5" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => audioControllerRef.current?.nextTrack()}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                    aria-label="Next audio track"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => audioControllerRef.current?.stopAll()}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--danger)] text-[var(--text-secondary)] cursor-pointer"
+                    aria-label="Stop audio"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                  {!hasMobileStreamerDock && (
+                    <button
+                      type="button"
+                      onClick={() => setMobileDockCollapsed(true)}
+                      className="h-9 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      aria-label="Collapse docked bar"
+                    >
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {hasMobilePushDock && (
               <div
                 role="status"
                 aria-live="polite"
-                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor:
-                    isAutoPushConflict || isAutoPushError
-                      ? "var(--danger)"
-                      : isAutoPushSynced
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                }}
+                className="flex items-center justify-between gap-2 px-3 py-1.5"
+                style={{ borderColor: "var(--border-subtle)" }}
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   {isAutoPushWorking ? (
@@ -2909,44 +2946,30 @@ const KansoShell: React.FC = () => {
                                 : `Auto-pushed to ${syncShortLabel}`}
                   </span>
                 </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {isAutoPushConflict &&
-                    (isR2Active ? (
-                      <button
-                        type="button"
-                        disabled={gistSyncBusy !== null}
-                        onClick={() => void openWorkspaceR2PushConflictPrompt()}
-                        className="h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <AlertTriangle className="w-3 h-3" />
-                        <span>Resolve</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={gistSyncBusy !== null}
-                        onClick={() => void quickPullWorkspace()}
-                        className="h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                        style={{
-                          backgroundColor: "var(--accent)",
-                          color: "var(--accent-fg)",
-                        }}
-                      >
-                        <CloudDownload className="w-3 h-3" />
-                        <span>Pull</span>
-                      </button>
-                    ))}
+                <div className="flex items-center gap-1 shrink-0">
+                  {isAutoPushConflict && (
+                    <button
+                      type="button"
+                      disabled={gistSyncBusy !== null}
+                      onClick={() =>
+                        isR2Active
+                          ? void openWorkspaceR2PushConflictPrompt()
+                          : void quickPullWorkspace()
+                      }
+                      className="h-8 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      {isR2Active ? "Resolve" : "Pull Now"}
+                    </button>
+                  )}
                   {(isAutoPushConflict || isAutoPushError) && (
                     <button
                       type="button"
                       onClick={dismissAutoPushNotice}
-                      className="h-8 w-8 flex items-center justify-center rounded-lg opacity-75 hover:opacity-100 cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
+                      className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] cursor-pointer"
                       aria-label="Dismiss auto-push status"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -2956,20 +2979,12 @@ const KansoShell: React.FC = () => {
               </div>
             )}
 
-            {showMobileAutoPull && (
+            {hasMobilePullDock && (
               <div
                 role="status"
                 aria-live="polite"
-                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor:
-                    isAutoPullConflict || isAutoPullError
-                      ? "var(--danger)"
-                      : isAutoPullPulled
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                }}
+                className="flex items-center justify-between gap-2 px-3 py-1.5"
+                style={{ borderColor: "var(--border-subtle)" }}
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   {isAutoPullWorking ? (
@@ -3015,275 +3030,31 @@ const KansoShell: React.FC = () => {
                               : `Auto-pulled from ${syncShortLabel}`}
                   </span>
                 </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   {isAutoPullConflict && (
                     <button
                       type="button"
                       disabled={gistSyncBusy !== null}
                       onClick={() => void quickPullWorkspace()}
-                      className="h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      className="h-8 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-40"
                       style={{
                         backgroundColor: "var(--accent)",
                         color: "var(--accent-fg)",
                       }}
                     >
-                      <CloudDownload className="w-3 h-3" />
-                      <span>Overwrite</span>
+                      Pull
                     </button>
                   )}
                   {(isAutoPullConflict || isAutoPullError) && (
                     <button
                       type="button"
                       onClick={dismissAutoPullNotice}
-                      className="h-8 w-8 flex items-center justify-center rounded-lg opacity-75 hover:opacity-100 cursor-pointer"
-                      style={{ color: "var(--text-muted)" }}
+                      className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] cursor-pointer"
                       aria-label="Dismiss auto-pull status"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   )}
-                </div>
-              </div>
-            )}
-
-            {showMobileStreamer && (
-              <div
-                role="region"
-                aria-label="Background Streamer Mini-Player"
-                className="flex items-center justify-between gap-2 px-2 py-1 rounded-xl border"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => navigateToView("streamer")}
-                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
-                  title="Open Streamer"
-                >
-                  <div
-                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
-                    style={{
-                      backgroundColor: "var(--accent-soft)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--accent)",
-                    }}
-                  >
-                    <MonitorPlay className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold truncate text-[var(--text-primary)]">
-                      {streamerPlayback.primaryTitle || "Kanso Streamer"}
-                    </div>
-                    {!streamerMiniCollapsed && (
-                      <div className="text-[11px] truncate text-[var(--text-muted)] font-mono tabular-nums">
-                        {streamerPlayback.primarySubtitle ||
-                          `${streamerPlayback.playingCount}/${streamerPlayback.activeCount} playing`}
-                      </div>
-                    )}
-                  </div>
-                </button>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      streamerControllerRef.current?.togglePauseAll()
-                    }
-                    className="h-9 w-9 flex items-center justify-center rounded-lg cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                    aria-label={
-                      streamerPlayback.isAllPaused
-                        ? "Resume streams"
-                        : "Pause streams"
-                    }
-                  >
-                    {streamerPlayback.isAllPaused ? (
-                      <Play className="w-3.5 h-3.5 ml-0.5" />
-                    ) : (
-                      <Pause className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  {!streamerMiniCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        streamerControllerRef.current?.toggleViewMute()
-                      }
-                      className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                      style={{
-                        color: streamerPlayback.isViewMuted
-                          ? "var(--danger)"
-                          : "var(--text-secondary)",
-                      }}
-                      aria-label={
-                        streamerPlayback.isViewMuted
-                          ? "Unmute Streamer"
-                          : "Mute Streamer"
-                      }
-                    >
-                      {streamerPlayback.isViewMuted ? (
-                        <VolumeX className="w-3.5 h-3.5" />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => streamerControllerRef.current?.stopAll()}
-                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--danger)] text-[var(--text-secondary)] cursor-pointer"
-                    aria-label="Stop all streams"
-                  >
-                    <Square className="w-3.5 h-3.5 fill-current" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStreamerMiniCollapsed((c) => !c)}
-                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] cursor-pointer"
-                    aria-label={
-                      streamerMiniCollapsed
-                        ? "Expand streamer strip"
-                        : "Collapse streamer strip"
-                    }
-                  >
-                    {streamerMiniCollapsed ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {showMobileAudio && (
-              <div
-                role="region"
-                aria-label="Background Audio Mini-Player"
-                className="flex items-center justify-between gap-2 px-2 py-1 rounded-xl border"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => navigateToView("audio")}
-                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
-                  title="Open Audio Studio"
-                >
-                  {audioPlayback.primaryCoverDataUrl ? (
-                    <img
-                      src={audioPlayback.primaryCoverDataUrl}
-                      alt={audioPlayback.primaryTitle || "Audio"}
-                      className="w-8 h-8 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
-                    />
-                  ) : (
-                    <div
-                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
-                      style={{
-                        backgroundColor: "var(--accent-soft)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--accent)",
-                      }}
-                    >
-                      <Headphones className="w-4 h-4" />
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold truncate text-[var(--text-primary)]">
-                      {audioPlayback.primaryTitle || "Kanso Audio"}
-                      {audioPlayback.activeCount > 1
-                        ? ` (+${audioPlayback.activeCount - 1})`
-                        : ""}
-                    </div>
-                    {!audioMiniCollapsed && (
-                      <div className="text-[11px] truncate text-[var(--text-muted)] font-mono tabular-nums">
-                        {audioPlayback.primaryArtist || "Audio Studio"} ·{" "}
-                        {formatAudioDuration(audioPlayback.currentTime)}
-                        {audioPlayback.duration > 0
-                          ? ` / ${formatAudioDuration(audioPlayback.duration)}`
-                          : ""}
-                      </div>
-                    )}
-                  </div>
-                </button>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  {!audioMiniCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        audioControllerRef.current?.prevTrack()
-                      }
-                      className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
-                      aria-label="Previous audio track"
-                    >
-                      <SkipBack className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      audioControllerRef.current?.togglePauseAll()
-                    }
-                    className="h-9 w-9 flex items-center justify-center rounded-lg cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--accent)",
-                      color: "var(--accent-fg)",
-                    }}
-                    aria-label={
-                      audioPlayback.isAllPaused ? "Play audio" : "Pause audio"
-                    }
-                  >
-                    {audioPlayback.isAllPaused ? (
-                      <Play className="w-3.5 h-3.5 ml-0.5" />
-                    ) : (
-                      <Pause className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  {!audioMiniCollapsed && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        audioControllerRef.current?.nextTrack()
-                      }
-                      className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
-                      aria-label="Next audio track"
-                    >
-                      <SkipForward className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => audioControllerRef.current?.stopAll()}
-                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--danger)] text-[var(--text-secondary)] cursor-pointer"
-                    aria-label="Stop audio"
-                  >
-                    <Square className="w-3.5 h-3.5 fill-current" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAudioMiniCollapsed((c) => !c)}
-                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] cursor-pointer"
-                    aria-label={
-                      audioMiniCollapsed
-                        ? "Expand audio strip"
-                        : "Collapse audio strip"
-                    }
-                  >
-                    {audioMiniCollapsed ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    )}
-                  </button>
                 </div>
               </div>
             )}
@@ -3997,12 +3768,12 @@ const KansoShell: React.FC = () => {
         onClose={() => setTimestampsState(null)}
       />
 
-      {/* Floating Bottom-Corner Background Media Widgets (Desktop only; mobile docks above nav) */}
+      {/* Floating Bottom-Corner Background Media Widgets (Desktop only — mobile uses docked strip) */}
       {((activeView !== "streamer" && showStreamerAudioControls) ||
         (activeView !== "audio" &&
           hasVisitedAudio &&
           audioPlayback.activeCount > 0)) && (
-          <div className="hidden lg:flex fixed bottom-4 right-6 z-40 flex-col items-end gap-2 pointer-events-none">
+          <div className="hidden lg:flex fixed bottom-4 right-3 z-40 flex-col items-end gap-2 pointer-events-none">
             {activeView !== "streamer" && showStreamerAudioControls && (
               <div
                 role="region"
@@ -4319,7 +4090,7 @@ const KansoShell: React.FC = () => {
           </div>
         )}
 
-      {/* Floating Auto-Push & Auto-Pull Status Cards (Desktop only; mobile docks above nav) */}
+      {/* Floating Auto-Push & Auto-Pull Status Cards (Desktop only — mobile uses docked strip) */}
       {((autoPushIndicatorOn &&
         autoPushIndicatorStyle === "floating-card" &&
         autoPushStatus.phase !== "idle") ||
@@ -4586,13 +4357,13 @@ const ToastViewport: React.FC = () => {
   if (toasts.length === 0) return null;
   return (
     <div
-      className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 sm:left-auto sm:right-6 lg:top-auto lg:bottom-24 z-[80] flex flex-col gap-2 sm:max-w-sm pointer-events-none"
+      className="fixed bottom-20 lg:bottom-24 right-4 sm:right-6 z-[80] flex flex-col gap-2 max-w-[calc(100vw-2rem)] sm:max-w-sm"
       aria-live="polite"
     >
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-medium"
+          className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-medium"
           style={{
             backgroundColor: "var(--bg-elevated)",
             borderColor:
@@ -4612,7 +4383,7 @@ const ToastViewport: React.FC = () => {
           <button
             type="button"
             onClick={() => dismissToast(toast.id)}
-            className="h-8 w-8 sm:h-6 sm:w-6 -mr-1.5 flex items-center justify-center rounded-lg opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
+            className="opacity-70 hover:opacity-100 shrink-0"
             aria-label="Dismiss notification"
           >
             <X className="w-3.5 h-3.5" />
@@ -4623,37 +4394,12 @@ const ToastViewport: React.FC = () => {
   );
 };
 
-function KansoTabsBridge() {
-  const { workspace } = useWorkspace();
-  const initialTabView = useMemo<WorkspaceTabView>(() => {
-    try {
-      const saved = localStorage.getItem(LAST_ACTIVE_VIEW_KEY);
-      if (saved && isWorkspaceTabView(saved)) return saved;
-    } catch {
-      // Ignore storage access errors
-    }
-    if (
-      workspace.settings.defaultView &&
-      isWorkspaceTabView(workspace.settings.defaultView)
-    ) {
-      return workspace.settings.defaultView;
-    }
-    return "notes";
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return (
-    <WorkspaceTabsProvider defaultView={initialTabView}>
-      <KansoShell />
-    </WorkspaceTabsProvider>
-  );
-}
-
 export default function App() {
   return (
     <WorkspaceProvider>
       <BookSyncProvider>
         <AudioSyncProvider>
-          <KansoTabsBridge />
+          <KansoShell />
         </AudioSyncProvider>
       </BookSyncProvider>
     </WorkspaceProvider>

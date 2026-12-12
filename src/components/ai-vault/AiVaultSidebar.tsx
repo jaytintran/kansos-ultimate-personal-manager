@@ -52,20 +52,14 @@ export function isSameAiVaultScope(a: AiVaultScope, b: AiVaultScope): boolean {
   return serializeAiVaultScope(a) === serializeAiVaultScope(b);
 }
 
-interface AiVaultSidebarProps {
+export interface AiVaultWorkspaceTreeProps {
   chats: AiChatRecord[];
   folders: AiChatFolder[];
   scope: AiVaultScope;
   isScopeActiveOnCanvas?: boolean;
-  width: number;
-  mode?: "sidebar" | "workspaceTab";
-  isCollapsedDesktop: boolean;
   expandedFolders?: Record<string, boolean>;
   onToggleExpandFolder?: (folderId: string) => void;
-  onWidthChange: (width: number) => void;
-  onCollapseDesktop: () => void;
-  onSelectScope: (scope: AiVaultScope) => void;
-  onPinScopeTab?: (scope: AiVaultScope) => void;
+  onSelectScope: (scope: AiVaultScope, options?: { newTab?: boolean }) => void;
   onCreateFolder: (parentId: string | null) => void;
   onEditFolder: (folder: AiChatFolder) => void;
   onDeleteFolder: (folder: AiChatFolder) => void;
@@ -82,6 +76,13 @@ interface AiVaultSidebarProps {
   onNewChat?: () => void;
   onOpenImport?: () => void;
   onOpenDisplaySettings?: () => void;
+}
+
+interface AiVaultSidebarProps extends AiVaultWorkspaceTreeProps {
+  width: number;
+  isCollapsedDesktop: boolean;
+  onWidthChange: (width: number) => void;
+  onCollapseDesktop: () => void;
 }
 
 const FOLDER_DRAG_MIME = "application/x-kanso-ai-folder-id";
@@ -114,20 +115,20 @@ function hasDraggedChats(dt: DataTransfer): boolean {
   );
 }
 
-export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
+export const AiVaultWorkspaceTree: React.FC<
+  AiVaultWorkspaceTreeProps & {
+    isMobile?: boolean;
+    onCollapseDesktop?: () => void;
+  }
+> = ({
   chats,
   folders,
   scope,
   isScopeActiveOnCanvas = true,
-  width,
-  mode = "sidebar",
-  isCollapsedDesktop,
   expandedFolders: expandedFoldersProp,
   onToggleExpandFolder,
-  onWidthChange,
   onCollapseDesktop,
   onSelectScope,
-  onPinScopeTab,
   onCreateFolder,
   onEditFolder,
   onDeleteFolder,
@@ -137,6 +138,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
   onNewChat,
   onOpenImport,
   onOpenDisplaySettings,
+  isMobile = false,
 }) => {
   const [internalExpandedFolders, setInternalExpandedFolders] = useState<
     Record<string, boolean>
@@ -267,48 +269,22 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
     };
   }, [clearDrag]);
 
-  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    resizingRef.current = { startX: e.clientX, startWidth: width };
-    const onMove = (ev: PointerEvent) => {
-      if (!resizingRef.current) return;
-      const next = Math.max(
-        215,
-        Math.min(
-          340,
-          resizingRef.current.startWidth + (ev.clientX - resizingRef.current.startX),
-        ),
-      );
-      onWidthChange(next);
-    };
-    const onUp = () => {
-      resizingRef.current = null;
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
   const handleScopeClick = (e: React.MouseEvent, targetScope: AiVaultScope) => {
-    if ((e.ctrlKey || e.metaKey) && onPinScopeTab) {
+    if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
-      onPinScopeTab(targetScope);
+      onSelectScope(targetScope, { newTab: true });
       return;
     }
     onSelectScope(targetScope);
   };
 
-  const handleScopeDoubleClick = (
-    e: React.MouseEvent,
-    targetScope: AiVaultScope,
-    isMobile: boolean,
-  ) => {
-    if (isMobile || !onPinScopeTab) return;
-    e.preventDefault();
-    e.stopPropagation();
-    onPinScopeTab(targetScope);
+  const handleScopeAuxClick = (e: React.MouseEvent, targetScope: AiVaultScope) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      onSelectScope(targetScope, { newTab: true });
+    }
   };
 
   const renderFolderBranch = (
@@ -438,8 +414,8 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
             <button
               type="button"
               onClick={(e) => handleScopeClick(e, folderScope)}
-              onDoubleClick={(e) => handleScopeDoubleClick(e, folderScope, isMobile)}
-              title={`${folder.name} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
+              onAuxClick={(e) => handleScopeAuxClick(e, folderScope)}
+              title={`${folder.name} (Click to open · Ctrl+Click for new tab)`}
               className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
             >
               <NotePageIcon
@@ -523,7 +499,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
     });
   };
 
-  const sidebarBody = (isMobile: boolean) => (
+  return (
     <div
       className="h-full flex flex-col select-none"
       style={{ backgroundColor: "var(--bg-sidebar)" }}
@@ -543,7 +519,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               onClick={onOpenDisplaySettings}
               title="Global Reader Display settings"
               aria-label="Global Reader Display settings"
-              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-8 w-8 lg:h-7 lg:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
               <Settings2 className="w-3.5 h-3.5" />
@@ -555,7 +531,7 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               onClick={onOpenImport}
               title="Import Markdown / JSON transcript"
               aria-label="Import transcript"
-              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-8 w-8 lg:h-7 lg:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >
               <Upload className="w-3.5 h-3.5" />
@@ -567,14 +543,14 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
               onClick={onNewChat}
               title="New blank AI thread"
               aria-label="New AI thread"
-              className="h-7 px-1.5 flex items-center gap-1 rounded-md text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+              className="h-8 lg:h-7 px-2 lg:px-1.5 flex items-center gap-1 rounded-md text-[11px] font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
               style={{ color: "var(--accent)" }}
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New</span>
             </button>
           )}
-          {!isMobile && (
+          {!isMobile && onCollapseDesktop && (
             <button
               type="button"
               onClick={onCollapseDesktop}
@@ -636,9 +612,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                 key={label}
                 type="button"
                 data-ai-folder-drop-id={allowChatDrop ? "__unfiled__" : undefined}
-                title={`${label} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
+                title={`${label} (Click to open · Ctrl+Click for new tab)`}
                 onClick={(e) => handleScopeClick(e, scopeItem)}
-                onDoubleClick={(e) => handleScopeDoubleClick(e, scopeItem, isMobile)}
+                onAuxClick={(e) => handleScopeAuxClick(e, scopeItem)}
                 onDragOver={
                   allowChatDrop && !isMobile
                     ? (e) => {
@@ -807,9 +783,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     <button
                       key={`${m.platform}::${m.modelName}`}
                       type="button"
-                      title={`${m.modelName} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
+                      title={`${m.modelName} (Click to open · Ctrl+Click for new tab)`}
                       onClick={(e) => handleScopeClick(e, s)}
-                      onDoubleClick={(e) => handleScopeDoubleClick(e, s, isMobile)}
+                      onAuxClick={(e) => handleScopeAuxClick(e, s)}
                       className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
                         isMobile
                           ? "min-h-[36px] px-2.5 py-2 text-[13px]"
@@ -891,9 +867,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     <button
                       key={t.topic}
                       type="button"
-                      title={`${t.topic} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
+                      title={`${t.topic} (Click to open · Ctrl+Click for new tab)`}
                       onClick={(e) => handleScopeClick(e, s)}
-                      onDoubleClick={(e) => handleScopeDoubleClick(e, s, isMobile)}
+                      onAuxClick={(e) => handleScopeAuxClick(e, s)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -991,9 +967,9 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
                     <button
                       key={t.tag}
                       type="button"
-                      title={`#${t.tag} (Click to preview · Double-click or Ctrl+Click to keep tab open)`}
+                      title={`#${t.tag} (Click to open · Ctrl+Click for new tab)`}
                       onClick={(e) => handleScopeClick(e, s)}
-                      onDoubleClick={(e) => handleScopeDoubleClick(e, s, isMobile)}
+                      onAuxClick={(e) => handleScopeAuxClick(e, s)}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1048,35 +1024,62 @@ export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
       </div>
     </div>
   );
+};
 
-  if (mode === "workspaceTab") {
-    return (
-      <div className="lg:hidden flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--bg-sidebar)]">
-        {sidebarBody(true)}
-      </div>
-    );
-  }
+export const AiVaultSidebar: React.FC<AiVaultSidebarProps> = ({
+  width,
+  isCollapsedDesktop,
+  onWidthChange,
+  onCollapseDesktop,
+  ...treeProps
+}) => {
+  const resizingRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    resizingRef.current = { startX: e.clientX, startWidth: width };
+    const onMove = (ev: PointerEvent) => {
+      if (!resizingRef.current) return;
+      const next = Math.max(
+        215,
+        Math.min(
+          340,
+          resizingRef.current.startWidth + (ev.clientX - resizingRef.current.startX),
+        ),
+      );
+      onWidthChange(next);
+    };
+    const onUp = () => {
+      resizingRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  if (isCollapsedDesktop) return null;
 
   return (
-    <>
-      {!isCollapsedDesktop && (
-        <aside
-          aria-label="AI Vault sidebar"
-          className="hidden lg:flex h-full shrink-0 border-r relative"
-          style={{ width, borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex-1 min-w-0 h-full overflow-hidden">
-            {sidebarBody(false)}
-          </div>
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize AI Vault sidebar"
-            onPointerDown={handleResizePointerDown}
-            className="w-1 hover:w-1.5 cursor-col-resize absolute top-0 bottom-0 right-0 z-20 transition-colors hover:bg-[var(--accent)]/40"
-          />
-        </aside>
-      )}
-    </>
+    <aside
+      aria-label="AI Vault sidebar"
+      className="hidden lg:flex h-full shrink-0 border-r relative"
+      style={{ width, borderColor: "var(--border-subtle)" }}
+    >
+      <div className="flex-1 min-w-0 h-full overflow-hidden">
+        <AiVaultWorkspaceTree
+          {...treeProps}
+          isMobile={false}
+          onCollapseDesktop={onCollapseDesktop}
+        />
+      </div>
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize AI Vault sidebar"
+        onPointerDown={handleResizePointerDown}
+        className="w-1 hover:w-1.5 cursor-col-resize absolute top-0 bottom-0 right-0 z-20 transition-colors hover:bg-[var(--accent)]/40"
+      />
+    </aside>
   );
 };

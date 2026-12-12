@@ -303,7 +303,7 @@ export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
         aria-modal="true"
         aria-label="Choose target list for new item tab"
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md max-h-[88dvh] rounded-t-2xl sm:rounded-2xl border-t border-x sm:border shadow-2xl overflow-hidden flex flex-col pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
+        className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t border-x sm:border shadow-2xl overflow-hidden flex flex-col max-h-[85dvh] pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
@@ -311,7 +311,10 @@ export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
         }}
       >
         <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+          <span
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: "var(--border-strong)" }}
+          />
         </div>
         <div
           className="px-4 py-3 border-b flex items-center justify-between gap-2"

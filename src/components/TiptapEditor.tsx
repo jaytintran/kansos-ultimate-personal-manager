@@ -81,6 +81,7 @@ import type { AiMarginAnnotationColor } from '../types/aiVault';
 import { emitSyncBodyDirty } from '../lib/bodyStore';
 import { noteImageDb } from '../lib/db';
 import { useEditorWikiLinks } from '../context/EditorWikiLinkContext';
+import { BACK_PRIORITY, useBackHandler } from '../utils/androidBackNav';
 import {
   indentBlock,
   outdentBlock,
@@ -1453,11 +1454,15 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     left: number;
     top: number;
   } | null>(null);
-  const [mobileEditorFocused, setMobileEditorFocused] = useState(false);
-  const [mobileBlockMenuOpen, setMobileBlockMenuOpen] = useState(false);
-  const [mobileVvBottom, setMobileVvBottom] = useState(0);
-  const mobileBlurTimerRef = useRef<number | null>(null);
+  const [editorFocused, setEditorFocused] = useState(false);
+  const [mobileInsertOpen, setMobileInsertOpen] = useState(false);
+  const [mobileBarBottom, setMobileBarBottom] = useState(8);
+  const blurTimerRef = useRef<number | null>(null);
   const [, forceRerender] = useState(0);
+
+  useBackHandler(mobileInsertOpen, BACK_PRIORITY.POPOVER, () =>
+    setMobileInsertOpen(false),
+  );
 
   const slashRangeRef = useRef<{ from: number; to: number } | null>(null);
   const slashOpenRef = useRef(false);
@@ -2086,23 +2091,25 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       }
     },
     onFocus: ({ editor: ed }) => {
-      if (mobileBlurTimerRef.current) {
-        window.clearTimeout(mobileBlurTimerRef.current);
-        mobileBlurTimerRef.current = null;
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
       }
-      setMobileEditorFocused(true);
+      setEditorFocused(true);
       onFocusRef.current?.(ed);
     },
     onBlur: ({ editor: ed }) => {
-      window.setTimeout(() => {
-        setSelectionBar(null);
-      }, 140);
-      if (mobileBlurTimerRef.current) {
-        window.clearTimeout(mobileBlurTimerRef.current);
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
       }
-      mobileBlurTimerRef.current = window.setTimeout(() => {
-        setMobileEditorFocused(false);
-      }, 180);
+      blurTimerRef.current = window.setTimeout(() => {
+        blurTimerRef.current = null;
+        setSelectionBar(null);
+        if (!editorRef.current || !editorRef.current.isFocused) {
+          setEditorFocused(false);
+          setMobileInsertOpen(false);
+        }
+      }, 160);
       onBlurRef.current?.(ed);
     },
     onUpdate: ({ editor: ed }) => {
@@ -2240,30 +2247,6 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
   // Dismiss floating selection bar / link popover on scroll so it never drifts away from text
   useEffect(() => {
-    if (variant !== 'borderless') return;
-    if (!mobileEditorFocused && !mobileBlockMenuOpen) {
-      setMobileVvBottom(0);
-      return;
-    }
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    if (!vv) return;
-    const updateVv = () => {
-      const keyboardOffset = Math.max(
-        0,
-        Math.round(window.innerHeight - vv.height - vv.offsetTop),
-      );
-      setMobileVvBottom(keyboardOffset);
-    };
-    updateVv();
-    vv.addEventListener('resize', updateVv);
-    vv.addEventListener('scroll', updateVv);
-    return () => {
-      vv.removeEventListener('resize', updateVv);
-      vv.removeEventListener('scroll', updateVv);
-    };
-  }, [variant, mobileEditorFocused, mobileBlockMenuOpen]);
-
-  useEffect(() => {
     if (!selectionBar && !slashOpen && !linkPopover) return;
     const handleScroll = () => {
       if (selectionBar) setSelectionBar(null);
@@ -2272,6 +2255,44 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     window.addEventListener('scroll', handleScroll, true);
     return () => window.removeEventListener('scroll', handleScroll, true);
   }, [selectionBar, slashOpen, linkPopover]);
+
+  // Passive visualViewport tracking for mobile floating + block inserter / format bar above Gboard
+  useEffect(() => {
+    if (!editorFocused || typeof window === 'undefined') return;
+    const updateBottom = () => {
+      if (window.innerWidth >= 1024) return;
+      const vv = window.visualViewport;
+      const vvBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+      const kbInset = Math.max(0, window.innerHeight - vvBottom);
+      const navEl = document.querySelector(
+        'nav[aria-label="Mobile workspace navigation"]',
+      );
+      const navRect = navEl?.getBoundingClientRect();
+      const navOccupied =
+        navRect && navRect.height > 0 && kbInset < 80
+          ? Math.max(0, window.innerHeight - navRect.top)
+          : 0;
+      setMobileBarBottom(Math.round(Math.max(kbInset, navOccupied)) + 8);
+    };
+    updateBottom();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', updateBottom);
+    vv?.addEventListener('scroll', updateBottom);
+    window.addEventListener('resize', updateBottom);
+    return () => {
+      vv?.removeEventListener('resize', updateBottom);
+      vv?.removeEventListener('scroll', updateBottom);
+      window.removeEventListener('resize', updateBottom);
+    };
+  }, [editorFocused]);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+      }
+    };
+  }, []);
 
   // Listen for custom open-popover / open-modal / open-table-actions triggers
   useEffect(() => {
@@ -3481,6 +3502,337 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     </div>
   ) : null;
 
+  const mobileQuickBlocks: Array<{
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    run: () => void;
+  }> = [
+    {
+      id: 'h1',
+      label: 'Heading 1',
+      icon: Heading1,
+      run: () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
+    },
+    {
+      id: 'h2',
+      label: 'Heading 2',
+      icon: Heading2,
+      run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+    },
+    {
+      id: 'h3',
+      label: 'Heading 3',
+      icon: Heading3,
+      run: () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
+    },
+    {
+      id: 'task',
+      label: 'Checklist',
+      icon: CheckSquare,
+      run: () => editor.chain().focus().toggleTaskList().run(),
+    },
+    {
+      id: 'bullet',
+      label: 'Bullets',
+      icon: List,
+      run: () => editor.chain().focus().toggleBulletList().run(),
+    },
+    {
+      id: 'ordered',
+      label: 'Numbered',
+      icon: ListOrdered,
+      run: () => editor.chain().focus().toggleOrderedList().run(),
+    },
+    {
+      id: 'quote',
+      label: 'Quote',
+      icon: Quote,
+      run: () => editor.chain().focus().toggleBlockquote().run(),
+    },
+    {
+      id: 'callout',
+      label: 'Callout',
+      icon: Lightbulb,
+      run: () =>
+        editor
+          .chain()
+          .focus()
+          .insertContent({
+            type: 'callout',
+            attrs: { tone: 'note', icon: '💡' },
+            content: [{ type: 'paragraph' }],
+          })
+          .run(),
+    },
+    {
+      id: 'toggle',
+      label: 'Toggle',
+      icon: ChevronRight,
+      run: () => {
+        markPendingToggleHeadingFocus();
+        editor
+          .chain()
+          .focus()
+          .insertContent({
+            type: 'toggleBlock',
+            attrs: { summary: '', open: true },
+            content: [{ type: 'paragraph' }],
+          })
+          .run();
+      },
+    },
+    {
+      id: 'code',
+      label: 'Code',
+      icon: Terminal,
+      run: () => editor.chain().focus().toggleCodeBlock().run(),
+    },
+    {
+      id: 'table',
+      label: 'Table',
+      icon: Table2,
+      run: () =>
+        editor
+          .chain()
+          .focus()
+          .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+          .run(),
+    },
+    {
+      id: 'link',
+      label: 'Web Link',
+      icon: Link2,
+      run: () => openLinkPopoverForEditor(editor, 'edit'),
+    },
+    {
+      id: 'image',
+      label: 'Image',
+      icon: ImageIcon,
+      run: () =>
+        setImageModal({
+          open: true,
+          url: '',
+          caption: '',
+          insertPos: editor.state.selection.from,
+        }),
+    },
+    {
+      id: 'divider',
+      label: 'Divider',
+      icon: Minus,
+      run: () => editor.chain().focus().setHorizontalRule().run(),
+    },
+  ];
+
+  const showMobileAccessory =
+    variant === 'borderless' &&
+    editor.isEditable &&
+    editorFocused &&
+    !selectionBar &&
+    !slashOpen &&
+    !wikiOpen &&
+    !linkPopover &&
+    !tableMenu &&
+    !imageModal.open &&
+    !bookmarkModal.open;
+
+  const mobileAccessoryBar = showMobileAccessory ? (
+    <div
+      className="lg:hidden fixed inset-x-2.5 z-[64] pointer-events-none flex flex-col items-stretch gap-1.5"
+      style={{ bottom: `${mobileBarBottom}px` }}
+    >
+      {mobileInsertOpen && (
+        <div
+          role="menu"
+          aria-label="Insert block"
+          className="pointer-events-auto rounded-2xl border p-2 max-h-[42dvh] overflow-y-auto grid grid-cols-2 gap-1.5"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-strong)',
+            boxShadow: 'var(--shadow-popover)',
+          }}
+        >
+          {mobileQuickBlocks.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setMobileInsertOpen(false);
+                  item.run();
+                }}
+                className="min-h-[40px] px-2.5 py-2 rounded-xl border flex items-center gap-2 text-left text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <Icon className="w-4 h-4 shrink-0 text-[var(--accent)]" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div
+        role="toolbar"
+        aria-label="Quick insert and formatting"
+        className="pointer-events-auto flex items-center gap-1 p-1 rounded-2xl border"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-strong)',
+          boxShadow: 'var(--shadow-popover)',
+        }}
+      >
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setMobileInsertOpen((o) => !o)}
+          aria-label="Insert block"
+          aria-expanded={mobileInsertOpen}
+          className="h-9 px-2.5 rounded-xl inline-flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer"
+          style={{
+            backgroundColor: mobileInsertOpen
+              ? 'var(--accent)'
+              : 'var(--accent-soft)',
+            color: mobileInsertOpen ? 'var(--accent-fg)' : 'var(--accent)',
+          }}
+        >
+          <Plus
+            className={`w-4 h-4 transition-transform ${
+              mobileInsertOpen ? 'rotate-45' : ''
+            }`}
+          />
+          <span>Block</span>
+        </button>
+
+        <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+          {[
+            {
+              key: 'bold',
+              label: 'Bold',
+              active: editor.isActive('bold'),
+              icon: Bold,
+              run: () => editor.chain().focus().toggleBold().run(),
+            },
+            {
+              key: 'italic',
+              label: 'Italic',
+              active: editor.isActive('italic'),
+              icon: Italic,
+              run: () => editor.chain().focus().toggleItalic().run(),
+            },
+            {
+              key: 'task',
+              label: 'Checklist',
+              active: editor.isActive('taskList'),
+              icon: CheckSquare,
+              run: () => editor.chain().focus().toggleTaskList().run(),
+            },
+            {
+              key: 'h2',
+              label: 'Heading 2',
+              active: editor.isActive('heading', { level: 2 }),
+              icon: Heading2,
+              run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+            },
+            {
+              key: 'bullet',
+              label: 'Bullet List',
+              active: editor.isActive('bulletList'),
+              icon: List,
+              run: () => editor.chain().focus().toggleBulletList().run(),
+            },
+            {
+              key: 'quote',
+              label: 'Quote',
+              active: editor.isActive('blockquote'),
+              icon: Quote,
+              run: () => editor.chain().focus().toggleBlockquote().run(),
+            },
+            {
+              key: 'code',
+              label: 'Inline Code',
+              active: editor.isActive('code'),
+              icon: Code,
+              run: () => editor.chain().focus().toggleCode().run(),
+            },
+            {
+              key: 'link',
+              label: 'Link',
+              active: editor.isActive('link'),
+              icon: Link2,
+              run: () => openLinkPopoverForEditor(editor, 'edit'),
+            },
+          ].map((action) => {
+            const Icon = action.icon;
+            return (
+              <button
+                key={action.key}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={action.run}
+                aria-label={action.label}
+                className="h-9 w-9 rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: action.active
+                    ? 'var(--accent-soft)'
+                    : 'transparent',
+                  color: action.active
+                    ? 'var(--accent)'
+                    : 'var(--text-secondary)',
+                }}
+              >
+                <Icon className="w-4 h-4" />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            disabled={!editor.can().undo()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => editor.chain().focus().undo().run()}
+            aria-label="Undo"
+            className="h-9 w-9 rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-35"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            disabled={!editor.can().redo()}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => editor.chain().focus().redo().run()}
+            aria-label="Redo"
+            className="h-9 w-9 rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-35"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Redo2 className="w-4 h-4" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setMobileInsertOpen(false);
+            editor.commands.blur();
+          }}
+          aria-label="Close formatting bar"
+          className="h-9 w-9 rounded-xl inline-flex items-center justify-center shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          <ChevronDown className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   // ================= BORDERLESS CANVAS VARIANT =================
   if (variant === 'borderless') {
     return (
@@ -3705,101 +4057,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         {wikiMenu}
         {linkPopoverNode}
         {tableMenuNode}
-
-        {/* Mobile Floating + Block Inserter Pill (positioned above Gboard via visualViewport only) */}
-        {(mobileEditorFocused || mobileBlockMenuOpen) && !slashOpen && (
-          <div
-            className="lg:hidden fixed right-4 z-[65] flex flex-col items-end gap-2 pointer-events-none"
-            style={{
-              bottom:
-                mobileVvBottom > 60
-                  ? `${mobileVvBottom + 10}px`
-                  : 'calc(4.75rem + env(safe-area-inset-bottom, 0px))',
-            }}
-          >
-            {mobileBlockMenuOpen && (
-              <div
-                role="menu"
-                aria-label="Insert block"
-                className="pointer-events-auto w-60 max-h-64 overflow-y-auto rounded-2xl border p-1.5 space-y-0.5 shadow-2xl"
-                style={{
-                  backgroundColor: 'var(--bg-elevated)',
-                  borderColor: 'var(--border-strong)',
-                  boxShadow: 'var(--shadow-popover)',
-                }}
-              >
-                <div
-                  className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider flex items-center justify-between"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <span>Insert Block</span>
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => setMobileBlockMenuOpen(false)}
-                    aria-label="Close block inserter"
-                    className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                {allSlashItems.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="menuitem"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        slashRangeRef.current = null;
-                        setMobileBlockMenuOpen(false);
-                        applySlashItem(item);
-                      }}
-                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl text-left flex items-center gap-2.5 text-xs hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      <Icon className="w-4 h-4 shrink-0 text-[var(--accent)]" />
-                      <span className="truncate font-medium">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setMobileBlockMenuOpen((o) => !o)}
-              aria-label={mobileBlockMenuOpen ? 'Close block inserter' : 'Insert block'}
-              aria-expanded={mobileBlockMenuOpen}
-              className="pointer-events-auto h-10 px-3.5 rounded-full border shadow-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-transform active:scale-95 cursor-pointer"
-              style={{
-                backgroundColor: mobileBlockMenuOpen
-                  ? 'var(--accent)'
-                  : 'var(--bg-elevated)',
-                borderColor: mobileBlockMenuOpen
-                  ? 'var(--accent)'
-                  : 'var(--border-strong)',
-                color: mobileBlockMenuOpen
-                  ? 'var(--accent-fg)'
-                  : 'var(--text-primary)',
-                boxShadow: 'var(--shadow-popover)',
-              }}
-            >
-              {mobileBlockMenuOpen ? (
-                <X className="w-4 h-4" />
-              ) : (
-                <Plus className="w-4 h-4 text-[var(--accent)]" />
-              )}
-              <span>Block</span>
-            </button>
-          </div>
-        )}
-
+        {mobileAccessoryBar}
         {imageModal.open && (
           <div
-            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
+            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label="Embed Image"
@@ -3810,15 +4071,18 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             />
             <form
               onSubmit={submitImageModal}
-              className="relative z-10 w-full sm:max-w-md max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 animate-folio-sheet-up sm:animate-none"
+              className="relative z-10 w-full max-w-md rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 max-h-[90dvh] overflow-y-auto animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 borderColor: 'var(--border-subtle)',
                 boxShadow: 'var(--shadow-popover)',
               }}
             >
-              <div className="sm:hidden -mt-2 pb-1 flex justify-center">
-                <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+              <div className="sm:hidden flex justify-center -mt-2 mb-1">
+                <div
+                  className="w-10 h-1 rounded-full"
+                  style={{ backgroundColor: 'var(--border-strong)' }}
+                />
               </div>
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-sm font-bold">Embed Image</h3>
@@ -3848,7 +4112,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
                     setImageModal((prev) => ({ ...prev, url: e.target.value }))
                   }
                   placeholder="https://example.com/diagram.png"
-                  className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  className="w-full h-10 sm:h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-subtle)',
@@ -3858,7 +4122,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
               </div>
 
               <label
-                className="w-full h-9 px-3 rounded-lg border border-dashed text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
+                className="w-full h-10 sm:h-9 px-3 rounded-lg border border-dashed text-xs font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)]"
                 style={{
                   borderColor: 'var(--border-strong)',
                   color: 'var(--text-secondary)',
@@ -3888,7 +4152,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
                     setImageModal((prev) => ({ ...prev, caption: e.target.value }))
                   }
                   placeholder="Diagram or visual note..."
-                  className="w-full h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  className="w-full h-10 sm:h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-subtle)',
@@ -3926,7 +4190,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         )}
         {bookmarkModal.open && (
           <div
-            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
+            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label="Insert Web Bookmark"
@@ -3939,15 +4203,18 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             />
             <form
               onSubmit={submitBookmarkModal}
-              className="relative z-10 w-full sm:max-w-md max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-3.5 animate-folio-sheet-up sm:animate-none"
+              className="relative z-10 w-full max-w-md rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-3.5 max-h-[90dvh] overflow-y-auto animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 borderColor: 'var(--border-subtle)',
                 boxShadow: 'var(--shadow-popover)',
               }}
             >
-              <div className="sm:hidden -mt-2 pb-1 flex justify-center">
-                <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+              <div className="sm:hidden flex justify-center -mt-2 mb-1">
+                <div
+                  className="w-10 h-1 rounded-full"
+                  style={{ backgroundColor: 'var(--border-strong)' }}
+                />
               </div>
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-sm font-bold">Add Web Bookmark</h3>
@@ -3956,7 +4223,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
                   onClick={() =>
                     setBookmarkModal({ open: false, url: '', title: '', description: '' })
                   }
-                  className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{ color: 'var(--text-muted)' }}
                   aria-label="Close"
                 >
@@ -4250,6 +4517,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       {wikiMenu}
       {linkPopoverNode}
       {tableMenuNode}
+      {mobileAccessoryBar}
     </div>
   );
 };

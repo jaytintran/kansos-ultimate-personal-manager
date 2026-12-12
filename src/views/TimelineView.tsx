@@ -278,9 +278,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   });
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
   const [calendarPopoverOpen, setCalendarPopoverOpen] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.innerWidth < 640 : false,
-  );
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<TimelineFilter>("all");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
@@ -304,6 +301,55 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const [carryOverCollapsed, setCarryOverCollapsed] = useState(false);
 
   const secondaryInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [isSmallViewport, setIsSmallViewport] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(max-width: 639px)").matches
+      : false,
+  );
+  const daySwipeStartRef = useRef<{ x: number; y: number; t: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 639px)");
+    const onChange = (e: MediaQueryListEvent) => setIsSmallViewport(e.matches);
+    setIsSmallViewport(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const handleDayTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (subview !== "day" || e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'input, textarea, select, [contenteditable="true"], .kanso-tiptap, .overflow-x-auto, [data-no-day-swipe="true"]',
+      )
+    ) {
+      daySwipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    daySwipeStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      t: Date.now(),
+    };
+  };
+
+  const handleDayTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = daySwipeStartRef.current;
+    daySwipeStartRef.current = null;
+    if (!start || subview !== "day" || e.changedTouches.length !== 1) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    const dt = Date.now() - start.t;
+    if (dt < 650 && Math.abs(dx) >= 64 && Math.abs(dx) > Math.abs(dy) * 1.8) {
+      setSelectedDateKey((prev) => addDaysToKey(prev, dx < 0 ? 1 : -1));
+    }
+  };
 
   useBackHandler(mobileControlOpen, BACK_PRIORITY.SHEET, () => {
     setMobileControlOpen(false);
@@ -330,16 +376,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
   const displayMenuRef = useRef<HTMLDivElement | null>(null);
-  const headerSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mq = window.matchMedia("(max-width: 639px)");
-    const sync = () => setIsMobileViewport(mq.matches);
-    sync();
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, []);
   const timeFormat = workspace.settings.timeFormat;
   const displayMode = normalizeTimelineDisplayMode(
     timelineLocalPrefs.displayMode,
@@ -713,9 +749,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             e.stopPropagation();
             toggleEntryCompleted(entry.id);
           }}
-          className={`relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 ${
+          className={`relative ${
             isCompact ? "w-5 h-5" : "w-7 h-7"
-          } rounded-full flex items-center justify-center shrink-0 transition-colors hover:text-[var(--accent)]`}
+          } rounded-full flex items-center justify-center shrink-0 transition-colors hover:text-[var(--accent)] before:content-[''] before:absolute before:-inset-2 sm:before:inset-0`}
           style={{
             backgroundColor: nodeBg,
             color: entry.completed ? "var(--success)" : "var(--text-muted)",
@@ -848,7 +884,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           title="More actions"
           aria-label="More actions"
         >
-          <MoreVertical className="w-3.5 h-3.5" />
+          <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
         </button>
       </div>
     );
@@ -1572,7 +1608,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 title="More actions"
                 aria-label="More actions"
               >
-                <MoreVertical className="w-3.5 h-3.5" />
+                <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
             </div>
           </div>
@@ -1771,6 +1807,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         }
       >
         <div
+          onTouchStart={handleDayTouchStart}
+          onTouchEnd={handleDayTouchEnd}
           className={
             splitOpen
               ? "flex-1 min-h-0 overflow-y-auto overscroll-none"
@@ -1788,33 +1826,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       <header
         className="sticky top-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 pt-4 sm:pt-5 pb-3 border-b bg-[var(--bg-canvas)] space-y-2.5"
         style={{ borderColor: "var(--border-subtle)" }}
-        onTouchStart={(e) => {
-          if (subview !== "day" || e.touches.length !== 1) return;
-          const target = e.target as HTMLElement | null;
-          if (target?.closest("input, textarea, select")) return;
-          const t = e.touches[0];
-          headerSwipeStartRef.current = {
-            x: t.clientX,
-            y: t.clientY,
-            time: Date.now(),
-          };
-        }}
-        onTouchEnd={(e) => {
-          const start = headerSwipeStartRef.current;
-          headerSwipeStartRef.current = null;
-          if (!start || subview !== "day" || e.changedTouches.length !== 1) return;
-          const t = e.changedTouches[0];
-          const dx = t.clientX - start.x;
-          const dy = t.clientY - start.y;
-          if (
-            Math.abs(dx) >= 52 &&
-            Math.abs(dx) > Math.abs(dy) * 1.4 &&
-            Date.now() - start.time < 600
-          ) {
-            setSelectedDateKey((prev) => addDaysToKey(prev, dx < 0 ? 1 : -1));
-            setCalendarPopoverOpen(false);
-          }
-        }}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           {/* Left: Single-Day Scrubber OR All-Dates Title */}
@@ -1837,7 +1848,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCalendarPopoverOpen((v) => !v)}
-                  className="font-display text-[15px] sm:text-[20px] font-semibold tracking-tight leading-tight whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1 px-1.5 py-1.5 sm:py-0.5 rounded-lg hover:bg-[var(--bg-surface-subtle)] focus:outline-none"
+                  className="font-display text-[15px] sm:text-[20px] font-semibold tracking-tight leading-tight whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1 px-1.5 py-1 sm:px-1 sm:py-0.5 rounded-lg hover:bg-[var(--bg-surface-subtle)] focus:outline-none"
                   style={{ color: "var(--text-primary)" }}
                   title="Change date"
                 >
@@ -1866,7 +1877,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     setSelectedDateKey(todayKey);
                     setCalendarPopoverOpen(false);
                   }}
-                  className="h-9 sm:h-7 px-3 sm:px-2 rounded-lg border text-xs sm:text-[11px] font-semibold transition-colors hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
+                  className="h-9 sm:h-7 px-3 sm:px-2 rounded-lg border text-[11px] font-semibold transition-colors hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -1878,8 +1889,107 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 </button>
               )}
 
-              {/* Desktop Calendar Popover (Mobile uses BottomSheet below) */}
-              {calendarPopoverOpen && !isMobileViewport && (
+              {/* Calendar Picker: Mobile BottomSheet vs Desktop Popover */}
+              {calendarPopoverOpen && isSmallViewport && (
+                <BottomSheet
+                  isOpen={true}
+                  onClose={() => setCalendarPopoverOpen(false)}
+                  title="Jump to Date"
+                  subtitle={formatCompactDayHeading(selectedDateKey)}
+                  ariaLabel="Timeline calendar picker"
+                >
+                  <div className="p-4 space-y-4">
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { label: "Yesterday", key: addDaysToKey(todayKey, -1) },
+                        { label: "Today", key: todayKey },
+                        { label: "Tomorrow", key: addDaysToKey(todayKey, 1) },
+                      ].map((chip) => {
+                        const activeChip = selectedDateKey === chip.key;
+                        return (
+                          <button
+                            key={chip.label}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDateKey(chip.key);
+                              setCalendarPopoverOpen(false);
+                            }}
+                            className="h-10 rounded-xl border text-xs font-semibold transition-colors cursor-pointer"
+                            style={{
+                              backgroundColor: activeChip
+                                ? "var(--accent-soft)"
+                                : "var(--bg-surface)",
+                              borderColor: activeChip
+                                ? "var(--accent)"
+                                : "var(--border-subtle)",
+                              color: activeChip
+                                ? "var(--accent)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            {chip.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex justify-center">
+                      <DayPicker
+                        mode="single"
+                        selected={parseLocalDateKey(selectedDateKey)}
+                        defaultMonth={parseLocalDateKey(selectedDateKey)}
+                        showOutsideDays
+                        onSelect={(day) => {
+                          if (day) {
+                            setSelectedDateKey(toLocalDateKey(day));
+                            setCalendarPopoverOpen(false);
+                          }
+                        }}
+                        components={{
+                          Chevron: ({ orientation }) =>
+                            orientation === "left" ? (
+                              <ChevronLeft className="w-4 h-4" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4" />
+                            ),
+                        }}
+                        classNames={{
+                          root: "w-full max-w-[340px] select-none",
+                          months: "relative flex flex-col",
+                          month: "w-full space-y-3",
+                          month_caption:
+                            "flex items-center justify-center relative h-9",
+                          caption_label:
+                            "font-display text-sm font-semibold text-[var(--text-primary)]",
+                          nav: "flex items-center justify-between absolute inset-x-0 top-0 h-9 pointer-events-none z-10",
+                          button_previous:
+                            "pointer-events-auto h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer",
+                          button_next:
+                            "pointer-events-auto h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer",
+                          month_grid: "w-full border-collapse",
+                          weekdays: "grid grid-cols-7 mb-1",
+                          weekday:
+                            "text-center text-[11px] font-medium text-[var(--text-muted)] py-1",
+                          weeks: "space-y-1",
+                          week: "grid grid-cols-7",
+                          day: "flex items-center justify-center p-0.5",
+                          day_button:
+                            "w-10 h-9 rounded-lg font-mono tabular-nums text-xs flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)] cursor-pointer",
+                          selected:
+                            "[&>button]:bg-[var(--accent)] [&>button]:text-[var(--accent-fg)] [&>button]:font-semibold [&>button]:hover:bg-[var(--accent)]",
+                          today:
+                            "[&>button]:ring-1 [&>button]:ring-[var(--accent)] [&>button]:text-[var(--accent)] [&>button]:font-semibold",
+                          outside: "[&>button]:opacity-35",
+                          disabled:
+                            "[&>button]:opacity-25 [&>button]:cursor-not-allowed",
+                        }}
+                      />
+                    </div>
+                  </div>
+                </BottomSheet>
+              )}
+
+              {calendarPopoverOpen && !isSmallViewport && (
                 <>
                   <div
                     className="fixed inset-0 z-20"
@@ -2424,7 +2534,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     <button
                       type="button"
                       onClick={() => moveEntryToDate(task.id, todayKey)}
-                      className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-lg border text-xs sm:text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1"
                       style={{
                         backgroundColor: "var(--bg-surface)",
                         borderColor: "var(--border-subtle)",
@@ -2437,7 +2547,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     <button
                       type="button"
                       onClick={() => toggleEntryCompleted(task.id)}
-                      className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-lg text-xs sm:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1"
                       style={{
                         backgroundColor: "var(--success)",
                         color: "#fff",
@@ -2998,100 +3108,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 );
               })}
             </div>
-          </div>
-        </div>
-      </BottomSheet>
-
-      {/* Mobile Timeline Date Picker Bottom Sheet */}
-      <BottomSheet
-        isOpen={calendarPopoverOpen && isMobileViewport}
-        onClose={() => setCalendarPopoverOpen(false)}
-        title="Jump to Date"
-        subtitle={formatCompactDayHeading(selectedDateKey)}
-        ariaLabel="Select timeline date"
-      >
-        <div className="px-4 py-4 space-y-4">
-          <div className="grid grid-cols-3 gap-2">
-            {[
-              { label: "Yesterday", key: addDaysToKey(todayKey, -1) },
-              { label: "Today", key: todayKey },
-              { label: "Tomorrow", key: addDaysToKey(todayKey, 1) },
-            ].map((chip) => {
-              const active = selectedDateKey === chip.key;
-              return (
-                <button
-                  key={chip.label}
-                  type="button"
-                  onClick={() => {
-                    setSelectedDateKey(chip.key);
-                    setCalendarPopoverOpen(false);
-                  }}
-                  className="h-10 px-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: active
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                    borderColor: active
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                    color: active ? "var(--accent)" : "var(--text-primary)",
-                  }}
-                >
-                  {chip.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex justify-center">
-            <DayPicker
-              mode="single"
-              selected={parseLocalDateKey(selectedDateKey)}
-              defaultMonth={parseLocalDateKey(selectedDateKey)}
-              showOutsideDays
-              onSelect={(day) => {
-                if (day) {
-                  setSelectedDateKey(toLocalDateKey(day));
-                  setCalendarPopoverOpen(false);
-                }
-              }}
-              components={{
-                Chevron: ({ orientation }) =>
-                  orientation === "left" ? (
-                    <ChevronLeft className="w-4 h-4" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4" />
-                  ),
-              }}
-              classNames={{
-                root: "w-full max-w-[340px] select-none",
-                months: "relative flex flex-col",
-                month: "w-full space-y-3",
-                month_caption: "flex items-center justify-center relative h-9",
-                caption_label:
-                  "font-display text-sm font-semibold text-[var(--text-primary)]",
-                nav: "flex items-center justify-between absolute inset-x-0 top-0 h-9 pointer-events-none z-10",
-                button_previous:
-                  "pointer-events-auto h-9 w-9 inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer",
-                button_next:
-                  "pointer-events-auto h-9 w-9 inline-flex items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer",
-                month_grid: "w-full border-collapse",
-                weekdays: "grid grid-cols-7 mb-1.5",
-                weekday:
-                  "text-center text-[11px] font-medium text-[var(--text-muted)] py-1",
-                weeks: "space-y-1",
-                week: "grid grid-cols-7",
-                day: "flex items-center justify-center p-0.5",
-                day_button:
-                  "w-10 h-10 rounded-xl font-mono tabular-nums text-xs flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)] cursor-pointer",
-                selected:
-                  "[&>button]:bg-[var(--accent)] [&>button]:text-[var(--accent-fg)] [&>button]:font-semibold [&>button]:hover:bg-[var(--accent)]",
-                today:
-                  "[&>button]:ring-1 [&>button]:ring-[var(--accent)] [&>button]:text-[var(--accent)] [&>button]:font-semibold",
-                outside: "[&>button]:opacity-35",
-                disabled: "[&>button]:opacity-25 [&>button]:cursor-not-allowed",
-              }}
-            />
           </div>
         </div>
       </BottomSheet>

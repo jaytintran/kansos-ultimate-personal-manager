@@ -1,15 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Editor } from "@tiptap/react";
 import {
-  ArrowLeft,
-  ArrowRight,
   BookMarked,
   Brain,
   Check,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
-  Columns2,
   Copy,
   Download,
   ExternalLink,
@@ -22,7 +19,6 @@ import {
   ListTree,
   MoreHorizontal,
   Network,
-  PanelLeftOpen,
   PanelRight,
   Plus,
   Scissors,
@@ -87,19 +83,21 @@ import {
   type ReaderDisplayPrefs,
 } from "../../utils/readerDisplayPrefs";
 import { ReaderDisplayPopover } from "../ReaderDisplayPopover";
+import {
+  SplitPanePicker,
+  type SplitPickerCandidate,
+} from "../workspace/SplitPanePicker";
 
 interface AiVaultReaderProps {
   chat: AiChatRecord;
   folders: AiChatFolder[];
   allNotes: Entry[];
   allBooks: BookRecord[];
-  sidebarCollapsedDesktop: boolean;
   inspectorOpenDesktop: boolean;
   inspectorTab: AiInspectorTab;
   connMode: AiConnectionMode;
   outlineMode: AiOutlineMode;
   displayPrefs: ReaderDisplayPrefs;
-  onExpandDesktopSidebar: () => void;
   onToggleInspectorDesktop: () => void;
   onInspectorTabChange: (tab: AiInspectorTab) => void;
   onConnModeChange: (mode: AiConnectionMode) => void;
@@ -128,16 +126,12 @@ interface AiVaultReaderProps {
   onNotify: (message: string, tone?: "success" | "error" | "neutral") => void;
   isSplitView?: boolean;
   isSecondaryPane?: boolean;
-  canSplit?: boolean;
-  canGoBack?: boolean;
-  canGoForward?: boolean;
-  onGoBack?: () => void;
-  onGoForward?: () => void;
+  splitPickerOpenTabs?: SplitPickerCandidate[];
+  splitPickerWorkspaceChats?: SplitPickerCandidate[];
+  onSelectSplitChat?: (chatId: string) => void;
   onOpenQuickSwitcher?: () => void;
-  onToggleSplit?: () => void;
   onCloseSplitPane?: () => void;
   onSelectScope?: (scope: AiVaultScope) => void;
-  onCanvasInteract?: () => void;
 }
 
 function makeTurnId(): string {
@@ -212,13 +206,11 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   folders,
   allNotes,
   allBooks,
-  sidebarCollapsedDesktop,
   inspectorOpenDesktop,
   inspectorTab,
   connMode,
   outlineMode,
   displayPrefs,
-  onExpandDesktopSidebar,
   onToggleInspectorDesktop,
   onInspectorTabChange,
   onConnModeChange,
@@ -239,19 +231,13 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   onNotify,
   isSplitView = false,
   isSecondaryPane = false,
-  canSplit = false,
-  canGoBack = false,
-  canGoForward = false,
-  onGoBack,
-  onGoForward,
+  splitPickerOpenTabs = [],
+  splitPickerWorkspaceChats = [],
+  onSelectSplitChat,
   onOpenQuickSwitcher,
-  onToggleSplit,
   onCloseSplitPane,
   onSelectScope,
-  onCanvasInteract,
 }) => {
-  const onCanvasInteractRef = useRef(onCanvasInteract);
-  onCanvasInteractRef.current = onCanvasInteract;
 
   const [body, setBody] = useState<AiChatBodyRecord | null>(null);
   const [bodyLoaded, setBodyLoaded] = useState(false);
@@ -473,7 +459,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
       void aiVaultDb.saveBody(nextBody);
       emitSyncBodyDirty("ai", chat.id);
       if (syncMeta) {
-        onCanvasInteractRef.current?.();
         onUpdateChatMeta(chat.id, {
           turnCount: nextTurns.length,
           annotationCount: nextAnnotations.length,
@@ -1190,73 +1175,23 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
   let nNum = 0;
 
   return (
-    <div
-      className="flex-1 min-h-0 flex overflow-hidden"
-      onKeyDownCapture={() => onCanvasInteract?.()}
-      onInputCapture={() => onCanvasInteract?.()}
-    >
+    <div className="flex-1 min-h-0 flex overflow-hidden">
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden relative">
-        {/* Streamlined 4-Zone Top Header Bar */}
+        {/* Streamlined Top Header Bar */}
         <header
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
             onOpenContextMenu({ kind: "ai_chat", chat }, e);
           }}
-          className="min-h-12 py-1.5 px-3 sm:px-5 border-b flex items-center justify-between gap-3 shrink-0"
+          className="min-h-12 py-1.5 px-3 sm:px-5 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
           style={{
             backgroundColor: "var(--bg-surface)",
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Left Zone: Sidebar Toggle + History + Breadcrumb + Favorite */}
-          <div className="flex items-center gap-2 min-w-0">
-            {sidebarCollapsedDesktop && !isSecondaryPane && (
-              <button
-                type="button"
-                data-no-preview-promote="true"
-                onClick={onExpandDesktopSidebar}
-                title="Show AI Vault sidebar"
-                aria-label="Show AI Vault sidebar"
-                className="hidden lg:flex h-8 w-8 items-center justify-center rounded-lg border hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-              </button>
-            )}
-
-            {!isSecondaryPane && (onGoBack || onGoForward) && (
-              <div className="hidden sm:flex items-center gap-0.5 shrink-0">
-                <button
-                  type="button"
-                  data-no-preview-promote="true"
-                  disabled={!canGoBack}
-                  onClick={onGoBack}
-                  title="Back"
-                  aria-label="Back"
-                  className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  data-no-preview-promote="true"
-                  disabled={!canGoForward}
-                  onClick={onGoForward}
-                  title="Forward"
-                  aria-label="Forward"
-                  className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
+          {/* Left Zone: Favorite + Clickable Horizontally-Scrollable Full Breadcrumb */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
             <button
               type="button"
               onClick={() =>
@@ -1264,7 +1199,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               }
               title={chat.favorite ? "Remove favorite" : "Mark favorite"}
               aria-label="Toggle favorite"
-              className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+              className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             >
               <Star
                 className={`w-4 h-4 ${
@@ -1274,66 +1209,70 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               />
             </button>
 
-            <div
-              className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs min-w-0"
+            <nav
+              aria-label="Conversation path"
+              className="flex-1 min-w-0 flex items-center gap-1 text-xs overflow-x-auto no-scrollbar touch-pan-x whitespace-nowrap py-0.5"
               style={{ color: "var(--text-muted)" }}
             >
+              <button
+                type="button"
+                onClick={() => onSelectScope?.({ kind: "all" })}
+                className="hover:underline cursor-pointer shrink-0"
+                style={{ color: "var(--text-muted)" }}
+                title="Open All AI Chats"
+              >
+                All AI Chats
+              </button>
+              <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
               {folderBreadcrumb.length > 0 ? (
                 folderBreadcrumb.map((folder) => (
                   <React.Fragment key={folder.id}>
                     <button
                       type="button"
-                      data-no-preview-promote="true"
                       onClick={() =>
                         onSelectScope?.({ kind: "folder", folderId: folder.id })
                       }
-                      className="hidden sm:inline truncate max-w-[130px] hover:underline cursor-pointer shrink-0"
+                      className="hover:underline cursor-pointer shrink-0"
                       style={{ color: "var(--text-muted)" }}
                       title={`Open folder ${folder.name}`}
                     >
                       {folder.name}
                     </button>
-                    <span className="hidden sm:inline shrink-0" aria-hidden="true">
-                      /
-                    </span>
+                    <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
                   </React.Fragment>
                 ))
               ) : (
                 <>
                   <button
                     type="button"
-                    data-no-preview-promote="true"
                     onClick={() => onSelectScope?.({ kind: "unfiled" })}
-                    className="hidden sm:inline hover:underline cursor-pointer shrink-0"
+                    className="hover:underline cursor-pointer shrink-0"
                     style={{ color: "var(--text-muted)" }}
                     title="Open Unfiled chats"
                   >
                     Unfiled
                   </button>
-                  <span className="hidden sm:inline shrink-0" aria-hidden="true">
-                    /
-                  </span>
+                  <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
                 </>
               )}
               <span
-                className="font-medium leading-snug break-words min-w-0"
+                className="font-medium shrink-0 pr-1"
                 style={{ color: "var(--text-secondary)" }}
               >
                 {chat.title || "Untitled AI Chat"}
               </span>
-            </div>
+            </nav>
           </div>
 
-          {/* Right Zone: Quick Switcher, Split View, Display Popover, Inspector Toggle, More Menu */}
+          {/* Right Zone: Quick Switcher, Split Pane Picker, Display Popover, Inspector Toggle, More Menu */}
           <div className="flex items-center gap-1.5 shrink-0">
             {onOpenQuickSwitcher && !isSecondaryPane && (
               <button
                 type="button"
-                data-no-preview-promote="true"
                 onClick={onOpenQuickSwitcher}
                 title="Quick Switcher (Ctrl+K)"
                 aria-label="Quick Switcher"
-                className="hidden md:inline-flex h-8 px-2 rounded-lg border text-xs items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                className="hidden lg:inline-flex h-8 px-2 rounded-lg border text-xs items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                 style={{
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-muted)",
@@ -1344,28 +1283,16 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
               </button>
             )}
 
-            {onToggleSplit && canSplit && !isSecondaryPane && (
-              <button
-                type="button"
-                data-no-preview-promote="true"
-                onClick={onToggleSplit}
-                title={isSplitView ? "Close Split View" : "Open Split View"}
-                aria-label={isSplitView ? "Close Split View" : "Open Split View"}
-                className="hidden lg:inline-flex h-8 px-2 rounded-lg border text-xs font-medium items-center gap-1.5 hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                style={{
-                  backgroundColor: isSplitView
-                    ? "var(--accent-soft)"
-                    : "transparent",
-                  borderColor: isSplitView
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: isSplitView
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-                }}
-              >
-                <Columns2 className="w-3.5 h-3.5" />
-              </button>
+            {!isSecondaryPane && onSelectSplitChat && (
+              <SplitPanePicker
+                isSplitActive={Boolean(isSplitView)}
+                openTabCandidates={splitPickerOpenTabs}
+                workspaceCandidates={splitPickerWorkspaceChats}
+                workspaceSectionLabel="All AI Chats"
+                onSelectSplitTarget={onSelectSplitChat}
+                onCloseSplitPane={() => onCloseSplitPane?.()}
+                buttonClassName="h-8"
+              />
             )}
             {/* T Display Popover */}
             <ReaderDisplayPopover
@@ -1607,11 +1534,6 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
         {/* Scrollable Editorial Reader Canvas + Floating Compact Outline */}
         <div
           ref={scrollContainerRef}
-          onPointerDownCapture={(e) => {
-            const target = e.target as HTMLElement | null;
-            if (target?.closest('[data-no-preview-promote="true"]')) return;
-            onCanvasInteract?.();
-          }}
           onClick={() => {
             if (activeTurnId) {
               clearActiveTurnEditor();

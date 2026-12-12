@@ -623,7 +623,7 @@ export const AiVaultImportModal: React.FC<AiVaultImportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5 overscroll-none"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -639,15 +639,18 @@ export const AiVaultImportModal: React.FC<AiVaultImportModalProps> = ({
         onClick={onClose}
       />
       <div
-        className="relative z-10 w-full sm:max-w-5xl max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border-t border-x sm:border flex flex-col overflow-hidden pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
+        className="relative z-10 w-full max-w-5xl max-h-[94dvh] sm:max-h-[92dvh] rounded-t-2xl sm:rounded-2xl border flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+          <div
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: "var(--border-strong)" }}
+          />
         </div>
         {/* Clean Header */}
         <div

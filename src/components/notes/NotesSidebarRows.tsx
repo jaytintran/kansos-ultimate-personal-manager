@@ -290,13 +290,11 @@ export const SidebarPageRow = React.memo<SidebarPageRowProps>(
             >
               <span
                 className={`truncate ${
-                  isPreview
-                    ? "italic font-normal"
-                    : isActiveOnCanvas
-                      ? "font-normal"
-                      : isOpenTab
-                        ? "font-medium"
-                        : "font-normal"
+                  isActiveOnCanvas
+                    ? "font-medium"
+                    : isOpenTab
+                      ? "font-medium"
+                      : "font-normal"
                 }`}
                 style={{
                   color: isActiveOnCanvas
@@ -572,11 +570,17 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
             <div
               role="button"
               tabIndex={0}
-              onClick={() => onSelectNotebookClick(nb.id, false)}
+              onClick={(e) => onSelectNotebookClick(nb.id, e.ctrlKey || e.metaKey)}
+              onAuxClick={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  onSelectNotebookClick(nb.id, true);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  onSelectNotebookClick(nb.id, false);
+                  onSelectNotebookClick(nb.id, e.ctrlKey || e.metaKey);
                 } else if (e.key === "F2" && canRename) {
                   e.preventDefault();
                   e.stopPropagation();
@@ -593,9 +597,7 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
               }
             >
               <span
-                className={`truncate ${
-                  isActiveOnCanvas ? "font-normal" : "font-medium"
-                }`}
+                className="truncate font-medium"
                 style={{
                   color: isActiveOnCanvas
                     ? "var(--accent)"
@@ -609,15 +611,6 @@ export const SidebarNotebookRow = React.memo<SidebarNotebookRowProps>(
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {!isTab && isPinnedTab && (
-            <span
-              className="w-4 flex items-center justify-end shrink-0"
-              style={{ color: "var(--accent)" }}
-              title="Pinned tab"
-            >
-              <Pin className="w-3 h-3 shrink-0" />
-            </span>
-          )}
           {isTab && (
             <>
               <button

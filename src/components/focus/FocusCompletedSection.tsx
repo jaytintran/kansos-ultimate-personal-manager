@@ -20,7 +20,6 @@ import {
   DetailSheetTarget,
   Entry,
 } from "../../types";
-import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import {
   formatCompactDayHeading,
   formatTime,
@@ -81,10 +80,6 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
   const [visibleDayLimit, setVisibleDayLimit] = useState(7);
   const [pendingConfirm, setPendingConfirm] =
     useState<PendingDeleteConfirm>(null);
-
-  useBackHandler(pendingConfirm !== null, BACK_PRIORITY.MODAL, () => {
-    setPendingConfirm(null);
-  });
 
   const customTabMap = useMemo(() => {
     const map = new Map<string, CustomFocusTab>();
@@ -325,7 +320,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
             type="button"
             disabled={visibleDays.length === 0}
             onClick={handleToggleCollapseAll}
-            className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-lg border text-xs sm:text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 cursor-pointer"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
@@ -349,7 +344,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
             type="button"
             disabled={completedEntries.length === 0}
             onClick={onClearAllFromFocusView}
-            className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-lg border text-xs sm:text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[rgba(217,119,6,0.12)] hover:text-[var(--warning)] disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[rgba(217,119,6,0.12)] hover:text-[var(--warning)] disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 cursor-pointer"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
@@ -370,7 +365,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
                 count: completedEntries.length,
               })
             }
-            className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-lg border text-xs sm:text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[rgba(220,38,38,0.1)] disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[rgba(220,38,38,0.1)] disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap shrink-0 cursor-pointer"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "color-mix(in srgb, var(--danger) 30%, var(--border-subtle))",
@@ -586,7 +581,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => onClearDayFromView(dayKey)}
-                        className="h-8 sm:h-6 px-2.5 sm:px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[rgba(217,119,6,0.14)] hover:text-[var(--warning)] whitespace-nowrap shrink-0 cursor-pointer"
+                        className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[rgba(217,119,6,0.14)] hover:text-[var(--warning)] whitespace-nowrap shrink-0 cursor-pointer"
                         style={{ color: "var(--text-muted)" }}
                         title="Removes day from Focus View while keeping entries in Timeline"
                       >
@@ -603,7 +598,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
                             count: items.length,
                           })
                         }
-                        className="h-8 sm:h-6 px-2.5 sm:px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[rgba(220,38,38,0.12)] whitespace-nowrap shrink-0 cursor-pointer"
+                        className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[rgba(220,38,38,0.12)] whitespace-nowrap shrink-0 cursor-pointer"
                         style={{ color: "var(--danger)" }}
                         title="Permanently delete all entries recorded this day"
                       >
@@ -655,7 +650,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
                                   e.stopPropagation();
                                   onToggleCompleted(entry.id);
                                 }}
-                                className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
+                                className="h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
                                 style={{ color: "var(--success)" }}
                                 title="Reopen task"
                                 aria-label={`Reopen ${entry.title}`}
@@ -711,7 +706,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
                                   e.stopPropagation();
                                   onDeleteEntry(entry.id);
                                 }}
-                                className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
+                                className="h-6 w-6 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0 hover:bg-[var(--bg-surface)] cursor-pointer"
                                 style={{ color: "var(--danger)" }}
                                 title="Delete permanently"
                                 aria-label={`Delete ${entry.title}`}
@@ -756,7 +751,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
       {/* Confirmation Modal for Delete Day & Delete All */}
       {pendingConfirm && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
           role="dialog"
           aria-modal="true"
           aria-labelledby="focus-delete-confirm-title"
@@ -766,18 +761,17 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
             onClick={() => setPendingConfirm(null)}
           />
           <div
-            className="relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 animate-folio-sheet-up sm:animate-none"
+            className="relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border-t border-x sm:border px-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:p-5 space-y-4 animate-folio-sheet-up sm:animate-none"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
-            <div className="flex justify-center sm:hidden -mt-2 mb-1">
+            <div className="sm:hidden flex justify-center pb-0.5">
               <span
                 className="w-10 h-1 rounded-full"
                 style={{ backgroundColor: "var(--border-strong)" }}
-                aria-hidden="true"
               />
             </div>
             <div className="flex items-start gap-3">
@@ -819,7 +813,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setPendingConfirm(null)}
-                className="h-10 sm:h-9 px-4 sm:px-3.5 rounded-xl border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                className="h-9 px-3.5 rounded-xl border text-xs font-medium cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -831,7 +825,7 @@ export const FocusCompletedSection: React.FC<FocusCompletedSectionProps> = ({
               <button
                 type="button"
                 onClick={handleConfirmDelete}
-                className="h-10 sm:h-9 px-4 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95"
+                className="h-9 px-4 rounded-xl text-xs font-semibold text-white cursor-pointer hover:opacity-95"
                 style={{ backgroundColor: "var(--danger)" }}
               >
                 Delete Permanently

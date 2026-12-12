@@ -375,7 +375,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
 
               {/* Mobile-only layout switcher: Stacked Rows vs Compact Matrix */}
               <div
-                className="sm:hidden inline-flex items-center h-9 p-0.5 rounded-lg border shrink-0"
+                className="sm:hidden inline-flex items-center h-7 p-0.5 rounded-lg border shrink-0"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -436,12 +436,12 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                 }}
                 aria-label="Previous period"
               >
-                <ChevronLeft className="w-3.5 h-3.5" />
+                <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => setMatrixOffset(0)}
-                className="h-9 sm:h-7 px-3 sm:px-2.5 rounded-lg border text-xs font-mono tabular-nums font-medium whitespace-nowrap"
+                className="h-9 sm:h-7 px-2.5 rounded-lg border text-xs font-mono tabular-nums font-medium whitespace-nowrap"
                 style={{
                   backgroundColor:
                     matrixOffset === 0
@@ -472,7 +472,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                 }}
                 aria-label="Next period"
               >
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
             </div>
           </div>
@@ -563,7 +563,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                             }
                           }}
                           onPointerCancel={clearHabitDragState}
-                          className="touch-none select-none w-8 h-9 -ml-1.5 flex items-center justify-center rounded-md text-[var(--text-muted)] active:text-[var(--accent)] cursor-grab shrink-0"
+                          className="touch-none select-none w-6 h-8 -ml-1.5 flex items-center justify-center rounded-md text-[var(--text-muted)] active:text-[var(--accent)] cursor-grab shrink-0"
                         >
                           <GripVertical className="w-3.5 h-3.5" />
                         </div>
@@ -619,7 +619,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                           onClick={() =>
                             onOpenDetail({ mode: "habit", id: habit.id })
                           }
-                          className="h-9 w-9 flex items-center justify-center rounded-md"
+                          className="h-9 w-9 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)]"
                           style={{ color: "var(--text-muted)" }}
                           aria-label={`Edit ${habit.title}`}
                         >
@@ -864,7 +864,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                                 }
                               }}
                               onPointerCancel={clearHabitDragState}
-                              className="touch-none select-none w-8 sm:w-6 h-9 flex items-center justify-center text-[var(--text-muted)] shrink-0"
+                              className="touch-none select-none w-4 h-7 flex items-center justify-center text-[var(--text-muted)] shrink-0"
                             >
                               <GripVertical className="w-3 h-3" />
                             </div>
@@ -922,7 +922,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                                   cycleHabitDayStatus(habit.id, key)
                                 }
                                 aria-label={`${habit.title} ${key}: ${statusLabel}`}
-                                className="relative before:content-[''] before:absolute before:-inset-1 sm:before:inset-0 mx-auto w-8 h-8 sm:w-7 sm:h-7 rounded-lg border flex items-center justify-center transition-transform active:scale-90"
+                                className="mx-auto w-9 h-9 rounded-lg border flex items-center justify-center transition-transform active:scale-90"
                                 style={{
                                   backgroundColor: done
                                     ? habit.color
@@ -1184,7 +1184,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                                 }
                               }}
                               onPointerCancel={clearHabitDragState}
-                              className="touch-none select-none w-8 sm:w-6 h-9 sm:h-7 -ml-2 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0"
+                              className="touch-none select-none w-6 h-7 -ml-2 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0"
                             >
                               <GripVertical className="w-3.5 h-3.5" />
                             </div>
@@ -1229,7 +1229,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                             onClick={() =>
                               onOpenDetail({ mode: "habit", id: habit.id })
                             }
-                            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 shrink-0"
+                            className="h-7 w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 shrink-0"
                             style={{ color: "var(--text-muted)" }}
                             aria-label={`Edit ${habit.title}`}
                           >
@@ -1265,7 +1265,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                               onClick={() => cycleHabitDayStatus(habit.id, key)}
                               title={`${habit.title} · ${key} · ${statusLabel} (click to cycle)`}
                               aria-label={`${habit.title} ${key}: ${statusLabel}`}
-                              className="mx-auto w-9 h-9 sm:w-7 sm:h-7 rounded-lg border flex items-center justify-center transition-transform active:scale-90"
+                              className="mx-auto w-7 h-7 rounded-lg border flex items-center justify-center transition-transform active:scale-90"
                               style={{
                                 backgroundColor: done
                                   ? habit.color
@@ -1499,7 +1499,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                         }
                       }}
                       onPointerCancel={clearHabitDragState}
-                      className="touch-none select-none w-8 sm:w-6 h-9 -ml-1.5 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0"
+                      className="touch-none select-none w-6 h-7 sm:h-9 -ml-1.5 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] active:text-[var(--accent)] cursor-grab active:cursor-grabbing shrink-0"
                     >
                       <GripVertical className="w-3.5 h-3.5" />
                     </div>
@@ -1569,7 +1569,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                             [habit.id]: offset - 1,
                           }))
                         }
-                        className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded-md border"
+                        className="h-6 w-6 flex items-center justify-center rounded-md border"
                         style={{
                           borderColor: "var(--border-subtle)",
                           color: "var(--text-muted)",
@@ -1587,7 +1587,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                             [habit.id]: Math.min(0, offset + 1),
                           }))
                         }
-                        className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded-md border disabled:opacity-35"
+                        className="h-6 w-6 flex items-center justify-center rounded-md border disabled:opacity-35"
                         style={{
                           borderColor: "var(--border-subtle)",
                           color: "var(--text-muted)",
@@ -1679,7 +1679,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                           ? "Clear missed status for today"
                           : "Dismiss today as missed (pauses streak)"
                       }
-                      className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-lg sm:rounded-xl border text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+                      className="h-7 sm:h-8 px-2.5 rounded-lg sm:rounded-xl border text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
                       style={{
                         backgroundColor: missedToday
                           ? "var(--bg-surface-subtle)"
@@ -1698,7 +1698,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({ onOpenDetail }) => {
                     <button
                       type="button"
                       onClick={() => toggleHabitCompletion(habit.id, todayKey)}
-                      className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                      className="h-7 sm:h-8 px-2.5 sm:px-3 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                       style={{
                         backgroundColor: doneToday
                           ? habit.color

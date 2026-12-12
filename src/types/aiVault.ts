@@ -108,16 +108,18 @@ export type AiVaultScope =
   | { kind: "tag"; tag: string };
 
 export interface AiVaultContextHandlers {
-  openChatTab: (chatId: string) => void;
+  openChatTab: (
+    chatId: string,
+    options?: { newTab?: boolean; activate?: boolean },
+  ) => void;
   toggleSplitChat?: (chatId: string) => void;
-  pinScopeTab?: (scope: AiVaultScope) => void;
   appendMarkdown: (chat: AiChatRecord) => void;
   sendChatToNote: (chat: AiChatRecord) => void;
   exportChatMarkdown: (chat: AiChatRecord) => void;
   copyChatMarkdown: (chat: AiChatRecord) => void;
   requestMoveChat?: (chat: AiChatRecord) => void;
   requestDeleteChat: (chat: AiChatRecord) => void;
-  selectScope: (scope: AiVaultScope) => void;
+  selectScope: (scope: AiVaultScope, options?: { newTab?: boolean }) => void;
   createFolder: (parentId: string | null) => void;
   editFolder: (folder: AiChatFolder) => void;
   deleteFolder: (folder: AiChatFolder) => void;

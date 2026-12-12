@@ -309,7 +309,7 @@ export const NoteSpaceModal: React.FC<NoteSpaceModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 overscroll-none"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50"
       onClick={onClose}
     >
       <div
@@ -317,19 +317,22 @@ export const NoteSpaceModal: React.FC<NoteSpaceModalProps> = ({
         aria-modal="true"
         aria-label={mode === "create" ? "Create Space" : "Edit Space"}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[90dvh] rounded-t-2xl sm:rounded-2xl border-t border-x sm:border flex flex-col overflow-hidden pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
+        className="w-full max-w-2xl max-h-[92dvh] sm:max-h-[90dvh] rounded-t-2xl sm:rounded-2xl border flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
-        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+        <div className="sm:hidden flex justify-center pt-2.5 pb-0.5 shrink-0">
+          <div
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: "var(--border-strong)" }}
+          />
         </div>
         {/* Header */}
         <div
-          className="px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0"
+          className="px-5 py-3.5 sm:py-4 border-b flex items-center justify-between gap-3 shrink-0"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <div>
@@ -347,7 +350,7 @@ export const NoteSpaceModal: React.FC<NoteSpaceModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Space modal"
-            className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+            className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
           >
             <X className="w-4 h-4" />
