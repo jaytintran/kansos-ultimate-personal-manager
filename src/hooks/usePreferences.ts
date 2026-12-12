@@ -12,6 +12,8 @@ import type {
   TagMatchMode,
   TagSortMode,
   ViewFolderCardLayout,
+  ViewFolderColumnsDesktop,
+  ViewFolderColumnsMobile,
   ViewFolderDisplayMode,
 } from "../types/library";
 
@@ -26,6 +28,23 @@ const VALID_VIEW_MODES = new Set<LibraryBookViewMode>([
   "list",
   "wall",
   "table",
+]);
+
+const VALID_MOBILE_FOLDER_COLUMNS = new Set<ViewFolderColumnsMobile>([
+  "auto",
+  1,
+  2,
+  3,
+  4,
+]);
+
+const VALID_DESKTOP_FOLDER_COLUMNS = new Set<ViewFolderColumnsDesktop>([
+  "auto",
+  2,
+  3,
+  4,
+  5,
+  6,
 ]);
 
 export const DEFAULT_READER_PREFS: ReaderPreferences = {
@@ -80,6 +99,8 @@ export interface LibraryStudioUiPreferences {
   collapsedSections: Record<SidebarSectionKey, boolean>;
   viewFolderDisplayMode: ViewFolderDisplayMode;
   viewFolderCardLayout: ViewFolderCardLayout;
+  viewFolderColumnsMobile: ViewFolderColumnsMobile;
+  viewFolderColumnsDesktop: ViewFolderColumnsDesktop;
   hideFiledBooks: boolean;
 }
 
@@ -104,6 +125,8 @@ const DEFAULT_UI_PREFS: LibraryStudioUiPreferences = {
   },
   viewFolderDisplayMode: "card",
   viewFolderCardLayout: "stacked",
+  viewFolderColumnsMobile: "auto",
+  viewFolderColumnsDesktop: "auto",
   hideFiledBooks: false,
 };
 
@@ -139,6 +162,16 @@ function loadPrefs(): LibraryStudioUiPreferences {
         parsed.mobileViewMode,
         DEFAULT_UI_PREFS.mobileViewMode,
       ),
+      viewFolderColumnsMobile:
+        parsed.viewFolderColumnsMobile !== undefined &&
+        VALID_MOBILE_FOLDER_COLUMNS.has(parsed.viewFolderColumnsMobile)
+          ? parsed.viewFolderColumnsMobile
+          : DEFAULT_UI_PREFS.viewFolderColumnsMobile,
+      viewFolderColumnsDesktop:
+        parsed.viewFolderColumnsDesktop !== undefined &&
+        VALID_DESKTOP_FOLDER_COLUMNS.has(parsed.viewFolderColumnsDesktop)
+          ? parsed.viewFolderColumnsDesktop
+          : DEFAULT_UI_PREFS.viewFolderColumnsDesktop,
       tagMatchMode: parsed.tagMatchMode === "all" ? "all" : "any",
       tagSortMode: parsed.tagSortMode === "alpha" ? "alpha" : "count",
       reader: normalizeReaderPrefs(parsed.reader),

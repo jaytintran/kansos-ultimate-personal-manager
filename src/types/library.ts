@@ -56,6 +56,10 @@ export type ViewFolderDisplayMode = 'card' | 'carousel';
 
 export type ViewFolderCardLayout = 'stacked' | 'auto' | '2x2' | '3x3' | '4x4';
 
+export type ViewFolderColumnsMobile = 'auto' | 1 | 2 | 3 | 4;
+
+export type ViewFolderColumnsDesktop = 'auto' | 2 | 3 | 4 | 5 | 6;
+
 export interface CardDetailOptions {
   subtitle: boolean;
   author: boolean;

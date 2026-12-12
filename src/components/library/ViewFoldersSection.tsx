@@ -22,6 +22,8 @@ import type {
   BookRecord,
   CoverSize,
   ViewFolderCardLayout,
+  ViewFolderColumnsDesktop,
+  ViewFolderColumnsMobile,
   ViewFolderDisplayMode,
   ViewFolderRecord,
 } from "../../types/library";
@@ -40,6 +42,8 @@ interface ViewFoldersSectionProps {
   onToggleExpanded: () => void;
   displayMode: ViewFolderDisplayMode;
   cardLayout: ViewFolderCardLayout;
+  mobileColumns: ViewFolderColumnsMobile;
+  desktopColumns: ViewFolderColumnsDesktop;
   hideFiledBooks: boolean;
   filedBooksCount: number;
   coverSize: CoverSize;
@@ -52,6 +56,8 @@ interface ViewFoldersSectionProps {
   shouldSuppressClick?: () => boolean;
   onDisplayModeChange: (mode: ViewFolderDisplayMode) => void;
   onCardLayoutChange: (layout: ViewFolderCardLayout) => void;
+  onMobileColumnsChange: (cols: ViewFolderColumnsMobile) => void;
+  onDesktopColumnsChange: (cols: ViewFolderColumnsDesktop) => void;
   onToggleHideFiled: () => void;
   onCreateFolder: (name: string) => void;
   onRenameFolder: (folderId: string, name: string) => void;
@@ -64,14 +70,74 @@ interface ViewFoldersSectionProps {
   onInspectBook: (book: BookRecord) => void;
 }
 
-const CARD_GRID_BY_SIZE: Record<CoverSize, string> = {
-  compact:
-    "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-x-4 gap-y-7",
-  standard:
-    "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-6 gap-y-9",
-  large:
-    "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-7 gap-y-10",
+const MOBILE_CARD_GRID_AUTO_BY_SIZE: Record<CoverSize, string> = {
+  compact: "grid-cols-3 gap-x-4 gap-y-7",
+  standard: "grid-cols-2 gap-x-6 gap-y-9",
+  large: "grid-cols-1 gap-x-7 gap-y-10",
 };
+
+const DESKTOP_CARD_GRID_AUTO_BY_SIZE: Record<CoverSize, string> = {
+  compact:
+    "sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 sm:gap-x-4 sm:gap-y-7",
+  standard:
+    "sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 sm:gap-x-6 sm:gap-y-9",
+  large:
+    "sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 sm:gap-x-7 sm:gap-y-10",
+};
+
+const MOBILE_CARD_GRID_BY_COUNT: Record<
+  Exclude<ViewFolderColumnsMobile, "auto">,
+  string
+> = {
+  1: "grid-cols-1 gap-x-5 gap-y-8",
+  2: "grid-cols-2 gap-x-4 gap-y-7",
+  3: "grid-cols-3 gap-x-3 gap-y-6",
+  4: "grid-cols-4 gap-x-2.5 gap-y-5",
+};
+
+const DESKTOP_CARD_GRID_BY_COUNT: Record<
+  Exclude<ViewFolderColumnsDesktop, "auto">,
+  string
+> = {
+  2: "sm:grid-cols-2 sm:gap-x-7 sm:gap-y-10",
+  3: "sm:grid-cols-3 sm:gap-x-6 sm:gap-y-9",
+  4: "sm:grid-cols-4 sm:gap-x-5 sm:gap-y-8",
+  5: "sm:grid-cols-5 sm:gap-x-5 sm:gap-y-7",
+  6: "sm:grid-cols-6 sm:gap-x-4 sm:gap-y-7",
+};
+
+function getFolderCardGridClass(
+  coverSize: CoverSize,
+  mobileColumns: ViewFolderColumnsMobile,
+  desktopColumns: ViewFolderColumnsDesktop,
+): string {
+  const mobileClass =
+    mobileColumns === "auto"
+      ? MOBILE_CARD_GRID_AUTO_BY_SIZE[coverSize]
+      : MOBILE_CARD_GRID_BY_COUNT[mobileColumns];
+  const desktopClass =
+    desktopColumns === "auto"
+      ? DESKTOP_CARD_GRID_AUTO_BY_SIZE[coverSize]
+      : DESKTOP_CARD_GRID_BY_COUNT[desktopColumns];
+  return `grid ${mobileClass} ${desktopClass}`;
+}
+
+const MOBILE_FOLDER_COLUMN_OPTIONS: ViewFolderColumnsMobile[] = [
+  "auto",
+  1,
+  2,
+  3,
+  4,
+];
+
+const DESKTOP_FOLDER_COLUMN_OPTIONS: ViewFolderColumnsDesktop[] = [
+  "auto",
+  2,
+  3,
+  4,
+  5,
+  6,
+];
 
 const CAROUSEL_BOOK_WIDTH_BY_SIZE: Record<CoverSize, string> = {
   compact: "w-[104px] sm:w-[112px]",
@@ -120,24 +186,40 @@ const MiniGridGlyph: React.FC<{ cells: number }> = ({ cells }) => (
 interface FolderDisplayControlsProps {
   displayMode: ViewFolderDisplayMode;
   cardLayout: ViewFolderCardLayout;
+  mobileColumns: ViewFolderColumnsMobile;
+  desktopColumns: ViewFolderColumnsDesktop;
   hideFiledBooks: boolean;
   filedBooksCount: number;
   isMobileSheet?: boolean;
   onDisplayModeChange: (mode: ViewFolderDisplayMode) => void;
   onCardLayoutChange: (layout: ViewFolderCardLayout) => void;
+  onMobileColumnsChange: (cols: ViewFolderColumnsMobile) => void;
+  onDesktopColumnsChange: (cols: ViewFolderColumnsDesktop) => void;
   onToggleHideFiled: () => void;
 }
 
 const FolderDisplayControls: React.FC<FolderDisplayControlsProps> = ({
   displayMode,
   cardLayout,
+  mobileColumns,
+  desktopColumns,
   hideFiledBooks,
   filedBooksCount,
   isMobileSheet = false,
   onDisplayModeChange,
   onCardLayoutChange,
+  onMobileColumnsChange,
+  onDesktopColumnsChange,
   onToggleHideFiled,
 }) => {
+  const [columnScope, setColumnScope] = useState<"mobile" | "desktop">(() =>
+    isMobileSheet ? "mobile" : "desktop",
+  );
+
+  useEffect(() => {
+    setColumnScope(isMobileSheet ? "mobile" : "desktop");
+  }, [isMobileSheet]);
+
   return (
     <div className={isMobileSheet ? "p-4 space-y-5 text-xs" : "space-y-3.5 text-xs"}>
       {/* Display Mode: Cards | Carousel */}
@@ -265,6 +347,111 @@ const FolderDisplayControls: React.FC<FolderDisplayControlsProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Folders Per Row (Cards mode only) */}
+      {displayMode === "card" && (
+        <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Folders Per Row
+            </span>
+            <div
+              role="group"
+              aria-label="Folders per row viewport"
+              className={`inline-grid grid-cols-2 p-0.5 rounded-md border border-[var(--border-subtle)] ${
+                isMobileSheet ? "bg-[var(--bg-sidebar)]" : "bg-[var(--bg-surface)]"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setColumnScope("mobile")}
+                className={`px-2 py-0.5 rounded-[4px] text-[10px] font-medium transition-colors cursor-pointer ${
+                  columnScope === "mobile"
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Mobile
+              </button>
+              <button
+                type="button"
+                onClick={() => setColumnScope("desktop")}
+                className={`px-2 py-0.5 rounded-[4px] text-[10px] font-medium transition-colors cursor-pointer ${
+                  columnScope === "desktop"
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Desktop
+              </button>
+            </div>
+          </div>
+
+          {columnScope === "mobile" ? (
+            <div
+              role="group"
+              aria-label="Mobile folders per row"
+              className="grid grid-cols-5 gap-1.5"
+            >
+              {MOBILE_FOLDER_COLUMN_OPTIONS.map((opt) => {
+                const isActive = mobileColumns === opt;
+                return (
+                  <button
+                    key={String(opt)}
+                    type="button"
+                    title={
+                      opt === "auto"
+                        ? "Automatic mobile folder columns based on cover size"
+                        : `${opt} folder ${opt === 1 ? "frame" : "frames"} per row on mobile`
+                    }
+                    onClick={() => onMobileColumnsChange(opt)}
+                    className={`${
+                      isMobileSheet ? "min-h-[38px]" : "h-7"
+                    } px-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap ${
+                      isActive
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {opt === "auto" ? "Auto" : opt}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              role="group"
+              aria-label="Desktop folders per row"
+              className="grid grid-cols-6 gap-1"
+            >
+              {DESKTOP_FOLDER_COLUMN_OPTIONS.map((opt) => {
+                const isActive = desktopColumns === opt;
+                return (
+                  <button
+                    key={String(opt)}
+                    type="button"
+                    title={
+                      opt === "auto"
+                        ? "Automatic desktop folder columns based on cover size"
+                        : `${opt} folder frames per row on desktop`
+                    }
+                    onClick={() => onDesktopColumnsChange(opt)}
+                    className={`${
+                      isMobileSheet ? "min-h-[38px]" : "h-7"
+                    } px-1 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap ${
+                      isActive
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {opt === "auto" ? "Auto" : opt}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Book List Visibility Toggle */}
       <div className="pt-3 border-t border-[var(--border-subtle)]">
@@ -1015,9 +1202,9 @@ const FolderGridCard: React.FC<FolderGridCardProps> = React.memo(({
         />
 
         {booksInFolder.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-2 px-4 text-center">
-            <Folder className="w-7 h-7 text-[var(--text-muted)] opacity-60" />
-            <span className="text-[11px] text-[var(--text-muted)]">
+          <div className="flex flex-col items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-3 text-center">
+            <Folder className="w-5 h-5 sm:w-7 sm:h-7 text-[var(--text-muted)] opacity-60 shrink-0" />
+            <span className="text-[10px] sm:text-[11px] leading-tight text-[var(--text-muted)]">
               Drop books here
             </span>
           </div>
@@ -1153,7 +1340,7 @@ const FolderGridCard: React.FC<FolderGridCardProps> = React.memo(({
         )}
 
         {/* Quick Hover Actions (top-right) */}
-        <div className="absolute top-3 right-2 flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity z-40">
+        <div className="absolute top-2 right-1.5 sm:top-3 sm:right-2 flex items-center gap-0.5 sm:gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity z-40">
           <button
             type="button"
             title="Add books to folder"
@@ -1235,6 +1422,8 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
   onToggleExpanded,
   displayMode,
   cardLayout,
+  mobileColumns,
+  desktopColumns,
   hideFiledBooks,
   filedBooksCount,
   coverSize,
@@ -1247,6 +1436,8 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
   shouldSuppressClick,
   onDisplayModeChange,
   onCardLayoutChange,
+  onMobileColumnsChange,
+  onDesktopColumnsChange,
   onToggleHideFiled,
   onCreateFolder,
   onRenameFolder,
@@ -1452,7 +1643,7 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
                 onClick={() => setDisplayMenuOpen((v) => !v)}
                 aria-expanded={displayMenuOpen}
                 aria-haspopup="dialog"
-                title="Folder display mode, cover preview & filed book visibility"
+                title="Folder display mode, cover preview, folders per row & filed book visibility"
                 className={`inline-flex items-center gap-1.5 h-9 sm:h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
                   displayMenuOpen || (isMobileViewport && hideFiledActive)
                     ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
@@ -1484,10 +1675,14 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
                     <FolderDisplayControls
                       displayMode={displayMode}
                       cardLayout={cardLayout}
+                      mobileColumns={mobileColumns}
+                      desktopColumns={desktopColumns}
                       hideFiledBooks={hideFiledBooks}
                       filedBooksCount={filedBooksCount}
                       onDisplayModeChange={onDisplayModeChange}
                       onCardLayoutChange={onCardLayoutChange}
+                      onMobileColumnsChange={onMobileColumnsChange}
+                      onDesktopColumnsChange={onDesktopColumnsChange}
                       onToggleHideFiled={onToggleHideFiled}
                     />
                   </div>
@@ -1516,11 +1711,15 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
                   <FolderDisplayControls
                     displayMode={displayMode}
                     cardLayout={cardLayout}
+                    mobileColumns={mobileColumns}
+                    desktopColumns={desktopColumns}
                     hideFiledBooks={hideFiledBooks}
                     filedBooksCount={filedBooksCount}
                     isMobileSheet={true}
                     onDisplayModeChange={onDisplayModeChange}
                     onCardLayoutChange={onCardLayoutChange}
+                    onMobileColumnsChange={onMobileColumnsChange}
+                    onDesktopColumnsChange={onDesktopColumnsChange}
                     onToggleHideFiled={onToggleHideFiled}
                   />
                 </BottomSheet>
@@ -1602,7 +1801,13 @@ export const ViewFoldersSection: React.FC<ViewFoldersSectionProps> = React.memo(
       {/* Folder Cards Grid OR Full-Width Carousels */}
       {viewFolders.length > 0 &&
         (displayMode === "card" ? (
-          <div className={`grid ${CARD_GRID_BY_SIZE[coverSize]}`}>
+          <div
+            className={getFolderCardGridClass(
+              coverSize,
+              mobileColumns,
+              desktopColumns,
+            )}
+          >
             {visibleFolders.map((folder) => {
               const booksInFolder = folder.bookIds
                 .map((id) => bookById.get(id))
