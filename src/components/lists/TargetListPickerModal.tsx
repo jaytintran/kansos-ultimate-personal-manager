@@ -295,7 +295,7 @@ export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 backdrop-blur-[2px] overscroll-none"
       onClick={onClose}
     >
       <div
@@ -303,13 +303,16 @@ export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
         aria-modal="true"
         aria-label="Choose target list for new item tab"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
+        className="w-full sm:max-w-md max-h-[88dvh] rounded-t-2xl sm:rounded-2xl border-t border-x sm:border shadow-2xl overflow-hidden flex flex-col pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+        </div>
         <div
           className="px-4 py-3 border-b flex items-center justify-between gap-2"
           style={{ borderColor: "var(--border-subtle)" }}
@@ -332,7 +335,7 @@ export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close target list picker"
-            className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
           >
             <X className="w-4 h-4" />

@@ -2549,6 +2549,486 @@ const KansoShell: React.FC = () => {
         )}
       </main>
 
+      {/* Mobile Docked Strip (Background Media & Sync Status) directly above Bottom Nav */}
+      {(() => {
+        const showMobileStreamer =
+          activeView !== "streamer" && showStreamerAudioControls;
+        const showMobileAudio =
+          activeView !== "audio" &&
+          hasVisitedAudio &&
+          audioPlayback.activeCount > 0;
+        const showMobileAutoPush =
+          autoPushIndicatorOn &&
+          autoPushIndicatorStyle === "floating-card" &&
+          autoPushStatus.phase !== "idle";
+        const showMobileAutoPull =
+          autoPullIndicatorOn &&
+          autoPullIndicatorStyle === "floating-card" &&
+          autoPullStatus.phase !== "idle";
+
+        if (
+          !showMobileStreamer &&
+          !showMobileAudio &&
+          !showMobileAutoPush &&
+          !showMobileAutoPull
+        ) {
+          return null;
+        }
+
+        return (
+          <div
+            className="lg:hidden shrink-0 z-30 border-t px-2.5 py-1.5 space-y-1.5"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+            }}
+          >
+            {showMobileAutoPush && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor:
+                    isAutoPushConflict || isAutoPushError
+                      ? "var(--danger)"
+                      : isAutoPushSynced
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  {isAutoPushWorking ? (
+                    <Loader2
+                      className="w-3.5 h-3.5 animate-spin shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                  ) : isAutoPushConflict || isAutoPushError ? (
+                    <AlertTriangle
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--danger)" }}
+                    />
+                  ) : isAutoPushSynced ? (
+                    <Check
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                  ) : (
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isAutoPushPending ? "animate-pulse" : ""
+                      }`}
+                      style={{ backgroundColor: "#f59e0b" }}
+                    />
+                  )}
+                  <span
+                    className="text-xs font-medium truncate font-mono-tabular"
+                    style={{
+                      color:
+                        isAutoPushConflict || isAutoPushError
+                          ? "var(--danger)"
+                          : "var(--text-primary)",
+                    }}
+                  >
+                    {autoPushStatus.phase === "pending" &&
+                    autoPushStatus.secondsRemaining !== null
+                      ? `Auto-push in ${autoPushStatus.secondsRemaining}s`
+                      : autoPushStatus.phase === "checking"
+                        ? `Checking remote ${syncShortLabel}...`
+                        : autoPushStatus.phase === "pushing"
+                          ? `Auto-pushing to ${syncShortLabel}...`
+                          : autoPushStatus.phase === "conflict"
+                            ? "Auto-push paused"
+                            : autoPushStatus.phase === "offline"
+                              ? "Offline · changes queued"
+                              : autoPushStatus.phase === "error"
+                                ? "Auto-push failed"
+                                : `Auto-pushed to ${syncShortLabel}`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {isAutoPushConflict &&
+                    (isR2Active ? (
+                      <button
+                        type="button"
+                        disabled={gistSyncBusy !== null}
+                        onClick={() => void openWorkspaceR2PushConflictPrompt()}
+                        className="h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <AlertTriangle className="w-3 h-3" />
+                        <span>Resolve</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={gistSyncBusy !== null}
+                        onClick={() => void quickPullWorkspace()}
+                        className="h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        <CloudDownload className="w-3 h-3" />
+                        <span>Pull</span>
+                      </button>
+                    ))}
+                  {(isAutoPushConflict || isAutoPushError) && (
+                    <button
+                      type="button"
+                      onClick={dismissAutoPushNotice}
+                      className="h-8 w-8 flex items-center justify-center rounded-lg opacity-75 hover:opacity-100 cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                      aria-label="Dismiss auto-push status"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showMobileAutoPull && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border text-xs"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor:
+                    isAutoPullConflict || isAutoPullError
+                      ? "var(--danger)"
+                      : isAutoPullPulled
+                        ? "var(--accent)"
+                        : "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  {isAutoPullWorking ? (
+                    <Loader2
+                      className="w-3.5 h-3.5 animate-spin shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                  ) : isAutoPullConflict || isAutoPullError ? (
+                    <AlertTriangle
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--danger)" }}
+                    />
+                  ) : isAutoPullPulled ? (
+                    <Check
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                  ) : (
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: "#f59e0b" }}
+                    />
+                  )}
+                  <span
+                    className="text-xs font-medium truncate font-mono-tabular"
+                    style={{
+                      color:
+                        isAutoPullConflict || isAutoPullError
+                          ? "var(--danger)"
+                          : "var(--text-primary)",
+                    }}
+                  >
+                    {autoPullStatus.phase === "checking"
+                      ? `Checking ${syncShortLabel} for updates...`
+                      : autoPullStatus.phase === "pulling"
+                        ? `Auto-pulling from ${syncShortLabel}...`
+                        : autoPullStatus.phase === "conflict"
+                          ? "Auto-pull paused (local edits)"
+                          : autoPullStatus.phase === "offline"
+                            ? "Offline · waiting to check"
+                            : autoPullStatus.phase === "error"
+                              ? "Auto-pull failed"
+                              : `Auto-pulled from ${syncShortLabel}`}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {isAutoPullConflict && (
+                    <button
+                      type="button"
+                      disabled={gistSyncBusy !== null}
+                      onClick={() => void quickPullWorkspace()}
+                      className="h-8 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
+                    >
+                      <CloudDownload className="w-3 h-3" />
+                      <span>Overwrite</span>
+                    </button>
+                  )}
+                  {(isAutoPullConflict || isAutoPullError) && (
+                    <button
+                      type="button"
+                      onClick={dismissAutoPullNotice}
+                      className="h-8 w-8 flex items-center justify-center rounded-lg opacity-75 hover:opacity-100 cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                      aria-label="Dismiss auto-pull status"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showMobileStreamer && (
+              <div
+                role="region"
+                aria-label="Background Streamer Mini-Player"
+                className="flex items-center justify-between gap-2 px-2 py-1 rounded-xl border"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => navigateToView("streamer")}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                  title="Open Streamer"
+                >
+                  <div
+                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
+                    style={{
+                      backgroundColor: "var(--accent-soft)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <MonitorPlay className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate text-[var(--text-primary)]">
+                      {streamerPlayback.primaryTitle || "Kanso Streamer"}
+                    </div>
+                    {!streamerMiniCollapsed && (
+                      <div className="text-[11px] truncate text-[var(--text-muted)] font-mono tabular-nums">
+                        {streamerPlayback.primarySubtitle ||
+                          `${streamerPlayback.playingCount}/${streamerPlayback.activeCount} playing`}
+                      </div>
+                    )}
+                  </div>
+                </button>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      streamerControllerRef.current?.togglePauseAll()
+                    }
+                    className="h-9 w-9 flex items-center justify-center rounded-lg cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                    aria-label={
+                      streamerPlayback.isAllPaused
+                        ? "Resume streams"
+                        : "Pause streams"
+                    }
+                  >
+                    {streamerPlayback.isAllPaused ? (
+                      <Play className="w-3.5 h-3.5 ml-0.5" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  {!streamerMiniCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        streamerControllerRef.current?.toggleViewMute()
+                      }
+                      className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{
+                        color: streamerPlayback.isViewMuted
+                          ? "var(--danger)"
+                          : "var(--text-secondary)",
+                      }}
+                      aria-label={
+                        streamerPlayback.isViewMuted
+                          ? "Unmute Streamer"
+                          : "Mute Streamer"
+                      }
+                    >
+                      {streamerPlayback.isViewMuted ? (
+                        <VolumeX className="w-3.5 h-3.5" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => streamerControllerRef.current?.stopAll()}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--danger)] text-[var(--text-secondary)] cursor-pointer"
+                    aria-label="Stop all streams"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStreamerMiniCollapsed((c) => !c)}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] cursor-pointer"
+                    aria-label={
+                      streamerMiniCollapsed
+                        ? "Expand streamer strip"
+                        : "Collapse streamer strip"
+                    }
+                  >
+                    {streamerMiniCollapsed ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showMobileAudio && (
+              <div
+                role="region"
+                aria-label="Background Audio Mini-Player"
+                className="flex items-center justify-between gap-2 px-2 py-1 rounded-xl border"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => navigateToView("audio")}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                  title="Open Audio Studio"
+                >
+                  {audioPlayback.primaryCoverDataUrl ? (
+                    <img
+                      src={audioPlayback.primaryCoverDataUrl}
+                      alt={audioPlayback.primaryTitle || "Audio"}
+                      className="w-8 h-8 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
+                    />
+                  ) : (
+                    <div
+                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
+                      style={{
+                        backgroundColor: "var(--accent-soft)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      <Headphones className="w-4 h-4" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate text-[var(--text-primary)]">
+                      {audioPlayback.primaryTitle || "Kanso Audio"}
+                      {audioPlayback.activeCount > 1
+                        ? ` (+${audioPlayback.activeCount - 1})`
+                        : ""}
+                    </div>
+                    {!audioMiniCollapsed && (
+                      <div className="text-[11px] truncate text-[var(--text-muted)] font-mono tabular-nums">
+                        {audioPlayback.primaryArtist || "Audio Studio"} ·{" "}
+                        {formatAudioDuration(audioPlayback.currentTime)}
+                        {audioPlayback.duration > 0
+                          ? ` / ${formatAudioDuration(audioPlayback.duration)}`
+                          : ""}
+                      </div>
+                    )}
+                  </div>
+                </button>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  {!audioMiniCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        audioControllerRef.current?.prevTrack()
+                      }
+                      className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                      aria-label="Previous audio track"
+                    >
+                      <SkipBack className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      audioControllerRef.current?.togglePauseAll()
+                    }
+                    className="h-9 w-9 flex items-center justify-center rounded-lg cursor-pointer"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                    aria-label={
+                      audioPlayback.isAllPaused ? "Play audio" : "Pause audio"
+                    }
+                  >
+                    {audioPlayback.isAllPaused ? (
+                      <Play className="w-3.5 h-3.5 ml-0.5" />
+                    ) : (
+                      <Pause className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  {!audioMiniCollapsed && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        audioControllerRef.current?.nextTrack()
+                      }
+                      className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                      aria-label="Next audio track"
+                    >
+                      <SkipForward className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => audioControllerRef.current?.stopAll()}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--danger)] text-[var(--text-secondary)] cursor-pointer"
+                    aria-label="Stop audio"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAudioMiniCollapsed((c) => !c)}
+                    className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] text-[var(--text-muted)] cursor-pointer"
+                    aria-label={
+                      audioMiniCollapsed
+                        ? "Expand audio strip"
+                        : "Collapse audio strip"
+                    }
+                  >
+                    {audioMiniCollapsed ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Mobile Bottom Thumb-Zone Navigation */}
       {(() => {
         const isIconOnlyMobileNav =
@@ -2771,7 +3251,7 @@ const KansoShell: React.FC = () => {
                                 streamerControllerRef.current?.togglePauseAll();
                               }
                             }}
-                            className="h-7 w-7 flex items-center justify-center rounded-lg border transition-colors cursor-pointer"
+                            className="h-9 w-9 flex items-center justify-center rounded-lg border transition-colors cursor-pointer"
                             style={{
                               backgroundColor: "var(--bg-surface-subtle)",
                               borderColor: "var(--border-subtle)",
@@ -2804,7 +3284,7 @@ const KansoShell: React.FC = () => {
                                 streamerControllerRef.current?.toggleViewMute();
                               }
                             }}
-                            className="h-7 w-7 flex items-center justify-center rounded-lg border transition-colors cursor-pointer"
+                            className="h-9 w-9 flex items-center justify-center rounded-lg border transition-colors cursor-pointer"
                             style={{
                               backgroundColor: "var(--bg-surface-subtle)",
                               borderColor: cardMuted
@@ -2839,7 +3319,7 @@ const KansoShell: React.FC = () => {
                                 streamerControllerRef.current?.stopAll();
                               }
                             }}
-                            className="h-7 w-7 flex items-center justify-center rounded-lg border transition-colors hover:text-[var(--danger)] cursor-pointer"
+                            className="h-9 w-9 flex items-center justify-center rounded-lg border transition-colors hover:text-[var(--danger)] cursor-pointer"
                             style={{
                               backgroundColor: "var(--bg-surface-subtle)",
                               borderColor: "var(--border-subtle)",
@@ -3255,12 +3735,12 @@ const KansoShell: React.FC = () => {
         onClose={() => setTimestampsState(null)}
       />
 
-      {/* Floating Bottom-Corner Background Media Widgets (Streamer & Audio) */}
+      {/* Floating Bottom-Corner Background Media Widgets (Desktop only; mobile docks above nav) */}
       {((activeView !== "streamer" && showStreamerAudioControls) ||
         (activeView !== "audio" &&
           hasVisitedAudio &&
           audioPlayback.activeCount > 0)) && (
-          <div className="fixed bottom-[4.5rem] lg:bottom-4 right-3 left-3 sm:left-auto z-40 flex flex-col items-end gap-2 pointer-events-none">
+          <div className="hidden lg:flex fixed bottom-4 right-6 z-40 flex-col items-end gap-2 pointer-events-none">
             {activeView !== "streamer" && showStreamerAudioControls && (
               <div
                 role="region"
@@ -3577,14 +4057,14 @@ const KansoShell: React.FC = () => {
           </div>
         )}
 
-      {/* Floating Auto-Push & Auto-Pull Status Cards */}
+      {/* Floating Auto-Push & Auto-Pull Status Cards (Desktop only; mobile docks above nav) */}
       {((autoPushIndicatorOn &&
         autoPushIndicatorStyle === "floating-card" &&
         autoPushStatus.phase !== "idle") ||
         (autoPullIndicatorOn &&
           autoPullIndicatorStyle === "floating-card" &&
           autoPullStatus.phase !== "idle")) && (
-        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-[75] flex flex-col items-end gap-2">
+        <div className="hidden lg:flex fixed bottom-6 right-6 z-[75] flex-col items-end gap-2">
           {autoPushIndicatorOn &&
             autoPushIndicatorStyle === "floating-card" &&
             autoPushStatus.phase !== "idle" && (
@@ -3844,13 +4324,13 @@ const ToastViewport: React.FC = () => {
   if (toasts.length === 0) return null;
   return (
     <div
-      className="fixed bottom-36 lg:bottom-24 right-4 sm:right-6 z-[80] flex flex-col gap-2 max-w-sm"
+      className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 sm:left-auto sm:right-6 lg:top-auto lg:bottom-24 z-[80] flex flex-col gap-2 sm:max-w-sm pointer-events-none"
       aria-live="polite"
     >
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-medium"
+          className="pointer-events-auto flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-medium"
           style={{
             backgroundColor: "var(--bg-elevated)",
             borderColor:
@@ -3870,7 +4350,7 @@ const ToastViewport: React.FC = () => {
           <button
             type="button"
             onClick={() => dismissToast(toast.id)}
-            className="opacity-70 hover:opacity-100 shrink-0"
+            className="h-8 w-8 sm:h-6 sm:w-6 -mr-1.5 flex items-center justify-center rounded-lg opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
             aria-label="Dismiss notification"
           >
             <X className="w-3.5 h-3.5" />

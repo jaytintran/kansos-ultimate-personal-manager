@@ -525,7 +525,7 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
                     }}
                     title="Edit or move notebook"
                     aria-label={`Edit ${nb.name}`}
-                    className="h-7 w-7 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
+                    className="h-9 w-9 sm:h-7 sm:w-7 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
                     style={{ color: "var(--text-muted)" }}
                   >
                     <Pencil className="w-3.5 h-3.5" />
@@ -538,7 +538,7 @@ export const NotebooksSmartCanvas: React.FC<NotebooksSmartCanvasProps> = ({
                     }}
                     title="Delete notebook"
                     aria-label={`Delete ${nb.name}`}
-                    className="h-7 w-7 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
+                    className="h-9 w-9 sm:h-7 sm:w-7 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer transition-colors"
                     style={{ color: "var(--danger)" }}
                   >
                     <Trash2 className="w-3.5 h-3.5" />

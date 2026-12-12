@@ -5435,7 +5435,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
       {folderModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
           role="dialog"
           aria-modal="true"
         >
@@ -5464,13 +5464,16 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               }
               setFolderModal(null);
             }}
-            className="relative z-10 w-full max-w-sm rounded-2xl border p-5 space-y-4"
+            className="relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 max-h-[88dvh] overflow-y-auto animate-folio-sheet-up sm:animate-none"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
+            <div className="sm:hidden -mt-2 pb-1 flex justify-center">
+              <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+            </div>
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">
                 {folderModal.mode === "create"
@@ -5480,7 +5483,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
               <button
                 type="button"
                 onClick={() => setFolderModal(null)}
-                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
               >
                 <X className="w-4 h-4" />
@@ -5571,7 +5574,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
       {confirmDelete && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
           role="dialog"
           aria-modal="true"
         >
@@ -5580,13 +5583,16 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             onClick={() => setConfirmDelete(null)}
           />
           <div
-            className="relative z-10 w-full max-w-sm rounded-2xl border p-5 space-y-4"
+            className="relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 animate-folio-sheet-up sm:animate-none"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
+            <div className="sm:hidden -mt-2 pb-1 flex justify-center">
+              <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+            </div>
             <h2 className="text-sm font-semibold">
               {confirmDelete.kind === "chat"
                 ? "Delete AI Conversation?"

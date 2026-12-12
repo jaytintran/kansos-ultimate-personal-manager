@@ -16,7 +16,9 @@ import {
   X,
 } from "lucide-react";
 import type { Entry, NoteNotebook, NoteSpace } from "../../types";
+import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import { DynamicIcon, NotePageIcon } from "../IconLibrary";
+import { BottomSheet } from "../ui/BottomSheet";
 
 export const NOTEBOOK_TAB_PREFIX = "nb:";
 export const SPACE_TAB_PREFIX = "sp:";
@@ -340,6 +342,10 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
     | null
   >(null);
   const [tabsMenuOpen, setTabsMenuOpen] = useState(false);
+
+  useBackHandler(tabsMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setTabsMenuOpen(false);
+  });
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const tabsMenuRef = useRef<HTMLDivElement | null>(null);
@@ -917,13 +923,13 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                         onCloseTab(note.id);
                       }}
                       aria-label={`Close ${label}`}
-                      className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
+                      className={`h-7 w-7 sm:h-auto sm:w-auto flex items-center justify-center sm:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
                         isActive || isSplit
                           ? "opacity-85 hover:opacity-100"
                           : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
                       }`}
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                     </button>
                   </div>
                 </React.Fragment>
@@ -936,9 +942,9 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
               onClick={onCreateNoteTab}
               title="New note tab"
               aria-label="New note tab"
-              className="h-8 w-8 lg:h-7 lg:w-7 mb-0.5 ml-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-9 w-9 sm:h-7 sm:w-7 mb-0.5 ml-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           </div>
 
@@ -964,27 +970,211 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                   title="Open tabs menu"
                   aria-label="Open tabs menu"
                   aria-expanded={tabsMenuOpen}
-                  className={`h-8 lg:h-7 px-1.5 rounded-md inline-flex items-center gap-1 text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
+                  className={`h-9 sm:h-7 px-2.5 sm:px-1.5 rounded-md inline-flex items-center gap-1 text-xs sm:text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
                     tabsMenuOpen
                       ? "bg-[var(--accent-soft)] text-[var(--accent)]"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
                   <span>{totalTabCount}</span>
-                  <ChevronDown className="w-3 h-3" />
+                  <ChevronDown className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                 </button>
 
                 {tabsMenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label="All open tabs"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                    className="absolute right-0 top-full mt-1 z-50 w-64 max-h-80 overflow-y-auto rounded-xl border p-1.5 text-xs space-y-0.5"
-                  >
+                  <>
+                    {/* Mobile Full-Height Vertical Tab Switcher Sheet */}
+                    <div className="sm:hidden">
+                      <BottomSheet
+                        isOpen={tabsMenuOpen}
+                        onClose={() => setTabsMenuOpen(false)}
+                        title={`Open Tabs (${totalTabCount})`}
+                        ariaLabel="Open note tabs switcher"
+                        maxHeightClass="max-h-[88dvh]"
+                        headerActions={
+                          openNotes.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTabsMenuOpen(false);
+                                onCloseAllTabs();
+                              }}
+                              className="h-9 px-2.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              Close all
+                            </button>
+                          ) : undefined
+                        }
+                        footer={
+                          <div className="p-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTabsMenuOpen(false);
+                                onCreateNoteTab();
+                              }}
+                              className="w-full h-10 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--accent)",
+                                color: "var(--accent-fg)",
+                              }}
+                            >
+                              <Plus className="w-4 h-4" />
+                              <span>New Note Tab</span>
+                            </button>
+                          </div>
+                        }
+                      >
+                        <div className="p-2.5 space-y-1 text-sm">
+                          {orderedTabs.map((entry) => {
+                            if (entry.kind === "scope") {
+                              const item = entry.scope;
+                              const isPreview = entry.isPreview;
+                              const isActive =
+                                !isWorkspaceActive && activeTabKey === item.tabKey;
+                              const SmartIcon =
+                                item.kind === "smart" && item.smartKind
+                                  ? SMART_VIEW_META[item.smartKind].icon
+                                  : null;
+                              const nbIconName =
+                                item.kind === "notebook"
+                                  ? resolveNotebookIconName(item.notebook?.icon)
+                                  : item.kind === "space"
+                                    ? resolveNotebookIconName(item.space?.icon || "LayoutGrid")
+                                    : null;
+                              return (
+                                <div
+                                  key={item.tabKey}
+                                  className="flex items-center gap-2 rounded-xl px-3 min-h-[46px] transition-colors"
+                                  style={{
+                                    backgroundColor: isActive
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface)",
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setTabsMenuOpen(false);
+                                      onSelectTab(item.tabKey);
+                                    }}
+                                    className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2.5 text-left cursor-pointer"
+                                    style={{
+                                      color: isActive
+                                        ? "var(--accent)"
+                                        : "var(--text-primary)",
+                                    }}
+                                  >
+                                    {!isPreview ? (
+                                      <Pin className="w-4 h-4 shrink-0 opacity-75" />
+                                    ) : SmartIcon ? (
+                                      <SmartIcon className="w-4 h-4 shrink-0 opacity-80" />
+                                    ) : (
+                                      <DynamicIcon
+                                        name={nbIconName || "BookOpen"}
+                                        className="w-4 h-4 shrink-0 opacity-80"
+                                      />
+                                    )}
+                                    <span
+                                      className={`truncate ${
+                                        isPreview ? "italic font-normal" : "font-medium"
+                                      }`}
+                                    >
+                                      {item.label}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onCloseTab(item.tabKey)}
+                                    aria-label={
+                                      isPreview
+                                        ? `Close ${item.label}`
+                                        : `Unpin ${item.label}`
+                                    }
+                                    className="h-9 w-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              );
+                            }
+
+                            const note = entry.note;
+                            const isPreview = entry.isPreview;
+                            const isActive =
+                              !isWorkspaceActive && activeTabKey === note.id;
+                            const isSplit =
+                              !isWorkspaceActive && !isPreview && splitNoteId === note.id;
+                            const label = note.title?.trim() || "Untitled Note";
+                            return (
+                              <div
+                                key={note.id}
+                                className="flex items-center gap-2 rounded-xl px-3 min-h-[46px] transition-colors"
+                                style={{
+                                  backgroundColor: isActive
+                                    ? "var(--accent-soft)"
+                                    : "var(--bg-surface)",
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTabsMenuOpen(false);
+                                    onSelectTab(note.id);
+                                  }}
+                                  className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2.5 text-left cursor-pointer"
+                                  style={{
+                                    color: isActive
+                                      ? "var(--accent)"
+                                      : "var(--text-primary)",
+                                  }}
+                                >
+                                  <NotePageIcon
+                                    icon={note.icon}
+                                    className="w-4 h-4 shrink-0 opacity-80"
+                                  />
+                                  <span
+                                    className={`truncate ${
+                                      isPreview ? "italic font-normal" : "font-medium"
+                                    }`}
+                                  >
+                                    {label}
+                                  </span>
+                                  {isSplit && (
+                                    <span
+                                      className="text-[11px] font-mono shrink-0"
+                                      style={{ color: "var(--accent)" }}
+                                    >
+                                      Split
+                                    </span>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onCloseTab(note.id)}
+                                  aria-label={`Close ${label}`}
+                                  className="h-9 w-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </BottomSheet>
+                    </div>
+
+                    {/* Desktop Dropdown */}
+                    <div
+                      role="menu"
+                      aria-label="All open tabs"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                      className="hidden sm:block absolute right-0 top-full mt-1 z-50 w-64 max-h-80 overflow-y-auto rounded-xl border p-1.5 text-xs space-y-0.5"
+                    >
                     <div
                       className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold border-b mb-1"
                       style={{
@@ -1142,7 +1332,8 @@ export const NotesTabStrip: React.FC<NotesTabStripProps> = ({
                         </div>
                       );
                     })}
-                  </div>
+                    </div>
+                  </>
                 )}
               </div>
             )}

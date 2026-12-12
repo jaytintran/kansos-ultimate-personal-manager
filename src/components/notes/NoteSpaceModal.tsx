@@ -309,7 +309,7 @@ export const NoteSpaceModal: React.FC<NoteSpaceModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-4 bg-black/50"
+      className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 overscroll-none"
       onClick={onClose}
     >
       <div
@@ -317,13 +317,16 @@ export const NoteSpaceModal: React.FC<NoteSpaceModalProps> = ({
         aria-modal="true"
         aria-label={mode === "create" ? "Create Space" : "Edit Space"}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[90dvh] rounded-2xl border flex flex-col overflow-hidden"
+        className="w-full sm:max-w-2xl max-h-[90dvh] rounded-t-2xl sm:rounded-2xl border-t border-x sm:border flex flex-col overflow-hidden pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+        </div>
         {/* Header */}
         <div
           className="px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0"

@@ -18,7 +18,7 @@ export const OfflineIndicator: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-20 lg:bottom-4 left-4 z-[75] flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium"
+      className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 lg:top-auto lg:bottom-4 lg:left-4 z-[75] flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium"
       style={{
         backgroundColor: "var(--bg-elevated)",
         borderColor: "color-mix(in srgb, var(--warning, #d97706) 45%, var(--border-strong))",
@@ -35,10 +35,10 @@ export const OfflineIndicator: React.FC = () => {
         type="button"
         onClick={() => setDismissed(true)}
         aria-label="Dismiss offline notice"
-        className="ml-0.5 p-0.5 rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+        className="ml-0.5 h-7 w-7 sm:h-5 sm:w-5 -mr-1 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-hover)] cursor-pointer"
         style={{ color: "var(--text-muted)" }}
       >
-        <X className="w-3 h-3" />
+        <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
       </button>
     </div>
   );

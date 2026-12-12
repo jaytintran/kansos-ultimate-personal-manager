@@ -515,16 +515,16 @@ export const CourseYouTubePlayer = forwardRef<
                 onClick={handleTogglePlay}
                 title={isPlaying ? "Pause video" : "Play video"}
                 aria-label={isPlaying ? "Pause video" : "Play video"}
-                className="h-7 w-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
                 }}
               >
                 {isPlaying ? (
-                  <Pause className="w-3.5 h-3.5" />
+                  <Pause className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                 ) : (
-                  <Play className="w-3.5 h-3.5 ml-0.5" />
+                  <Play className="w-4 h-4 sm:w-3.5 sm:h-3.5 ml-0.5" />
                 )}
               </button>
             )}
@@ -578,14 +578,14 @@ export const CourseYouTubePlayer = forwardRef<
                 type="button"
                 onClick={onOpenStudyTab}
                 title="Open in Study Mode tab"
-                className="h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                className="h-9 sm:h-7 px-2.5 sm:px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
                   color: "var(--text-secondary)",
                 }}
               >
-                <Maximize2 className="w-3 h-3" />
+                <Maximize2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                 <span className="hidden sm:inline">Study Tab</span>
               </button>
             )}
@@ -595,10 +595,10 @@ export const CourseYouTubePlayer = forwardRef<
               onClick={() => openExternalUrlSafely(parsed.normalizedUrl)}
               title="Open on YouTube"
               aria-label="Open on YouTube"
-              className="h-7 w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
-              <ExternalLink className="w-3.5 h-3.5" />
+              <ExternalLink className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
 
             {onToggleCollapse && (
@@ -607,13 +607,13 @@ export const CourseYouTubePlayer = forwardRef<
                 onClick={onToggleCollapse}
                 title={collapsed ? "Expand player" : "Minimize to mini-bar"}
                 aria-label={collapsed ? "Expand player" : "Minimize player"}
-                className="h-7 w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
               >
                 {collapsed ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
+                  <ChevronDown className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                 ) : (
-                  <ChevronUp className="w-3.5 h-3.5" />
+                  <ChevronUp className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                 )}
               </button>
             )}
@@ -624,10 +624,10 @@ export const CourseYouTubePlayer = forwardRef<
                 onClick={onClose}
                 title="Close player"
                 aria-label="Close player"
-                className="h-7 w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
             )}
           </div>

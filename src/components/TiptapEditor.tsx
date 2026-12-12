@@ -1453,6 +1453,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     left: number;
     top: number;
   } | null>(null);
+  const [mobileEditorFocused, setMobileEditorFocused] = useState(false);
+  const [mobileBlockMenuOpen, setMobileBlockMenuOpen] = useState(false);
+  const [mobileVvBottom, setMobileVvBottom] = useState(0);
+  const mobileBlurTimerRef = useRef<number | null>(null);
   const [, forceRerender] = useState(0);
 
   const slashRangeRef = useRef<{ from: number; to: number } | null>(null);
@@ -2082,12 +2086,23 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       }
     },
     onFocus: ({ editor: ed }) => {
+      if (mobileBlurTimerRef.current) {
+        window.clearTimeout(mobileBlurTimerRef.current);
+        mobileBlurTimerRef.current = null;
+      }
+      setMobileEditorFocused(true);
       onFocusRef.current?.(ed);
     },
     onBlur: ({ editor: ed }) => {
       window.setTimeout(() => {
         setSelectionBar(null);
       }, 140);
+      if (mobileBlurTimerRef.current) {
+        window.clearTimeout(mobileBlurTimerRef.current);
+      }
+      mobileBlurTimerRef.current = window.setTimeout(() => {
+        setMobileEditorFocused(false);
+      }, 180);
       onBlurRef.current?.(ed);
     },
     onUpdate: ({ editor: ed }) => {
@@ -2224,6 +2239,30 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   }, [docId, editor, content]);
 
   // Dismiss floating selection bar / link popover on scroll so it never drifts away from text
+  useEffect(() => {
+    if (variant !== 'borderless') return;
+    if (!mobileEditorFocused && !mobileBlockMenuOpen) {
+      setMobileVvBottom(0);
+      return;
+    }
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    const updateVv = () => {
+      const keyboardOffset = Math.max(
+        0,
+        Math.round(window.innerHeight - vv.height - vv.offsetTop),
+      );
+      setMobileVvBottom(keyboardOffset);
+    };
+    updateVv();
+    vv.addEventListener('resize', updateVv);
+    vv.addEventListener('scroll', updateVv);
+    return () => {
+      vv.removeEventListener('resize', updateVv);
+      vv.removeEventListener('scroll', updateVv);
+    };
+  }, [variant, mobileEditorFocused, mobileBlockMenuOpen]);
+
   useEffect(() => {
     if (!selectionBar && !slashOpen && !linkPopover) return;
     const handleScroll = () => {
@@ -3666,9 +3705,101 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         {wikiMenu}
         {linkPopoverNode}
         {tableMenuNode}
+
+        {/* Mobile Floating + Block Inserter Pill (positioned above Gboard via visualViewport only) */}
+        {(mobileEditorFocused || mobileBlockMenuOpen) && !slashOpen && (
+          <div
+            className="lg:hidden fixed right-4 z-[65] flex flex-col items-end gap-2 pointer-events-none"
+            style={{
+              bottom:
+                mobileVvBottom > 60
+                  ? `${mobileVvBottom + 10}px`
+                  : 'calc(4.75rem + env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            {mobileBlockMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Insert block"
+                className="pointer-events-auto w-60 max-h-64 overflow-y-auto rounded-2xl border p-1.5 space-y-0.5 shadow-2xl"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-strong)',
+                  boxShadow: 'var(--shadow-popover)',
+                }}
+              >
+                <div
+                  className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider flex items-center justify-between"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span>Insert Block</span>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setMobileBlockMenuOpen(false)}
+                    aria-label="Close block inserter"
+                    className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {allSlashItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        slashRangeRef.current = null;
+                        setMobileBlockMenuOpen(false);
+                        applySlashItem(item);
+                      }}
+                      className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl text-left flex items-center gap-2.5 text-xs hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Icon className="w-4 h-4 shrink-0 text-[var(--accent)]" />
+                      <span className="truncate font-medium">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setMobileBlockMenuOpen((o) => !o)}
+              aria-label={mobileBlockMenuOpen ? 'Close block inserter' : 'Insert block'}
+              aria-expanded={mobileBlockMenuOpen}
+              className="pointer-events-auto h-10 px-3.5 rounded-full border shadow-lg inline-flex items-center gap-1.5 text-xs font-semibold transition-transform active:scale-95 cursor-pointer"
+              style={{
+                backgroundColor: mobileBlockMenuOpen
+                  ? 'var(--accent)'
+                  : 'var(--bg-elevated)',
+                borderColor: mobileBlockMenuOpen
+                  ? 'var(--accent)'
+                  : 'var(--border-strong)',
+                color: mobileBlockMenuOpen
+                  ? 'var(--accent-fg)'
+                  : 'var(--text-primary)',
+                boxShadow: 'var(--shadow-popover)',
+              }}
+            >
+              {mobileBlockMenuOpen ? (
+                <X className="w-4 h-4" />
+              ) : (
+                <Plus className="w-4 h-4 text-[var(--accent)]" />
+              )}
+              <span>Block</span>
+            </button>
+          </div>
+        )}
+
         {imageModal.open && (
           <div
-            className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-label="Embed Image"
@@ -3679,19 +3810,22 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             />
             <form
               onSubmit={submitImageModal}
-              className="relative z-10 w-full max-w-md rounded-2xl border p-5 space-y-4"
+              className="relative z-10 w-full sm:max-w-md max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 animate-folio-sheet-up sm:animate-none"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 borderColor: 'var(--border-subtle)',
                 boxShadow: 'var(--shadow-popover)',
               }}
             >
+              <div className="sm:hidden -mt-2 pb-1 flex justify-center">
+                <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+              </div>
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-sm font-bold">Embed Image</h3>
                 <button
                   type="button"
                   onClick={() => setImageModal({ open: false, url: '', caption: '' })}
-                  className="h-7 w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{ color: 'var(--text-muted)' }}
                   aria-label="Close"
                 >
@@ -3792,7 +3926,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         )}
         {bookmarkModal.open && (
           <div
-            className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
             role="dialog"
             aria-modal="true"
             aria-label="Insert Web Bookmark"
@@ -3805,13 +3939,16 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             />
             <form
               onSubmit={submitBookmarkModal}
-              className="relative z-10 w-full max-w-md rounded-2xl border p-5 space-y-3.5"
+              className="relative z-10 w-full sm:max-w-md max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-3.5 animate-folio-sheet-up sm:animate-none"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 borderColor: 'var(--border-subtle)',
                 boxShadow: 'var(--shadow-popover)',
               }}
             >
+              <div className="sm:hidden -mt-2 pb-1 flex justify-center">
+                <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+              </div>
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-sm font-bold">Add Web Bookmark</h3>
                 <button

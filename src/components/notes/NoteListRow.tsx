@@ -662,7 +662,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                 }}
                 title="Restore note"
                 aria-label="Restore note"
-                className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--accent)" }}
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -675,7 +675,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                 }}
                 title="Delete permanently"
                 aria-label="Delete permanently"
-                className="w-6 h-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--danger)" }}
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -692,7 +692,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                 title={note.pinned ? "Unpin note" : "Pin note"}
                 aria-label={note.pinned ? "Unpin note" : "Pin note"}
                 aria-pressed={Boolean(note.pinned)}
-                className={`w-6 h-6 flex items-center justify-center rounded transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
+                className={`h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer ${
                   note.pinned
                     ? "opacity-100"
                     : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
@@ -718,10 +718,10 @@ export const NoteListRow = React.memo<NoteListRowProps>(
                   onContextMenuNote(note, e);
                 }}
                 aria-label="Note actions"
-                className="w-7 h-7 lg:w-6 lg:h-6 flex items-center justify-center rounded opacity-70 lg:opacity-60 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded opacity-70 lg:opacity-60 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
               >
-                <MoreVertical className="w-3.5 h-3.5" />
+                <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
             </>
           )}

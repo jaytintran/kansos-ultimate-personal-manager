@@ -20,7 +20,9 @@ import type {
   AiPlatform,
   AiVaultScope,
 } from "../../types/aiVault";
+import { BACK_PRIORITY, useBackHandler } from "../../utils/androidBackNav";
 import { NotePageIcon } from "../IconLibrary";
+import { BottomSheet } from "../ui/BottomSheet";
 import { AI_PLATFORM_META } from "./aiVaultUiUtils";
 
 export const AI_FOLDER_TAB_PREFIX = "fld:";
@@ -297,6 +299,10 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
     | null
   >(null);
   const [tabsMenuOpen, setTabsMenuOpen] = useState(false);
+
+  useBackHandler(tabsMenuOpen, BACK_PRIORITY.POPOVER, () => {
+    setTabsMenuOpen(false);
+  });
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const tabsMenuRef = useRef<HTMLDivElement | null>(null);
@@ -811,13 +817,13 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                         onCloseTab(chat.id);
                       }}
                       aria-label={`Close ${label}`}
-                      className={`p-1 lg:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
+                      className={`h-7 w-7 sm:h-auto sm:w-auto flex items-center justify-center sm:p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0 transition-opacity ${
                         isActive || isSplit
                           ? "opacity-85 hover:opacity-100"
                           : "opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
                       }`}
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                     </button>
                   </div>
                 </React.Fragment>
@@ -829,9 +835,9 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
               onClick={onNewChat}
               title="New blank AI thread"
               aria-label="New AI thread"
-              className="h-8 w-8 lg:h-7 lg:w-7 mb-0.5 ml-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-9 w-9 sm:h-7 sm:w-7 mb-0.5 ml-0.5 rounded-md inline-flex items-center justify-center shrink-0 transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           </div>
 
@@ -857,27 +863,202 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                   title="Open tabs menu"
                   aria-label="Open tabs menu"
                   aria-expanded={tabsMenuOpen}
-                  className={`h-8 lg:h-7 px-1.5 rounded-md inline-flex items-center gap-1 text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
+                  className={`h-9 sm:h-7 px-2.5 sm:px-1.5 rounded-md inline-flex items-center gap-1 text-xs sm:text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
                     tabsMenuOpen
                       ? "bg-[var(--accent-soft)] text-[var(--accent)]"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                   }`}
                 >
                   <span>{totalTabCount}</span>
-                  <ChevronDown className="w-3 h-3" />
+                  <ChevronDown className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                 </button>
 
                 {tabsMenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label="All open tabs"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-strong)",
-                      boxShadow: "var(--shadow-popover)",
-                    }}
-                    className="absolute right-0 top-full mt-1 z-50 w-64 max-h-80 overflow-y-auto rounded-xl border p-1.5 text-xs space-y-0.5"
-                  >
+                  <>
+                    {/* Mobile Full-Height Vertical Tab Switcher Sheet */}
+                    <div className="sm:hidden">
+                      <BottomSheet
+                        isOpen={tabsMenuOpen}
+                        onClose={() => setTabsMenuOpen(false)}
+                        title={`Open Tabs (${totalTabCount})`}
+                        ariaLabel="Open AI Vault tabs switcher"
+                        maxHeightClass="max-h-[88dvh]"
+                        headerActions={
+                          openChats.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTabsMenuOpen(false);
+                                onCloseAllTabs();
+                              }}
+                              className="h-9 px-2.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                              style={{ color: "var(--text-secondary)" }}
+                            >
+                              Close all
+                            </button>
+                          ) : undefined
+                        }
+                        footer={
+                          <div className="p-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTabsMenuOpen(false);
+                                onNewChat();
+                              }}
+                              className="w-full h-10 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--accent)",
+                                color: "var(--accent-fg)",
+                              }}
+                            >
+                              <Plus className="w-4 h-4" />
+                              <span>New AI Thread</span>
+                            </button>
+                          </div>
+                        }
+                      >
+                        <div className="p-2.5 space-y-1 text-sm">
+                          {orderedTabs.map((item) => {
+                            if (item.kind === "scope") {
+                              const entry = item.scope;
+                              const isPreview = item.isPreview;
+                              const isActive =
+                                !isWorkspaceActive && activeTabKey === entry.tabKey;
+                              return (
+                                <div
+                                  key={entry.tabKey}
+                                  className="flex items-center gap-2 rounded-xl px-3 min-h-[46px] transition-colors"
+                                  style={{
+                                    backgroundColor: isActive
+                                      ? "var(--accent-soft)"
+                                      : "var(--bg-surface)",
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setTabsMenuOpen(false);
+                                      onSelectTab(entry.tabKey);
+                                      if (isPreview) onPromotePreviewTab?.(entry.tabKey);
+                                    }}
+                                    className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2.5 text-left cursor-pointer"
+                                    style={{
+                                      color: isActive
+                                        ? "var(--accent)"
+                                        : "var(--text-primary)",
+                                    }}
+                                  >
+                                    {!isPreview ? (
+                                      <Pin className="w-4 h-4 shrink-0 opacity-75" />
+                                    ) : (
+                                      renderScopeIcon(entry)
+                                    )}
+                                    <span
+                                      className={`truncate ${
+                                        isPreview
+                                          ? "italic font-normal"
+                                          : "font-medium"
+                                      }`}
+                                    >
+                                      {entry.label}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onCloseTab(entry.tabKey)}
+                                    aria-label={
+                                      isPreview
+                                        ? `Close ${entry.label}`
+                                        : `Unpin ${entry.label}`
+                                    }
+                                    className="h-9 w-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              );
+                            }
+
+                            const chat = item.chat;
+                            const isPreview = item.isPreview;
+                            const isActive =
+                              !isWorkspaceActive && activeTabKey === chat.id;
+                            const isSplit =
+                              !isWorkspaceActive && !isPreview && splitChatId === chat.id;
+                            const label = chat.title.trim() || "Untitled Chat";
+                            const dot =
+                              AI_PLATFORM_META[chat.platform]?.dotColor || "#8b5cf6";
+                            return (
+                              <div
+                                key={chat.id}
+                                className="flex items-center gap-2 rounded-xl px-3 min-h-[46px] transition-colors"
+                                style={{
+                                  backgroundColor: isActive
+                                    ? "var(--accent-soft)"
+                                    : "var(--bg-surface)",
+                                }}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTabsMenuOpen(false);
+                                    onSelectTab(chat.id);
+                                    if (isPreview) onPromotePreviewTab?.(chat.id);
+                                  }}
+                                  className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2.5 text-left cursor-pointer"
+                                  style={{
+                                    color: isActive
+                                      ? "var(--accent)"
+                                      : "var(--text-primary)",
+                                  }}
+                                >
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: dot }}
+                                  />
+                                  <span
+                                    className={`truncate ${
+                                      isPreview ? "italic font-normal" : "font-medium"
+                                    }`}
+                                  >
+                                    {label}
+                                  </span>
+                                  {isSplit && (
+                                    <span
+                                      className="text-[11px] font-mono shrink-0"
+                                      style={{ color: "var(--accent)" }}
+                                    >
+                                      Split
+                                    </span>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onCloseTab(chat.id)}
+                                  aria-label={`Close ${label}`}
+                                  className="h-9 w-9 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </BottomSheet>
+                    </div>
+
+                    {/* Desktop Dropdown */}
+                    <div
+                      role="menu"
+                      aria-label="All open tabs"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-strong)",
+                        boxShadow: "var(--shadow-popover)",
+                      }}
+                      className="hidden sm:block absolute right-0 top-full mt-1 z-50 w-64 max-h-80 overflow-y-auto rounded-xl border p-1.5 text-xs space-y-0.5"
+                    >
                     <div
                       className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold border-b mb-1"
                       style={{
@@ -1026,7 +1207,8 @@ export const AiVaultTabStrip: React.FC<AiVaultTabStripProps> = ({
                         </div>
                       );
                     })}
-                  </div>
+                    </div>
+                  </>
                 )}
               </div>
             )}

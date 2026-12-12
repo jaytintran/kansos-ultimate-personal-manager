@@ -24,6 +24,59 @@ import type { ListsCardStyle } from "./ListsCardStylePicker";
 
 export type { ListsCardStyle } from "./ListsCardStylePicker";
 
+function useTouchLongPress(
+  onLongPress: (coords: { clientX: number; clientY: number }) => void,
+) {
+  const timerRef = useRef<number | null>(null);
+  const startRef = useRef<{ x: number; y: number } | null>(null);
+  const firedRef = useRef(false);
+
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    startRef.current = null;
+  };
+
+  useEffect(() => clearTimer, []);
+
+  return {
+    shouldSuppressClick: () => {
+      if (!firedRef.current) return false;
+      firedRef.current = false;
+      return true;
+    },
+    longPressHandlers: {
+      onPointerDown: (e: React.PointerEvent) => {
+        if (e.pointerType === "mouse") return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("button, a, input, select, textarea")) return;
+        clearTimer();
+        firedRef.current = false;
+        const { clientX, clientY } = e;
+        startRef.current = { x: clientX, y: clientY };
+        timerRef.current = window.setTimeout(() => {
+          firedRef.current = true;
+          clearTimer();
+          onLongPress({ clientX, clientY });
+        }, 460);
+      },
+      onPointerMove: (e: React.PointerEvent) => {
+        if (!startRef.current) return;
+        if (
+          Math.abs(e.clientX - startRef.current.x) > 8 ||
+          Math.abs(e.clientY - startRef.current.y) > 8
+        ) {
+          clearTimer();
+        }
+      },
+      onPointerUp: clearTimer,
+      onPointerCancel: clearTimer,
+    },
+  };
+}
+
 const BANNER_PALETTES = [
   {
     bg: "linear-gradient(135deg, rgba(99,102,241,0.12), rgba(168,85,247,0.08))",
@@ -235,10 +288,27 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
     (visibility.subtitle && item.subtitle?.trim()) ||
     (!item.subtitle?.trim() && snippet?.trim() ? snippet.trim() : "");
 
+  const { shouldSuppressClick, longPressHandlers } = useTouchLongPress(
+    (coords) => {
+      onOpenContextMenu({
+        clientX: coords.clientX,
+        clientY: coords.clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    },
+  );
+
   return (
     <div
       {...(dragBindings as React.HTMLAttributes<HTMLDivElement>)}
+      {...longPressHandlers}
       onClick={(e) => {
+        if (shouldSuppressClick()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (editingTitle || duePopoverOpen) return;
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
@@ -295,7 +365,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
                 onToggleSelection();
               }}
               aria-label={isChecked ? "Deselect item" : "Select item"}
-              className={`h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-opacity cursor-pointer ${
+              className={`h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-opacity cursor-pointer ${
                 isChecked
                   ? "opacity-100"
                   : "opacity-60 sm:opacity-35 group-hover:opacity-100"
@@ -538,7 +608,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
                   setDuePopoverOpen((o) => !o);
                 }}
                 title="Click to edit due date"
-                className="h-7 px-2 rounded-md text-[11px] font-mono tabular-nums inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
+                className="h-8 sm:h-7 px-2 rounded-md text-[11px] font-mono tabular-nums inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
                 style={{
                   color: isOverdue ? "var(--danger)" : "var(--text-muted)",
                 }}
@@ -555,7 +625,7 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
                 }}
                 title="Set due date"
                 aria-label="Set due date"
-                className={`h-7 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-opacity cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                className={`hidden sm:inline-flex h-7 px-2 rounded-md text-[11px] font-medium items-center gap-1 transition-opacity cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
                   duePopoverOpen
                     ? "opacity-100"
                     : "opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -601,21 +671,21 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
           </div>
         )}
 
-        {visibility.moreActions && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenContextMenu(e);
-            }}
-            title="More actions"
-            aria-label="Item actions"
-            className="h-9 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-55 sm:group-hover:opacity-100"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <MoreVertical className="w-3.5 h-3.5" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenContextMenu(e);
+          }}
+          title="More actions"
+          aria-label="Item actions"
+          className={`${
+            visibility.moreActions ? "flex" : "flex sm:hidden"
+          } h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-55 sm:group-hover:opacity-100`}
+          style={{ color: "var(--text-muted)" }}
+        >
+          <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+        </button>
       </div>
     </div>
   );
@@ -669,10 +739,27 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [duePopoverOpen]);
 
+  const { shouldSuppressClick, longPressHandlers } = useTouchLongPress(
+    (coords) => {
+      onOpenContextMenu({
+        clientX: coords.clientX,
+        clientY: coords.clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    },
+  );
+
   return (
     <div
       {...(dragBindings as React.HTMLAttributes<HTMLDivElement>)}
+      {...longPressHandlers}
       onClick={(e) => {
+        if (shouldSuppressClick()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
@@ -696,7 +783,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
             ? "var(--bg-surface-subtle)"
             : "transparent",
       }}
-      className={`group relative flex items-center gap-3 px-3 min-h-[38px] py-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
+      className={`group relative flex items-center gap-2 sm:gap-3 px-3 min-h-[44px] sm:min-h-[38px] py-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
       } ${isDragging ? "opacity-45 bg-[var(--accent-soft)]" : isDone ? "opacity-65" : ""} ${
         isKeyboardFocused
@@ -726,7 +813,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
               onToggleSelection();
             }}
             aria-label={isChecked ? "Deselect item" : "Select item"}
-            className={`h-6 w-6 flex items-center justify-center rounded transition-opacity cursor-pointer shrink-0 ${
+            className={`h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded transition-opacity cursor-pointer shrink-0 ${
               isChecked
                 ? "opacity-100"
                 : "opacity-60 md:opacity-25 group-hover:opacity-100"
@@ -736,9 +823,9 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
             }}
           >
             {isChecked ? (
-              <CheckSquare className="w-3.5 h-3.5" />
+              <CheckSquare className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             ) : (
-              <Square className="w-3.5 h-3.5" />
+              <Square className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             )}
           </button>
         )}
@@ -848,22 +935,22 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
       )}
 
       {/* Col 4: Actions */}
-      <div className="w-[56px] shrink-0 flex items-center justify-end">
-        {visibility.moreActions && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenContextMenu(e);
-            }}
-            title="More actions"
-            aria-label="Item actions"
-            className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-55 md:group-hover:opacity-100"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <MoreVertical className="w-3.5 h-3.5" />
-          </button>
-        )}
+      <div className="w-9 sm:w-[56px] shrink-0 flex items-center justify-end">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenContextMenu(e);
+          }}
+          title="More actions"
+          aria-label="Item actions"
+          className={`${
+            visibility.moreActions ? "flex" : "flex sm:hidden"
+          } h-9 w-9 sm:h-6 sm:w-6 items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer md:opacity-55 md:group-hover:opacity-100`}
+          style={{ color: "var(--text-muted)" }}
+        >
+          <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+        </button>
       </div>
     </div>
   );
@@ -976,7 +1063,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     ) : null;
 
   const renderHoverControls = (overlay = false) => {
-    if (!visibility.checkbox && !visibility.moreActions) return null;
+    const showCheckboxOnMobile = selectionActive || isChecked;
     return (
       <div
         className={`flex items-center gap-0.5 shrink-0 transition-opacity ${
@@ -995,7 +1082,9 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
               onToggleSelection();
             }}
             aria-label={isChecked ? "Deselect item" : "Select item"}
-            className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className={`${
+              showCheckboxOnMobile ? "flex" : "hidden sm:flex"
+            } h-9 w-9 sm:h-6 sm:w-6 rounded-md items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
             style={{
               backgroundColor: overlay
                 ? isChecked
@@ -1011,32 +1100,32 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
             }}
           >
             {isChecked ? (
-              <CheckSquare className="w-3.5 h-3.5" />
+              <CheckSquare className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             ) : (
-              <Square className="w-3.5 h-3.5" />
+              <Square className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             )}
           </button>
         )}
-        {visibility.moreActions && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenContextMenu(e);
-            }}
-            title="Item actions"
-            aria-label="Item actions"
-            className="h-6 w-6 rounded-md flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-            style={{
-              backgroundColor: overlay
-                ? "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
-                : "transparent",
-              color: "var(--text-muted)",
-            }}
-          >
-            <MoreVertical className="w-3.5 h-3.5" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenContextMenu(e);
+          }}
+          title="Item actions"
+          aria-label="Item actions"
+          className={`${
+            visibility.moreActions ? "flex" : "flex sm:hidden"
+          } h-9 w-9 sm:h-6 sm:w-6 rounded-md items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+          style={{
+            backgroundColor: overlay
+              ? "color-mix(in srgb, var(--bg-elevated) 88%, transparent)"
+              : "transparent",
+            color: "var(--text-muted)",
+          }}
+        >
+          <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+        </button>
       </div>
     );
   };
@@ -1200,9 +1289,25 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     return null;
   };
 
+  const { shouldSuppressClick: shouldSuppressCardClick, longPressHandlers: cardLongPress } =
+    useTouchLongPress((coords) => {
+      onOpenContextMenu({
+        clientX: coords.clientX,
+        clientY: coords.clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    });
+
   const commonCardEvents = {
     ...(dragBindings as React.HTMLAttributes<HTMLDivElement>),
+    ...cardLongPress,
     onClick: (e: React.MouseEvent<HTMLDivElement>) => {
+      if (shouldSuppressCardClick()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -1585,10 +1690,27 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
     visibility.link && Boolean(bookLink && linkedBookTitle && onJumpToBook);
   const hasFooter = showDueDate || showTags || showExternalLink || showBookLink;
 
+  const { shouldSuppressClick, longPressHandlers } = useTouchLongPress(
+    (coords) => {
+      onOpenContextMenu({
+        clientX: coords.clientX,
+        clientY: coords.clientY,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent);
+    },
+  );
+
   return (
     <div
       {...(dragBindings as React.HTMLAttributes<HTMLDivElement>)}
+      {...longPressHandlers}
       onClick={(e) => {
+        if (shouldSuppressClick()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         if (e.ctrlKey || e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
@@ -1655,54 +1777,48 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
           </div>
         </div>
 
-        {(visibility.checkbox ||
-          (visibility.dragHandle && dragHandle) ||
-          visibility.moreActions) && (
-          <div className="flex items-center gap-0.5 shrink-0">
-            {visibility.checkbox && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleSelection();
-                }}
-                aria-label={isChecked ? "Deselect item" : "Select item"}
-                className={`h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer ${
-                  isChecked || selectionActive
-                    ? "opacity-100"
-                    : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-                }`}
-                style={{
-                  color: isChecked ? "var(--accent)" : "var(--text-muted)",
-                }}
-              >
-                {isChecked ? (
-                  <CheckSquare className="w-3.5 h-3.5" />
-                ) : (
-                  <Square className="w-3.5 h-3.5" />
-                )}
-              </button>
-            )}
-            {visibility.dragHandle && dragHandle ? (
-              <div className="shrink-0 [&>div]:ml-0">{dragHandle}</div>
-            ) : null}
-            {visibility.moreActions && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenContextMenu(e);
-                }}
-                title="More actions"
-                aria-label="Item actions"
-                className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <MoreVertical className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        )}
+        <div className="flex items-center gap-0.5 shrink-0">
+          {visibility.checkbox && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleSelection();
+              }}
+              aria-label={isChecked ? "Deselect item" : "Select item"}
+              className={`${
+                isChecked || selectionActive ? "flex opacity-100" : "hidden sm:flex sm:opacity-0 sm:group-hover:opacity-100"
+              } h-9 w-9 sm:h-6 sm:w-6 items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] transition-opacity cursor-pointer`}
+              style={{
+                color: isChecked ? "var(--accent)" : "var(--text-muted)",
+              }}
+            >
+              {isChecked ? (
+                <CheckSquare className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              ) : (
+                <Square className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              )}
+            </button>
+          )}
+          {visibility.dragHandle && dragHandle ? (
+            <div className="shrink-0 [&>div]:ml-0">{dragHandle}</div>
+          ) : null}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenContextMenu(e);
+            }}
+            title="More actions"
+            aria-label="Item actions"
+            className={`${
+              visibility.moreActions ? "flex" : "flex sm:hidden"
+            } h-9 w-9 sm:h-6 sm:w-6 items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+            style={{ color: "var(--text-muted)" }}
+          >
+            <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Resource type label or subtitle */}

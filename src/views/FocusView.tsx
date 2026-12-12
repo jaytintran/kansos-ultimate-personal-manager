@@ -1249,7 +1249,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                     e.stopPropagation();
                                     toggleEntryCompleted(entry.id);
                                   }}
-                                  className="h-5 w-5 flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
+                                  className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 h-5 w-5 flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
                                   style={{ color: "var(--text-muted)" }}
                                   title="Mark complete"
                                   aria-label={`Complete ${entry.title}`}
@@ -1305,7 +1305,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                         prev === entry.id ? null : entry.id,
                                       );
                                     }}
-                                    className={`h-7 w-7 flex items-center justify-center rounded-md transition-all cursor-pointer ${
+                                    className={`h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-all cursor-pointer ${
                                       isFocused
                                         ? "opacity-100"
                                         : "sm:opacity-0 sm:group-hover:opacity-100"
@@ -1341,7 +1341,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                                         e,
                                       );
                                     }}
-                                    className="h-7 w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                                    className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                                     style={{ color: "var(--text-muted)" }}
                                     aria-label="More actions"
                                   >
@@ -1505,10 +1505,10 @@ export const FocusView: React.FC<FocusViewProps> = ({
         />
       )}
 
-      {/* Custom Tab Create / Edit Modal */}
+      {/* Custom Tab Create / Edit Modal (Bottom Sheet on mobile, centered on sm+) */}
       {tabModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
         >
@@ -1518,13 +1518,21 @@ export const FocusView: React.FC<FocusViewProps> = ({
           />
           <form
             onSubmit={handleSaveTabModal}
-            className="relative z-10 w-full max-w-sm rounded-2xl border p-5 space-y-4"
+            className="relative z-10 w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 animate-folio-sheet-up sm:animate-none"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
+            <div className="flex justify-center sm:hidden -mt-2 mb-1">
+              <span
+                className="w-10 h-1 rounded-full"
+                style={{ backgroundColor: "var(--border-strong)" }}
+                aria-hidden="true"
+              />
+            </div>
+
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-bold">
                 {tabModal.mode === "create"
@@ -1534,8 +1542,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTabModal(null)}
-                className="h-7 w-7 flex items-center justify-center rounded-md cursor-pointer"
+                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md cursor-pointer"
                 style={{ color: "var(--text-muted)" }}
+                aria-label="Close modal"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1572,17 +1581,18 @@ export const FocusView: React.FC<FocusViewProps> = ({
               >
                 Accent Color
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-2">
                 {TAB_COLORS.map((hex) => (
                   <button
                     key={hex}
                     type="button"
                     onClick={() => setTabModal({ ...tabModal, color: hex })}
-                    className="w-7 h-7 rounded-full flex items-center justify-center cursor-pointer"
+                    className="w-9 h-9 sm:w-7 sm:h-7 rounded-full flex items-center justify-center cursor-pointer"
                     style={{ backgroundColor: hex }}
+                    aria-label={`Select color ${hex}`}
                   >
                     {tabModal.color === hex && (
-                      <Check className="w-3.5 h-3.5 text-white" />
+                      <Check className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-white" />
                     )}
                   </button>
                 ))}
@@ -1593,7 +1603,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTabModal(null)}
-                className="h-9 px-3.5 rounded-xl border text-xs font-medium cursor-pointer"
+                className="h-10 sm:h-9 px-4 sm:px-3.5 rounded-xl border text-xs font-medium cursor-pointer"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -1605,7 +1615,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               <button
                 type="submit"
                 disabled={!tabModal.name.trim()}
-                className="h-9 px-4 rounded-xl text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                className="h-10 sm:h-9 px-4 rounded-xl text-xs font-semibold disabled:opacity-40 cursor-pointer"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",

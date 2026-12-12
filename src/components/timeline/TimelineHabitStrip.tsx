@@ -378,7 +378,7 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
                   </span>
                 ))}
               </div>
-              <span className="w-7 shrink-0" />
+              <span className="w-9 sm:w-7 shrink-0" />
             </div>
           </div>
 
@@ -480,7 +480,7 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
                                   ? "Dismissed"
                                   : "Pending"
                             }`}
-                            className="w-6 h-6 sm:w-7 sm:h-7 rounded-md border flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                            className="relative before:content-[''] before:absolute before:-inset-1.5 sm:before:inset-0 w-6 h-6 sm:w-7 sm:h-7 rounded-md border flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
                             style={{
                               backgroundColor: dayDone
                                 ? habit.color
@@ -519,7 +519,7 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
                       onClick={() => onOpenHabitDetail(habit.id)}
                       aria-label={`Open ${habit.title} details`}
                       title="Habit details"
-                      className="w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      className="w-9 h-9 sm:w-7 sm:h-7 rounded-md flex items-center justify-center shrink-0 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                       style={{ color: "var(--text-muted)" }}
                     >
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -959,7 +959,7 @@ export const TimelineHabitStrip: React.FC<TimelineHabitStripProps> = ({
                       aria-label={`${formatDaySlashMonth(d.dayKey)}: ${
                         dayDone ? "Checked" : dayMissed ? "Dismissed" : "Pending"
                       }`}
-                      className="flex flex-col items-center gap-1 cursor-pointer group"
+                      className="flex flex-col items-center justify-center min-h-[40px] gap-1 cursor-pointer group"
                     >
                       <span
                         className="text-[9px] font-medium leading-none"

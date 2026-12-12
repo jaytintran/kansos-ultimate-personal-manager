@@ -23,7 +23,7 @@ export const SwapXActiveModal: React.FC<SwapXActiveModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Swap an X-Active task"
@@ -33,13 +33,20 @@ export const SwapXActiveModal: React.FC<SwapXActiveModalProps> = ({
         onClick={onCancel}
       />
       <div
-        className="relative z-10 w-full max-w-md rounded-2xl border p-5 space-y-4"
+        className="relative z-10 w-full sm:max-w-md max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
+        <div className="flex justify-center sm:hidden -mt-2 mb-1">
+          <span
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: "var(--border-strong)" }}
+            aria-hidden="true"
+          />
+        </div>
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex items-center gap-2">
@@ -68,7 +75,7 @@ export const SwapXActiveModal: React.FC<SwapXActiveModalProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="h-7 w-7 flex items-center justify-center rounded-md shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md shrink-0 hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             aria-label="Cancel swap"
           >
@@ -88,7 +95,7 @@ export const SwapXActiveModal: React.FC<SwapXActiveModalProps> = ({
               key={task.id}
               type="button"
               onClick={() => onSelectSwapOut(task.id)}
-              className="w-full flex items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              className="w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
               style={{ borderColor: "var(--border-subtle)" }}
             >
               <span
@@ -121,7 +128,7 @@ export const SwapXActiveModal: React.FC<SwapXActiveModalProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="h-9 px-3.5 rounded-xl border text-xs font-medium cursor-pointer"
+            className="h-10 sm:h-9 px-4 sm:px-3.5 rounded-xl border text-xs font-medium cursor-pointer"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",

@@ -32,7 +32,7 @@ export const NoteTemplateModal: React.FC<NoteTemplateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-labelledby="note-template-modal-title"
@@ -42,13 +42,16 @@ export const NoteTemplateModal: React.FC<NoteTemplateModalProps> = ({
         onClick={onClose}
       />
       <div
-        className="relative z-10 w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border overflow-hidden"
+        className="relative z-10 w-full sm:max-w-2xl max-h-[88dvh] flex flex-col rounded-t-2xl sm:rounded-2xl border-t border-x sm:border overflow-hidden pb-safe sm:pb-0 animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-strong)',
           boxShadow: 'var(--shadow-popover)',
         }}
       >
+        <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+        </div>
         <div
           className="px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0"
           style={{ borderColor: 'var(--border-subtle)' }}

@@ -523,7 +523,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                     onClick={() =>
                       setColorFilter((prev) => (prev === idx ? null : idx))
                     }
-                    className="w-5 h-5 rounded-full border transition-transform cursor-pointer"
+                    className="w-7 h-7 sm:w-5 sm:h-5 rounded-full border transition-transform cursor-pointer"
                     style={{
                       backgroundColor: sw.border,
                       borderColor: active ? "var(--text-primary)" : "transparent",
@@ -735,7 +735,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                         }
                       }}
                       onPointerCancel={clearDrag}
-                      className="touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded opacity-60 hover:opacity-100 cursor-grab active:cursor-grabbing"
+                      className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 touch-none select-none w-5 h-5 -ml-1 flex items-center justify-center rounded opacity-60 hover:opacity-100 cursor-grab active:cursor-grabbing"
                     >
                       <GripVertical className="w-3.5 h-3.5" />
                     </div>
@@ -781,7 +781,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                         e.stopPropagation();
                         onUpdateEntry(entry.id, { pinned: !entry.pinned });
                       }}
-                      className="h-7 w-7 flex items-center justify-center rounded-md transition-opacity cursor-pointer"
+                      className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-opacity cursor-pointer"
                       style={{ opacity: entry.pinned ? 1 : 0.45 }}
                       title={entry.pinned ? "Unpin" : "Pin to top"}
                       aria-label={entry.pinned ? "Unpin item" : "Pin item"}
@@ -794,7 +794,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                         e.stopPropagation();
                         onOpenContextMenu({ kind: "entry", entry }, e);
                       }}
-                      className="h-7 w-7 flex items-center justify-center rounded-md opacity-65 hover:opacity-100 cursor-pointer"
+                      className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md opacity-65 hover:opacity-100 cursor-pointer"
                       aria-label="More actions"
                     >
                       <MoreVertical className="w-3.5 h-3.5" />
@@ -810,7 +810,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                       e.stopPropagation();
                       onToggleCompleted(entry.id);
                     }}
-                    className="mt-0.5 h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
+                    className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 mt-0.5 h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
                     style={{ color: pal ? pal.text : tab.color }}
                     aria-label={`Complete ${entry.title}`}
                   >
@@ -862,7 +862,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                       e.stopPropagation();
                       onMoveToXActive(entry);
                     }}
-                    className={`h-7 px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                    className={`h-9 sm:h-7 px-2.5 sm:px-2 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
                       pal
                         ? "bg-black/10 dark:bg-white/10 hover:bg-black/15 dark:hover:bg-white/15"
                         : "hover:bg-[var(--accent-soft)]"
@@ -1033,7 +1033,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                     }
                   }}
                   onPointerCancel={clearDrag}
-                  className="touch-none select-none mt-0.5 w-5 h-5 flex items-center justify-center rounded opacity-55 hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0"
+                  className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 touch-none select-none mt-0.5 w-5 h-5 flex items-center justify-center rounded opacity-55 hover:opacity-100 cursor-grab active:cursor-grabbing shrink-0"
                 >
                   <GripVertical className="w-3.5 h-3.5" />
                 </div>
@@ -1044,7 +1044,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                     e.stopPropagation();
                     onToggleCompleted(entry.id);
                   }}
-                  className="mt-0.5 h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
+                  className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 mt-0.5 h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
                   style={{ color: pal ? pal.text : tab.color }}
                   aria-label={`Complete ${entry.title}`}
                 >
@@ -1129,7 +1129,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                       e.stopPropagation();
                       onUpdateEntry(entry.id, { pinned: !entry.pinned });
                     }}
-                    className={`h-7 w-7 flex items-center justify-center rounded-md transition-opacity cursor-pointer ${
+                    className={`h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-opacity cursor-pointer ${
                       entry.pinned
                         ? "opacity-100"
                         : "sm:opacity-0 sm:group-hover:opacity-100"
@@ -1147,7 +1147,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                       e.stopPropagation();
                       onMoveToXActive(entry);
                     }}
-                    className="h-7 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    className="h-9 sm:h-7 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                     style={{ color: pal ? pal.text : "var(--accent)" }}
                     title="Send to Today's X-Active queue"
                     aria-label={`Send ${entry.title} to X-Active`}
@@ -1162,7 +1162,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                       e.stopPropagation();
                       onOpenContextMenu({ kind: "entry", entry }, e);
                     }}
-                    className="h-7 w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
                     style={{ color: pal ? pal.text : "var(--text-muted)" }}
                     aria-label="More actions"
                   >
@@ -1219,7 +1219,7 @@ export const FocusCustomTab: React.FC<FocusCustomTabProps> = ({
                       e.stopPropagation();
                       onToggleCompleted(entry.id);
                     }}
-                    className="h-5 w-5 flex items-center justify-center shrink-0 cursor-pointer"
+                    className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 h-5 w-5 flex items-center justify-center shrink-0 cursor-pointer"
                     style={{ color: "var(--success)" }}
                     aria-label="Reopen task"
                   >

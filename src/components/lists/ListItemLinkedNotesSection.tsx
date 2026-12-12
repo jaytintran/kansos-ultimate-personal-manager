@@ -63,7 +63,7 @@ const AttachNotesToListItemModal: React.FC<AttachNotesToListItemModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
       role="dialog"
       aria-modal="true"
       aria-label={`Attach notes to ${item.title}`}
@@ -73,13 +73,20 @@ const AttachNotesToListItemModal: React.FC<AttachNotesToListItemModalProps> = ({
         onClick={onClose}
       />
       <div
-        className="relative z-10 w-full max-w-md rounded-2xl border overflow-hidden flex flex-col max-h-[75dvh]"
+        className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border overflow-hidden flex flex-col max-h-[85dvh] sm:max-h-[75dvh] pb-[env(safe-area-inset-bottom,0px)] sm:pb-0 animate-folio-sheet-up sm:animate-none"
         style={{
           backgroundColor: "var(--bg-elevated)",
           borderColor: "var(--border-strong)",
           boxShadow: "var(--shadow-popover)",
         }}
       >
+        <div className="flex justify-center sm:hidden pt-2.5 pb-1 shrink-0">
+          <span
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: "var(--border-strong)" }}
+            aria-hidden="true"
+          />
+        </div>
         <div
           className="px-4 py-3 border-b flex items-center justify-between gap-2"
           style={{ borderColor: "var(--border-subtle)" }}
@@ -98,7 +105,7 @@ const AttachNotesToListItemModal: React.FC<AttachNotesToListItemModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
             style={{ color: "var(--text-muted)" }}
             aria-label="Close attach notes modal"
           >
@@ -399,20 +406,20 @@ export const ListItemLinkedNotesSection: React.FC<
                     onClick={() => handleOpenNote(note.id)}
                     title="Open note in Notes"
                     aria-label="Open note in Notes"
-                    className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                     style={{ color: "var(--accent)" }}
                   >
-                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <ArrowUpRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                   </button>
                   <button
                     type="button"
                     onClick={() => unlinkNoteFromListItem(note.id, item.id)}
                     title="Unlink note"
                     aria-label="Unlink note"
-                    className="h-6 w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    className="h-9 w-9 sm:h-6 sm:w-6 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                   </button>
                 </div>
               </div>

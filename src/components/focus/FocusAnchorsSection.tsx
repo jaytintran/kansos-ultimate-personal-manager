@@ -162,7 +162,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
             e.stopPropagation();
             onFocusEntry(entry.id);
           }}
-          className={`h-7 w-7 flex items-center justify-center rounded-md transition-all cursor-pointer ${
+          className={`h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-all cursor-pointer ${
             isFocused
               ? "opacity-100"
               : "sm:opacity-0 sm:group-hover:opacity-100"
@@ -187,7 +187,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
             e.stopPropagation();
             onOpenContextMenu({ kind: "entry", entry }, e);
           }}
-          className="h-7 w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+          className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           style={{ color: "var(--text-muted)" }}
           aria-label="More actions"
         >
@@ -337,7 +337,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                       e.stopPropagation();
                       onToggleComplete(entry.id);
                     }}
-                    className="relative z-10 mt-0.5 h-5 w-5 flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
+                    className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 z-10 mt-0.5 h-5 w-5 flex items-center justify-center rounded-full shrink-0 transition-colors cursor-pointer"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       color: isNext ? "var(--accent)" : "var(--text-muted)",
@@ -429,7 +429,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                     e.stopPropagation();
                     onToggleComplete(entry.id);
                   }}
-                  className="mt-0.5 h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
+                  className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 mt-0.5 h-5 w-5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
                   style={{
                     color: isNext ? "var(--accent)" : "var(--text-muted)",
                   }}
@@ -520,7 +520,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => onToggleComplete(entry.id)}
-                    className="h-4.5 w-4.5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
+                    className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 h-4.5 w-4.5 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
                     style={{ color: "var(--accent)" }}
                     aria-label={`Complete ${entry.title}`}
                   >
@@ -636,7 +636,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                               e.stopPropagation();
                               onToggleComplete(entry.id);
                             }}
-                            className="mt-0.5 h-4 w-4 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
+                            className="relative before:content-[''] before:absolute before:-inset-2 sm:before:inset-0 mt-0.5 h-4 w-4 flex items-center justify-center rounded-full shrink-0 cursor-pointer"
                             style={{ color: "var(--accent)" }}
                             aria-label={`Complete ${entry.title}`}
                           >
@@ -681,7 +681,7 @@ export const FocusAnchorsSection: React.FC<FocusAnchorsSectionProps> = ({
                     <button
                       type="button"
                       onClick={() => onPrefillAnchorHour(hour24)}
-                      className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 sm:opacity-0 sm:group-hover/slot:opacity-100 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer"
+                      className="h-8 sm:h-6 px-2.5 sm:px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 sm:opacity-0 sm:group-hover/slot:opacity-100 transition-opacity hover:bg-[var(--bg-surface)] cursor-pointer"
                       style={{ color: "var(--accent)" }}
                       title={`Add anchor at ${formatHourHeading(hour24, timeFormat)}`}
                     >

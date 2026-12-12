@@ -9114,7 +9114,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       {/* Create / Edit Notebook Modal */}
       {notebookModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
           role="dialog"
           aria-modal="true"
         >
@@ -9124,13 +9124,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
           />
           <form
             onSubmit={handleSaveNotebookModal}
-            className="relative z-10 w-full max-w-md rounded-2xl border p-5 space-y-4"
+            className="relative z-10 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border-t border-x sm:border p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5 space-y-4 max-h-[88dvh] overflow-y-auto animate-folio-sheet-up sm:animate-none"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-popover)",
             }}
           >
+            <div className="sm:hidden -mt-2 pb-1 flex justify-center">
+              <div className="w-10 h-1 rounded-full bg-[var(--border-strong)]" />
+            </div>
             <div className="flex items-center justify-between">
               <h3 className="font-display text-sm font-bold">
                 {notebookModal.mode === "create"
@@ -9140,7 +9143,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setNotebookModal(null)}
-                className="h-7 w-7 flex items-center justify-center rounded-md"
+                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md"
                 style={{ color: "var(--text-muted)" }}
               >
                 <X className="w-4 h-4" />

@@ -618,7 +618,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 ? "Unmark achievement"
                 : "Mark as achievement"
             }
-            className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{
               backgroundColor: entry.isAchievement
                 ? "rgba(217, 119, 6, 0.14)"
@@ -637,7 +637,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
             aria-pressed={pinned}
             title={pinned ? "Unpin entry" : "Pin entry"}
             aria-label={pinned ? "Unpin entry" : "Pin entry"}
-            className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{
               backgroundColor: pinned ? "var(--accent-soft)" : "transparent",
               color: pinned ? "var(--accent)" : "var(--text-muted)",
@@ -653,7 +653,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
               flushBodySave();
               onOpenModal(entry);
             }}
-            className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             title="Open full modal"
             aria-label="Open full modal"
@@ -664,7 +664,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="h-7 w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             title="Close inspector"
             aria-label="Close inspector"
@@ -685,7 +685,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 onClick={() => setIconPickerOpen((v) => !v)}
                 aria-label="Choose icon"
                 title="Change icon"
-                className="h-7 w-7 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                className="h-9 w-9 sm:h-7 sm:w-7 rounded-md flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                 style={{
                   color: noteIcon ? "var(--accent)" : "var(--text-muted)",
                 }}

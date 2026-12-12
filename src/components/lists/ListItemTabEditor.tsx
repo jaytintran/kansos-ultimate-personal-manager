@@ -769,10 +769,10 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                 disabled={!canGoBack}
                 title="Back"
                 aria-label="Go back"
-                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
+                <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
               <button
                 type="button"
@@ -780,10 +780,10 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                 disabled={!canGoForward}
                 title="Forward"
                 aria-label="Go forward"
-                className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
               >
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
             </div>
           )}
@@ -894,7 +894,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     return next;
                   });
                 }}
-                className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
+                className="h-9 sm:h-7 px-2.5 sm:px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
                 style={{
                   backgroundColor: studyPlayerVisible
                     ? "var(--accent-soft)"
@@ -993,10 +993,10 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
               onClick={onCloseSplitPane}
               title="Close split pane"
               aria-label="Close split pane"
-              className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           )}
 
@@ -1013,10 +1013,10 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
             }}
             title="Delete item"
             aria-label="Delete item"
-            className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--danger)] cursor-pointer"
+            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--danger)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
         </div>
       </header>
@@ -1273,7 +1273,7 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     onClick={() => openExternalUrlSafely(url)}
                     title="Open URL in new tab"
                     aria-label="Open URL in new tab"
-                    className="h-6 w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                    className="h-8 w-8 sm:h-6 sm:w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
                     style={{ color: "var(--accent)" }}
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -1308,11 +1308,11 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     }}
                     title="Refresh local cover cache"
                     aria-label="Refresh cover image"
-                    className="h-6 w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 shrink-0 cursor-pointer"
+                    className="h-8 w-8 sm:h-6 sm:w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 shrink-0 cursor-pointer"
                     style={{ color: "var(--text-secondary)" }}
                   >
                     <RefreshCw
-                      className={`w-3 h-3 ${coverLoading ? "animate-spin" : ""}`}
+                      className={`w-3.5 h-3.5 sm:w-3 sm:h-3 ${coverLoading ? "animate-spin" : ""}`}
                     />
                   </button>
                 )}
@@ -1322,10 +1322,10 @@ export const ListItemTabEditor: React.FC<ListItemTabEditorProps> = ({
                     onClick={() => setCoverUrl("")}
                     title="Clear custom cover URL"
                     aria-label="Clear custom cover URL"
-                    className="h-6 w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                    className="h-8 w-8 sm:h-6 sm:w-6 flex items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                   </button>
                 )}
               </div>
