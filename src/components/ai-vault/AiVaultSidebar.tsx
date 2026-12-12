@@ -7,13 +7,16 @@ import {
   Hash,
   Inbox,
   Layers,
+  MessageSquare,
   Pencil,
   Plus,
+  Search,
   Settings2,
   Star,
   Tag,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import type { ContextMenuRecord } from "../../types";
 import type {
@@ -72,6 +75,10 @@ export interface AiVaultWorkspaceTreeProps {
     folderId: string | null,
   ) => void;
   onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
+  onOpenChat?: (
+    chatId: string,
+    options?: { newTab?: boolean; activate?: boolean },
+  ) => void;
   onNewChat?: () => void;
   onOpenImport?: () => void;
   onOpenDisplaySettings?: () => void;
@@ -131,6 +138,7 @@ export const AiVaultWorkspaceTree: React.FC<
   onReorderFolder,
   onMoveChatToFolder,
   onOpenContextMenu,
+  onOpenChat,
   onNewChat,
   onOpenImport,
   onOpenDisplaySettings,
@@ -155,6 +163,7 @@ export const AiVaultWorkspaceTree: React.FC<
     [onToggleExpandFolder],
   );
 
+  const [sidebarSearch, setSidebarSearch] = useState("");
   const [sectionsCollapsed, setSectionsCollapsed] = useState<{
     models: boolean;
     topics: boolean;
@@ -251,6 +260,80 @@ export const AiVaultWorkspaceTree: React.FC<
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
   }, [chats]);
 
+  const normalizedSearch = sidebarSearch.trim().toLowerCase();
+
+  const visibleFolderIds = useMemo(() => {
+    if (!normalizedSearch) return null;
+    const visible = new Set<string>();
+    const visit = (parentId: string | null): boolean => {
+      const kids = childrenByParent.get(parentId) || [];
+      let anyBranchMatch = false;
+      for (const folder of kids) {
+        const selfMatches = folder.name.toLowerCase().includes(normalizedSearch);
+        const childMatches = visit(folder.id);
+        if (selfMatches || childMatches) {
+          visible.add(folder.id);
+          anyBranchMatch = true;
+        }
+      }
+      return anyBranchMatch;
+    };
+    visit(null);
+    return visible;
+  }, [normalizedSearch, childrenByParent]);
+
+  const filteredModelGroups = useMemo(() => {
+    if (!normalizedSearch) return modelGroups;
+    return modelGroups.filter(
+      (m) =>
+        m.modelName.toLowerCase().includes(normalizedSearch) ||
+        AI_PLATFORM_META[m.platform].label
+          .toLowerCase()
+          .includes(normalizedSearch),
+    );
+  }, [modelGroups, normalizedSearch]);
+
+  const filteredTopicGroups = useMemo(() => {
+    if (!normalizedSearch) return topicGroups;
+    return topicGroups.filter((t) =>
+      t.topic.toLowerCase().includes(normalizedSearch),
+    );
+  }, [topicGroups, normalizedSearch]);
+
+  const filteredTagGroups = useMemo(() => {
+    if (!normalizedSearch) return tagGroups;
+    return tagGroups.filter((t) =>
+      t.tag.toLowerCase().includes(normalizedSearch),
+    );
+  }, [tagGroups, normalizedSearch]);
+
+  const matchingChats = useMemo(() => {
+    if (!normalizedSearch || !onOpenChat) return [];
+    return [...chats]
+      .filter((c) => {
+        const title = (c.title || "Untitled Chat").toLowerCase();
+        const topic = (c.topic || "").toLowerCase();
+        const model = (c.model || "").toLowerCase();
+        const tags = (c.tags || []).join(" ").toLowerCase();
+        return (
+          title.includes(normalizedSearch) ||
+          topic.includes(normalizedSearch) ||
+          model.includes(normalizedSearch) ||
+          tags.includes(normalizedSearch)
+        );
+      })
+      .sort((a, b) => {
+        if (Boolean(a.favorite) !== Boolean(b.favorite)) {
+          return a.favorite ? -1 : 1;
+        }
+        return (
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime()
+        );
+      })
+      .slice(0, 15);
+  }, [chats, normalizedSearch, onOpenChat]);
+
   const clearDrag = useCallback(() => {
     setDraggingFolderId(null);
     setDropState(null);
@@ -288,11 +371,17 @@ export const AiVaultWorkspaceTree: React.FC<
     depth: number,
     isMobile: boolean,
   ): React.ReactNode => {
-    const kids = childrenByParent.get(parentId) || [];
+    const kids = (childrenByParent.get(parentId) || []).filter(
+      (f) => !visibleFolderIds || visibleFolderIds.has(f.id),
+    );
     return kids.map((folder) => {
-      const subKids = childrenByParent.get(folder.id) || [];
+      const subKids = (childrenByParent.get(folder.id) || []).filter(
+        (f) => !visibleFolderIds || visibleFolderIds.has(f.id),
+      );
       const hasKids = subKids.length > 0;
-      const isExpanded = expandedFolders[folder.id] ?? true;
+      const isExpanded = normalizedSearch
+        ? hasKids
+        : (expandedFolders[folder.id] ?? true);
       const folderScope: AiVaultScope = { kind: "folder", folderId: folder.id };
       const active =
         isScopeActiveOnCanvas && isSameAiVaultScope(scope, folderScope);
@@ -466,19 +555,19 @@ export const AiVaultWorkspaceTree: React.FC<
                   type="button"
                   onClick={() => onEditFolder(folder)}
                   aria-label="Edit folder"
-                  className="h-6 w-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)]"
+                  className="h-8 w-8 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  <Pencil className="w-3 h-3" />
+                  <Pencil className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => onDeleteFolder(folder)}
                   aria-label="Delete folder"
-                  className="h-6 w-6 flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)]"
+                  className="h-8 w-8 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   style={{ color: "var(--danger)" }}
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
@@ -495,9 +584,46 @@ export const AiVaultWorkspaceTree: React.FC<
     });
   };
 
+  const coreCollections = [
+    {
+      scopeItem: { kind: "all" } as AiVaultScope,
+      label: "All Chats",
+      count: chats.length,
+      icon: Layers,
+    },
+    {
+      scopeItem: { kind: "favorites" } as AiVaultScope,
+      label: "Favorites",
+      count: favoritesCount,
+      icon: Star,
+    },
+    {
+      scopeItem: { kind: "unfiled" } as AiVaultScope,
+      label: "Unfiled",
+      count: unfiledCount,
+      icon: Inbox,
+      allowChatDrop: true,
+    },
+  ].filter(
+    (item) =>
+      !normalizedSearch || item.label.toLowerCase().includes(normalizedSearch),
+  );
+
+  const hasVisibleFolders = visibleFolderIds
+    ? visibleFolderIds.size > 0
+    : true;
+
+  const hasAnySearchMatches =
+    coreCollections.length > 0 ||
+    hasVisibleFolders ||
+    filteredModelGroups.length > 0 ||
+    filteredTopicGroups.length > 0 ||
+    filteredTagGroups.length > 0 ||
+    matchingChats.length > 0;
+
   return (
     <div
-      className="h-full flex flex-col select-none"
+      className="flex-1 min-h-0 h-full flex flex-col overflow-hidden select-none"
       style={isMobile ? undefined : { backgroundColor: "var(--bg-sidebar)" }}
     >
       {/* Desktop Header */}
@@ -553,42 +679,71 @@ export const AiVaultWorkspaceTree: React.FC<
         </div>
       )}
 
+      {/* Pinned Search Box */}
+      <div
+        className={
+          isMobile
+            ? "px-4 pt-3 pb-1 shrink-0"
+            : "px-2.5 pt-2.5 pb-1 shrink-0"
+        }
+      >
+        <div
+          className={`${
+            isMobile ? "h-9 px-3" : "h-8 px-2.5"
+          } rounded-lg border flex items-center gap-2`}
+          style={{
+            backgroundColor: isMobile ? "var(--bg-surface)" : "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          <Search
+            className={isMobile ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
+            style={{ color: "var(--text-muted)" }}
+          />
+          <input
+            type="text"
+            value={sidebarSearch}
+            onChange={(e) => setSidebarSearch(e.target.value)}
+            placeholder="Find folder, model, chat..."
+            aria-label="Search AI Vault workspace"
+            className={`flex-1 min-w-0 bg-transparent outline-none placeholder:opacity-60 ${
+              isMobile ? "text-base sm:text-[13px]" : "text-xs"
+            }`}
+            style={{ color: "var(--text-primary)" }}
+          />
+          {sidebarSearch && (
+            <button
+              type="button"
+              onClick={() => setSidebarSearch("")}
+              aria-label="Clear search"
+              className="opacity-70 hover:opacity-100 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <X className={isMobile ? "w-3.5 h-3.5" : "w-3 h-3"} />
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Scrollable Sections */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2.5 space-y-4">
+      <div
+        className={`flex-1 min-h-0 overflow-y-auto ${
+          isMobile ? "px-3.5 py-3.5 pb-6 space-y-4" : "px-2 py-2.5 space-y-4"
+        }`}
+      >
+        {normalizedSearch && !hasAnySearchMatches && (
+          <div
+            className="py-10 px-3 text-center text-xs"
+            style={{ color: "var(--text-muted)" }}
+          >
+            No folders, tags, or chats match &ldquo;{sidebarSearch.trim()}&rdquo;
+          </div>
+        )}
+
         {/* Core Collections */}
+        {coreCollections.length > 0 && (
         <div className="space-y-0.5">
-          {(
-            [
-              {
-                scopeItem: { kind: "all" } as AiVaultScope,
-                label: "All Chats",
-                count: chats.length,
-                icon: Layers,
-              },
-              {
-                scopeItem: { kind: "favorites" } as AiVaultScope,
-                label: "Favorites",
-                count: favoritesCount,
-                icon: Star,
-              },
-              {
-                scopeItem: { kind: "unfiled" } as AiVaultScope,
-                label: "Unfiled",
-                count: unfiledCount,
-                icon: Inbox,
-                allowChatDrop: true,
-              },
-            ] as Array<{
-              scopeItem: AiVaultScope;
-              label: string;
-              count: number;
-              icon: React.ComponentType<{
-                className?: string;
-                style?: React.CSSProperties;
-              }>;
-              allowChatDrop?: boolean;
-            }>
-          ).map(({ scopeItem, label, count, icon: Icon, allowChatDrop }) => {
+          {coreCollections.map(({ scopeItem, label, count, icon: Icon, allowChatDrop }) => {
             const active =
               isScopeActiveOnCanvas && isSameAiVaultScope(scope, scopeItem);
             const isDropUnfiled =
@@ -682,8 +837,75 @@ export const AiVaultWorkspaceTree: React.FC<
             );
           })}
         </div>
+        )}
+
+        {/* Matching Chats (when searching) */}
+        {normalizedSearch && matchingChats.length > 0 && onOpenChat && (
+          <div className="space-y-1">
+            <div className="px-2 flex items-center justify-between">
+              <span
+                className="text-[10.5px] font-semibold uppercase tracking-wider inline-flex items-center gap-1"
+                style={{ color: "var(--text-muted)" }}
+              >
+                <MessageSquare className="w-3 h-3" />
+                <span>Matching Chats</span>
+              </span>
+              <span
+                className="text-[10.5px] font-mono tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {matchingChats.length}
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {matchingChats.map((chat) => (
+                <button
+                  key={chat.id}
+                  type="button"
+                  onClick={(e) =>
+                    onOpenChat(chat.id, {
+                      newTab: e.ctrlKey || e.metaKey,
+                      activate: true,
+                    })
+                  }
+                  className={`w-full flex items-center justify-between gap-2 rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer text-left ${
+                    isMobile
+                      ? "min-h-[36px] px-2.5 py-2 text-[13px]"
+                      : "min-h-[28px] px-2 py-1 text-[12px]"
+                  }`}
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        backgroundColor:
+                          AI_PLATFORM_META[chat.platform]?.dotColor ??
+                          "var(--accent)",
+                      }}
+                    />
+                    <TruncatedNoteTitle
+                      as="span"
+                      title={chat.title || "Untitled Chat"}
+                      className="font-medium"
+                    />
+                  </span>
+                  {chat.model && (
+                    <span
+                      className="text-[10.5px] truncate max-w-[90px] shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {chat.model}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Nested Folders */}
+        {hasVisibleFolders && (
         <div className="space-y-1">
           <div className="px-2 flex items-center justify-between">
             <span
@@ -722,9 +944,10 @@ export const AiVaultWorkspaceTree: React.FC<
             </div>
           )}
         </div>
+        )}
 
         {/* Models */}
-        {modelGroups.length > 0 && (
+        {filteredModelGroups.length > 0 && (
           <div className="space-y-1">
             <button
               type="button"
@@ -743,7 +966,7 @@ export const AiVaultWorkspaceTree: React.FC<
                 <Cpu className="w-3 h-3" />
                 <span>Models</span>
               </span>
-              {sectionsCollapsed.models ? (
+              {!normalizedSearch && sectionsCollapsed.models ? (
                 <ChevronRight
                   className="w-3 h-3"
                   style={{ color: "var(--text-muted)" }}
@@ -756,9 +979,9 @@ export const AiVaultWorkspaceTree: React.FC<
               )}
             </button>
 
-            {!sectionsCollapsed.models && (
+            {(!sectionsCollapsed.models || Boolean(normalizedSearch)) && (
               <div className="space-y-0.5">
-                {modelGroups.map((m) => {
+                {filteredModelGroups.map((m) => {
                   const s: AiVaultScope = {
                     kind: "model",
                     platform: m.platform,
@@ -813,7 +1036,7 @@ export const AiVaultWorkspaceTree: React.FC<
         )}
 
         {/* Topics */}
-        {topicGroups.length > 0 && (
+        {filteredTopicGroups.length > 0 && (
           <div className="space-y-1">
             <button
               type="button"
@@ -832,7 +1055,7 @@ export const AiVaultWorkspaceTree: React.FC<
                 <Hash className="w-3 h-3" />
                 <span>Topics</span>
               </span>
-              {sectionsCollapsed.topics ? (
+              {!normalizedSearch && sectionsCollapsed.topics ? (
                 <ChevronRight
                   className="w-3 h-3"
                   style={{ color: "var(--text-muted)" }}
@@ -845,9 +1068,9 @@ export const AiVaultWorkspaceTree: React.FC<
               )}
             </button>
 
-            {!sectionsCollapsed.topics && (
+            {(!sectionsCollapsed.topics || Boolean(normalizedSearch)) && (
               <div className="space-y-0.5">
-                {topicGroups.map((t) => {
+                {filteredTopicGroups.map((t) => {
                   const s: AiVaultScope = { kind: "topic", topic: t.topic };
                   const active =
                     isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);
@@ -913,7 +1136,7 @@ export const AiVaultWorkspaceTree: React.FC<
         )}
 
         {/* Tags */}
-        {tagGroups.length > 0 && (
+        {filteredTagGroups.length > 0 && (
           <div className="space-y-1">
             <button
               type="button"
@@ -932,7 +1155,7 @@ export const AiVaultWorkspaceTree: React.FC<
                 <Tag className="w-3 h-3" />
                 <span>Tags</span>
               </span>
-              {sectionsCollapsed.tags ? (
+              {!normalizedSearch && sectionsCollapsed.tags ? (
                 <ChevronRight
                   className="w-3 h-3"
                   style={{ color: "var(--text-muted)" }}
@@ -945,9 +1168,9 @@ export const AiVaultWorkspaceTree: React.FC<
               )}
             </button>
 
-            {!sectionsCollapsed.tags && (
+            {(!sectionsCollapsed.tags || Boolean(normalizedSearch)) && (
               <div className="space-y-0.5">
-                {tagGroups.map((t) => {
+                {filteredTagGroups.map((t) => {
                   const s: AiVaultScope = { kind: "tag", tag: t.tag };
                   const active =
                     isScopeActiveOnCanvas && isSameAiVaultScope(scope, s);

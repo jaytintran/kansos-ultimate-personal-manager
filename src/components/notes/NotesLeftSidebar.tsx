@@ -1277,7 +1277,7 @@ const NotesWorkspaceTreeBody: React.FC<
       <div
         onScroll={clearHoverPeek}
         className={`flex-1 min-h-0 overflow-y-auto ${
-          isTab ? "px-3.5 py-3.5 space-y-4" : "px-2 py-2.5 space-y-3"
+          isTab ? "px-3.5 py-3.5 pb-6 space-y-4" : "px-2 py-2.5 space-y-3"
         }`}
       >
           <>

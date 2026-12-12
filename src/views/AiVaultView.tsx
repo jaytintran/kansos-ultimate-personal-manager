@@ -3882,6 +3882,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         onReorderFolder={reorderAiChatFolders}
         onMoveChatToFolder={handleMoveChatsToFolder}
         onOpenContextMenu={onOpenContextMenu}
+        onOpenChat={(chatId, opts) => openChatTab(chatId, opts)}
         onNewChat={() => void handleCreateBlankChat()}
         onOpenImport={() => openImportModal({ mode: "paste" })}
         onOpenDisplaySettings={() => setGlobalDisplayOpen(true)}
@@ -6258,6 +6259,10 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
           onReorderFolder={reorderAiChatFolders}
           onMoveChatToFolder={handleMoveChatsToFolder}
           onOpenContextMenu={onOpenContextMenu}
+          onOpenChat={(chatId, opts) => {
+            setMobileTreeDrawerOpen(false);
+            openChatTab(chatId, opts);
+          }}
           onNewChat={() => {
             setMobileTreeDrawerOpen(false);
             void handleCreateBlankChat();

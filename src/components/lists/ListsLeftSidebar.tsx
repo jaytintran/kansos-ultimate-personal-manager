@@ -636,7 +636,7 @@ export const ListsWorkspaceTree: React.FC<
     .filter(Boolean);
 
   return (
-    <>
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       {/* Find List Search Box */}
       <div className={isTab ? "px-4 pt-3 pb-1 shrink-0" : "px-2.5 pt-2.5 pb-1 shrink-0"}>
         <div
@@ -659,7 +659,7 @@ export const ListsWorkspaceTree: React.FC<
             placeholder="Find list..."
             aria-label="Filter lists in workspace"
             className={`flex-1 min-w-0 bg-transparent outline-none placeholder:opacity-60 ${
-              isTab ? "text-[13px]" : "text-xs"
+              isTab ? "text-base sm:text-[13px]" : "text-xs"
             }`}
             style={{ color: "var(--text-primary)" }}
           />
@@ -680,7 +680,7 @@ export const ListsWorkspaceTree: React.FC<
       {/* Scrollable Sections */}
       <div
         className={`flex-1 min-h-0 overflow-y-auto ${
-          isTab ? "px-3.5 py-3.5 space-y-4" : "px-2 py-2.5 space-y-3"
+          isTab ? "px-3.5 py-3.5 pb-6 space-y-4" : "px-2 py-2.5 space-y-3"
         }`}
       >
         {/* Section 1: Cross-List Smart Views */}
@@ -1076,7 +1076,7 @@ export const ListsWorkspaceTree: React.FC<
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 };
 
