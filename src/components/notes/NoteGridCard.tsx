@@ -45,6 +45,7 @@ export interface NoteGridCardProps {
   onDragLeaveNote: (noteId: string, e: React.DragEvent<HTMLElement>) => void;
   onDropNote: (noteId: string, e: React.DragEvent<HTMLElement>) => void;
   onClickNote: (noteId: string, e: React.MouseEvent) => void;
+  onAuxClickNote?: (noteId: string, e: React.MouseEvent) => void;
   onDoubleClickNote: (noteId: string, e: React.MouseEvent) => void;
   onContextMenuNote: (note: Entry, e: React.MouseEvent) => void;
   onLongPressNote?: (note: Entry) => void;
@@ -91,6 +92,7 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
     onDragLeaveNote,
     onDropNote,
     onClickNote,
+    onAuxClickNote,
     onDoubleClickNote,
     onContextMenuNote,
     onLongPressNote,
@@ -208,6 +210,13 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
             return;
           }
           onClickNote(note.id, e);
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1 && onAuxClickNote) {
+            e.preventDefault();
+            e.stopPropagation();
+            onAuxClickNote(note.id, e);
+          }
         }}
         onDoubleClick={(e) => onDoubleClickNote(note.id, e)}
         onContextMenu={(e) => {

@@ -61,6 +61,13 @@ import {
   WorkspaceProvider,
 } from "./context/WorkspaceContext";
 import {
+  isWorkspaceTabView,
+  useWorkspaceTabs,
+  WorkspaceTabsProvider,
+} from "./contexts/WorkspaceTabsContext";
+import { WorkspaceTabViewport } from "./components/workspace/WorkspaceTabViewport";
+import type { WorkspaceTabView } from "./types/workspaceTabs";
+import {
   emitDomainJump,
   type CrossViewBacklink,
 } from "./lib/crossViewBacklinks";
@@ -343,7 +350,10 @@ const KansoShell: React.FC = () => {
   activeViewRef.current = activeView;
   const viewHistoryRef = useRef<ViewId[]>([]);
 
-  // Track whether Library, Streamer, and Audio have ever been opened, so we can keep them mounted -> audio keeps running | book tabs persist
+  // Track whether Tabbed Workspace (Notes/Lists/AI Vault), Library, Streamer, and Audio have ever been opened
+  const [hasVisitedTabbedWorkspace, setHasVisitedTabbedWorkspace] = useState(
+    isWorkspaceTabView(initialView),
+  );
   const [hasVisitedStreamer, setHasVisitedStreamer] = useState(
     initialView === "streamer",
   );
@@ -353,6 +363,31 @@ const KansoShell: React.FC = () => {
   const [hasVisitedAudio, setHasVisitedAudio] = useState(
     initialView === "audio",
   );
+  const workspaceTabs = useWorkspaceTabs();
+  const workspaceTabsRef = useRef(workspaceTabs);
+  workspaceTabsRef.current = workspaceTabs;
+
+  // Capture modifier / middle-click intent globally so deeply nested cross-view links honor Cmd/Ctrl+Click & middle-click
+  const lastModifierJumpRef = useRef<{ newTab: boolean; ts: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    const capture = (e: MouseEvent | PointerEvent) => {
+      const wantsNewTab = Boolean(
+        e.metaKey || e.ctrlKey || ("button" in e && e.button === 1),
+      );
+      lastModifierJumpRef.current = {
+        newTab: wantsNewTab,
+        ts: performance.now(),
+      };
+    };
+    window.addEventListener("pointerdown", capture, true);
+    window.addEventListener("auxclick", capture, true);
+    return () => {
+      window.removeEventListener("pointerdown", capture, true);
+      window.removeEventListener("auxclick", capture, true);
+    };
+  }, []);
 
   const [streamerPlayback, setStreamerPlayback] =
     useState<StreamerPlaybackSummary>({
@@ -542,6 +577,9 @@ const KansoShell: React.FC = () => {
 
   const activateViewDirect = useCallback((view: ViewId) => {
     preloadView(view);
+    if (isWorkspaceTabView(view)) {
+      setHasVisitedTabbedWorkspace(true);
+    }
     if (view === "streamer") {
       setHasVisitedStreamer(true);
     }
@@ -557,6 +595,14 @@ const KansoShell: React.FC = () => {
     setActiveView(view);
   }, []);
 
+  const syncShellViewFromTabs = useCallback(
+    (view: ViewId) => {
+      if (activeViewRef.current === view) return;
+      activateViewDirect(view);
+    },
+    [activateViewDirect],
+  );
+
   const navigateToView = useCallback(
     (view: ViewId) => {
       const current = activeViewRef.current;
@@ -568,6 +614,11 @@ const KansoShell: React.FC = () => {
             stack.splice(0, stack.length - 25);
           }
         }
+      }
+      if (isWorkspaceTabView(view)) {
+        const wt = workspaceTabsRef.current;
+        const viewActiveTab = wt.getActiveTabForView(view);
+        wt.activateTab(viewActiveTab.id);
       }
       activateViewDirect(view);
     },
@@ -726,7 +777,7 @@ const KansoShell: React.FC = () => {
   );
 
   const handleJumpToNote = useCallback(
-    (noteId: string) => {
+    (noteId: string, opts?: { newTab?: boolean }) => {
       const targetNote = workspace.entries.find(
         (e) => e.id === noteId && e.type === "note",
       );
@@ -734,54 +785,273 @@ const KansoShell: React.FC = () => {
         pushToast("This note is no longer in Notes", "error");
         return;
       }
+      const modClick =
+        Boolean(opts?.newTab) ||
+        Boolean(
+          lastModifierJumpRef.current &&
+            lastModifierJumpRef.current.newTab &&
+            performance.now() - lastModifierJumpRef.current.ts < 450,
+        );
+      const wt = workspaceTabsRef.current;
+      const targetTab = wt.getActiveTabForView("notes");
+      const targetNotebookName = targetNote.notebookId
+        ? (workspace.noteNotebooks ?? [])
+            .find((nb) => nb.id === targetNote.notebookId)
+            ?.name?.trim()
+        : null;
+      const scopeKey = targetNote.notebookId
+        ? `notebook:${targetNote.notebookId}`
+        : targetNote.archived
+          ? "smart:archive"
+          : "smart:all";
+      const scopeTitle =
+        targetNotebookName ||
+        (targetNote.archived ? "Archived Notes" : "All Notes");
+
+      if (modClick) {
+        wt.openNewTab({
+          view: "notes",
+          entityId: targetNote.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "notes" },
+          isHomePicker: false,
+          activate: false,
+          afterTabId: targetTab.id,
+          initialViewState: {
+            notes: {
+              scope: targetNote.notebookId
+                ? { kind: "notebook", notebookId: targetNote.notebookId }
+                : targetNote.archived
+                  ? { kind: "archive" }
+                  : { kind: "all" },
+              openTabIds: [targetNote.id],
+              activeTabId: targetNote.id,
+            },
+          },
+        });
+        pushToast("Opened in new tab", "neutral");
+        return;
+      }
+
       setDetailTarget(null);
       setMoreSheetOpen(false);
-      setActiveView("notes");
-      noteJumpNonceRef.current += 1;
-      setNoteJumpRequest({
-        noteId: targetNote.id,
-        nonce: noteJumpNonceRef.current,
-      });
+      setHasVisitedTabbedWorkspace(true);
+
+      if (
+        targetTab.isPinned &&
+        (targetTab.isHomePicker || targetTab.entityId !== targetNote.id)
+      ) {
+        const created = wt.openNewTab({
+          view: "notes",
+          entityId: targetNote.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "notes" },
+          isHomePicker: false,
+          activate: true,
+          afterTabId: targetTab.id,
+        });
+        wt.issueJumpRequest(created.id, "notes", targetNote.id, { scopeKey });
+      } else {
+        wt.navigateTab(targetTab.id, {
+          view: "notes",
+          entityId: targetNote.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "notes" },
+          isHomePicker: false,
+        });
+        wt.activateTab(targetTab.id);
+        wt.issueJumpRequest(targetTab.id, "notes", targetNote.id, { scopeKey });
+      }
+
+      activateViewDirect("notes");
     },
-    [workspace.entries, pushToast],
+    [workspace.entries, workspace.noteNotebooks, pushToast, activateViewDirect],
   );
 
   const handleJumpToListItem = useCallback(
-    (listItemId: string) => {
+    (listItemId: string, opts?: { newTab?: boolean }) => {
       const targetItem = workspace.listItems.find((i) => i.id === listItemId);
       if (!targetItem) {
         pushToast("This list item is no longer in Lists", "error");
         return;
       }
+      const modClick =
+        Boolean(opts?.newTab) ||
+        Boolean(
+          lastModifierJumpRef.current &&
+            lastModifierJumpRef.current.newTab &&
+            performance.now() - lastModifierJumpRef.current.ts < 450,
+        );
+      const wt = workspaceTabsRef.current;
+      const targetTab = wt.getActiveTabForView("lists");
+      const listTitle = targetItem.listId
+        ? workspace.lists
+            .find((l) => l.id === targetItem.listId)
+            ?.title?.trim()
+        : null;
+      const statusLabelMap: Record<string, string> = {
+        inbox: "Inbox",
+        processing: "In Progress",
+        done: "Completed",
+        evergreen: "Evergreen",
+        "maybe-later": "Maybe Later",
+        dropped: "Dropped",
+      };
+      const scopeKey = targetItem.listId
+        ? `list:${targetItem.listId}`
+        : `smart:${targetItem.status || "inbox"}`;
+      const scopeTitle =
+        listTitle || statusLabelMap[targetItem.status] || "Inbox";
+
+      if (modClick) {
+        wt.openNewTab({
+          view: "lists",
+          entityId: targetItem.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "lists" },
+          isHomePicker: false,
+          activate: false,
+          afterTabId: targetTab.id,
+          initialViewState: {
+            lists: {
+              scope: targetItem.listId
+                ? { kind: "list", listId: targetItem.listId }
+                : { kind: "smart", status: targetItem.status || "inbox" },
+              openTabIds: [targetItem.id],
+              activeTabKey: targetItem.id,
+            },
+          },
+        });
+        pushToast("Opened in new tab", "neutral");
+        return;
+      }
+
       setDetailTarget(null);
       setMoreSheetOpen(false);
-      setActiveView("lists");
-      listItemJumpNonceRef.current += 1;
-      setListItemJumpRequest({
-        listItemId: targetItem.id,
-        nonce: listItemJumpNonceRef.current,
-      });
+      setHasVisitedTabbedWorkspace(true);
+
+      if (
+        targetTab.isPinned &&
+        (targetTab.isHomePicker || targetTab.entityId !== targetItem.id)
+      ) {
+        const created = wt.openNewTab({
+          view: "lists",
+          entityId: targetItem.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "lists" },
+          isHomePicker: false,
+          activate: true,
+          afterTabId: targetTab.id,
+        });
+        wt.issueJumpRequest(created.id, "lists", targetItem.id, { scopeKey });
+      } else {
+        wt.navigateTab(targetTab.id, {
+          view: "lists",
+          entityId: targetItem.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "lists" },
+          isHomePicker: false,
+        });
+        wt.activateTab(targetTab.id);
+        wt.issueJumpRequest(targetTab.id, "lists", targetItem.id, { scopeKey });
+      }
+
+      activateViewDirect("lists");
     },
-    [workspace.listItems, pushToast],
+    [workspace.listItems, workspace.lists, pushToast, activateViewDirect],
   );
 
   const handleJumpToAiChat = useCallback(
-    (chatId: string) => {
+    (chatId: string, opts?: { newTab?: boolean }) => {
       const target = (workspace.aiChats ?? []).find((c) => c.id === chatId);
       if (!target) {
         pushToast("This AI chat is no longer in AI Vault", "error");
         return;
       }
+      const modClick =
+        Boolean(opts?.newTab) ||
+        Boolean(
+          lastModifierJumpRef.current &&
+            lastModifierJumpRef.current.newTab &&
+            performance.now() - lastModifierJumpRef.current.ts < 450,
+        );
+      const wt = workspaceTabsRef.current;
+      const targetTab = wt.getActiveTabForView("ai-vault");
+      const folderName = target.folderId
+        ? (workspace.aiChatFolders ?? [])
+            .find((f) => f.id === target.folderId)
+            ?.name?.trim()
+        : null;
+      const scopeKey = target.folderId
+        ? `ai:folder:${target.folderId}`
+        : "ai:all";
+      const scopeTitle = folderName || "All AI Chats";
+
+      if (modClick) {
+        wt.openNewTab({
+          view: "ai-vault",
+          entityId: target.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "ai-vault" },
+          isHomePicker: false,
+          activate: false,
+          afterTabId: targetTab.id,
+          initialViewState: {
+            aiVault: {
+              scope: target.folderId
+                ? { kind: "folder", folderId: target.folderId }
+                : { kind: "all" },
+              openTabIds: [target.id],
+              activeTabKey: target.id,
+            },
+          },
+        });
+        pushToast("Opened in new tab", "neutral");
+        return;
+      }
+
       setDetailTarget(null);
       setMoreSheetOpen(false);
-      setActiveView("ai-vault");
-      aiVaultJumpNonceRef.current += 1;
-      setAiVaultJumpRequest({
-        chatId: target.id,
-        nonce: aiVaultJumpNonceRef.current,
-      });
+      setHasVisitedTabbedWorkspace(true);
+
+      if (
+        targetTab.isPinned &&
+        (targetTab.isHomePicker || targetTab.entityId !== target.id)
+      ) {
+        const created = wt.openNewTab({
+          view: "ai-vault",
+          entityId: target.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "ai-vault" },
+          isHomePicker: false,
+          activate: true,
+          afterTabId: targetTab.id,
+        });
+        wt.issueJumpRequest(created.id, "ai-vault", target.id, { scopeKey });
+      } else {
+        wt.navigateTab(targetTab.id, {
+          view: "ai-vault",
+          entityId: target.id,
+          scopeKey,
+          title: scopeTitle,
+          icon: { kind: "view", view: "ai-vault" },
+          isHomePicker: false,
+        });
+        wt.activateTab(targetTab.id);
+        wt.issueJumpRequest(targetTab.id, "ai-vault", target.id, { scopeKey });
+      }
+
+      activateViewDirect("ai-vault");
     },
-    [workspace.aiChats, pushToast],
+    [workspace.aiChats, workspace.aiChatFolders, pushToast, activateViewDirect],
   );
 
   const handleOpenDetail = useCallback(
@@ -2423,46 +2693,10 @@ const KansoShell: React.FC = () => {
                 onOpenContextMenu={handleOpenContextMenu}
               />
             )}
-            {activeView === "notes" && (
-              <NotesView
-                onOpenContextMenu={handleOpenContextMenu}
-                onJumpToBookLocation={handleJumpToBookLocation}
-                onJumpToListItem={handleJumpToListItem}
-                onJumpToAiChat={handleJumpToAiChat}
-                onJumpToCrossViewBacklink={handleJumpToCrossViewBacklink}
-                noteJumpRequest={noteJumpRequest}
-                onOpenTimestamps={handleOpenTimestamps}
-                openTabHandlerRef={notesOpenTabHandlerRef}
-                selectNoteHandlerRef={notesSelectNoteHandlerRef}
-                isSelectedNoteRef={notesIsSelectedRef}
-                moveNoteHandlerRef={notesMoveNoteHandlerRef}
-              />
-            )}
-            {activeView === "ai-vault" && (
-              <AiVaultView
-                onOpenContextMenu={handleOpenContextMenu}
-                contextHandlersRef={aiVaultContextHandlersRef}
-                onJumpToNote={handleJumpToNote}
-                onJumpToBookLocation={handleJumpToBookLocation}
-                aiVaultJumpRequest={aiVaultJumpRequest}
-              />
-            )}
             {activeView === "events" && (
               <EventsView
                 onOpenDetail={handleOpenDetail}
                 onOpenContextMenu={handleOpenContextMenu}
-              />
-            )}
-            {activeView === "lists" && (
-              <ListsView
-                onOpenDetail={handleOpenDetail}
-                onOpenContextMenu={handleOpenContextMenu}
-                onJumpToBookLocation={handleJumpToBookLocation}
-                onJumpToNote={handleJumpToNote}
-                listItemJumpRequest={listItemJumpRequest}
-                selectItemHandlerRef={listsSelectItemHandlerRef}
-                isSelectedItemRef={listsIsSelectedRef}
-                openTabHandlerRef={listsOpenTabHandlerRef}
               />
             )}
             {activeView === "dossier" && <DossierView />}
@@ -2471,6 +2705,34 @@ const KansoShell: React.FC = () => {
             {activeView === "languages" && <LanguagesView />}
           </Suspense>
         </ViewErrorBoundary>
+        {hasVisitedTabbedWorkspace && (
+          <ViewErrorBoundary viewKey="workspace-tabs">
+            <WorkspaceTabViewport
+              shellActiveView={activeView}
+              isTabbedViewVisible={isWorkspaceTabView(activeView)}
+              onSyncShellView={syncShellViewFromTabs}
+              onOpenDetail={handleOpenDetail}
+              onOpenContextMenu={handleOpenContextMenu}
+              onJumpToBookLocation={handleJumpToBookLocation}
+              onJumpToNote={handleJumpToNote}
+              onJumpToListItem={handleJumpToListItem}
+              onJumpToAiChat={handleJumpToAiChat}
+              onJumpToCrossViewBacklink={handleJumpToCrossViewBacklink}
+              onOpenTimestamps={handleOpenTimestamps}
+              noteJumpRequest={noteJumpRequest}
+              listItemJumpRequest={listItemJumpRequest}
+              aiVaultJumpRequest={aiVaultJumpRequest}
+              notesOpenTabHandlerRef={notesOpenTabHandlerRef}
+              notesSelectNoteHandlerRef={notesSelectNoteHandlerRef}
+              notesIsSelectedRef={notesIsSelectedRef}
+              notesMoveNoteHandlerRef={notesMoveNoteHandlerRef}
+              listsOpenTabHandlerRef={listsOpenTabHandlerRef}
+              listsSelectItemHandlerRef={listsSelectItemHandlerRef}
+              listsIsSelectedRef={listsIsSelectedRef}
+              aiVaultContextHandlersRef={aiVaultContextHandlersRef}
+            />
+          </ViewErrorBoundary>
+        )}
         {hasVisitedLibrary && !navConfig.hiddenSet.has("library") && (
           <div
             className={
@@ -4361,12 +4623,37 @@ const ToastViewport: React.FC = () => {
   );
 };
 
+function KansoTabsBridge() {
+  const { workspace } = useWorkspace();
+  const initialTabView = useMemo<WorkspaceTabView>(() => {
+    try {
+      const saved = localStorage.getItem(LAST_ACTIVE_VIEW_KEY);
+      if (saved && isWorkspaceTabView(saved)) return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    if (
+      workspace.settings.defaultView &&
+      isWorkspaceTabView(workspace.settings.defaultView)
+    ) {
+      return workspace.settings.defaultView;
+    }
+    return "notes";
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <WorkspaceTabsProvider defaultView={initialTabView}>
+      <KansoShell />
+    </WorkspaceTabsProvider>
+  );
+}
+
 export default function App() {
   return (
     <WorkspaceProvider>
       <BookSyncProvider>
         <AudioSyncProvider>
-          <KansoShell />
+          <KansoTabsBridge />
         </AudioSyncProvider>
       </BookSyncProvider>
     </WorkspaceProvider>

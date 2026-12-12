@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -95,6 +95,7 @@ import {
 import { NotePageIcon, SHARED_ICON_CATALOG } from "../components/IconLibrary";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import { addDaysToKey, getTodayKey, toLocalDateKey } from "../utils/date";
+import type { ViewTabSessionBridge } from "../types/workspaceTabs";
 
 const AI_VAULT_PREFS_KEY = "kanso_ai_vault_prefs_v1";
 const CHAT_DRAG_MIME = "application/x-kanso-ai-chat-id";
@@ -289,6 +290,46 @@ function getScopeLabel(scope: AiVaultScope, folders: AiChatFolder[]): string {
   }
 }
 
+function serializeAiVaultScopeKey(scope: AiVaultScope): string {
+  return `ai:${serializeAiVaultScope(scope)}`;
+}
+
+function parseAiVaultScopeKey(
+  raw: string | null | undefined,
+): AiVaultScope | null {
+  if (!raw || !raw.startsWith("ai:")) return null;
+  const body = raw.slice("ai:".length);
+  if (body === "all") return { kind: "all" };
+  if (body === "favorites") return { kind: "favorites" };
+  if (body === "unfiled") return { kind: "unfiled" };
+  if (body.startsWith("folder:")) {
+    const folderId = body.slice("folder:".length);
+    return folderId ? { kind: "folder", folderId } : null;
+  }
+  if (body.startsWith("model:")) {
+    const rest = body.slice("model:".length);
+    const sepIdx = rest.indexOf("::");
+    if (sepIdx >= 0) {
+      const platform = rest.slice(0, sepIdx) as AiVaultScope & {
+        kind: "model";
+      } extends { platform: infer P }
+        ? P
+        : never;
+      const modelName = rest.slice(sepIdx + 2);
+      return modelName ? { kind: "model", platform, modelName } : null;
+    }
+  }
+  if (body.startsWith("topic:")) {
+    const topic = body.slice("topic:".length);
+    return topic ? { kind: "topic", topic } : null;
+  }
+  if (body.startsWith("tag:")) {
+    const tag = body.slice("tag:".length);
+    return tag ? { kind: "tag", tag } : null;
+  }
+  return null;
+}
+
 function extractSearchSnippet(
   body: AiChatBodyRecord | undefined,
   query: string,
@@ -354,6 +395,7 @@ interface AiVaultViewProps {
   aiVaultJumpRequest?: AiVaultJumpRequest | null;
   onOpenContextMenu: (record: ContextMenuRecord, e: React.MouseEvent) => void;
   contextHandlersRef?: React.MutableRefObject<AiVaultContextHandlers | null>;
+  tabSession?: ViewTabSessionBridge;
 }
 
 export const AiVaultView: React.FC<AiVaultViewProps> = ({
@@ -362,6 +404,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   aiVaultJumpRequest,
   onOpenContextMenu,
   contextHandlersRef,
+  tabSession,
 }) => {
   const {
     workspace,
@@ -391,7 +434,41 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   );
   const allBooks = useMemo(() => workspace.books || [], [workspace.books]);
 
-  const [prefs, setPrefs] = useState<AiVaultPrefs>(loadPrefs);
+  const isTabActive = tabSession ? tabSession.isActive : true;
+  const tabSessionRef = useRef(tabSession);
+  tabSessionRef.current = tabSession;
+  const initialTabAiState = tabSession?.initialViewState?.aiVault;
+
+  const [prefs, setPrefs] = useState<AiVaultPrefs>(() => {
+    const base = loadPrefs();
+    if (!initialTabAiState) return base;
+    return {
+      ...base,
+      pinnedScopeKeys: Array.isArray(initialTabAiState.pinnedScopeKeys)
+        ? initialTabAiState.pinnedScopeKeys
+        : base.pinnedScopeKeys,
+      openTabIds: Array.isArray(initialTabAiState.openTabIds)
+        ? initialTabAiState.openTabIds
+        : base.openTabIds,
+      activeTabKey:
+        initialTabAiState.activeTabKey !== undefined
+          ? initialTabAiState.activeTabKey
+          : base.activeTabKey,
+      previewTabKey:
+        initialTabAiState.previewTabKey !== undefined
+          ? initialTabAiState.previewTabKey
+          : base.previewTabKey,
+      previewAnchorKey:
+        initialTabAiState.previewAnchorKey !== undefined
+          ? initialTabAiState.previewAnchorKey
+          : base.previewAnchorKey,
+      splitChatId:
+        initialTabAiState.splitChatId !== undefined
+          ? initialTabAiState.splitChatId
+          : base.splitChatId,
+      expandedFolders: initialTabAiState.expandedFolders ?? base.expandedFolders,
+    };
+  });
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
@@ -401,14 +478,35 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   );
   const isDesktopViewportRef = useRef(isDesktopViewport);
   isDesktopViewportRef.current = isDesktopViewport;
-  const [scope, setScope] = useState<AiVaultScope>({ kind: "all" });
+  const [scope, setScope] = useState<AiVaultScope>(() => {
+    const s = initialTabAiState?.scope;
+    if (s && typeof s.kind === "string") {
+      return s as AiVaultScope;
+    }
+    return { kind: "all" };
+  });
   const [isWorkspaceTab, setIsWorkspaceTab] = useState(false);
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchScope, setSearchScope] = useState<AiVaultSearchScope>("all");
-  const [platformFilter, setPlatformFilter] = useState<AiPlatform | "all">("all");
-  const [onlyWithCode, setOnlyWithCode] = useState(false);
-  const [onlyAnnotated, setOnlyAnnotated] = useState(false);
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
+  const mainScrollTopRef = useRef<number>(
+    initialTabAiState?.mainScrollTop ?? 0,
+  );
+
+  const [searchQuery, setSearchQuery] = useState(
+    () => initialTabAiState?.searchQuery ?? "",
+  );
+  const [searchScope, setSearchScope] = useState<AiVaultSearchScope>(
+    () => (initialTabAiState?.searchScope as AiVaultSearchScope) ?? "all",
+  );
+  const [platformFilter, setPlatformFilter] = useState<AiPlatform | "all">(
+    () => (initialTabAiState?.platformFilter as AiPlatform | "all") ?? "all",
+  );
+  const [onlyWithCode, setOnlyWithCode] = useState(
+    () => Boolean(initialTabAiState?.onlyWithCode),
+  );
+  const [onlyAnnotated, setOnlyAnnotated] = useState(
+    () => Boolean(initialTabAiState?.onlyAnnotated),
+  );
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [displayPopoverOpen, setDisplayPopoverOpen] = useState(false);
   const filterPopoverRef = useRef<HTMLDivElement | null>(null);
@@ -456,7 +554,9 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   );
 
   // Split preview selection
-  const [previewChatId, setPreviewChatId] = useState<string | null>(null);
+  const [previewChatId, setPreviewChatId] = useState<string | null>(
+    () => initialTabAiState?.previewChatId ?? null,
+  );
   const [previewBody, setPreviewBody] = useState<AiChatBodyRecord | null>(null);
 
   const turnHandlersRef = useRef<Partial<AiVaultContextHandlers> | null>(null);
@@ -491,16 +591,68 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
       setPrefs((prev) => {
         const next =
           typeof patch === "function" ? patch(prev) : { ...prev, ...patch };
-        try {
-          localStorage.setItem(AI_VAULT_PREFS_KEY, JSON.stringify(next));
-        } catch {
-          // ignore storage quota errors
+        if (!tabSessionRef.current) {
+          try {
+            localStorage.setItem(AI_VAULT_PREFS_KEY, JSON.stringify(next));
+          } catch {
+            // ignore storage quota errors
+          }
         }
         return next;
       });
     },
     [],
   );
+
+  useEffect(() => {
+    if (!tabSessionRef.current) return;
+    tabSessionRef.current.onSyncViewState({
+      aiVault: {
+        scope,
+        searchQuery,
+        searchScope,
+        platformFilter,
+        onlyWithCode,
+        onlyAnnotated,
+        pinnedScopeKeys: prefs.pinnedScopeKeys,
+        openTabIds: prefs.openTabIds,
+        activeTabKey: prefs.activeTabKey,
+        previewTabKey: prefs.previewTabKey,
+        previewAnchorKey: prefs.previewAnchorKey,
+        splitChatId: prefs.splitChatId,
+        expandedFolders: prefs.expandedFolders,
+        previewChatId,
+        mainScrollTop: mainScrollTopRef.current,
+      },
+    });
+  }, [
+    scope,
+    searchQuery,
+    searchScope,
+    platformFilter,
+    onlyWithCode,
+    onlyAnnotated,
+    prefs.pinnedScopeKeys,
+    prefs.openTabIds,
+    prefs.activeTabKey,
+    prefs.previewTabKey,
+    prefs.previewAnchorKey,
+    prefs.splitChatId,
+    prefs.expandedFolders,
+    previewChatId,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!isTabActive) return;
+    const saved = mainScrollTopRef.current;
+    if (saved <= 0) return;
+    const raf = requestAnimationFrame(() => {
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = saved;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isTabActive]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -758,6 +910,38 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     return scope;
   }, [pinnedTabScope, folderById, scope]);
 
+  const currentScopeKey = serializeAiVaultScopeKey(displayScope);
+  const currentScopeTitle = useMemo(
+    () => getScopeLabel(displayScope, folders),
+    [displayScope, folders],
+  );
+
+  const lastReportedScopeKeyRef = useRef<string | null>(null);
+  const suppressNextTabReportRef = useRef(false);
+  const hasReportedInitialTabRef = useRef(false);
+  useEffect(() => {
+    const session = tabSessionRef.current;
+    if (!session) return;
+    const scopeChanged =
+      lastReportedScopeKeyRef.current !== null &&
+      lastReportedScopeKeyRef.current !== currentScopeKey;
+    const shouldPush =
+      hasReportedInitialTabRef.current &&
+      !suppressNextTabReportRef.current &&
+      scopeChanged;
+    hasReportedInitialTabRef.current = true;
+    suppressNextTabReportRef.current = false;
+    lastReportedScopeKeyRef.current = currentScopeKey;
+
+    session.onReportActiveEntity({
+      entityId: activeChat?.id ?? null,
+      scopeKey: currentScopeKey,
+      title: currentScopeTitle,
+      icon: { kind: "view", view: "ai-vault" },
+      pushHistory: shouldPush,
+    });
+  }, [currentScopeKey, currentScopeTitle, activeChat?.id]);
+
   // Navigation history (Back / Forward)
   const [navHistory, setNavHistory] = useState<NavSnapshot[]>(() => [
     {
@@ -885,6 +1069,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
   // Global Ctrl+K / Cmd+K Quick Switcher shortcut
   useEffect(() => {
+    if (!isTabActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -893,7 +1078,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [isTabActive]);
 
   const resolvePreviewAnchorFromPrefs = useCallback(
     (prev: AiVaultPrefs): string | null => {
@@ -984,9 +1169,34 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   }, [promoteAiPreviewTab]);
 
   const openChatTab = useCallback(
-    (chatId: string, options?: { activate?: boolean; preview?: boolean }) => {
-      if (!chatById.has(chatId)) return;
+    (
+      chatId: string,
+      options?: { activate?: boolean; preview?: boolean; fromExternalJump?: boolean },
+    ) => {
+      const targetChat = chatById.get(chatId);
+      if (!targetChat) return;
       const shouldActivate = options?.activate !== false;
+
+      const session = tabSessionRef.current;
+      if (
+        session &&
+        !options?.fromExternalJump &&
+        (!shouldActivate || session.isPinned)
+      ) {
+        const targetScope: AiVaultScope = targetChat.folderId
+          ? { kind: "folder", folderId: targetChat.folderId }
+          : { kind: "all" };
+        const intercepted = session.onInterceptOpenLink({
+          view: "ai-vault",
+          entityId: chatId,
+          scopeKey: serializeAiVaultScopeKey(targetScope),
+          title: getScopeLabel(targetScope, folders),
+          icon: { kind: "view", view: "ai-vault" },
+          newTab: !shouldActivate,
+          activate: shouldActivate,
+        });
+        if (intercepted) return;
+      }
       updatePrefs((prev) => {
         // Background Ctrl+Click: open/keep permanent without activating or disturbing preview tab
         if (!shouldActivate) {
@@ -1051,7 +1261,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
         pushToast("Opened in background tab", "neutral");
       }
     },
-    [chatById, updatePrefs, resolvePreviewAnchorFromPrefs, pushToast],
+    [chatById, folders, updatePrefs, resolvePreviewAnchorFromPrefs, pushToast],
   );
 
   const handlePinScopeTab = useCallback(
@@ -1111,51 +1321,51 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     [handlePinScopeTab, updatePrefs, resolvePreviewAnchorFromPrefs],
   );
 
-  useBackHandler(filterPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && filterPopoverOpen, BACK_PRIORITY.POPOVER, () => {
     setFilterPopoverOpen(false);
   });
-  useBackHandler(displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && displayPopoverOpen, BACK_PRIORITY.POPOVER, () => {
     setDisplayPopoverOpen(false);
   });
-  useBackHandler(Boolean(mobileActionChat), BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && Boolean(mobileActionChat), BACK_PRIORITY.POPOVER, () => {
     setMobileActionChat(null);
   });
-  useBackHandler(Boolean(moveModalChatIds), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && Boolean(moveModalChatIds), BACK_PRIORITY.MODAL, () => {
     setMoveModalChatIds(null);
   });
-  useBackHandler(globalDisplayOpen, BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && globalDisplayOpen, BACK_PRIORITY.MODAL, () => {
     setGlobalDisplayOpen(false);
   });
-  useBackHandler(Boolean(confirmDelete), BACK_PRIORITY.CONFIRM, () => {
+  useBackHandler(isTabActive && Boolean(confirmDelete), BACK_PRIORITY.CONFIRM, () => {
     setConfirmDelete(null);
   });
-  useBackHandler(importModalState.open, BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && importModalState.open, BACK_PRIORITY.MODAL, () => {
     setImportModalState({ open: false });
   });
-  useBackHandler(Boolean(reimportChat), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && Boolean(reimportChat), BACK_PRIORITY.MODAL, () => {
     setReimportChat(null);
   });
-  useBackHandler(Boolean(appendChat), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && Boolean(appendChat), BACK_PRIORITY.MODAL, () => {
     setAppendChat(null);
   });
-  useBackHandler(Boolean(folderModal), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && Boolean(folderModal), BACK_PRIORITY.MODAL, () => {
     setFolderModal(null);
   });
-  useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
     setQuickSwitcherOpen(false);
   });
-  useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
+  useBackHandler(isTabActive && selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
     setSelectionMode(false);
     setSelectedIds(new Set());
   });
-  useBackHandler(isWorkspaceTab, BACK_PRIORITY.SUBSCREEN, () => {
+  useBackHandler(isTabActive && isWorkspaceTab, BACK_PRIORITY.SUBSCREEN, () => {
     setIsWorkspaceTab(false);
   });
-  useBackHandler(Boolean(activeChat), BACK_PRIORITY.SUBSCREEN, () => {
+  useBackHandler(isTabActive && Boolean(activeChat), BACK_PRIORITY.SUBSCREEN, () => {
     updatePrefs({ activeTabKey: null });
   });
   useBackHandler(
-    !activeChat && (canGoBack || scope.kind !== "all"),
+    isTabActive && !activeChat && (canGoBack || scope.kind !== "all"),
     BACK_PRIORITY.SUBSCREEN,
     () => {
       if (canGoBack) {
@@ -1296,9 +1506,41 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     }
   }, [aiVaultJumpRequest, chatById, openChatTab]);
 
+  const lastConsumedSessionJumpNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    const req = tabSession?.externalJumpRequest;
+    if (!req || req.view !== "ai-vault") return;
+    if (lastConsumedSessionJumpNonceRef.current === req.nonce) return;
+    lastConsumedSessionJumpNonceRef.current = req.nonce;
+
+    suppressNextTabReportRef.current = true;
+    if (req.returnToRoot) {
+      updatePrefs({ activeTabKey: null, splitChatId: null });
+      setIsWorkspaceTab(false);
+      return;
+    }
+
+    const parsedScope = parseAiVaultScopeKey(req.scopeKey);
+    if (parsedScope) {
+      setScope(parsedScope);
+      setIsWorkspaceTab(false);
+    }
+
+    if (req.entityId && chatById.has(req.entityId)) {
+      openChatTab(req.entityId, {
+        activate: true,
+        preview: false,
+        fromExternalJump: true,
+      });
+    } else {
+      updatePrefs({ activeTabKey: null });
+    }
+  }, [tabSession?.externalJumpRequest, chatById, openChatTab, updatePrefs]);
+
   // Global Cmd/Ctrl+V clipboard paste on AI Vault Home -> open importer pre-populated
   useEffect(() => {
     if (
+      !isTabActive ||
       activeChat ||
       importModalState.open ||
       folderModal ||
@@ -1691,6 +1933,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
   // Keyboard navigation in Quiet Ledger mode
   useEffect(() => {
     if (
+      !isTabActive ||
       activeChat ||
       isWorkspaceTab ||
       prefs.displayMode !== "table" ||
@@ -1740,6 +1983,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    isTabActive,
     activeChat,
     isWorkspaceTab,
     prefs.displayMode,
@@ -2921,6 +3165,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             preview: !(e.ctrlKey || e.metaKey),
           });
         }}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+            e.stopPropagation();
+            openChatTab(chat.id, { activate: false, preview: false });
+          }
+        }}
         onDoubleClick={(e) => {
           if (isMultiSelectActive || e.shiftKey) return;
           e.stopPropagation();
@@ -3276,6 +3527,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
             preview: !(e.ctrlKey || e.metaKey),
           });
         }}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+            e.stopPropagation();
+            openChatTab(chat.id, { activate: false, preview: false });
+          }
+        }}
         onDoubleClick={(e) => {
           if (isMultiSelectActive || e.shiftKey) return;
           e.stopPropagation();
@@ -3436,7 +3694,7 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
 
   return (
     <div
-      className="flex-1 min-h-0 h-full lg:h-dvh flex overflow-hidden"
+      className={`flex-1 min-h-0 h-full ${tabSession ? "" : "lg:h-dvh"} flex overflow-hidden`}
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
       <AiVaultSidebar
@@ -5034,7 +5292,13 @@ export const AiVaultView: React.FC<AiVaultViewProps> = ({
                 )}
               </div>
             ) : (
-              <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 space-y-5">
+              <div
+                ref={mainScrollRef}
+                onScroll={(e) => {
+                  mainScrollTopRef.current = e.currentTarget.scrollTop;
+                }}
+                className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 space-y-5"
+              >
                 {/* Quick Drop / Paste Strip */}
                 <div
                   className="rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"

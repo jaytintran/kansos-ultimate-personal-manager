@@ -89,6 +89,7 @@ export interface NoteListRowProps {
   onDragLeaveNote: (noteId: string, e: React.DragEvent<HTMLDivElement>) => void;
   onDropRow: (noteId: string, e: React.DragEvent<HTMLDivElement>) => void;
   onClickNote: (noteId: string, e: React.MouseEvent) => void;
+  onAuxClickNote?: (noteId: string, e: React.MouseEvent) => void;
   onDoubleClickNote: (noteId: string, e: React.MouseEvent) => void;
   onContextMenuNote: (note: Entry, e: React.MouseEvent) => void;
   onLongPressNote?: (note: Entry) => void;
@@ -142,6 +143,7 @@ export const NoteListRow = React.memo<NoteListRowProps>(
     onDragLeaveNote,
     onDropRow,
     onClickNote,
+    onAuxClickNote,
     onDoubleClickNote,
     onContextMenuNote,
     onLongPressNote,
@@ -238,6 +240,13 @@ export const NoteListRow = React.memo<NoteListRowProps>(
             return;
           }
           onClickNote(note.id, e);
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1 && onAuxClickNote) {
+            e.preventDefault();
+            e.stopPropagation();
+            onAuxClickNote(note.id, e);
+          }
         }}
         onDoubleClick={(e) => onDoubleClickNote(note.id, e)}
         onContextMenu={(e) => {

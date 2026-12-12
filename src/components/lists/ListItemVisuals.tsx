@@ -318,6 +318,13 @@ export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
         }
         onOpenInspector();
       }}
+      onAuxClick={(e) => {
+        if (e.button === 1 && !editingTitle && !duePopoverOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenTab(false);
+        }
+      }}
       onDoubleClick={(e) => {
         if (editingTitle) return;
         e.stopPropagation();
@@ -767,6 +774,13 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
           return;
         }
         onOpenInspector();
+      }}
+      onAuxClick={(e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenTab(false);
+        }
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -1316,6 +1330,13 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
       }
       onOpenInspector();
     },
+    onAuxClick: (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenTab(false);
+      }
+    },
     onDoubleClick: (e: React.MouseEvent<HTMLDivElement>) => {
       if (selectionActive) return;
       e.stopPropagation();
@@ -1718,6 +1739,13 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
           return;
         }
         onOpenInspector();
+      }}
+      onAuxClick={(e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenTab(false);
+        }
       }}
       onDoubleClick={(e) => {
         if (selectionActive) return;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowLeft,
@@ -149,6 +149,7 @@ import {
   fetchYouTubeCourseMetadata,
   parseYouTubeCourseUrl,
 } from "../utils/youtube";
+import type { ViewTabSessionBridge } from "../types/workspaceTabs";
 
 type ListsSubTab = "items" | "notes" | "events";
 type ContextPaneTab = "notes" | "events";
@@ -157,6 +158,29 @@ type RightPaneMode = "inspector" | "linked";
 type ListsScope =
   | { kind: "list"; listId: string }
   | { kind: "smart"; status: ListItemStatus };
+
+function serializeListsScopeKey(scope: ListsScope): string {
+  return scope.kind === "list"
+    ? `list:${scope.listId}`
+    : `smart:${scope.status}`;
+}
+
+function parseListsScopeKey(
+  raw: string | null | undefined,
+): ListsScope | null {
+  if (!raw) return null;
+  if (raw.startsWith("list:")) {
+    const listId = raw.slice("list:".length);
+    return listId ? { kind: "list", listId } : null;
+  }
+  if (raw.startsWith("smart:")) {
+    const status = raw.slice("smart:".length) as ListItemStatus;
+    if (status in STATUS_META) {
+      return { kind: "smart", status };
+    }
+  }
+  return null;
+}
 
 interface LayoutConfig {
   viewMode: ListsViewMode;
@@ -491,6 +515,7 @@ interface ListsViewProps {
   selectItemHandlerRef?: React.MutableRefObject<((itemId: string) => void) | null>;
   isSelectedItemRef?: React.MutableRefObject<((itemId: string) => boolean) | null>;
   openTabHandlerRef?: React.MutableRefObject<((itemId: string) => void) | null>;
+  tabSession?: ViewTabSessionBridge;
 }
 
 export const ListsView: React.FC<ListsViewProps> = ({
@@ -502,6 +527,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   selectItemHandlerRef,
   isSelectedItemRef,
   openTabHandlerRef,
+  tabSession,
 }) => {
   const {
     workspace,
@@ -543,13 +569,63 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
   >(loadGlobalPrefs);
 
+  const isTabActive = tabSession ? tabSession.isActive : true;
+  const tabSessionRef = useRef(tabSession);
+  tabSessionRef.current = tabSession;
+  const initialTabListsState = tabSession?.initialViewState?.lists;
+
   // Device-local Lists workspace state (NEVER synced via Gist)
-  const [localState, setLocalState] = useState<ListsWorkspaceState>(() =>
-    loadLocalWorkspaceState(activeLists[0]?.id || ""),
+  const [localState, setLocalState] = useState<ListsWorkspaceState>(() => {
+    const base = loadLocalWorkspaceState(activeLists[0]?.id || "");
+    if (!initialTabListsState) return base;
+    const validScope =
+      initialTabListsState.scope &&
+      ((initialTabListsState.scope.kind === "list" &&
+        typeof initialTabListsState.scope.listId === "string") ||
+        (initialTabListsState.scope.kind === "smart" &&
+          STATUS_ORDER.includes(initialTabListsState.scope.status as ListItemStatus)))
+        ? (initialTabListsState.scope as ListsScope)
+        : base.scope;
+    return {
+      ...base,
+      scope: validScope,
+      statusFilter:
+        (initialTabListsState.statusFilter as ListItemStatus | "all") ??
+        base.statusFilter,
+      tagFilter: initialTabListsState.tagFilter ?? base.tagFilter,
+      subTab: (initialTabListsState.subTab as ListsSubTab) ?? base.subTab,
+      selectedItemId:
+        initialTabListsState.selectedItemId !== undefined
+          ? initialTabListsState.selectedItemId
+          : base.selectedItemId,
+      pinnedScopeKeys: Array.isArray(initialTabListsState.pinnedScopeKeys)
+        ? initialTabListsState.pinnedScopeKeys
+        : base.pinnedScopeKeys,
+      openTabIds: Array.isArray(initialTabListsState.openTabIds)
+        ? initialTabListsState.openTabIds
+        : base.openTabIds,
+      activeTabKey:
+        initialTabListsState.activeTabKey !== undefined
+          ? initialTabListsState.activeTabKey
+          : base.activeTabKey,
+      splitItemId:
+        initialTabListsState.splitItemId !== undefined
+          ? initialTabListsState.splitItemId
+          : base.splitItemId,
+      collapsedGroups:
+        initialTabListsState.collapsedGroups ?? base.collapsedGroups,
+    };
+  });
+
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const mainScrollTopRef = useRef<number>(
+    initialTabListsState?.mainScrollTop ?? 0,
   );
 
-  const [search, setSearch] = useState("");
-  const [sublistFilter, setSublistFilter] = useState<SublistFilterValue>("all");
+  const [search, setSearch] = useState(() => initialTabListsState?.search ?? "");
+  const [sublistFilter, setSublistFilter] = useState<SublistFilterValue>(
+    () => (initialTabListsState?.sublistFilter as SublistFilterValue) ?? "all",
+  );
   const [statusPickerItemId, setStatusPickerItemId] = useState<string | null>(
     null,
   );
@@ -745,12 +821,44 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   // Persist local workspace state on device only
   useEffect(() => {
+    if (tabSessionRef.current) {
+      tabSessionRef.current.onSyncViewState({
+        lists: {
+          scope: localState.scope,
+          statusFilter: localState.statusFilter,
+          tagFilter: localState.tagFilter,
+          subTab: localState.subTab,
+          selectedItemId: localState.selectedItemId,
+          pinnedScopeKeys: localState.pinnedScopeKeys,
+          openTabIds: localState.openTabIds,
+          activeTabKey: localState.activeTabKey,
+          splitItemId: localState.splitItemId,
+          collapsedGroups: localState.collapsedGroups,
+          search,
+          sublistFilter,
+          mainScrollTop: mainScrollTopRef.current,
+        },
+      });
+      return;
+    }
     try {
       localStorage.setItem(LOCAL_WORKSPACE_KEY, JSON.stringify(localState));
     } catch {
       // Ignore
     }
-  }, [localState]);
+  }, [localState, search, sublistFilter]);
+
+  useLayoutEffect(() => {
+    if (!isTabActive) return;
+    const saved = mainScrollTopRef.current;
+    if (saved <= 0) return;
+    const raf = requestAnimationFrame(() => {
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = saved;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isTabActive]);
 
   // Reconcile list scope & smartAddTargetListId if lists change
   useEffect(() => {
@@ -858,6 +966,40 @@ export const ListsView: React.FC<ListsViewProps> = ({
         : null,
     [localState.activeTabKey, listItemById],
   );
+
+  const currentScopeKey = serializeListsScopeKey(localState.scope);
+  const currentScopeTitle = useMemo(() => {
+    if (localState.scope.kind === "list") {
+      return listById.get(localState.scope.listId)?.title?.trim() || "Lists";
+    }
+    return STATUS_META[localState.scope.status]?.label || "Lists";
+  }, [localState.scope, listById]);
+
+  const lastReportedScopeKeyRef = useRef<string | null>(null);
+  const suppressNextTabReportRef = useRef(false);
+  const hasReportedInitialTabRef = useRef(false);
+  useEffect(() => {
+    const session = tabSessionRef.current;
+    if (!session) return;
+    const scopeChanged =
+      lastReportedScopeKeyRef.current !== null &&
+      lastReportedScopeKeyRef.current !== currentScopeKey;
+    const shouldPush =
+      hasReportedInitialTabRef.current &&
+      !suppressNextTabReportRef.current &&
+      scopeChanged;
+    hasReportedInitialTabRef.current = true;
+    suppressNextTabReportRef.current = false;
+    lastReportedScopeKeyRef.current = currentScopeKey;
+
+    session.onReportActiveEntity({
+      entityId: activeTabItem?.id ?? null,
+      scopeKey: currentScopeKey,
+      title: currentScopeTitle,
+      icon: { kind: "view", view: "lists" },
+      pushHistory: shouldPush,
+    });
+  }, [currentScopeKey, currentScopeTitle, activeTabItem?.id]);
 
   const splitTabItem = useMemo(
     () =>
@@ -1913,33 +2055,33 @@ export const ListsView: React.FC<ListsViewProps> = ({
     applyNavEntry(navHistory[nextIdx]);
   }, [canGoForward, navHistoryIndex, navHistory, applyNavEntry]);
 
-  useBackHandler(headerMenuOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && headerMenuOpen, BACK_PRIORITY.POPOVER, () => {
     setHeaderMenuOpen(false);
   });
-  useBackHandler(headerIconPickerOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && headerIconPickerOpen, BACK_PRIORITY.POPOVER, () => {
     setHeaderIconPickerOpen(false);
   });
-  useBackHandler(statusDropdownOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && statusDropdownOpen, BACK_PRIORITY.POPOVER, () => {
     setStatusDropdownOpen(false);
   });
-  useBackHandler(tagDropdownOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && tagDropdownOpen, BACK_PRIORITY.POPOVER, () => {
     setTagDropdownOpen(false);
   });
-  useBackHandler(displayMenuOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && displayMenuOpen, BACK_PRIORITY.POPOVER, () => {
     setDisplayMenuOpen(false);
   });
   useBackHandler(
-    Boolean(openTableColMenu || openTablePropsMenuKey),
+    isTabActive && Boolean(openTableColMenu || openTablePropsMenuKey),
     BACK_PRIORITY.POPOVER,
     () => {
       setOpenTableColMenu(null);
       setOpenTablePropsMenuKey(null);
     },
   );
-  useBackHandler(Boolean(statusPickerItemId), BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && Boolean(statusPickerItemId), BACK_PRIORITY.POPOVER, () => {
     setStatusPickerItemId(null);
   });
-  useBackHandler(bulkTagOpen, BACK_PRIORITY.POPOVER, () => {
+  useBackHandler(isTabActive && bulkTagOpen, BACK_PRIORITY.POPOVER, () => {
     setBulkTagOpen(false);
   });
 
@@ -1961,46 +2103,46 @@ export const ListsView: React.FC<ListsViewProps> = ({
     setOpenTablePropsMenuKey(null);
   }, [scopeKey, activeLayout.viewMode]);
 
-  useBackHandler(Boolean(deleteTargetList), BACK_PRIORITY.CONFIRM, () => {
+  useBackHandler(isTabActive && Boolean(deleteTargetList), BACK_PRIORITY.CONFIRM, () => {
     setDeleteTargetList(null);
   });
-  useBackHandler(Boolean(pendingBulkDeleteIds), BACK_PRIORITY.CONFIRM, () => {
+  useBackHandler(isTabActive && Boolean(pendingBulkDeleteIds), BACK_PRIORITY.CONFIRM, () => {
     setPendingBulkDeleteIds(null);
   });
 
-  useBackHandler(Boolean(listModal), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && Boolean(listModal), BACK_PRIORITY.MODAL, () => {
     setListModal(null);
   });
-  useBackHandler(Boolean(attachModalKind), BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && Boolean(attachModalKind), BACK_PRIORITY.MODAL, () => {
     setAttachModalKind(null);
   });
-  useBackHandler(quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && quickSwitcherOpen, BACK_PRIORITY.MODAL, () => {
     setQuickSwitcherOpen(false);
   });
-  useBackHandler(targetListPickerOpen, BACK_PRIORITY.MODAL, () => {
+  useBackHandler(isTabActive && targetListPickerOpen, BACK_PRIORITY.MODAL, () => {
     setTargetListPickerOpen(false);
   });
 
-  useBackHandler(mobileFilterOpen, BACK_PRIORITY.SHEET, () => {
+  useBackHandler(isTabActive && mobileFilterOpen, BACK_PRIORITY.SHEET, () => {
     setMobileFilterOpen(false);
   });
 
-  useBackHandler(selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
+  useBackHandler(isTabActive && selectionMode, BACK_PRIORITY.SUBSCREEN, () => {
     setSelectionMode(false);
     setSelectedIds(new Set());
   });
-  useBackHandler(isWorkspaceTab, BACK_PRIORITY.SUBSCREEN, () => {
+  useBackHandler(isTabActive && isWorkspaceTab, BACK_PRIORITY.SUBSCREEN, () => {
     setIsWorkspaceTab(false);
   });
   useBackHandler(
-    Boolean(localState.activeTabKey),
+    isTabActive && Boolean(localState.activeTabKey),
     BACK_PRIORITY.SUBSCREEN,
     () => {
       setLocalState((prev) => ({ ...prev, activeTabKey: null }));
     },
   );
   useBackHandler(
-    !localState.activeTabKey && canGoBack,
+    isTabActive && !localState.activeTabKey && canGoBack,
     BACK_PRIORITY.SUBSCREEN,
     () => {
       handleGoBack();
@@ -2033,9 +2175,37 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const handleOpenItemTab = useCallback(
     (
       itemId: string,
-      options?: { newTab?: boolean; activate?: boolean },
+      options?: { newTab?: boolean; activate?: boolean; fromExternalJump?: boolean },
     ) => {
-      if (!listItemById.has(itemId)) return;
+      const targetItem = listItemById.get(itemId);
+      if (!targetItem) return;
+
+      const session = tabSessionRef.current;
+      const wantsNewTab = options?.activate === false || Boolean(options?.newTab);
+      if (
+        session &&
+        !options?.fromExternalJump &&
+        (wantsNewTab || session.isPinned)
+      ) {
+        const targetScope: ListsScope = targetItem.listId
+          ? { kind: "list", listId: targetItem.listId }
+          : { kind: "smart", status: targetItem.status || "inbox" };
+        const targetTitle =
+          targetScope.kind === "list"
+            ? listById.get(targetScope.listId)?.title?.trim() || "Lists"
+            : STATUS_META[targetScope.status]?.label || "Lists";
+        const intercepted = session.onInterceptOpenLink({
+          view: "lists",
+          entityId: itemId,
+          scopeKey: serializeListsScopeKey(targetScope),
+          title: targetTitle,
+          icon: { kind: "view", view: "lists" },
+          newTab: wantsNewTab,
+          activate: options?.activate,
+        });
+        if (intercepted) return;
+      }
+
       const activate = options?.activate ?? true;
       setLocalState((prev) => ({
         ...prev,
@@ -2051,8 +2221,53 @@ export const ListsView: React.FC<ListsViewProps> = ({
         pushNavHistory(localState.scope, itemId);
       }
     },
-    [listItemById, localState.scope, pushNavHistory],
+    [listItemById, listById, localState.scope, pushNavHistory],
   );
+
+  const lastConsumedSessionJumpNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    const req = tabSession?.externalJumpRequest;
+    if (!req || req.view !== "lists") return;
+    if (lastConsumedSessionJumpNonceRef.current === req.nonce) return;
+    lastConsumedSessionJumpNonceRef.current = req.nonce;
+
+    suppressNextTabReportRef.current = true;
+    if (req.returnToRoot) {
+      setLocalState((prev) => ({
+        ...prev,
+        activeTabKey: null,
+        selectedItemId: null,
+        splitItemId: null,
+      }));
+      setIsWorkspaceTab(false);
+      return;
+    }
+
+    const parsedScope = parseListsScopeKey(req.scopeKey);
+    if (parsedScope) {
+      setLocalState((prev) => ({
+        ...prev,
+        scope: parsedScope,
+        activeTabKey: req.entityId ? prev.activeTabKey : null,
+        selectedItemId: null,
+        splitItemId: null,
+      }));
+      setIsWorkspaceTab(false);
+    }
+
+    if (req.entityId && listItemById.has(req.entityId)) {
+      handleOpenItemTab(req.entityId, {
+        activate: true,
+        fromExternalJump: true,
+      });
+    } else {
+      setLocalState((prev) => ({
+        ...prev,
+        activeTabKey: null,
+        selectedItemId: null,
+      }));
+    }
+  }, [tabSession?.externalJumpRequest, listItemById, handleOpenItemTab]);
 
   const handleSelectTabKey = useCallback(
     (tabKey: string) => {
@@ -2265,6 +2480,27 @@ export const ListsView: React.FC<ListsViewProps> = ({
         return;
       }
 
+      const session = tabSessionRef.current;
+      if (session?.isPinned) {
+        const targetScope: ListsScope = item.listId
+          ? { kind: "list", listId: item.listId }
+          : { kind: "smart", status: item.status || "inbox" };
+        const targetTitle =
+          targetScope.kind === "list"
+            ? listById.get(targetScope.listId)?.title?.trim() || "Lists"
+            : STATUS_META[targetScope.status]?.label || "Lists";
+        const intercepted = session.onInterceptOpenLink({
+          view: "lists",
+          entityId: item.id,
+          scopeKey: serializeListsScopeKey(targetScope),
+          title: targetTitle,
+          icon: { kind: "view", view: "lists" },
+          newTab: false,
+          activate: true,
+        });
+        if (intercepted) return;
+      }
+
       if (isDesktop && inspectorEnabled) {
         setLocalState((prev) => ({
           ...prev,
@@ -2282,6 +2518,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       selectedIds.size,
       isDesktop,
       inspectorEnabled,
+      listById,
       handleOpenItemTab,
     ],
   );
@@ -3342,6 +3579,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   // Global Ctrl+K Quick Switcher & Stacked-row Keyboard Navigation
   useEffect(() => {
+    if (!isTabActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -3421,6 +3659,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    isTabActive,
     quickSwitcherOpen,
     listModal,
     deleteTargetList,
@@ -3544,7 +3783,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   return (
     <div
-      className="h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden overscroll-none"
+      className={`h-full flex-1 min-h-0 ${tabSession ? "" : "lg:h-dvh"} flex overflow-hidden overscroll-none`}
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
       {/* Desktop Resizable/Collapsible Left Sidebar */}
@@ -5403,6 +5642,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
               </div>
             ) : (
               <section
+                ref={mainScrollRef}
+                onScroll={(e) => {
+                  mainScrollTopRef.current = e.currentTarget.scrollTop;
+                }}
                 className={`flex-1 min-w-0 overflow-y-auto overscroll-none px-4 sm:px-6 py-4 space-y-4 ${
                   selectionMode || selectedIds.size > 0 ? "pb-24" : ""
                 }`}
