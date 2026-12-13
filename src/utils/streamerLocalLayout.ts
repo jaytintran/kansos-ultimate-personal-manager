@@ -33,6 +33,7 @@ const VALID_VIEW_MODES = new Set<StreamViewMode>([
   "mixer",
   "tiles",
   "table",
+  "audio",
 ]);
 const VALID_SIZING_MODES = new Set<StreamSizingMode>(["fit", "canvas"]);
 const VALID_LAYOUT_MODES = new Set<StreamLayoutMode>([

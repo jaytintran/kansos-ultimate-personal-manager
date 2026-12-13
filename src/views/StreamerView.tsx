@@ -1321,17 +1321,12 @@ export const StreamerView = forwardRef<
           : "Paused",
         keepServiceAlive: true,
         showTrackControls: false,
-        usingNativeAudio:
-          isAndroidApp &&
-          aggregatedPlayback.isPlaying &&
-          !aggregatedPlayback.usesWebViewMedia,
       });
     }
   }, [
     isAndroidApp,
     aggregatedPlayback.activeCount,
     aggregatedPlayback.isPlaying,
-    aggregatedPlayback.usesWebViewMedia,
     aggregatedPlayback.primaryTitle,
     aggregatedPlayback.primarySubtitle,
   ]);

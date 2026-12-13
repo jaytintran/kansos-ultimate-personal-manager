@@ -89,7 +89,6 @@ interface KansoSafPluginInterface {
     subtitle?: string;
     keepServiceAlive?: boolean;
     showTrackControls?: boolean;
-    usingNativeAudio?: boolean;
   }): Promise<void>;
   setSleepTimer(options: {
     durationSeconds: number;
@@ -107,47 +106,6 @@ interface KansoSafPluginInterface {
   }>;
   clearPendingOvernightNotice(): Promise<void>;
   getBackgroundState(): Promise<{ backgrounded: boolean }>;
-  nativeYoutubePlay(options: {
-    slotId: string;
-    videoId: string;
-    title?: string;
-    channel?: string;
-    startSeconds?: number;
-    volume?: number;
-    muted?: boolean;
-    playbackRate?: number;
-    loopMode?: "infinite" | "count";
-    loopCount?: number;
-    resolvedUrl?: string;
-    mimeType?: string;
-    userAgent?: string;
-    durationSeconds?: number;
-  }): Promise<{
-    ok: boolean;
-    durationSeconds?: number;
-    mimeType?: string;
-    error?: string;
-  }>;
-  nativeYoutubePause(options: { slotId: string }): Promise<void>;
-  nativeYoutubeSeek(options: { slotId: string; seconds: number }): Promise<void>;
-  nativeYoutubeSetAudio(options: {
-    slotId: string;
-    volume?: number;
-    muted?: boolean;
-    playbackRate?: number;
-    loopMode?: "infinite" | "count";
-    loopCount?: number;
-  }): Promise<void>;
-  nativeYoutubeResetLoops(options: {
-    slotId: string;
-    restart?: boolean;
-  }): Promise<void>;
-  nativeYoutubeStop(options: { slotId: string }): Promise<void>;
-  nativeYoutubePauseAll(): Promise<void>;
-  nativeYoutubeStopAll(): Promise<void>;
-  nativeYoutubeGetStates(): Promise<{
-    states: Record<string, NativeYoutubeSlotState>;
-  }>;
   addListener(
     eventName: "mediaControlAction",
     listenerFunc: (event: {
@@ -163,32 +121,6 @@ interface KansoSafPluginInterface {
     eventName: "overnightPauseNotice",
     listenerFunc: (event: AndroidOvernightPauseNotice) => void,
   ): Promise<{ remove: () => Promise<void> }>;
-  addListener(
-    eventName: "nativeYoutubeEvent",
-    listenerFunc: (event: NativeYoutubeEvent) => void,
-  ): Promise<{ remove: () => Promise<void> }>;
-}
-
-export interface NativeYoutubeSlotState {
-  slotId: string;
-  videoId: string;
-  playerState: number;
-  currentTime: number;
-  duration: number;
-  completedLoops: number;
-  loopDone: boolean;
-  error?: string;
-}
-
-export interface NativeYoutubeEvent {
-  type: "state" | "progress";
-  slotId: string;
-  playerState?: number;
-  currentTime?: number;
-  duration?: number;
-  completedLoops?: number;
-  loopDone?: boolean;
-  error?: string;
 }
 
 export interface AndroidSleepTimerEvent {
@@ -489,7 +421,6 @@ export async function syncAndroidBackgroundAudio(state: {
   subtitle?: string;
   keepServiceAlive?: boolean;
   showTrackControls?: boolean;
-  usingNativeAudio?: boolean;
 }): Promise<void> {
   if (!isAndroidCapacitor()) return;
   try {
@@ -500,7 +431,6 @@ export async function syncAndroidBackgroundAudio(state: {
       subtitle: state.subtitle,
       keepServiceAlive: state.keepServiceAlive,
       showTrackControls: state.showTrackControls,
-      usingNativeAudio: state.usingNativeAudio,
     });
   } catch {
     // Ignore when running on older native builds without foreground media service support
@@ -996,226 +926,6 @@ export function subscribeAndroidOvernightNotice(
   };
 }
 
-export async function resolveYouTubeAudioViaServer(videoId: string): Promise<{
-  audioUrl: string;
-  mimeType: string;
-  userAgent?: string;
-  durationSeconds?: number;
-} | null> {
-  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
-  const configuredBase = (
-    (import.meta as unknown as { env?: Record<string, string | undefined> })
-      ?.env?.VITE_API_BASE_URL || ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
-
-  const isLocalCapacitorShell =
-    typeof window !== "undefined" &&
-    window.location?.hostname === "localhost" &&
-    isAndroidCapacitor();
-
-  if (isLocalCapacitorShell && !configuredBase) {
-    return null;
-  }
-
-  const endpoint = configuredBase
-    ? `${configuredBase}/api/youtube-audio`
-    : "/api/youtube-audio";
-
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ videoId }),
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      ok?: boolean;
-      audioUrl?: string;
-      mimeType?: string;
-      userAgent?: string;
-      durationSeconds?: number;
-    };
-    if (!data?.ok || !data.audioUrl) return null;
-    return {
-      audioUrl: data.audioUrl,
-      mimeType: data.mimeType || "audio/mp4",
-      userAgent: data.userAgent,
-      durationSeconds: data.durationSeconds,
-    };
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
-export async function playNativeYoutubeSlot(options: {
-  slotId: string;
-  videoId: string;
-  title?: string;
-  channel?: string;
-  startSeconds?: number;
-  volume?: number;
-  muted?: boolean;
-  playbackRate?: number;
-  loopMode?: "infinite" | "count";
-  loopCount?: number;
-}): Promise<{ ok: boolean; durationSeconds?: number; error?: string }> {
-  if (!isAndroidCapacitor()) {
-    return { ok: false, error: "Not running on Android" };
-  }
-  try {
-    const nativeRes = await KansoSaf.nativeYoutubePlay(options);
-    if (nativeRes?.ok) {
-      return nativeRes;
-    }
-    const serverFallback = await resolveYouTubeAudioViaServer(options.videoId);
-    if (serverFallback?.audioUrl) {
-      const retryRes = await KansoSaf.nativeYoutubePlay({
-        ...options,
-        resolvedUrl: serverFallback.audioUrl,
-        mimeType: serverFallback.mimeType,
-        userAgent: serverFallback.userAgent,
-        durationSeconds: serverFallback.durationSeconds,
-      });
-      if (retryRes?.ok) return retryRes;
-      return retryRes || { ok: false, error: "Native playback failed" };
-    }
-    return nativeRes || { ok: false, error: "Native extraction failed" };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Native YouTube bridge error",
-    };
-  }
-}
-
-export async function pauseNativeYoutubeSlot(slotId: string): Promise<void> {
-  if (!isAndroidCapacitor()) return;
-  try {
-    await KansoSaf.nativeYoutubePause({ slotId });
-  } catch {
-    // Ignore on unsupported runtimes
-  }
-}
-
-export async function seekNativeYoutubeSlot(
-  slotId: string,
-  seconds: number,
-): Promise<void> {
-  if (!isAndroidCapacitor()) return;
-  try {
-    await KansoSaf.nativeYoutubeSeek({ slotId, seconds });
-  } catch {
-    // Ignore
-  }
-}
-
-export async function setNativeYoutubeSlotAudio(options: {
-  slotId: string;
-  volume?: number;
-  muted?: boolean;
-  playbackRate?: number;
-  loopMode?: "infinite" | "count";
-  loopCount?: number;
-}): Promise<void> {
-  if (!isAndroidCapacitor()) return;
-  try {
-    await KansoSaf.nativeYoutubeSetAudio(options);
-  } catch {
-    // Ignore
-  }
-}
-
-export async function resetNativeYoutubeSlotLoops(
-  slotId: string,
-  restart = false,
-): Promise<void> {
-  if (!isAndroidCapacitor()) return;
-  try {
-    await KansoSaf.nativeYoutubeResetLoops({ slotId, restart });
-  } catch {
-    // Ignore
-  }
-}
-
-export async function stopNativeYoutubeSlot(slotId: string): Promise<void> {
-  if (!isAndroidCapacitor()) return;
-  try {
-    await KansoSaf.nativeYoutubeStop({ slotId });
-  } catch {
-    // Ignore
-  }
-}
-
-export async function pauseAllNativeYoutubeSlots(): Promise<void> {
-  if (!isAndroidCapacitor()) return;
-  try {
-    await KansoSaf.nativeYoutubePauseAll();
-  } catch {
-    // Ignore
-  }
-}
-
-export async function stopAllNativeYoutubeSlots(): Promise<void> {
-  if (!isAndroidCapacitor()) return;
-  try {
-    await KansoSaf.nativeYoutubeStopAll();
-  } catch {
-    // Ignore
-  }
-}
-
-export async function getNativeYoutubeStates(): Promise<
-  Record<string, NativeYoutubeSlotState>
-> {
-  if (!isAndroidCapacitor()) return {};
-  try {
-    const res = await KansoSaf.nativeYoutubeGetStates();
-    return res?.states ?? {};
-  } catch {
-    return {};
-  }
-}
-
-export function subscribeNativeYoutubeEvents(
-  handler: (event: NativeYoutubeEvent) => void,
-): () => void {
-  if (!isAndroidCapacitor()) {
-    return () => {};
-  }
-  let cancelled = false;
-  let removeHandle: (() => Promise<void>) | null = null;
-
-  void KansoSaf.addListener("nativeYoutubeEvent", (event) => {
-    if (event && event.slotId) {
-      handler(event);
-    }
-  })
-    .then((handle) => {
-      if (cancelled) {
-        void handle.remove();
-      } else {
-        removeHandle = handle.remove;
-      }
-    })
-    .catch(() => {
-      // Ignore on unsupported builds
-    });
-
-  return () => {
-    cancelled = true;
-    if (removeHandle) {
-      void removeHandle();
-      removeHandle = null;
-    }
-  };
-}
 
 
 

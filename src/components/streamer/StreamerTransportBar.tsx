@@ -5,6 +5,7 @@ import {
   Clock,
   Equal,
   Grid2x2,
+  Headphones,
   LayoutGrid,
   Maximize2,
   Minimize2,
@@ -672,7 +673,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                 View Mode
               </div>
               <div
-                className="grid grid-cols-4 gap-1 p-1 rounded-xl border"
+                className="grid grid-cols-5 gap-1 p-1 rounded-xl border"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
@@ -684,6 +685,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                   [
                     { id: "grid", icon: LayoutGrid, label: "Grid" },
                     { id: "mixer", icon: SlidersHorizontal, label: "Mixer" },
+                    { id: "audio", icon: Headphones, label: "Audio" },
                     { id: "tiles", icon: Rows3, label: "Tiles" },
                     { id: "table", icon: Table2, label: "Table" },
                   ] as {
@@ -699,7 +701,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => onChangeViewMode(opt.id)}
-                      className="h-9 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="h-12 rounded-lg text-[11px] font-semibold inline-flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
                       style={{
                         backgroundColor: active
                           ? "var(--bg-surface)"
@@ -712,7 +714,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
                           : "none",
                       }}
                     >
-                      <Icon className="w-3.5 h-3.5" />
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
                       <span>{opt.label}</span>
                     </button>
                   );
@@ -834,8 +836,8 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
             )}
           </div>
 
-          {/* 2. Layout & Viewport Sizing (hidden in Mixer & Table modes) */}
-          {viewMode !== "mixer" && viewMode !== "table" && (
+          {/* 2. Layout & Viewport Sizing (hidden in Mixer, Audio & Table modes) */}
+          {viewMode !== "mixer" && viewMode !== "audio" && viewMode !== "table" && (
             <div
               className="pt-4 border-t space-y-3"
               style={{ borderColor: "var(--border-subtle)" }}
@@ -1572,6 +1574,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
               }[] = [
                 { id: "grid", icon: LayoutGrid, label: "Grid", hint: "Video cards in adjustable columns" },
                 { id: "mixer", icon: SlidersHorizontal, label: "Mixer", hint: "Wide faders & ambient strips" },
+                { id: "audio", icon: Headphones, label: "Audio", hint: "Horizontal audio rows (no video)" },
                 { id: "tiles", icon: Rows3, label: "Tiles", hint: "Compact stacked tiles" },
                 { id: "table", icon: Table2, label: "Table", hint: "Spreadsheet transport view" },
               ];
@@ -1753,7 +1756,7 @@ export const StreamerTransportBar: React.FC<StreamerTransportBarProps> = ({
           )}
 
           {/* Compact Layout & Sizing Popover */}
-          {viewMode !== "mixer" && viewMode !== "table" && (
+          {viewMode !== "mixer" && viewMode !== "audio" && viewMode !== "table" && (
             <div className="relative shrink-0">
               <button
                 type="button"

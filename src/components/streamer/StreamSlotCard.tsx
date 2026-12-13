@@ -34,7 +34,6 @@ interface StreamSlotCardProps {
   viewMode: StreamViewMode;
   cleanPlayer: boolean;
   lowPowerMode?: boolean;
-  usingNativeAudio?: boolean;
   deferIframeMount?: boolean;
   autoPlayIframe?: boolean;
   isDenseGrid?: boolean;
@@ -113,7 +112,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   viewMode,
   cleanPlayer,
   lowPowerMode = false,
-  usingNativeAudio = false,
   deferIframeMount = false,
   autoPlayIframe = false,
   isDenseGrid = false,
@@ -188,15 +186,16 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   const isMixer = viewMode === 'mixer';
   const isTiles = viewMode === 'tiles';
   const isTable = viewMode === 'table';
+  const isAudioMode = viewMode === 'audio';
   const isMobileTable = isTable && !isDesktopGridViewport;
   const isMobileMixer = isMixer && !isDesktopGridViewport;
-  const compactDense = isDenseGrid && !isMixer && !isTable && isDesktopGridViewport;
+  const compactDense = isDenseGrid && !isMixer && !isTable && !isAudioMode && isDesktopGridViewport;
 
   const displayTitle = stream.customLabel || stream.title;
   const subtitleParts = [
     stream.channel || (isAudioStream ? 'Local Audio' : 'YouTube'),
     isAudioStream && stream.audioFormat ? stream.audioFormat.toUpperCase() : stream.category || 'General',
-    isMobileTable || isMobileMixer ? '' : loopStatusText,
+    isMobileTable || isMobileMixer || (isAudioMode && !isDesktopGridViewport) ? '' : loopStatusText,
   ].filter(Boolean);
 
   const [tableExpanded, setTableExpanded] = useState(false);
@@ -230,7 +229,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
         ? Math.floor(stream.startSeconds)
         : 0;
-  const skipIframeMount = deferIframeMount || usingNativeAudio;
+  const skipIframeMount = deferIframeMount;
   const mountKey = `${slot.slotId}:${stream.videoId}`;
   if (skipIframeMount) {
     const resumeAt =
@@ -832,6 +831,193 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     </div>
   );
 
+  const renderInlineAudioSeekBar = () => {
+    const activeSec =
+      scrubFraction !== null && canSeek
+        ? scrubFraction * duration
+        : currentTime > 0
+          ? currentTime
+          : savedStartSeconds;
+    return (
+      <div className="flex items-center gap-2 min-w-0">
+        <span
+          className="text-[10.5px] font-mono tabular-nums shrink-0"
+          style={{ color: isPlaying ? 'var(--accent)' : 'var(--text-muted)' }}
+        >
+          {formatPlaybackTimestamp(activeSec)}
+        </span>
+        <div
+          ref={trackRef}
+          data-progress-scrub="true"
+          role="slider"
+          tabIndex={canSeek ? 0 : -1}
+          aria-label={`Seek position for ${displayTitle}`}
+          aria-valuemin={0}
+          aria-valuemax={Math.round(duration || 0)}
+          aria-valuenow={Math.round(currentTime || 0)}
+          onPointerEnter={(e) => {
+            if (!canSeek || e.pointerType !== 'mouse') return;
+            setHoverFraction(computeFraction(e.clientX));
+          }}
+          onPointerMove={(e) => {
+            if (!canSeek) return;
+            if (activeScrubPointerIdRef.current === e.pointerId) {
+              setScrubFraction(computeFraction(e.clientX));
+              return;
+            }
+            const pending = pendingSeekTouchRef.current;
+            if (pending && pending.pointerId === e.pointerId) {
+              const dx = Math.abs(e.clientX - pending.startX);
+              const dy = Math.abs(e.clientY - pending.startY);
+              if (dy > 6 && dy > dx) {
+                pendingSeekTouchRef.current = null;
+                return;
+              }
+              if (dx >= 6 && dx >= dy) {
+                pendingSeekTouchRef.current = null;
+                activeScrubPointerIdRef.current = e.pointerId;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+                const frac = computeFraction(e.clientX);
+                setScrubFraction(frac);
+                setHoverFraction(frac);
+              }
+              return;
+            }
+            if (e.pointerType === 'mouse') {
+              setHoverFraction(computeFraction(e.clientX));
+            }
+          }}
+          onPointerLeave={() => {
+            if (activeScrubPointerIdRef.current === null) {
+              setHoverFraction(null);
+            }
+          }}
+          onPointerDown={(e) => {
+            if (!canSeek) return;
+            e.stopPropagation();
+            if (e.pointerType === 'mouse') {
+              activeScrubPointerIdRef.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              const frac = computeFraction(e.clientX);
+              setScrubFraction(frac);
+              setHoverFraction(frac);
+            } else {
+              pendingSeekTouchRef.current = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+              };
+            }
+          }}
+          onPointerUp={(e) => {
+            if (activeScrubPointerIdRef.current === e.pointerId) {
+              e.stopPropagation();
+              const frac = computeFraction(e.clientX);
+              activeScrubPointerIdRef.current = null;
+              pendingSeekTouchRef.current = null;
+              setScrubFraction(null);
+              if (canSeek) {
+                onSeek(frac * duration);
+              }
+              return;
+            }
+            const pending = pendingSeekTouchRef.current;
+            if (pending && pending.pointerId === e.pointerId) {
+              const moved = Math.hypot(
+                e.clientX - pending.startX,
+                e.clientY - pending.startY,
+              );
+              pendingSeekTouchRef.current = null;
+              if (moved < 6 && canSeek) {
+                e.stopPropagation();
+                onSeek(computeFraction(e.clientX) * duration);
+              }
+            }
+          }}
+          onPointerCancel={(e) => {
+            if (activeScrubPointerIdRef.current === e.pointerId) {
+              activeScrubPointerIdRef.current = null;
+              setScrubFraction(null);
+            }
+            if (pendingSeekTouchRef.current?.pointerId === e.pointerId) {
+              pendingSeekTouchRef.current = null;
+            }
+            setHoverFraction(null);
+          }}
+          onKeyDown={(e) => {
+            if (!canSeek) return;
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              onSeek(Math.max(0, currentTime - 5));
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              onSeek(Math.min(duration, currentTime + 5));
+            }
+          }}
+          className={`relative flex-1 min-w-0 h-5 flex items-center touch-pan-y select-none group/scrub ${
+            canSeek ? 'cursor-pointer' : 'cursor-default opacity-50'
+          }`}
+        >
+          {activeTooltipFraction !== null && canSeek && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-6 -translate-x-1/2 px-1.5 py-0.5 rounded-md border text-[10px] font-mono tabular-nums whitespace-nowrap z-30"
+              style={{
+                left: `${Math.min(88, Math.max(12, activeTooltipFraction * 100))}%`,
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                color: 'var(--text-primary)',
+                boxShadow: 'var(--shadow-popover)',
+              }}
+            >
+              {formatPlaybackTimestamp(tooltipSeconds)} / {formatPlaybackTimestamp(duration)}
+            </div>
+          )}
+          <div
+            className="relative w-full h-1 group-hover/scrub:h-1.5 rounded-full overflow-hidden transition-[height]"
+            style={{ backgroundColor: 'var(--border-strong)' }}
+          >
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${displayedFraction * 100}%`,
+                backgroundColor: 'var(--accent)',
+              }}
+            />
+          </div>
+          {canSeek && (
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full shadow-xs transition-[opacity,transform] ${
+                scrubFraction !== null
+                  ? '!opacity-100 scale-125'
+                  : 'opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/scrub:opacity-100'
+              }`}
+              style={{
+                left: `${displayedFraction * 100}%`,
+                backgroundColor: 'var(--accent)',
+              }}
+            />
+          )}
+        </div>
+        <span
+          className="text-[10.5px] font-mono tabular-nums shrink-0"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          {canSeek ? formatPlaybackTimestamp(duration) : '--:--'}
+        </span>
+      </div>
+    );
+  };
+
   const renderVolumeSlider = (options?: {
     consoleStyle?: boolean;
     mobileTall?: boolean;
@@ -1415,10 +1601,12 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             ? 'px-2.5 py-2 md:px-3 md:py-2 grid grid-cols-[64px_minmax(0,1fr)_auto] md:grid-cols-[72px_minmax(0,1fr)_32px_32px_92px_98px_58px] items-center gap-x-2.5 md:gap-x-2 gap-y-1.5'
             : isMixer
               ? 'grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 p-2.5 md:p-0 md:gap-0 md:flex md:flex-row rounded-[11px] overflow-hidden'
-              : 'rounded-[11px] overflow-hidden flex flex-col'
+              : isAudioMode
+                ? 'grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-2.5 md:flex md:flex-row md:items-center md:gap-3.5 md:px-3.5 md:py-2.5 rounded-[11px] overflow-hidden'
+                : 'rounded-[11px] overflow-hidden flex flex-col'
         }
       >
-        {/* Video Frame (kept continuously mounted in identical DOM path across Grid / Tiles / Mixer / Table so audio never drops) */}
+        {/* Video Frame (kept continuously mounted in identical DOM path across Grid / Tiles / Mixer / Audio / Table so audio never drops) */}
         <div
           className={
             isTable
@@ -1427,7 +1615,9 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 : 'col-start-1 row-start-1 w-[64px] h-[36px] md:w-[72px] md:h-[40px] rounded-md overflow-hidden shrink-0 flex flex-col'
               : isMixer
                 ? 'col-start-1 row-start-1 w-[72px] rounded-lg overflow-hidden md:rounded-none md:w-48 lg:w-52 shrink-0 md:order-1 flex flex-col'
-                : 'w-full order-2 flex flex-col'
+                : isAudioMode
+                  ? 'col-start-1 row-start-1 w-[84px] sm:w-[96px] md:w-[116px] rounded-lg overflow-hidden shrink-0 flex flex-col self-center'
+                  : 'w-full order-2 flex flex-col'
           }
         >
           <div className="relative w-full aspect-video bg-black">
@@ -1464,7 +1654,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                         className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 p-2.5 text-center"
                         style={{ backgroundColor: 'rgba(10, 10, 12, 0.82)' }}
                       >
-                        {(isTable && !isTableExpanded) || isMobileMixer ? (
+                        {(isTable && !isTableExpanded) || isMobileMixer || isAudioMode ? (
                           <AlertTriangle
                             className="w-4 h-4 shrink-0"
                             style={{ color: 'var(--warning)' }}
@@ -1550,7 +1740,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       loading="lazy"
                       title={displayTitle}
                       className={
-                        lowPowerMode
+                        lowPowerMode || isAudioMode
                           ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
                           : `absolute inset-0 w-full h-full border-0 ${
                               cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
@@ -1562,7 +1752,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       allowFullScreen
                     />
                   )}
-                  {(lowPowerMode || skipIframeMount) && (
+                  {(lowPowerMode || skipIframeMount || isAudioMode) && (
                     <div
                       aria-hidden="true"
                       className="absolute inset-0 z-[5] bg-neutral-950 select-none overflow-hidden"
@@ -1577,11 +1767,21 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center bg-neutral-900 text-white/45">
-                          <Headphones className={(isTable && !isTableExpanded) || isMobileMixer ? 'w-4 h-4' : 'w-7 h-7'} />
+                          <Headphones className={(isTable && !isTableExpanded) || isMobileMixer || isAudioMode ? 'w-4 h-4' : 'w-7 h-7'} />
                         </div>
                       )}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-black/35" />
-                      {(isTable && !isTableExpanded) || isMobileMixer ? (
+                      {isAudioMode ? (
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <span className="w-8 h-8 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center shadow-sm">
+                            {isPlaying ? (
+                              <Pause className="w-3.5 h-3.5 fill-current" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                            )}
+                          </span>
+                        </div>
+                      ) : (isTable && !isTableExpanded) || isMobileMixer ? (
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                           {!isDesktopGridViewport ? (
                             isPlaying ? (
@@ -1593,7 +1793,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                             <Headphones className="w-3.5 h-3.5 text-white/90 drop-shadow" />
                           )}
                         </div>
-                      ) : usingNativeAudio || lowPowerMode ? (
+                      ) : lowPowerMode ? (
                         <div
                           className={`pointer-events-none absolute left-2.5 flex items-center gap-1.5 text-white/90 font-medium drop-shadow ${
                             isTiles || compactDense ? 'bottom-3 text-[10px]' : 'bottom-3.5 text-[11px]'
@@ -1603,9 +1803,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                           <span>
                             {isTiles || compactDense
                               ? 'Audio'
-                              : usingNativeAudio
-                                ? 'Audio only · Native'
-                                : 'Audio only · Low-Power'}
+                              : 'Audio only · Low-Power'}
                           </span>
                         </div>
                       ) : (
@@ -1619,7 +1817,30 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   )}
                 </>
               )}
-              {(isTable && !isTableExpanded) || isMobileMixer ? (
+              {isAudioMode ? (
+                !audioMissing && (
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      didDragRef.current = false;
+                      handlePlayButtonPointerDown(e);
+                    }}
+                    onClick={(e) => {
+                      if (isAnyDragging || didDragRef.current) return;
+                      handlePlayButtonClick(e);
+                    }}
+                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                    aria-pressed={isPlaying}
+                    className="absolute inset-0 z-10 touch-pan-y select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] group/audiothumb"
+                  >
+                    {isAudioStream && (
+                      <span className="sr-only">
+                        {isPlaying ? 'Pause' : 'Play'}
+                      </span>
+                    )}
+                  </button>
+                )
+              ) : (isTable && !isTableExpanded) || isMobileMixer ? (
                 /* Desktop-only inline expand overlay in Table mode; on mobile Table & Mobile Mixer, tapping mini preview toggles play/pause */
                 isDesktopGridViewport ? (
                   <button
@@ -1715,7 +1936,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               !audioMissing &&
               !isAnyDragging &&
               (!isTable || isTableExpanded) &&
-              !isMobileMixer && (
+              !isMobileMixer &&
+              !isAudioMode && (
               <div className="absolute top-2 left-2 z-20 flex items-center gap-1">
                 <button
                   type="button"
@@ -1805,12 +2027,13 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               </button>
             )}
 
-            {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge (hidden in Table & Mobile Mixer mini thumb) */}
+            {/* Flush YouTube-style 3px seekbar with 24px upward touch zone along the video bottom edge (hidden in Table, Mobile Mixer & Audio mode) */}
             {(cleanPlayer || lowPowerMode || isAudioStream) &&
               !audioMissing &&
               !isAnyDragging &&
               !isTable &&
               !isMobileMixer &&
+              !isAudioMode &&
               renderFlushSeekBar()}
           </div>
         </div>
@@ -2020,6 +2243,191 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               </button>
             </div>
           </>
+        ) : isAudioMode ? (
+          /* Horizontal Audio Rows Mode (Desktop & Mobile — clean thumbnail + title + controls, no external link icon) */
+          <div className="contents md:flex md:flex-1 md:min-w-0 md:items-center md:gap-4">
+            <div className="col-start-2 row-start-1 min-w-0 flex flex-col justify-center gap-1 md:flex-1 md:min-w-0">
+              <div
+                data-slot-drag-header="true"
+                onPointerDown={handleHeaderTouchPointerDown}
+                onPointerMove={handleHeaderTouchPointerMove}
+                onPointerUp={handleHeaderTouchPointerUp}
+                onPointerCancel={handleHeaderTouchPointerCancel}
+                onContextMenu={(e) => {
+                  if (touchHoldRef.current) {
+                    e.preventDefault();
+                  }
+                }}
+                className={`flex items-start justify-between gap-2 select-none ${
+                  allowSlotDrag ? 'cursor-grab active:cursor-grabbing' : ''
+                } ${isDragging ? 'touch-none' : ''}`}
+                title={
+                  allowSlotDrag
+                    ? canReorder
+                      ? 'Drag header to reorder or move to playlist'
+                      : 'Drag header to move to playlist'
+                    : undefined
+                }
+              >
+                <div className="min-w-0 flex-1">
+                  <div
+                    className="text-[13px] md:text-sm font-medium leading-snug truncate"
+                    title={displayTitle}
+                  >
+                    {displayTitle}
+                  </div>
+                  {audioMissing ? (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                      <span
+                        className="inline-flex items-center gap-1 text-[11px] font-medium"
+                        style={{ color: 'var(--warning)' }}
+                      >
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>Missing audio file</span>
+                      </span>
+                      {onPullAudio && (
+                        <button
+                          type="button"
+                          disabled={!canPullCloudAudio || isPullingAudio}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onPullAudio();
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--accent)]/40 bg-[var(--bg-accent-subtle)] text-[10px] font-medium text-[var(--accent)] cursor-pointer disabled:opacity-45"
+                        >
+                          {isPullingAudio ? (
+                            <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                          ) : (
+                            <CloudDownload className="w-2.5 h-2.5" />
+                          )}
+                          <span>{isPullingAudio ? 'Pulling…' : 'Pull'}</span>
+                        </button>
+                      )}
+                      {onRelinkAudio && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRelinkAudio();
+                          }}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[10px] font-medium text-[var(--text-primary)] cursor-pointer"
+                        >
+                          <Link2 className="w-2.5 h-2.5" />
+                          <span>Relink</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className="text-[11px] truncate font-mono tabular-nums"
+                      style={{
+                        color: loopTargetReached ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {subtitleParts.join(' · ')}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onRemove}
+                  className="md:hidden h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="Remove from stack"
+                  aria-label={`Remove ${displayTitle} from stack`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {!audioMissing && isDesktopGridViewport && (
+                <div className="hidden md:block">
+                  {renderInlineAudioSeekBar()}
+                </div>
+              )}
+            </div>
+
+            {!audioMissing && !isDesktopGridViewport && (
+              <div className="col-span-2 row-start-2 md:hidden">
+                {renderInlineAudioSeekBar()}
+              </div>
+            )}
+
+            <div
+              className="col-span-2 pt-2 border-t flex items-center gap-1.5 md:pt-0 md:border-t-0 md:shrink-0"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <button
+                type="button"
+                disabled={audioMissing}
+                onPointerDown={handlePlayButtonPointerDown}
+                onClick={handlePlayButtonClick}
+                className="h-8 w-8 md:h-7 md:w-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                style={{
+                  backgroundColor: isPlaying
+                    ? 'var(--accent-soft)'
+                    : 'var(--bg-surface-subtle)',
+                  borderColor: isPlaying
+                    ? 'var(--accent)'
+                    : 'var(--border-subtle)',
+                  color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+                title={audioMissing ? 'Missing audio file' : isPlaying ? 'Pause stream' : 'Play stream'}
+                aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                aria-pressed={isPlaying}
+              >
+                {isPlaying ? (
+                  <Pause className="w-3.5 h-3.5 fill-current" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="h-8 w-8 md:h-7 md:w-7 rounded-lg border md:border-0 flex items-center justify-center transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  backgroundColor: !isDesktopGridViewport
+                    ? effectiveMuted
+                      ? 'var(--accent-soft)'
+                      : 'var(--bg-surface-subtle)'
+                    : 'transparent',
+                  borderColor: effectiveMuted ? 'var(--danger)' : 'var(--border-subtle)',
+                  color: effectiveMuted ? 'var(--danger)' : 'var(--text-secondary)',
+                }}
+                title={effectiveMuted ? 'Unmute card' : 'Mute card'}
+                aria-label={effectiveMuted ? 'Unmute card' : 'Mute card'}
+                aria-pressed={effectiveMuted}
+              >
+                {effectiveMuted ? (
+                  <VolumeX className="w-3.5 h-3.5" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              <div className="flex-1 min-w-[56px] md:w-24 lg:w-28 md:flex-none flex items-center">
+                {renderVolumeSlider({ mobileTall: !isDesktopGridViewport })}
+              </div>
+
+              {renderSpeedControls(!isDesktopGridViewport)}
+
+              {renderLoopControls(!isDesktopGridViewport)}
+
+              <button
+                type="button"
+                onClick={onRemove}
+                className="hidden md:flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] shrink-0 cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+                title="Remove from stack"
+                aria-label={`Remove ${displayTitle} from stack`}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         ) : (
           /* Header + Controls Container (Grid / Tiles / Mixer) */
           <div

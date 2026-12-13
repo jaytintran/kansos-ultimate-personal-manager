@@ -32,17 +32,7 @@ import {
   StreamViewMode,
 } from "../../types";
 import type { AudioTrackRecord } from "../../types/audio";
-import {
-  getNativeYoutubeStates,
-  isAndroidCapacitor,
-  pauseNativeYoutubeSlot,
-  playNativeYoutubeSlot,
-  resetNativeYoutubeSlotLoops,
-  seekNativeYoutubeSlot,
-  setNativeYoutubeSlotAudio,
-  stopNativeYoutubeSlot,
-  subscribeNativeYoutubeEvents,
-} from "../../utils/androidSaf";
+import { isAndroidCapacitor } from "../../utils/androidSaf";
 import {
   findMatchedAudioTrack,
   isAudioStreamItem,
@@ -342,14 +332,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const backgroundRecoveryCountsRef = useRef<Record<string, number>>({});
   const backgroundRecoveryTimersRef = useRef<Record<string, number>>({});
 
-  // Native Android ExoPlayer state & iframe fallback tracking
-  const [nativeFallbackSlotIds, setNativeFallbackSlotIds] = useState<
-    Set<string>
-  >(() => new Set());
-  const nativeFallbackSlotIdsRef = useRef(nativeFallbackSlotIds);
-  nativeFallbackSlotIdsRef.current = nativeFallbackSlotIds;
-  const activeNativeSlotIdsRef = useRef<Set<string>>(new Set());
-
   const isMobilePlayback = isAndroidCapacitor() || !isDesktopGridViewport;
   const shouldThrottleProgress = Boolean(
     isAndroidCapacitor() && isAndroidBackgrounded && throttleBackgroundUi,
@@ -419,18 +401,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     Record<string, { atMs: number; sec: number }>
   >({});
 
-  const shouldUseNativeYoutube = useCallback(
-    (slotId: string, stream?: StreamItem) =>
-      Boolean(
-        isAndroidCapacitor() &&
-          stream &&
-          !isAudioStreamItem(stream) &&
-          lowPowerModeRef.current &&
-          !nativeFallbackSlotIdsRef.current.has(slotId),
-      ),
-    [],
-  );
-
   const persistResumeIfLongVideo = useCallback(
     (slot: StackSlot, currentTime: number, duration: number, force = false) => {
       if (duration <= 2700) return;
@@ -467,7 +437,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       const slot = activeSlotByIdMapRef.current.get(slotId);
       const stream = slot ? streamByIdRef.current.get(slot.streamId) : undefined;
       if (!slot || !stream || isAudioStreamItem(stream)) return;
-      if (activeNativeSlotIdsRef.current.has(slotId)) return;
 
       cancelIdleIframeReclaim(slotId);
       idleReclaimTimersRef.current[slotId] = window.setTimeout(() => {
@@ -615,17 +584,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       const shouldMute =
         viewMutedRef.current || slot.muted || baseVol === 0;
 
-      if (activeNativeSlotIdsRef.current.has(slot.slotId)) {
-        void setNativeYoutubeSlotAudio({
-          slotId: slot.slotId,
-          volume: baseVol / 100,
-          muted: shouldMute,
-          playbackRate: slot.playbackRate ?? 1,
-          loopMode: slot.loopMode,
-          loopCount: slot.loopCount,
-        });
-      }
-
       const audioEl = audioRefs.current[slot.slotId] || null;
       if (audioEl) {
         audioEl.volume = Math.max(0, Math.min(1, effectiveVol / 100));
@@ -644,82 +602,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     [],
   );
 
-  const startNativeSlotPlayback = useCallback(
-    (slot: StackSlot, stream: StreamItem, startSecondsOverride?: number) => {
-      cancelIdleIframeReclaim(slot.slotId);
-      activeNativeSlotIdsRef.current.add(slot.slotId);
-      const prog = latestProgressRef.current[slot.slotId];
-      const pendingSeek = pendingSeekOnMountRef.current[slot.slotId];
-      delete pendingSeekOnMountRef.current[slot.slotId];
-
-      const startSec = Math.max(
-        0,
-        startSecondsOverride ??
-          pendingSeek ??
-          (prog && prog.currentTime > 0 ? prog.currentTime : 0) ??
-          stream.resumeSeconds ??
-          stream.startSeconds ??
-          0,
-      );
-      const fallbackStartSec =
-        startSec > 0
-          ? startSec
-          : typeof stream.resumeSeconds === "number" && stream.resumeSeconds > 0
-            ? stream.resumeSeconds
-            : typeof stream.startSeconds === "number" && stream.startSeconds > 0
-              ? stream.startSeconds
-              : 0;
-
-      const baseVol = Math.max(
-        0,
-        Math.min(100, Math.round(slot.volume * (masterVolumeRef.current / 100))),
-      );
-      const shouldMute = viewMutedRef.current || slot.muted || baseVol === 0;
-
-      void playNativeYoutubeSlot({
-        slotId: slot.slotId,
-        videoId: stream.videoId,
-        title: stream.customLabel || stream.title,
-        channel: stream.channel,
-        startSeconds: fallbackStartSec,
-        volume: baseVol / 100,
-        muted: shouldMute,
-        playbackRate: slot.playbackRate ?? 1,
-        loopMode: slot.loopMode,
-        loopCount: slot.loopCount,
-      }).then((res) => {
-        if (!res.ok) {
-          activeNativeSlotIdsRef.current.delete(slot.slotId);
-          if (!playingIntentsRef.current.has(slot.slotId)) return;
-          setNativeFallbackSlotIds((prev) => {
-            if (prev.has(slot.slotId)) return prev;
-            const next = new Set(prev);
-            next.add(slot.slotId);
-            return next;
-          });
-          pendingSeekOnMountRef.current[slot.slotId] = fallbackStartSec;
-          activateSlots([slot.slotId], { autoPlay: true });
-          setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 3 }));
-          onNotifyRef.current(
-            `Native audio unavailable for "${stream.customLabel || stream.title}" — using YouTube fallback`,
-          );
-          return;
-        }
-        if (
-          typeof res.durationSeconds === "number" &&
-          res.durationSeconds > 0
-        ) {
-          const prevProg = latestProgressRef.current[slot.slotId];
-          latestProgressRef.current[slot.slotId] = {
-            currentTime: prevProg?.currentTime ?? fallbackStartSec,
-            duration: res.durationSeconds,
-          };
-        }
-      });
-    },
-    [activateSlots, cancelIdleIframeReclaim],
-  );
-
   const controlSlotPlay = useCallback(
     (slot: StackSlot) => {
       cancelIdleIframeReclaim(slot.slotId);
@@ -730,28 +612,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         void audioEl.play().catch(() => {});
         return;
       }
-      const stream = streamByIdRef.current.get(slot.streamId);
-      if (shouldUseNativeYoutube(slot.slotId, stream) && stream) {
-        startNativeSlotPlayback(slot, stream);
-        return;
-      }
       const iframe = iframeRefs.current[slot.slotId] || null;
       sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
     },
-    [
-      applySlotAudio,
-      cancelIdleIframeReclaim,
-      shouldUseNativeYoutube,
-      startNativeSlotPlayback,
-    ],
+    [applySlotAudio, cancelIdleIframeReclaim],
   );
 
   const controlSlotPause = useCallback(
     (slotId: string) => {
-      if (activeNativeSlotIdsRef.current.has(slotId)) {
-        void pauseNativeYoutubeSlot(slotId);
-        return;
-      }
       const audioEl = audioRefs.current[slotId] || null;
       if (audioEl) {
         audioEl.pause();
@@ -766,10 +634,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const controlSlotSeek = useCallback((slotId: string, seconds: number) => {
     const safeSeconds = Math.max(0, seconds);
-    if (activeNativeSlotIdsRef.current.has(slotId)) {
-      void seekNativeYoutubeSlot(slotId, safeSeconds);
-      return;
-    }
     const audioEl = audioRefs.current[slotId] || null;
     if (audioEl) {
       const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : Infinity;
@@ -781,15 +645,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   }, []);
 
   const controlSlotMute = useCallback((slotId: string) => {
-    if (activeNativeSlotIdsRef.current.has(slotId)) {
-      const slot = activeSlotByIdMapRef.current.get(slotId);
-      void setNativeYoutubeSlotAudio({
-        slotId,
-        muted: true,
-        volume: slot ? (slot.volume * (masterVolumeRef.current / 100)) / 100 : 1,
-      });
-      return;
-    }
     const audioEl = audioRefs.current[slotId] || null;
     if (audioEl) {
       audioEl.muted = true;
@@ -914,7 +769,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     for (const slot of activeSlots) {
       const iframe = iframeRefs.current[slot.slotId] || null;
       const audioEl = audioRefs.current[slot.slotId] || null;
-      if (iframe || audioEl || activeNativeSlotIdsRef.current.has(slot.slotId)) {
+      if (iframe || audioEl) {
         applySlotAudio(slot, iframe, sleepFadeMultiplier);
       }
     }
@@ -930,20 +785,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   // Re-sync playback speeds whenever slot.playbackRate changes
   useEffect(() => {
     for (const slot of activeSlots) {
-      if (activeNativeSlotIdsRef.current.has(slot.slotId)) {
-        const baseVol = Math.max(
-          0,
-          Math.min(100, Math.round(slot.volume * (masterVolumeRef.current / 100))),
-        );
-        void setNativeYoutubeSlotAudio({
-          slotId: slot.slotId,
-          volume: baseVol / 100,
-          muted: viewMutedRef.current || slot.muted || baseVol === 0,
-          playbackRate: slot.playbackRate ?? 1,
-          loopMode: slot.loopMode,
-          loopCount: slot.loopCount,
-        });
-      }
       const audioEl = audioRefs.current[slot.slotId] || null;
       if (audioEl) {
         audioEl.playbackRate = slot.playbackRate ?? 1;
@@ -974,162 +815,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
     }
   }, [lowPowerMode, isMobilePlayback, activeSlots]);
-
-  // Seamless handover between WebView YouTube iframes and native ExoPlayer on lowPowerMode transitions
-  const prevLowPowerForHandoverRef = useRef(lowPowerMode);
-  useEffect(() => {
-    const wasLowPower = prevLowPowerForHandoverRef.current;
-    prevLowPowerForHandoverRef.current = lowPowerMode;
-    if (!isAndroidCapacitor() || wasLowPower === lowPowerMode) return;
-
-    if (lowPowerMode) {
-      // Handover playing iframes -> native ExoPlayer & unload iframes
-      const unmountIds: string[] = [];
-      for (const slot of activeSlotsRef.current) {
-        const stream = streamByIdRef.current.get(slot.streamId);
-        if (!stream || isAudioStreamItem(stream)) continue;
-        if (nativeFallbackSlotIdsRef.current.has(slot.slotId)) continue;
-        const st = playerStatesRef.current[slot.slotId];
-        const isPlayingNow =
-          st === 1 || st === 3 || playingIntentsRef.current.has(slot.slotId);
-        const iframe = iframeRefs.current[slot.slotId] || null;
-        if (iframe) {
-          sendYouTubeCommand(iframe, "pauseVideo", [], slot.slotId);
-        }
-        cancelIdleIframeReclaim(slot.slotId);
-        unmountIds.push(slot.slotId);
-        if (isPlayingNow) {
-          const curTime = latestProgressRef.current[slot.slotId]?.currentTime ?? 0;
-          startNativeSlotPlayback(slot, stream, curTime);
-        }
-      }
-      if (unmountIds.length > 0) {
-        setActivatedSlotIds((prev) => {
-          let changed = false;
-          const next = new Set(prev);
-          for (const id of unmountIds) {
-            if (next.delete(id)) changed = true;
-          }
-          return changed ? next : prev;
-        });
-      }
-    } else {
-      // Handover active native ExoPlayer slots -> Video iframes at exact timestamp
-      const resumeIds: string[] = [];
-      for (const slotId of Array.from(activeNativeSlotIdsRef.current)) {
-        activeNativeSlotIdsRef.current.delete(slotId);
-        const st = playerStatesRef.current[slotId];
-        const wasPlaying =
-          st === 1 || st === 3 || playingIntentsRef.current.has(slotId);
-        const curTime = latestProgressRef.current[slotId]?.currentTime ?? 0;
-        void stopNativeYoutubeSlot(slotId);
-        if (wasPlaying) {
-          pendingSeekOnMountRef.current[slotId] = curTime;
-          resumeIds.push(slotId);
-        }
-      }
-      if (resumeIds.length > 0) {
-        activateSlots(resumeIds, { autoPlay: true });
-      }
-    }
-  }, [
-    lowPowerMode,
-    activateSlots,
-    cancelIdleIframeReclaim,
-    startNativeSlotPlayback,
-  ]);
-
-  // Subscribe to native Android ExoPlayer events
-  useEffect(() => {
-    if (!isAndroidCapacitor()) return;
-    return subscribeNativeYoutubeEvents((ev) => {
-      const slot = activeSlotByIdMapRef.current.get(ev.slotId);
-      if (!slot) return;
-      const stream = streamByIdRef.current.get(slot.streamId);
-
-      if (ev.type === "progress") {
-        const cur = Number(ev.currentTime) || 0;
-        const dur = Number(ev.duration) || 0;
-        latestProgressRef.current[ev.slotId] = { currentTime: cur, duration: dur };
-        pendingProgressRef.current[ev.slotId] = { currentTime: cur, duration: dur };
-        if (shouldThrottleProgressRef.current) return;
-        if (dur > 2700) {
-          persistResumeIfLongVideo(slot, cur, dur, false);
-        }
-        setPlaybackProgress((prev) => {
-          const existing = prev[ev.slotId];
-          if (existing && existing.currentTime === cur && existing.duration === dur) {
-            return prev;
-          }
-          return { ...prev, [ev.slotId]: { currentTime: cur, duration: dur } };
-        });
-        return;
-      }
-
-      // State event
-      const nextState = typeof ev.playerState === "number" ? ev.playerState : 2;
-      const cur = Number(ev.currentTime) || 0;
-      const dur = Number(ev.duration) || 0;
-      if (cur > 0 || dur > 0) {
-        latestProgressRef.current[ev.slotId] = { currentTime: cur, duration: dur };
-        pendingProgressRef.current[ev.slotId] = { currentTime: cur, duration: dur };
-        if (!shouldThrottleProgressRef.current) {
-          setPlaybackProgress((prev) => ({
-            ...prev,
-            [ev.slotId]: { currentTime: cur, duration: dur },
-          }));
-        }
-      }
-
-      if (ev.error && stream && playingIntentsRef.current.has(ev.slotId)) {
-        activeNativeSlotIdsRef.current.delete(ev.slotId);
-        void stopNativeYoutubeSlot(ev.slotId);
-        setNativeFallbackSlotIds((prev) => {
-          if (prev.has(ev.slotId)) return prev;
-          const next = new Set(prev);
-          next.add(ev.slotId);
-          return next;
-        });
-        pendingSeekOnMountRef.current[ev.slotId] = cur;
-        activateSlots([ev.slotId], { autoPlay: true });
-        setPlayerStates((prev) => ({ ...prev, [ev.slotId]: 3 }));
-        onNotifyRef.current(
-          `Native audio unavailable for "${stream.customLabel || stream.title}" — using YouTube fallback`,
-        );
-        return;
-      }
-
-      if (typeof ev.completedLoops === "number") {
-        completedLoopsRef.current = {
-          ...completedLoopsRef.current,
-          [ev.slotId]: ev.completedLoops,
-        };
-        setCompletedLoops((prev) => ({
-          ...prev,
-          [ev.slotId]: ev.completedLoops!,
-        }));
-      }
-      if (typeof ev.loopDone === "boolean") {
-        setLoopDoneMap((prev) => ({ ...prev, [ev.slotId]: ev.loopDone! }));
-      }
-
-      if (nextState === 1 || nextState === 3) {
-        playingIntentsRef.current.add(ev.slotId);
-        setAllPaused(false);
-      } else {
-        playingIntentsRef.current.delete(ev.slotId);
-        if (nextState === 0 && ev.loopDone) {
-          persistResumeIfLongVideo(slot, 0, dur, true);
-        } else if (nextState === 2) {
-          persistResumeIfLongVideo(slot, cur, dur, true);
-        }
-      }
-
-      setPlayerStates((prev) =>
-        prev[ev.slotId] === nextState ? prev : { ...prev, [ev.slotId]: nextState },
-      );
-    });
-  }, [activateSlots, persistResumeIfLongVideo]);
 
   // On mobile, pause idle offscreen slots and unload ALL paused iframes immediately when switching tabs/views
   useEffect(() => {
@@ -1236,13 +921,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
     }
 
-    for (const key of Array.from(activeNativeSlotIdsRef.current)) {
-      if (!activeSlotIdSet.has(key)) {
-        activeNativeSlotIdsRef.current.delete(key);
-        void stopNativeYoutubeSlot(key);
-      }
-    }
-
     for (const key of Object.keys(idleReclaimTimersRef.current)) {
       if (!activeSlotIdSet.has(key)) {
         window.clearTimeout(idleReclaimTimersRef.current[key]);
@@ -1285,9 +963,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     }
   }, [isVisible, isDesktopGridViewport, cardContextMenu, activeSlotIdSet]);
 
-  // Clean up handshake, idle reclaim, recovery timers & native slots on unmount
+  // Clean up handshake, idle reclaim & recovery timers on unmount
   useEffect(() => {
-    const activeNativeSet = activeNativeSlotIdsRef.current;
     return () => {
       for (const timers of Object.values(handshakeTimersRef.current)) {
         for (const timer of timers) {
@@ -1303,10 +980,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         window.clearTimeout(timer);
       }
       backgroundRecoveryTimersRef.current = {};
-      for (const slotId of Array.from(activeNativeSet)) {
-        void stopNativeYoutubeSlot(slotId);
-      }
-      activeNativeSet.clear();
     };
   }, []);
 
@@ -1345,47 +1018,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         registerYouTubeListener(iframe, sl.slotId);
       }
     }
-
-    if (isAndroidCapacitor() && activeNativeSlotIdsRef.current.size > 0) {
-      void getNativeYoutubeStates().then((states) => {
-        const stateUpdates: Record<string, number> = {};
-        const progUpdates: Record<string, { currentTime: number; duration: number }> = {};
-        const loopUpdates: Record<string, number> = {};
-        const doneUpdates: Record<string, boolean> = {};
-        let anyNativePlaying = false;
-
-        for (const [slotId, st] of Object.entries(states)) {
-          if (!activeSlotByIdMapRef.current.has(slotId)) continue;
-          stateUpdates[slotId] = st.playerState;
-          progUpdates[slotId] = {
-            currentTime: st.currentTime,
-            duration: st.duration,
-          };
-          latestProgressRef.current[slotId] = progUpdates[slotId];
-          loopUpdates[slotId] = st.completedLoops;
-          doneUpdates[slotId] = st.loopDone;
-          if (st.playerState === 1 || st.playerState === 3) {
-            playingIntentsRef.current.add(slotId);
-            anyNativePlaying = true;
-          } else {
-            playingIntentsRef.current.delete(slotId);
-          }
-          const slot = activeSlotByIdMapRef.current.get(slotId);
-          if (slot && st.duration > 2700) {
-            persistResumeIfLongVideo(slot, st.currentTime, st.duration, true);
-          }
-        }
-
-        if (Object.keys(stateUpdates).length > 0) {
-          if (anyNativePlaying) setAllPaused(false);
-          setPlayerStates((prev) => ({ ...prev, ...stateUpdates }));
-          setPlaybackProgress((prev) => ({ ...prev, ...progUpdates }));
-          completedLoopsRef.current = { ...completedLoopsRef.current, ...loopUpdates };
-          setCompletedLoops((prev) => ({ ...prev, ...loopUpdates }));
-          setLoopDoneMap((prev) => ({ ...prev, ...doneUpdates }));
-        }
-      });
-    }
   }, [persistResumeIfLongVideo]);
 
   useEffect(() => {
@@ -1413,7 +1045,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
       const playingSet = new Set<string>(playingIntentsRef.current);
       for (const sl of activeSlotsRef.current) {
-        if (activeNativeSlotIdsRef.current.has(sl.slotId)) continue;
         const st = playerStatesRef.current[sl.slotId];
         if (st === 1 || st === 3) {
           playingSet.add(sl.slotId);
@@ -1980,16 +1611,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   const playingCount = playingSlots.length;
   const isPlaying = playingCount > 0;
   const isAllPaused = allPaused && activeSlots.length > 0 && !isPlaying;
-  const usesWebViewMedia = useMemo(
-    () =>
-      playingSlots.some((sl) => {
-        const stream = streamById.get(sl.streamId);
-        if (!stream) return false;
-        if (isAudioStreamItem(stream)) return true;
-        return !shouldUseNativeYoutube(sl.slotId, stream);
-      }),
-    [playingSlots, streamById, shouldUseNativeYoutube],
-  );
+  const usesWebViewMedia = playingCount > 0;
 
   const backgroundMediaMeta = useMemo(() => {
     if (playingSlots.length === 0) {
@@ -2172,11 +1794,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         playingIntentsRef.current.add(slotId);
         const slot = currentSlots.find((sl) => sl.slotId === slotId);
         const stream = slot ? streamByIdRef.current.get(slot.streamId) : undefined;
-        const useNative = Boolean(slot && shouldUseNativeYoutube(slotId, stream));
         const isDeferredYt = Boolean(
           slot &&
             stream &&
-            !useNative &&
             !isAudioStreamItem(stream) &&
             isMobilePlaybackRef.current &&
             !activatedSlotIdsRef.current.has(slotId),
@@ -2190,8 +1810,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           resetSlotIds.push(slotId);
           if (isDeferredYt) {
             pendingSeekOnMountRef.current[slotId] = 0;
-          } else if (useNative) {
-            void resetNativeYoutubeSlotLoops(slotId, false);
           } else {
             controlSlotSeek(slotId, 0);
           }
@@ -2201,7 +1819,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           nextStatesPatch[slotId] = 3;
         } else if (slot) {
           controlSlotPlay(slot);
-          nextStatesPatch[slotId] = useNative ? 3 : 1;
+          nextStatesPatch[slotId] = 1;
         }
       }
       if (deferredActivateIds.length > 0) {
@@ -2230,7 +1848,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       setPlayerStates((prev) => ({ ...prev, ...nextStatesPatch }));
       if (!silentToast) onNotify("Playing streams in tab");
     },
-    [activateSlots, controlSlotPlay, controlSlotSeek, shouldUseNativeYoutube, onNotify],
+    [activateSlots, controlSlotPlay, controlSlotSeek, onNotify],
   );
 
   const handleTogglePauseAll = useCallback(
@@ -2267,10 +1885,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     for (const slot of activeSlots) {
       playingIntentsRef.current.add(slot.slotId);
       const stream = streamByIdRef.current.get(slot.streamId);
-      const useNative = shouldUseNativeYoutube(slot.slotId, stream);
       const isDeferredYt = Boolean(
         stream &&
-          !useNative &&
           !isAudioStreamItem(stream) &&
           isMobilePlaybackRef.current &&
           !activatedSlotIdsRef.current.has(slot.slotId),
@@ -2278,10 +1894,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       if (isDeferredYt) {
         pendingSeekOnMountRef.current[slot.slotId] = 0;
         deferredActivateIds.push(slot.slotId);
-        nextStatesPatch[slot.slotId] = 3;
-      } else if (useNative && stream) {
-        void resetNativeYoutubeSlotLoops(slot.slotId, false);
-        startNativeSlotPlayback(slot, stream, 0);
         nextStatesPatch[slot.slotId] = 3;
       } else {
         controlSlotSeek(slot.slotId, 0);
@@ -2306,7 +1918,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       return next;
     });
     onNotify("Synced all streams to 0:00", "success");
-  }, [activeSlots, activateSlots, controlSlotPlay, controlSlotSeek, shouldUseNativeYoutube, startNativeSlotPlayback, onNotify]);
+  }, [activeSlots, activateSlots, controlSlotPlay, controlSlotSeek, onNotify]);
 
   const stopAllStreams = useCallback(
     (silentToast = false) => {
@@ -2325,13 +1937,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
       for (const sl of currentSlots) {
         cancelIdleIframeReclaim(sl.slotId);
-        if (activeNativeSlotIdsRef.current.has(sl.slotId)) {
-          activeNativeSlotIdsRef.current.delete(sl.slotId);
-          void stopNativeYoutubeSlot(sl.slotId);
-        } else {
-          controlSlotPause(sl.slotId);
-          controlSlotSeek(sl.slotId, 0);
-        }
+        controlSlotPause(sl.slotId);
+        controlSlotSeek(sl.slotId, 0);
       }
 
       if (isMobilePlaybackRef.current) {
@@ -2413,10 +2020,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
       playingIntentsRef.current.add(slot.slotId);
       const stream = streamByIdRef.current.get(slot.streamId);
-      const useNative = shouldUseNativeYoutube(slot.slotId, stream);
       const isDeferredYt = Boolean(
         stream &&
-          !useNative &&
           !isAudioStreamItem(stream) &&
           isMobilePlaybackRef.current &&
           !activatedSlotIdsRef.current.has(slot.slotId),
@@ -2425,23 +2030,13 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         pendingSeekOnMountRef.current[slot.slotId] = 0;
         activateSlots([slot.slotId], { autoPlay: true });
         setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 3 }));
-      } else if (useNative && stream) {
-        void resetNativeYoutubeSlotLoops(slot.slotId, false);
-        startNativeSlotPlayback(slot, stream, 0);
-        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 3 }));
       } else {
         controlSlotSeek(slot.slotId, 0);
         controlSlotPlay(slot);
         setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
       }
     },
-    [
-      activateSlots,
-      controlSlotPlay,
-      controlSlotSeek,
-      shouldUseNativeYoutube,
-      startNativeSlotPlayback,
-    ],
+    [activateSlots, controlSlotPlay, controlSlotSeek],
   );
 
   // Restart single slot from 0:00 without resetting finite loop counter
@@ -2462,10 +2057,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       });
       playingIntentsRef.current.add(slot.slotId);
       const stream = streamByIdRef.current.get(slot.streamId);
-      const useNative = shouldUseNativeYoutube(slot.slotId, stream);
       const isDeferredYt = Boolean(
         stream &&
-          !useNative &&
           !isAudioStreamItem(stream) &&
           isMobilePlaybackRef.current &&
           !activatedSlotIdsRef.current.has(slot.slotId),
@@ -2474,22 +2067,13 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         pendingSeekOnMountRef.current[slot.slotId] = 0;
         activateSlots([slot.slotId], { autoPlay: true });
         setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 3 }));
-      } else if (useNative && stream) {
-        startNativeSlotPlayback(slot, stream, 0);
-        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 3 }));
       } else {
         controlSlotSeek(slot.slotId, 0);
         controlSlotPlay(slot);
         setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
       }
     },
-    [
-      activateSlots,
-      controlSlotPlay,
-      controlSlotSeek,
-      shouldUseNativeYoutube,
-      startNativeSlotPlayback,
-    ],
+    [activateSlots, controlSlotPlay, controlSlotSeek],
   );
 
   // Per-card Play/Pause toggle
@@ -2522,10 +2106,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         );
         playingIntentsRef.current.add(slot.slotId);
         const stream = streamByIdRef.current.get(slot.streamId);
-        const useNative = shouldUseNativeYoutube(slot.slotId, stream);
         const isDeferredYt = Boolean(
           stream &&
-            !useNative &&
             !isAudioStreamItem(stream) &&
             isMobilePlaybackRef.current &&
             !activatedSlotIdsRef.current.has(slot.slotId),
@@ -2537,7 +2119,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           controlSlotPlay(slot);
           setPlayerStates((prev) => ({
             ...prev,
-            [slot.slotId]: useNative ? 3 : 1,
+            [slot.slotId]: 1,
           }));
         }
       }
@@ -2548,7 +2130,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       controlSlotPlay,
       handleResetSlotLoop,
       loopDoneMap,
-      shouldUseNativeYoutube,
     ],
   );
 
@@ -2578,15 +2159,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         };
       });
       const stream = streamByIdRef.current.get(slot.streamId);
-      const useNative = shouldUseNativeYoutube(slot.slotId, stream);
-      if (useNative) {
-        if (activeNativeSlotIdsRef.current.has(slot.slotId)) {
-          controlSlotSeek(slot.slotId, safeSeconds);
-        } else {
-          pendingSeekOnMountRef.current[slot.slotId] = safeSeconds;
-        }
-        return;
-      }
       const isDeferredYt = Boolean(
         stream &&
           !isAudioStreamItem(stream) &&
@@ -2600,7 +2172,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         controlSlotSeek(slot.slotId, safeSeconds);
       }
     },
-    [activateSlots, controlSlotSeek, shouldUseNativeYoutube],
+    [activateSlots, controlSlotSeek],
   );
 
   const handleToggleCardMute = useCallback(
@@ -2772,7 +2344,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   }, [viewMode, layoutMode, customCols, activeSlots.length]);
 
   const gridContainerStyle = useMemo<React.CSSProperties | undefined>(() => {
-    if (viewMode === "mixer" || viewMode === "table") return undefined;
+    if (viewMode === "mixer" || viewMode === "table" || viewMode === "audio") return undefined;
     if (!isDesktopGridViewport) {
       return {
         gridTemplateColumns:
@@ -2793,7 +2365,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   }, [viewMode, isDesktopGridViewport, sizingMode, desktopColumns]);
 
   const singleColDropAxis = useMemo(() => {
-    if (viewMode === "mixer" || viewMode === "table") return true;
+    if (viewMode === "mixer" || viewMode === "table" || viewMode === "audio") return true;
     if (!isDesktopGridViewport) return viewMode !== "tiles";
     return desktopColumns <= 1;
   }, [viewMode, isDesktopGridViewport, desktopColumns]);
@@ -2882,6 +2454,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     isDesktopGridViewport &&
     viewMode !== "mixer" &&
     viewMode !== "table" &&
+    viewMode !== "audio" &&
     desktopColumns >= 3;
 
   const handleSubmitEmptyQuickUrl = async (e: React.FormEvent) => {
@@ -2927,7 +2500,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           ? `relative flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-none ${
               sizingMode === "canvas" &&
               viewMode !== "mixer" &&
-              viewMode !== "table"
+              viewMode !== "table" &&
+              viewMode !== "audio"
                 ? "overflow-x-auto"
                 : "overflow-x-hidden"
             } p-3.5 sm:p-5 ${
@@ -3234,13 +2808,15 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               ? "flex flex-col max-w-[1400px] mx-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
               : viewMode === "mixer"
                 ? "flex flex-col gap-2.5 max-w-[1400px] mx-auto"
-                : `grid ${viewMode === "tiles" ? "gap-2.5" : "gap-3.5"} ${
-                    sizingMode === "fit" && desktopColumns === 1
-                      ? "max-w-4xl mx-auto"
-                      : sizingMode === "fit"
-                        ? "max-w-[1800px] mx-auto"
-                        : ""
-                  }`
+                : viewMode === "audio"
+                  ? "flex flex-col gap-2.5 max-w-[1160px] mx-auto"
+                  : `grid ${viewMode === "tiles" ? "gap-2.5" : "gap-3.5"} ${
+                      sizingMode === "fit" && desktopColumns === 1
+                        ? "max-w-4xl mx-auto"
+                        : sizingMode === "fit"
+                          ? "max-w-[1800px] mx-auto"
+                          : ""
+                    }`
           }
           style={gridContainerStyle}
         >
@@ -3524,10 +3100,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 viewMode={viewMode}
                 cleanPlayer={playerMode === "clean"}
                 lowPowerMode={lowPowerMode}
-                usingNativeAudio={shouldUseNativeYoutube(slot.slotId, stream)}
                 deferIframeMount={
                   !isAudio &&
-                  !shouldUseNativeYoutube(slot.slotId, stream) &&
                   isMobilePlayback &&
                   !activatedSlotIds.has(slot.slotId) &&
                   !isSlotPlaying
@@ -3797,7 +3371,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 <Plus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                 <span>Add YouTube URL, Vault stream, or Import from Audio View</span>
               </button>
-            ) : viewMode === "mixer" ? (
+            ) : viewMode === "mixer" || viewMode === "audio" ? (
               <button
                 type="button"
                 onClick={() => {

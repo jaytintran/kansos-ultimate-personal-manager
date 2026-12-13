@@ -396,7 +396,7 @@ export type StreamLayoutMode =
   | "custom"
   | "spotlight";
 
-export type StreamViewMode = "grid" | "mixer" | "tiles" | "table";
+export type StreamViewMode = "grid" | "mixer" | "tiles" | "table" | "audio";
 export type StreamSizingMode = "fit" | "canvas";
 
 export interface StackSlot {
