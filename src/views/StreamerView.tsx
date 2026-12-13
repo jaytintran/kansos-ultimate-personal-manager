@@ -936,6 +936,7 @@ export const StreamerView = forwardRef<
           cur.isPlaying === summary.isPlaying &&
           cur.isAllPaused === summary.isAllPaused &&
           cur.allActiveMuted === summary.allActiveMuted &&
+          cur.usesWebViewMedia === summary.usesWebViewMedia &&
           cur.primaryTitle === summary.primaryTitle &&
           cur.primarySubtitle === summary.primarySubtitle
         ) {
@@ -1105,6 +1106,7 @@ export const StreamerView = forwardRef<
     );
     const playingTabs = mountedRuntimes.filter((r) => r.playingCount > 0);
     const anyPlaying = totalPlayingCount > 0;
+    const usesWebViewMedia = playingTabs.some((r) => r.usesWebViewMedia);
     const activeIsMuted = activeRuntime ? activeRuntime.allActiveMuted : false;
     const allPlayingMuted =
       playingTabs.length > 0 && playingTabs.every((r) => r.allActiveMuted);
@@ -1118,6 +1120,7 @@ export const StreamerView = forwardRef<
       activeCount: activeTabSlots.length,
       playingCount: totalPlayingCount,
       isPlaying: anyPlaying,
+      usesWebViewMedia,
       isAllPaused:
         !anyPlaying &&
         (activeRuntime?.isAllPaused ?? false) &&
@@ -1145,7 +1148,6 @@ export const StreamerView = forwardRef<
           ctrl.pauseAll(true);
         }
         setSleepRemainingSeconds(null);
-        pushToast("Sleep timer ended — streams paused");
       } else if (ev.active) {
         sleepDeadlineMsRef.current = Date.now() + ev.remainingSeconds * 1000;
         setSleepRemainingSeconds(ev.remainingSeconds);
@@ -1154,7 +1156,7 @@ export const StreamerView = forwardRef<
         setSleepRemainingSeconds(null);
       }
     });
-  }, [isAndroidApp, pushToast]);
+  }, [isAndroidApp]);
 
   // Immediately reconcile remaining Sleep Timer seconds when unlocking Android screen
   useEffect(() => {
@@ -1180,7 +1182,6 @@ export const StreamerView = forwardRef<
       if (isAndroidApp) {
         void cancelNativeSleepTimer();
       }
-      pushToast("Sleep timer ended — streams paused");
       return;
     }
 
@@ -1194,7 +1195,7 @@ export const StreamerView = forwardRef<
       );
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [sleepRemainingSeconds, isAndroidApp, isAndroidBackgrounded, pushToast]);
+  }, [sleepRemainingSeconds, isAndroidApp, isAndroidBackgrounded]);
 
   // Global / Shell actions covering active & background-playing tabs
   const globalPauseAll = useCallback(
@@ -1320,11 +1321,17 @@ export const StreamerView = forwardRef<
           : "Paused",
         keepServiceAlive: true,
         showTrackControls: false,
+        usingNativeAudio:
+          isAndroidApp &&
+          aggregatedPlayback.isPlaying &&
+          !aggregatedPlayback.usesWebViewMedia,
       });
     }
   }, [
+    isAndroidApp,
     aggregatedPlayback.activeCount,
     aggregatedPlayback.isPlaying,
+    aggregatedPlayback.usesWebViewMedia,
     aggregatedPlayback.primaryTitle,
     aggregatedPlayback.primarySubtitle,
   ]);
@@ -1844,7 +1851,7 @@ export const StreamerView = forwardRef<
           className={
             subView === "grid"
               ? "flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
-              : "fixed -left-[9999px] top-0 w-[1024px] h-[600px] opacity-0 pointer-events-none select-none overflow-hidden"
+              : "fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none select-none overflow-hidden"
           }
         >
           {/* Horizontal Playlist Tab Strip (directly below TransportBar; hidden in Vault) */}
@@ -1906,7 +1913,9 @@ export const StreamerView = forwardRef<
                 masterVolume={masterVolume}
                 sleepFadeMultiplier={sleepFadeMultiplier}
                 isVisible={
-                  subView === "grid" && activeTabKey === tab.tabKey
+                  isActiveView &&
+                  subView === "grid" &&
+                  activeTabKey === tab.tabKey
                 }
                 isDesktopGridViewport={isDesktopGridViewport}
                 streamById={streamById}

@@ -22,7 +22,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
-        if (MainActivity.backgroundAudioActive && visibility != View.VISIBLE) {
+        if (MainActivity.keepWebViewAwakeForMedia && visibility != View.VISIBLE) {
             super.onWindowVisibilityChanged(View.VISIBLE);
             return;
         }
@@ -31,7 +31,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     public void dispatchWindowVisibilityChanged(int visibility) {
-        if (MainActivity.backgroundAudioActive && visibility != View.VISIBLE) {
+        if (MainActivity.keepWebViewAwakeForMedia && visibility != View.VISIBLE) {
             super.dispatchWindowVisibilityChanged(View.VISIBLE);
             return;
         }
@@ -40,7 +40,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     protected void onVisibilityChanged(View changedView, int visibility) {
-        if (MainActivity.backgroundAudioActive && visibility != View.VISIBLE) {
+        if (MainActivity.keepWebViewAwakeForMedia && visibility != View.VISIBLE) {
             super.onVisibilityChanged(changedView, View.VISIBLE);
             return;
         }
@@ -49,7 +49,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     public int getWindowVisibility() {
-        if (MainActivity.backgroundAudioActive) {
+        if (MainActivity.keepWebViewAwakeForMedia) {
             return View.VISIBLE;
         }
         return super.getWindowVisibility();
@@ -57,7 +57,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     public boolean isShown() {
-        if (MainActivity.backgroundAudioActive) {
+        if (MainActivity.keepWebViewAwakeForMedia) {
             return true;
         }
         return super.isShown();
@@ -65,7 +65,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     public void onPause() {
-        if (MainActivity.backgroundAudioActive) {
+        if (MainActivity.keepWebViewAwakeForMedia) {
             return;
         }
         super.onPause();
@@ -73,7 +73,7 @@ public class KansoWebView extends CapacitorWebView {
 
     @Override
     public void pauseTimers() {
-        if (MainActivity.backgroundAudioActive) {
+        if (MainActivity.keepWebViewAwakeForMedia) {
             return;
         }
         super.pauseTimers();

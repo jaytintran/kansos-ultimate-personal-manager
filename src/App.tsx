@@ -2513,7 +2513,7 @@ const KansoShell: React.FC = () => {
             className={
               activeView === "streamer"
                 ? "flex-1 min-h-0 h-full w-full flex flex-col lg:block"
-                : "fixed -left-[9999px] top-0 w-[1024px] h-[600px] opacity-0 pointer-events-none select-none overflow-hidden"
+                : "fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none select-none overflow-hidden"
             }
             aria-hidden={activeView !== "streamer"}
           >
@@ -2537,7 +2537,7 @@ const KansoShell: React.FC = () => {
             className={
               activeView === "audio"
                 ? "flex-1 min-h-0 h-full w-full flex flex-col lg:block"
-                : "fixed -left-[9999px] top-0 w-[1024px] h-[600px] opacity-0 pointer-events-none select-none overflow-hidden"
+                : "fixed -left-[9999px] top-0 w-px h-px opacity-0 pointer-events-none select-none overflow-hidden"
             }
             aria-hidden={activeView !== "audio"}
           >

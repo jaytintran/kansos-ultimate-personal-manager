@@ -24,6 +24,18 @@ public class MainActivity extends BridgeActivity {
     public static final String CHROME_COLOR_KEY = "chrome_bg_color";
     public static final String CHROME_DARK_KEY = "chrome_is_dark";
     public static volatile boolean backgroundAudioActive = false;
+    public static volatile boolean keepWebViewAwakeForMedia = false;
+    public static volatile boolean isAppBackgrounded = false;
+
+    public interface BackgroundStateListener {
+        void onBackgroundStateChanged(boolean backgrounded);
+    }
+
+    private static volatile BackgroundStateListener backgroundStateListener;
+
+    public static void setBackgroundStateListener(BackgroundStateListener listener) {
+        backgroundStateListener = listener;
+    }
 
     private final OnBackPressedCallback kansoBackCallback = new OnBackPressedCallback(true) {
         @Override
@@ -83,16 +95,40 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void updateBackgroundState(boolean backgrounded) {
+        if (isAppBackgrounded == backgrounded) {
+            return;
+        }
+        isAppBackgrounded = backgrounded;
+        BackgroundStateListener listener = backgroundStateListener;
+        if (listener != null) {
+            listener.onBackgroundStateChanged(backgrounded);
+        }
+        if (this.bridge == null || this.bridge.getWebView() == null) {
+            return;
+        }
+        final WebView webView = this.bridge.getWebView();
+        final String eventName = backgrounded ? "kanso:android-background" : "kanso:android-foreground";
+        final String js = "(function(){window.dispatchEvent(new CustomEvent('" + eventName + "'));})();";
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            webView.evaluateJavascript(js, null);
+        } else {
+            webView.post(() -> webView.evaluateJavascript(js, null));
+        }
+    }
+
     @Override
     public void onStart() {
         super.onStart();
         configureWebViewForMedia();
+        updateBackgroundState(false);
     }
 
     @Override
     public void onResume() {
         super.onResume();
         configureWebViewForMedia();
+        updateBackgroundState(false);
         View contentView = findViewById(android.R.id.content);
         if (contentView != null) {
             ViewCompat.requestApplyInsets(contentView);
@@ -110,12 +146,23 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         super.onPause();
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                updateBackgroundState(true);
+            }
+        } catch (Exception ignored) {
+            // Safe fallback to onStop
+        }
         keepWebViewAliveIfPlaying();
     }
 
     @Override
     public void onStop() {
         super.onStop();
+        if (!isChangingConfigurations()) {
+            updateBackgroundState(true);
+        }
         keepWebViewAliveIfPlaying();
     }
 
@@ -123,6 +170,8 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         if (isFinishing()) {
             backgroundAudioActive = false;
+            keepWebViewAwakeForMedia = false;
+            isAppBackgrounded = false;
             try {
                 stopService(new Intent(this, KansoMediaPlaybackService.class));
             } catch (Exception ignored) {
@@ -133,7 +182,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void keepWebViewAliveIfPlaying() {
-        if (!backgroundAudioActive || this.bridge == null || this.bridge.getWebView() == null) {
+        if (!keepWebViewAwakeForMedia || this.bridge == null || this.bridge.getWebView() == null) {
             return;
         }
         final WebView webView = this.bridge.getWebView();
@@ -141,14 +190,14 @@ public class MainActivity extends BridgeActivity {
         webView.resumeTimers();
         webView.dispatchWindowVisibilityChanged(View.VISIBLE);
         webView.post(() -> {
-            if (backgroundAudioActive) {
+            if (keepWebViewAwakeForMedia) {
                 webView.onResume();
                 webView.resumeTimers();
                 webView.dispatchWindowVisibilityChanged(View.VISIBLE);
             }
         });
         webView.postDelayed(() -> {
-            if (backgroundAudioActive) {
+            if (keepWebViewAwakeForMedia) {
                 webView.onResume();
                 webView.resumeTimers();
                 webView.dispatchWindowVisibilityChanged(View.VISIBLE);

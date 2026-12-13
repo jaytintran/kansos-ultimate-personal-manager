@@ -49,18 +49,86 @@ public class KansoSafPlugin extends Plugin {
     public void load() {
         super.load();
         final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-        KansoMediaPlaybackService.setControlListener(action ->
+        KansoMediaPlaybackService.setControlListener((action, source) ->
             mainHandler.post(() -> {
                 JSObject payload = new JSObject();
                 payload.put("action", action);
+                if (source != null && !source.isEmpty()) {
+                    payload.put("source", source);
+                }
                 notifyListeners("mediaControlAction", payload);
             })
         );
+        KansoMediaPlaybackService.setSleepTimerListener((source, remainingSeconds, active, ended) ->
+            mainHandler.post(() -> {
+                JSObject payload = new JSObject();
+                payload.put("source", source);
+                payload.put("remainingSeconds", remainingSeconds);
+                payload.put("active", active);
+                payload.put("ended", ended);
+                notifyListeners("sleepTimerState", payload);
+            })
+        );
+        KansoYouTubeAudioManager ytMgr = KansoMediaPlaybackService.getYouTubeAudioManager(getContext());
+        if (ytMgr != null) {
+            ytMgr.setEventListener(new KansoYouTubeAudioManager.EventListener() {
+                @Override
+                public void onSlotStateChanged(
+                    String slotId,
+                    int playerState,
+                    double currentTime,
+                    double duration,
+                    int completedLoops,
+                    boolean loopDone,
+                    String error
+                ) {
+                    mainHandler.post(() -> {
+                        JSObject payload = new JSObject();
+                        payload.put("type", "state");
+                        payload.put("slotId", slotId);
+                        payload.put("playerState", playerState);
+                        payload.put("currentTime", currentTime);
+                        payload.put("duration", duration);
+                        payload.put("completedLoops", completedLoops);
+                        payload.put("loopDone", loopDone);
+                        if (error != null) {
+                            payload.put("error", error);
+                        }
+                        notifyListeners("nativeYoutubeEvent", payload);
+                    });
+                }
+
+                @Override
+                public void onSlotProgress(String slotId, double currentTime, double duration) {
+                    if (MainActivity.isAppBackgrounded) {
+                        return;
+                    }
+                    mainHandler.post(() -> {
+                        JSObject payload = new JSObject();
+                        payload.put("type", "progress");
+                        payload.put("slotId", slotId);
+                        payload.put("currentTime", currentTime);
+                        payload.put("duration", duration);
+                        notifyListeners("nativeYoutubeEvent", payload);
+                    });
+                }
+
+                @Override
+                public void onActivePlaybackChanged(boolean anyPlaying, int playingCount) {
+                    MainActivity.backgroundAudioActive = anyPlaying || MainActivity.keepWebViewAwakeForMedia;
+                }
+            });
+        }
     }
 
     @Override
     protected void handleOnDestroy() {
         KansoMediaPlaybackService.setControlListener(null);
+        KansoMediaPlaybackService.setSleepTimerListener(null);
+        KansoYouTubeAudioManager ytMgr = KansoMediaPlaybackService.getYouTubeAudioManager(getContext());
+        if (ytMgr != null) {
+            ytMgr.setEventListener(null);
+        }
         super.handleOnDestroy();
     }
 
@@ -686,15 +754,22 @@ public class KansoSafPlugin extends Plugin {
         boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
         boolean keepServiceAlive = Boolean.TRUE.equals(call.getBoolean("keepServiceAlive", false));
         boolean showTrackControls = Boolean.TRUE.equals(call.getBoolean("showTrackControls", false));
+        boolean usingNativeAudio = Boolean.TRUE.equals(call.getBoolean("usingNativeAudio", false));
+        String source = call.getString("source", "streamer");
         String title = call.getString("title", "Kanso Media");
         String subtitle = call.getString("subtitle", playing ? "Playing in background" : "Paused");
 
         Context ctx = getContext();
         Activity activity = getActivity();
-        MainActivity.backgroundAudioActive = playing;
+        KansoYouTubeAudioManager ytMgr = KansoMediaPlaybackService.getYouTubeAudioManager(ctx);
+        boolean nativePlaying = ytMgr != null && ytMgr.hasPlayingSlots();
 
-        if (playing || keepServiceAlive) {
-            if (playing && activity != null && this.bridge != null && this.bridge.getWebView() != null) {
+        MainActivity.backgroundAudioActive = playing || nativePlaying;
+        // Let Chromium WebView sleep normally when native ExoPlayer handles playback!
+        MainActivity.keepWebViewAwakeForMedia = playing && !usingNativeAudio;
+
+        if (playing || keepServiceAlive || nativePlaying) {
+            if (MainActivity.keepWebViewAwakeForMedia && activity != null && this.bridge != null && this.bridge.getWebView() != null) {
                 final android.webkit.WebView webView = this.bridge.getWebView();
                 activity.runOnUiThread(() -> {
                     webView.onResume();
@@ -705,16 +780,17 @@ public class KansoSafPlugin extends Plugin {
             try {
                 Intent serviceIntent = new Intent(ctx, KansoMediaPlaybackService.class);
                 serviceIntent.setAction(KansoMediaPlaybackService.ACTION_START_OR_UPDATE);
+                serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SOURCE, source);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_TITLE, title);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SUBTITLE, subtitle);
-                serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_PLAYING, playing);
+                serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_PLAYING, playing || nativePlaying);
                 serviceIntent.putExtra(KansoMediaPlaybackService.EXTRA_SHOW_TRACK_CONTROLS, showTrackControls);
                 ContextCompat.startForegroundService(ctx, serviceIntent);
             } catch (Exception ignored) {
                 // Guard against OS foreground-start restrictions if app is already closing
             }
             if (
-                playing &&
+                (playing || nativePlaying) &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 activity != null &&
                 !hasRequestedNotificationPermission &&
@@ -736,5 +812,220 @@ public class KansoSafPlugin extends Plugin {
         }
 
         call.resolve();
+    }
+
+    @PluginMethod
+    public void getBackgroundState(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("backgrounded", MainActivity.isAppBackgrounded);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setSleepTimer(PluginCall call) {
+        int durationSeconds = call.getInt("durationSeconds", 0);
+        String source = call.getString("source", "streamer");
+        String title = call.getString("title", "Kanso Media");
+        if (durationSeconds <= 0) {
+            KansoMediaPlaybackService.cancelSleepTimer();
+        } else {
+            KansoMediaPlaybackService.startSleepTimer(durationSeconds, source, title);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void cancelSleepTimer(PluginCall call) {
+        KansoMediaPlaybackService.cancelSleepTimer();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void reportBackgroundPauseNotice(PluginCall call) {
+        // Silent background stop behavior: acknowledge cleanly without storing overnight banners
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getPendingOvernightNotice(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("notice", JSObject.NULL);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void clearPendingOvernightNotice(PluginCall call) {
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void nativeYoutubePlay(PluginCall call) {
+        String slotId = call.getString("slotId");
+        String videoId = call.getString("videoId");
+        if (slotId == null || slotId.trim().isEmpty() || videoId == null || videoId.trim().isEmpty()) {
+            call.reject("Missing slotId or videoId");
+            return;
+        }
+
+        String title = call.getString("title", "YouTube Stream");
+        String channel = call.getString("channel", "");
+        Double startObj = call.getDouble("startSeconds", 0.0);
+        double startSeconds = startObj != null ? startObj : 0.0;
+        Double volObj = call.getDouble("volume", 1.0);
+        float volume = volObj != null ? volObj.floatValue() : 1.0f;
+        boolean muted = Boolean.TRUE.equals(call.getBoolean("muted", false));
+        Double rateObj = call.getDouble("playbackRate", 1.0);
+        float playbackRate = rateObj != null ? rateObj.floatValue() : 1.0f;
+        String loopMode = call.getString("loopMode", "infinite");
+        Integer loopCountObj = call.getInt("loopCount", 1);
+        int loopCount = loopCountObj != null ? loopCountObj : 1;
+        String resolvedUrl = call.getString("resolvedUrl", null);
+        String resolvedMime = call.getString("mimeType", "audio/mp4");
+        String resolvedUa = call.getString("userAgent", null);
+        long resolvedDuration = call.getInt("durationSeconds", 0);
+
+        executor.execute(() -> {
+            try {
+                String streamUrl = resolvedUrl;
+                String mimeType = resolvedMime;
+                String userAgent = resolvedUa;
+                long durationSeconds = resolvedDuration;
+
+                if (streamUrl == null || streamUrl.trim().isEmpty()) {
+                    YouTubeAudioExtractor.ResolvedAudio audio = YouTubeAudioExtractor.resolve(videoId);
+                    streamUrl = audio.url;
+                    mimeType = audio.mimeType;
+                    userAgent = audio.userAgent;
+                    durationSeconds = audio.durationSeconds;
+                }
+
+                KansoYouTubeAudioManager ytMgr = KansoMediaPlaybackService.getYouTubeAudioManager(getContext());
+                ytMgr.playSlot(
+                    slotId,
+                    videoId,
+                    title,
+                    channel,
+                    streamUrl,
+                    mimeType,
+                    userAgent,
+                    startSeconds,
+                    volume,
+                    muted,
+                    playbackRate,
+                    loopMode,
+                    loopCount,
+                    durationSeconds
+                );
+
+                JSObject res = new JSObject();
+                res.put("ok", true);
+                res.put("durationSeconds", durationSeconds);
+                res.put("mimeType", mimeType);
+                call.resolve(res);
+            } catch (Exception e) {
+                JSObject res = new JSObject();
+                res.put("ok", false);
+                res.put("error", e.getMessage() != null ? e.getMessage() : "Extraction failed");
+                call.resolve(res);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void nativeYoutubePause(PluginCall call) {
+        String slotId = call.getString("slotId");
+        if (slotId != null && !slotId.isEmpty()) {
+            KansoMediaPlaybackService.getYouTubeAudioManager(getContext()).pauseSlot(slotId);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void nativeYoutubeSeek(PluginCall call) {
+        String slotId = call.getString("slotId");
+        Double sec = call.getDouble("seconds", 0.0);
+        if (slotId != null && !slotId.isEmpty()) {
+            KansoMediaPlaybackService.getYouTubeAudioManager(getContext()).seekSlot(slotId, sec != null ? sec : 0.0);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void nativeYoutubeSetAudio(PluginCall call) {
+        String slotId = call.getString("slotId");
+        if (slotId != null && !slotId.isEmpty()) {
+            Double vol = call.getDouble("volume", 1.0);
+            boolean muted = Boolean.TRUE.equals(call.getBoolean("muted", false));
+            Double rate = call.getDouble("playbackRate", 1.0);
+            String loopMode = call.getString("loopMode", null);
+            Integer loopCount = call.getInt("loopCount", 0);
+            KansoMediaPlaybackService.getYouTubeAudioManager(getContext()).updateSlotAudio(
+                slotId,
+                vol != null ? vol.floatValue() : 1.0f,
+                muted,
+                rate != null ? rate.floatValue() : 1.0f,
+                loopMode,
+                loopCount != null ? loopCount : 0
+            );
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void nativeYoutubeResetLoops(PluginCall call) {
+        String slotId = call.getString("slotId");
+        boolean restart = Boolean.TRUE.equals(call.getBoolean("restart", false));
+        if (slotId != null && !slotId.isEmpty()) {
+            KansoMediaPlaybackService.getYouTubeAudioManager(getContext()).resetSlotLoops(slotId, restart);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void nativeYoutubeStop(PluginCall call) {
+        String slotId = call.getString("slotId");
+        if (slotId != null && !slotId.isEmpty()) {
+            KansoMediaPlaybackService.getYouTubeAudioManager(getContext()).removeSlot(slotId);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void nativeYoutubePauseAll(PluginCall call) {
+        KansoMediaPlaybackService.getYouTubeAudioManager(getContext()).pauseAll();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void nativeYoutubeStopAll(PluginCall call) {
+        KansoMediaPlaybackService.getYouTubeAudioManager(getContext()).stopAll();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void nativeYoutubeGetStates(PluginCall call) {
+        executor.execute(() -> {
+            java.util.Map<String, org.json.JSONObject> snap =
+                KansoMediaPlaybackService.getYouTubeAudioManager(getContext()).getStatesSnapshotSync();
+            JSObject states = new JSObject();
+            for (java.util.Map.Entry<String, org.json.JSONObject> entry : snap.entrySet()) {
+                org.json.JSONObject src = entry.getValue();
+                JSObject item = new JSObject();
+                item.put("slotId", src.optString("slotId", entry.getKey()));
+                item.put("videoId", src.optString("videoId", ""));
+                item.put("playerState", src.optInt("playerState", 2));
+                item.put("currentTime", src.optDouble("currentTime", 0.0));
+                item.put("duration", src.optDouble("duration", 0.0));
+                item.put("completedLoops", src.optInt("completedLoops", 0));
+                item.put("loopDone", src.optBoolean("loopDone", false));
+                if (src.has("error")) {
+                    item.put("error", src.optString("error", ""));
+                }
+                states.put(entry.getKey(), item);
+            }
+            JSObject res = new JSObject();
+            res.put("states", states);
+            call.resolve(res);
+        });
     }
 }
