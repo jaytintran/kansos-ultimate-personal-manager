@@ -7,11 +7,13 @@ import {
 } from "../utils/ebookStorage";
 
 const DB_NAME = "kanso_library_studio_v2";
-const DB_VERSION = 10;
+const DB_VERSION = 11;
 const FILES_STORE = "book_files";
 const BOOK_FILE_META_STORE = "book_file_meta";
 const AUDIO_FILES_STORE = "audio_files";
 const AUDIO_FILE_META_STORE = "audio_file_meta";
+const BOOK_COVERS_STORE = "book_covers";
+const AUDIO_COVERS_STORE = "audio_covers";
 const CONTACT_PHOTOS_STORE = "contact_photos";
 const BOOKMARKS_STORE = "bookmarks";
 const HIGHLIGHTS_STORE = "highlights";
@@ -24,6 +26,8 @@ const LIST_ITEM_BODIES_STORE = "list_item_bodies";
 const CONTACT_BODIES_STORE = "contact_bodies";
 
 export const NOTE_IMAGE_URI_PREFIX = "kanso-idb-image://";
+export const BOOK_COVER_URI_PREFIX = "kanso-idb-cover://book/";
+export const AUDIO_COVER_URI_PREFIX = "kanso-idb-cover://audio/";
 
 export function isLocalNoteImageUri(src: string | undefined | null): boolean {
   return Boolean(src && src.startsWith(NOTE_IMAGE_URI_PREFIX));
@@ -33,10 +37,60 @@ export function extractNoteImageId(src: string): string {
   return src.slice(NOTE_IMAGE_URI_PREFIX.length);
 }
 
+export function isLocalBookCoverUri(src: string | undefined | null): boolean {
+  return Boolean(src && src.startsWith(BOOK_COVER_URI_PREFIX));
+}
+
+export function extractBookCoverId(src: string): string {
+  return src.slice(BOOK_COVER_URI_PREFIX.length);
+}
+
+export function buildBookCoverUri(bookId: string): string {
+  return `${BOOK_COVER_URI_PREFIX}${bookId}`;
+}
+
+export function isLocalAudioCoverUri(src: string | undefined | null): boolean {
+  return Boolean(src && src.startsWith(AUDIO_COVER_URI_PREFIX));
+}
+
+export function extractAudioCoverId(src: string): string {
+  return src.slice(AUDIO_COVER_URI_PREFIX.length);
+}
+
+export function buildAudioCoverUri(trackId: string): string {
+  return `${AUDIO_COVER_URI_PREFIX}${trackId}`;
+}
+
 export interface StoredWorkspaceSnapshot {
   id: "primary";
   workspace: unknown;
   savedAt: number;
+}
+
+export interface IndexedDbBreakdownAudit {
+  workspaceSnapshotBytes: number;
+  richBodiesBytes: number;
+  richBodiesCount: number;
+  noteImagesBytes: number;
+  noteImagesCount: number;
+  bookCoversBytes: number;
+  bookCoversCount: number;
+  bookCoverIds: string[];
+  audioCoversBytes: number;
+  audioCoversCount: number;
+  audioCoverIds: string[];
+  annotationsBytes: number;
+  annotationsCount: number;
+}
+
+export async function isIndexedDbAvailable(): Promise<boolean> {
+  if (typeof indexedDB === "undefined") return false;
+  try {
+    await getDb();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Legacy Kanso v1 IndexedDB store for seamless zero-data-loss migration
@@ -149,6 +203,12 @@ function getDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(AUDIO_FILE_META_STORE)) {
         db.createObjectStore(AUDIO_FILE_META_STORE, { keyPath: "trackId" });
+      }
+      if (!db.objectStoreNames.contains(BOOK_COVERS_STORE)) {
+        db.createObjectStore(BOOK_COVERS_STORE, { keyPath: "bookId" });
+      }
+      if (!db.objectStoreNames.contains(AUDIO_COVERS_STORE)) {
+        db.createObjectStore(AUDIO_COVERS_STORE, { keyPath: "trackId" });
       }
       if (!db.objectStoreNames.contains(CONTACT_PHOTOS_STORE)) {
         db.createObjectStore(CONTACT_PHOTOS_STORE, { keyPath: "contactId" });
@@ -759,6 +819,8 @@ export const libraryDb = {
       BOOK_FILE_META_STORE,
       AUDIO_FILES_STORE,
       AUDIO_FILE_META_STORE,
+      BOOK_COVERS_STORE,
+      AUDIO_COVERS_STORE,
       CONTACT_PHOTOS_STORE,
       BOOKMARKS_STORE,
       HIGHLIGHTS_STORE,
@@ -799,6 +861,17 @@ export const libraryDb = {
     });
   },
 
+  async saveWorkspaceSnapshotAndVerify(workspace: unknown): Promise<boolean> {
+    if (typeof indexedDB === "undefined") return false;
+    try {
+      await this.saveWorkspaceSnapshot(workspace);
+      const readBack = await this.loadWorkspaceSnapshot();
+      return Boolean(readBack && readBack.workspace);
+    } catch {
+      return false;
+    }
+  },
+
   async loadWorkspaceSnapshot(): Promise<StoredWorkspaceSnapshot | null> {
     if (typeof indexedDB === "undefined") return null;
     const db = await getDb();
@@ -809,6 +882,143 @@ export const libraryDb = {
         resolve((req.result as StoredWorkspaceSnapshot | undefined) ?? null);
       req.onerror = () => reject(req.error);
     });
+  },
+
+  async auditIndexedDbBreakdown(): Promise<IndexedDbBreakdownAudit> {
+    const empty: IndexedDbBreakdownAudit = {
+      workspaceSnapshotBytes: 0,
+      richBodiesBytes: 0,
+      richBodiesCount: 0,
+      noteImagesBytes: 0,
+      noteImagesCount: 0,
+      bookCoversBytes: 0,
+      bookCoversCount: 0,
+      bookCoverIds: [],
+      audioCoversBytes: 0,
+      audioCoversCount: 0,
+      audioCoverIds: [],
+      annotationsBytes: 0,
+      annotationsCount: 0,
+    };
+    if (typeof indexedDB === "undefined") return empty;
+
+    try {
+      const db = await getDb();
+      const readStore = async <T>(storeName: string): Promise<T[]> => {
+        if (!db.objectStoreNames.contains(storeName)) return [];
+        return await new Promise<T[]>((resolve) => {
+          try {
+            const tx = db.transaction(storeName, "readonly");
+            const req = tx.objectStore(storeName).getAll();
+            req.onsuccess = () => resolve((req.result as T[]) || []);
+            req.onerror = () => resolve([]);
+          } catch {
+            resolve([]);
+          }
+        });
+      };
+
+      const measureObjBytes = (val: unknown): number => {
+        try {
+          return new Blob([JSON.stringify(val ?? null)]).size;
+        } catch {
+          return 0;
+        }
+      };
+
+      const [
+        wsRows,
+        noteBodies,
+        listBodies,
+        contactBodies,
+        aiBodies,
+        noteImages,
+        contactPhotos,
+        listCovers,
+        bookCovers,
+        audioCovers,
+        bookmarks,
+        highlights,
+      ] = await Promise.all([
+        readStore<StoredWorkspaceSnapshot>(WORKSPACE_STORE),
+        readStore<NoteBodyRecord>(NOTE_BODIES_STORE),
+        readStore<ListItemBodyRecord>(LIST_ITEM_BODIES_STORE),
+        readStore<ContactBodyRecord>(CONTACT_BODIES_STORE),
+        readStore<AiChatBodyRecord>(AI_VAULT_STORE),
+        readStore<StoredNoteImage>(NOTE_IMAGES_STORE),
+        readStore<StoredContactPhoto>(CONTACT_PHOTOS_STORE),
+        readStore<StoredListItemCover>(LIST_ITEM_COVERS_STORE),
+        readStore<StoredBookCover>(BOOK_COVERS_STORE),
+        readStore<StoredAudioCover>(AUDIO_COVERS_STORE),
+        readStore<BookmarkRecord>(BOOKMARKS_STORE),
+        readStore<HighlightRecord>(HIGHLIGHTS_STORE),
+      ]);
+
+      const primarySnap = wsRows.find((r) => r?.id === "primary") ?? wsRows[0];
+      const workspaceSnapshotBytes = primarySnap?.workspace
+        ? measureObjBytes(primarySnap.workspace)
+        : 0;
+
+      const richBodiesCount =
+        noteBodies.length +
+        listBodies.length +
+        contactBodies.length +
+        aiBodies.length;
+      const richBodiesBytes =
+        measureObjBytes(noteBodies) +
+        measureObjBytes(listBodies) +
+        measureObjBytes(contactBodies) +
+        measureObjBytes(aiBodies);
+
+      let noteImagesBytes = 0;
+      for (const img of noteImages) {
+        noteImagesBytes += img?.byteLength || img?.dataUrl?.length || 0;
+      }
+      for (const photo of contactPhotos) {
+        noteImagesBytes += photo?.dataUrl?.length || 0;
+      }
+      for (const cov of listCovers) {
+        noteImagesBytes += cov?.blob?.size || cov?.resolvedImageUrl?.length || 0;
+      }
+      const noteImagesCount =
+        noteImages.length + contactPhotos.length + listCovers.length;
+
+      let bookCoversBytes = 0;
+      const bookCoverIds: string[] = [];
+      for (const c of bookCovers) {
+        if (c?.bookId) bookCoverIds.push(c.bookId);
+        bookCoversBytes += c?.byteLength || c?.dataUrl?.length || 0;
+      }
+
+      let audioCoversBytes = 0;
+      const audioCoverIds: string[] = [];
+      for (const c of audioCovers) {
+        if (c?.trackId) audioCoverIds.push(c.trackId);
+        audioCoversBytes += c?.byteLength || c?.dataUrl?.length || 0;
+      }
+
+      const annotationsCount = bookmarks.length + highlights.length;
+      const annotationsBytes =
+        measureObjBytes(bookmarks) + measureObjBytes(highlights);
+
+      return {
+        workspaceSnapshotBytes,
+        richBodiesBytes,
+        richBodiesCount,
+        noteImagesBytes,
+        noteImagesCount,
+        bookCoversBytes,
+        bookCoversCount: bookCovers.length,
+        bookCoverIds,
+        audioCoversBytes,
+        audioCoversCount: audioCovers.length,
+        audioCoverIds,
+        annotationsBytes,
+        annotationsCount,
+      };
+    } catch {
+      return empty;
+    }
   },
 
   async clearAllData(): Promise<void> {
@@ -2109,6 +2319,298 @@ export const contactBodiesDb = {
     }
   },
 };
+
+export interface StoredBookCover {
+  bookId: string;
+  dataUrl: string;
+  byteLength: number;
+  updatedAt: number;
+}
+
+export interface StoredAudioCover {
+  trackId: string;
+  dataUrl: string;
+  byteLength: number;
+  updatedAt: number;
+}
+
+export const BOOK_COVER_CHANGE_EVENT = "kanso:book-cover-changed";
+export const AUDIO_COVER_CHANGE_EVENT = "kanso:audio-cover-changed";
+
+function notifyBookCoverChanged(bookId?: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(BOOK_COVER_CHANGE_EVENT, { detail: { bookId } }),
+    );
+  }
+}
+
+function notifyAudioCoverChanged(trackId?: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(AUDIO_COVER_CHANGE_EVENT, { detail: { trackId } }),
+    );
+  }
+}
+
+export const bookCoverDb = {
+  async saveCover(bookId: string, dataUrl: string): Promise<string> {
+    if (typeof indexedDB === "undefined" || !bookId || !dataUrl) {
+      return dataUrl;
+    }
+    const db = await getDb();
+    const record: StoredBookCover = {
+      bookId,
+      dataUrl,
+      byteLength: dataUrl.length,
+      updatedAt: Date.now(),
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(BOOK_COVERS_STORE, "readwrite");
+      tx.objectStore(BOOK_COVERS_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save book cover"));
+    });
+    notifyBookCoverChanged(bookId);
+    return buildBookCoverUri(bookId);
+  },
+
+  async saveManyCovers(records: StoredBookCover[]): Promise<void> {
+    if (typeof indexedDB === "undefined" || records.length === 0) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(BOOK_COVERS_STORE, "readwrite");
+      const store = tx.objectStore(BOOK_COVERS_STORE);
+      for (const rec of records) {
+        if (rec?.bookId && rec?.dataUrl) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save book covers"));
+    });
+    notifyBookCoverChanged();
+  },
+
+  async getCover(bookId: string): Promise<string | null> {
+    if (typeof indexedDB === "undefined" || !bookId) return null;
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(BOOK_COVERS_STORE, "readonly");
+          const req = tx.objectStore(BOOK_COVERS_STORE).get(bookId);
+          req.onsuccess = () => {
+            const res = req.result as StoredBookCover | undefined;
+            resolve(res?.dataUrl ?? null);
+          };
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    } catch {
+      return null;
+    }
+  },
+
+  async deleteCover(bookId: string): Promise<void> {
+    await this.deleteCovers([bookId]);
+  },
+
+  async deleteCovers(bookIds: string[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const unique = Array.from(new Set(bookIds.filter(Boolean)));
+    if (unique.length === 0) return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(BOOK_COVERS_STORE, "readwrite");
+        const store = tx.objectStore(BOOK_COVERS_STORE);
+        for (const id of unique) store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of unique) notifyBookCoverChanged(id);
+    } catch {
+      // Ignore
+    }
+  },
+
+  async pruneCovers(validBookIds: Set<string>): Promise<string[]> {
+    if (typeof indexedDB === "undefined") return [];
+    const deleted: string[] = [];
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(BOOK_COVERS_STORE, "readwrite");
+        const store = tx.objectStore(BOOK_COVERS_STORE);
+        const keysReq = store.getAllKeys();
+        keysReq.onsuccess = () => {
+          for (const key of keysReq.result || []) {
+            const id = String(key);
+            if (!validBookIds.has(id)) {
+              store.delete(key);
+              deleted.push(id);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of deleted) notifyBookCoverChanged(id);
+    } catch {
+      // Ignore
+    }
+    return deleted;
+  },
+
+  async clearAllCovers(): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(BOOK_COVERS_STORE, "readwrite");
+        tx.objectStore(BOOK_COVERS_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      notifyBookCoverChanged();
+    } catch {
+      // Ignore
+    }
+  },
+};
+
+export const audioCoverDb = {
+  async saveCover(trackId: string, dataUrl: string): Promise<string> {
+    if (typeof indexedDB === "undefined" || !trackId || !dataUrl) {
+      return dataUrl;
+    }
+    const db = await getDb();
+    const record: StoredAudioCover = {
+      trackId,
+      dataUrl,
+      byteLength: dataUrl.length,
+      updatedAt: Date.now(),
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(AUDIO_COVERS_STORE, "readwrite");
+      tx.objectStore(AUDIO_COVERS_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save audio cover"));
+    });
+    notifyAudioCoverChanged(trackId);
+    return buildAudioCoverUri(trackId);
+  },
+
+  async saveManyCovers(records: StoredAudioCover[]): Promise<void> {
+    if (typeof indexedDB === "undefined" || records.length === 0) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(AUDIO_COVERS_STORE, "readwrite");
+      const store = tx.objectStore(AUDIO_COVERS_STORE);
+      for (const rec of records) {
+        if (rec?.trackId && rec?.dataUrl) store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save audio covers"));
+    });
+    notifyAudioCoverChanged();
+  },
+
+  async getCover(trackId: string): Promise<string | null> {
+    if (typeof indexedDB === "undefined" || !trackId) return null;
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(AUDIO_COVERS_STORE, "readonly");
+          const req = tx.objectStore(AUDIO_COVERS_STORE).get(trackId);
+          req.onsuccess = () => {
+            const res = req.result as StoredAudioCover | undefined;
+            resolve(res?.dataUrl ?? null);
+          };
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    } catch {
+      return null;
+    }
+  },
+
+  async deleteCover(trackId: string): Promise<void> {
+    await this.deleteCovers([trackId]);
+  },
+
+  async deleteCovers(trackIds: string[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const unique = Array.from(new Set(trackIds.filter(Boolean)));
+    if (unique.length === 0) return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(AUDIO_COVERS_STORE, "readwrite");
+        const store = tx.objectStore(AUDIO_COVERS_STORE);
+        for (const id of unique) store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of unique) notifyAudioCoverChanged(id);
+    } catch {
+      // Ignore
+    }
+  },
+
+  async pruneCovers(validTrackIds: Set<string>): Promise<string[]> {
+    if (typeof indexedDB === "undefined") return [];
+    const deleted: string[] = [];
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(AUDIO_COVERS_STORE, "readwrite");
+        const store = tx.objectStore(AUDIO_COVERS_STORE);
+        const keysReq = store.getAllKeys();
+        keysReq.onsuccess = () => {
+          for (const key of keysReq.result || []) {
+            const id = String(key);
+            if (!validTrackIds.has(id)) {
+              store.delete(key);
+              deleted.push(id);
+            }
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      for (const id of deleted) notifyAudioCoverChanged(id);
+    } catch {
+      // Ignore
+    }
+    return deleted;
+  },
+
+  async clearAllCovers(): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    try {
+      const db = await getDb();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(AUDIO_COVERS_STORE, "readwrite");
+        tx.objectStore(AUDIO_COVERS_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      notifyAudioCoverChanged();
+    } catch {
+      // Ignore
+    }
+  },
+};
+
 
 
 

@@ -49,11 +49,18 @@ import { exportLibraryBackupZip } from "../lib/backup";
 import { findOrphanedMissingBookIds } from "../lib/bookFileLoader";
 import { CLOUDFLARE_R2_WORKER_TEMPLATE } from "../lib/bookSync";
 import {
+  audioCoverDb,
   audioDb,
+  bookCoverDb,
   libraryDb,
   type AudioFileAuditEntry,
   type BookFileAuditEntry,
+  type IndexedDbBreakdownAudit,
 } from "../lib/db";
+import {
+  PENDING_DELTA_KEY,
+  THEME_CACHE_KEY,
+} from "../lib/workspaceBootStorage";
 import { resolveWorkspaceFontStacks } from "../lib/fonts";
 import { formatFileSize } from "../lib/formatters";
 import {
@@ -186,7 +193,9 @@ const LOG_TIMESTAMP_MODE_OPTIONS: {
 ];
 
 const LOCAL_STORAGE_KEY_LABELS: Record<string, string> = {
-  kanso_workspace_v1: "Primary Workspace JSON",
+  kanso_workspace_v1: "Legacy Workspace Snapshot (Fallback Only)",
+  [THEME_CACHE_KEY]: "Boot Theme & Typography Cache",
+  [PENDING_DELTA_KEY]: "Pending Tab-Close Sync Delta",
   kanso_sync_provider_v1: "Active Cloud Sync Provider",
   kanso_r2_sync_config_v1: "Cloudflare R2 Workspace Sync Metadata",
   kanso_r2_hash_cache_v1: "Cloudflare R2 Local SHA-256 Hash Cache",
@@ -245,6 +254,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
 }) => {
   const {
     workspace,
+    storageMode,
     syncProvider,
     setSyncProvider,
     r2SyncConfig,
@@ -345,6 +355,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   const [audioAuditEntries, setAudioAuditEntries] = useState<
     AudioFileAuditEntry[]
   >([]);
+  const [idbBreakdown, setIdbBreakdown] =
+    useState<IndexedDbBreakdownAudit | null>(null);
   const [quota, setQuota] = useState<QuotaInfo>({
     usage: null,
     quota: null,
@@ -385,18 +397,21 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   const refreshStorageAudit = useCallback(async () => {
     setStorageLoading(true);
     try {
-      const [entries, audioEntries, estimate, persisted] = await Promise.all([
-        libraryDb.auditStorageFiles(),
-        audioDb.auditAudioFiles(),
-        typeof navigator !== "undefined" && navigator.storage?.estimate
-          ? navigator.storage.estimate().catch(() => null)
-          : Promise.resolve(null),
-        typeof navigator !== "undefined" && navigator.storage?.persisted
-          ? navigator.storage.persisted().catch(() => null)
-          : Promise.resolve(null),
-      ]);
+      const [entries, audioEntries, breakdown, estimate, persisted] =
+        await Promise.all([
+          libraryDb.auditStorageFiles(),
+          audioDb.auditAudioFiles(),
+          libraryDb.auditIndexedDbBreakdown().catch(() => null),
+          typeof navigator !== "undefined" && navigator.storage?.estimate
+            ? navigator.storage.estimate().catch(() => null)
+            : Promise.resolve(null),
+          typeof navigator !== "undefined" && navigator.storage?.persisted
+            ? navigator.storage.persisted().catch(() => null)
+            : Promise.resolve(null),
+        ]);
       setAuditEntries(entries);
       setAudioAuditEntries(audioEntries);
+      setIdbBreakdown(breakdown);
       setQuota({
         usage: typeof estimate?.usage === "number" ? estimate.usage : null,
         quota: typeof estimate?.quota === "number" ? estimate.quota : null,
@@ -584,15 +599,32 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     [localKeys],
   );
 
+  const orphanBookCoverIds = useMemo(
+    () =>
+      (idbBreakdown?.bookCoverIds ?? []).filter((id) => !bookMap.has(id)),
+    [idbBreakdown, bookMap],
+  );
+
+  const orphanAudioCoverIds = useMemo(
+    () =>
+      (idbBreakdown?.audioCoverIds ?? []).filter(
+        (id) => !audioTrackMap.has(id),
+      ),
+    [idbBreakdown, audioTrackMap],
+  );
+
   const isStorageTabActive = open && tab === "storage";
 
   const workspaceJsonBytes = useMemo(() => {
     if (!isStorageTabActive) return 0;
+    if (idbBreakdown && idbBreakdown.workspaceSnapshotBytes > 0) {
+      return idbBreakdown.workspaceSnapshotBytes;
+    }
     return (
       localKeys.find((k) => k.key === "kanso_workspace_v1")?.bytes ??
       measureJsonBytes(workspace)
     );
-  }, [isStorageTabActive, localKeys, workspace]);
+  }, [isStorageTabActive, idbBreakdown, localKeys, workspace]);
 
   const domainMetrics = useMemo(() => {
     if (!isStorageTabActive) {
@@ -1084,6 +1116,49 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     }
   };
 
+  const handleCleanCoverOrphans = async () => {
+    const totalOrphanCovers =
+      orphanBookCoverIds.length + orphanAudioCoverIds.length;
+    if (totalOrphanCovers === 0) return;
+    setStorageBusyKey("clean-cover-orphans");
+    try {
+      await Promise.all([
+        orphanBookCoverIds.length > 0
+          ? bookCoverDb.deleteCovers(orphanBookCoverIds)
+          : Promise.resolve(),
+        orphanAudioCoverIds.length > 0
+          ? audioCoverDb.deleteCovers(orphanAudioCoverIds)
+          : Promise.resolve(),
+      ]);
+      pushToast(
+        `Cleaned ${totalOrphanCovers} orphaned cover ${totalOrphanCovers === 1 ? "image" : "images"}`,
+        "success",
+      );
+      await refreshStorageAudit();
+    } catch {
+      pushToast("Failed to clean orphaned cover images", "error");
+    } finally {
+      setStorageBusyKey(null);
+      setConfirmActionKey(null);
+    }
+  };
+
+  const handleBackupWorkspaceJson = async () => {
+    setStorageBusyKey("export-workspace-json");
+    try {
+      await downloadWorkspaceJson(workspace);
+    } catch (err) {
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : "Failed to export workspace JSON",
+        "error",
+      );
+    } finally {
+      setStorageBusyKey(null);
+    }
+  };
+
   const handleDeleteStoredAudioOrBlob = async (trackId: string) => {
     setStorageBusyKey(`audioblob-${trackId}`);
     try {
@@ -1261,7 +1336,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     const viewKeys = localKeys
       .map((k) => k.key)
       .filter(
-        (k) => k !== "kanso_workspace_v1" && k !== "kanso_gist_config_v1",
+        (k) =>
+          k !== "kanso_workspace_v1" &&
+          k !== "kanso_gist_config_v1" &&
+          k !== THEME_CACHE_KEY &&
+          k !== PENDING_DELTA_KEY,
       );
     for (const k of viewKeys) {
       localStorage.removeItem(k);
@@ -5337,6 +5416,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
           {tab === "storage" && (
             <StorageSettingsPanel
               workspace={workspace}
+              storageMode={storageMode}
               storageLoading={storageLoading}
               storageBusyKey={storageBusyKey}
               confirmActionKey={confirmActionKey}
@@ -5348,6 +5428,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               totalLocalStorageBytes={totalLocalStorageBytes}
               totalIndexedDbBytes={totalIndexedDbBytes}
               totalAudioIndexedDbBytes={totalAudioIndexedDbBytes}
+              idbBreakdown={idbBreakdown}
               localKeys={localKeys}
               auditEntries={auditEntries}
               audioAuditEntries={audioAuditEntries}
@@ -5355,6 +5436,8 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               orphanBytes={orphanBytes}
               audioOrphanBlobs={audioOrphanBlobs}
               audioOrphanBytes={audioOrphanBytes}
+              orphanBookCoverCount={orphanBookCoverIds.length}
+              orphanAudioCoverCount={orphanAudioCoverIds.length}
               bookMap={bookMap}
               audioTrackMap={audioTrackMap}
               domainMetrics={domainMetrics}
@@ -5364,11 +5447,12 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               cleaningMissingAudio={cleaningMissingAudio}
               onRefreshAudit={refreshStorageAudit}
               onRequestPersistence={handleRequestPersistence}
-              onBackupWorkspaceJson={() => void downloadWorkspaceJson(workspace)}
+              onBackupWorkspaceJson={handleBackupWorkspaceJson}
               onExportLibraryZip={handleExportInAppLibraryZip}
               onExportAudioZip={handleExportInAppAudioZip}
               onCleanBookOrphans={handleCleanOrphans}
               onCleanAudioOrphans={handleCleanAudioOrphans}
+              onCleanCoverOrphans={handleCleanCoverOrphans}
               onDeleteBookOrBlob={handleDeleteStoredBookOrBlob}
               onDeleteAudioOrBlob={handleDeleteStoredAudioOrBlob}
               onClearAllBookFiles={handleClearAllBookFiles}
@@ -5476,9 +5560,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                 void (async () => {
                   await libraryDb.clearBookFiles();
                   await libraryDb.replaceAllAnnotations([], []);
+                  await bookCoverDb.clearAllCovers();
                   pruneMissingBookVoicePreferences(new Set());
                   purgeWorkspaceSection(
-                    "Cleared Library books, annotations & files",
+                    "Cleared Library books, covers, annotations & files",
                     (prev) => ({
                       ...prev,
                       books: [],
@@ -5495,8 +5580,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
               onPurgeAudioAll={() => {
                 void (async () => {
                   await audioDb.clearAllAudioFiles();
+                  await audioCoverDb.clearAllCovers();
                   purgeWorkspaceSection(
-                    "Cleared Audio tracks, playlists, presets & files",
+                    "Cleared Audio tracks, covers, playlists, presets & files",
                     (prev) => ({
                       ...prev,
                       audioTracks: [],

@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  COVER_PALETTES,
   flattenFoldersHierarchy,
   getBookFolderIds,
   getFolderColorHex,
@@ -25,6 +24,7 @@ import type {
   ViewFolderRecord,
 } from "../../types/library";
 import { DynamicIcon } from "../IconLibrary";
+import { BookCover } from "./BookCover";
 
 export interface BulkEditPatch {
   addViewFolderIds: string[];
@@ -666,40 +666,24 @@ export const BulkEditModal: React.FC<BulkEditModalProps> = ({
           {selectedBooks.length > 0 && (
             <div className="mt-3 pt-3 border-t border-[var(--border-subtle)] flex items-center gap-3 min-w-0">
               <div className="flex items-center gap-1.5 shrink-0">
-                {previewStripBooks.map((book) => {
-                  const palette =
-                    COVER_PALETTES[
-                      Math.abs(book.coverPaletteIndex) % COVER_PALETTES.length
-                    ];
-                  return (
-                    <div
-                      key={book.id}
-                      title={`${book.title} — ${book.author}`}
-                      className="w-7 aspect-[3/4] rounded-[3px] border border-[var(--border-subtle)] overflow-hidden shrink-0 shadow-2xs"
-                      style={
-                        book.coverDataUrl
-                          ? undefined
-                          : { backgroundColor: palette.bg }
-                      }
-                    >
-                      {book.coverDataUrl ? (
-                        <img
-                          src={book.coverDataUrl}
-                          alt={book.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full relative">
-                          <div
-                            className="absolute inset-y-0 left-0 w-[18%]"
-                            style={{ backgroundColor: palette.spine }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                {previewStripBooks.map((book) => (
+                  <div
+                    key={book.id}
+                    title={`${book.title} — ${book.author}`}
+                    className="w-7 shrink-0 shadow-2xs"
+                  >
+                    <BookCover
+                      title={book.title}
+                      author={book.author}
+                      format={book.format}
+                      coverDataUrl={book.coverDataUrl}
+                      paletteIndex={book.coverPaletteIndex}
+                      coverStyle={book.coverStyle}
+                      size="sm"
+                      className="rounded-[3px]"
+                    />
+                  </div>
+                ))}
                 {remainingCount > 0 && (
                   <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] pl-1">
                     +{remainingCount}

@@ -8,6 +8,7 @@ import type {
   ViewFolderRecord,
 } from "../types/library";
 import { resolveBookFileBuffer } from "./bookFileLoader";
+import { resolveBookCoverDataUrl } from "./coverStore";
 import { libraryDb } from "./db";
 
 export interface LibraryBackupFileEntry {
@@ -84,9 +85,17 @@ export async function exportLibraryBackupZip(params: {
     exportedBookIds.add(book.id);
   }
 
-  const exportedBooks = params.inAppOnly
+  const baseExportedBooks = params.inAppOnly
     ? candidateBooks.filter((b) => exportedBookIds.has(b.id))
     : params.books;
+
+  const exportedBooks = await Promise.all(
+    baseExportedBooks.map(async (b) => {
+      if (!b.coverDataUrl?.startsWith("kanso-idb-cover://")) return b;
+      const resolved = await resolveBookCoverDataUrl(b.coverDataUrl);
+      return { ...b, coverDataUrl: resolved ?? null };
+    }),
+  );
 
   const exportedBookmarks = params.inAppOnly
     ? params.bookmarks.filter((bm) => exportedBookIds.has(bm.bookId))

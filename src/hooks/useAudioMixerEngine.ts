@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AUDIO_EQ_PRESETS } from "../lib/audioFormatters";
 import { resolveAudioPlaybackUrl } from "../lib/audioFileLoader";
+import { resolveAudioCoverDataUrl } from "../lib/coverStore";
 import type {
   AudioMixSlot,
   AudioStudioState,
@@ -1285,35 +1286,54 @@ export function useAudioMixerEngine({
       return;
     }
 
-    try {
-      if (typeof MediaMetadata !== "undefined") {
-        ms.metadata = new MediaMetadata({
-          title:
-            audioState.activeSlots.length > 1
-              ? `${primaryTrack.title} (+${audioState.activeSlots.length - 1} mix)`
-              : primaryTrack.title,
-          artist: primaryTrack.artist || "Unknown Artist",
-          album: primaryTrack.album || "Kanso Audio",
-          artwork: primaryTrack.coverDataUrl
-            ? [{ src: primaryTrack.coverDataUrl }]
-            : undefined,
+    let cancelled = false;
+    const applyMetadata = (resolvedArtwork: string | null) => {
+      if (cancelled) return;
+      try {
+        if (typeof MediaMetadata !== "undefined") {
+          ms.metadata = new MediaMetadata({
+            title:
+              audioState.activeSlots.length > 1
+                ? `${primaryTrack.title} (+${audioState.activeSlots.length - 1} mix)`
+                : primaryTrack.title,
+            artist: primaryTrack.artist || "Unknown Artist",
+            album: primaryTrack.album || "Kanso Audio",
+            artwork: resolvedArtwork ? [{ src: resolvedArtwork }] : undefined,
+          });
+        }
+        ms.playbackState = isPlaying ? "playing" : "paused";
+        ms.setActionHandler("play", () => {
+          if (isAllPausedRef.current) togglePlayPauseAll();
         });
+        ms.setActionHandler("pause", () => {
+          if (!isAllPausedRef.current) togglePlayPauseAll();
+        });
+        ms.setActionHandler("nexttrack", () => playNext(true));
+        ms.setActionHandler("previoustrack", () => playPrev());
+        ms.setActionHandler("seekbackward", () => skipPrimary(-15));
+        ms.setActionHandler("seekforward", () => skipPrimary(30));
+        ms.setActionHandler("stop", () => stopAll());
+      } catch {
+        // Ignore MediaSession errors on unsupported platforms
       }
-      ms.playbackState = isPlaying ? "playing" : "paused";
-      ms.setActionHandler("play", () => {
-        if (isAllPausedRef.current) togglePlayPauseAll();
-      });
-      ms.setActionHandler("pause", () => {
-        if (!isAllPausedRef.current) togglePlayPauseAll();
-      });
-      ms.setActionHandler("nexttrack", () => playNext(true));
-      ms.setActionHandler("previoustrack", () => playPrev());
-      ms.setActionHandler("seekbackward", () => skipPrimary(-15));
-      ms.setActionHandler("seekforward", () => skipPrimary(30));
-      ms.setActionHandler("stop", () => stopAll());
-    } catch {
-      // Ignore MediaSession errors on unsupported platforms
+    };
+
+    if (!primaryTrack.coverDataUrl) {
+      applyMetadata(null);
+    } else if (!primaryTrack.coverDataUrl.startsWith("kanso-idb-cover://")) {
+      applyMetadata(primaryTrack.coverDataUrl);
+    } else {
+      applyMetadata(null);
+      void resolveAudioCoverDataUrl(primaryTrack.coverDataUrl).then(
+        (resolved) => {
+          if (resolved) applyMetadata(resolved);
+        },
+      );
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     primaryTrack,
     audioState.activeSlots.length,

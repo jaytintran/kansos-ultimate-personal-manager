@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Bookmark,
   BookOpen,
   Briefcase,
   Check,
@@ -11,7 +12,9 @@ import {
   FileText,
   HardDrive,
   Headphones,
+  Image as ImageIcon,
   Languages,
+  Layers,
   ListTodo,
   MonitorPlay,
   RefreshCw,
@@ -24,7 +27,11 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import type { AudioFileAuditEntry, BookFileAuditEntry } from "../../lib/db";
+import type {
+  AudioFileAuditEntry,
+  BookFileAuditEntry,
+  IndexedDbBreakdownAudit,
+} from "../../lib/db";
 import { formatFileSize } from "../../lib/formatters";
 import type { KansoWorkspace } from "../../types";
 import type { AudioTrackRecord } from "../../types/audio";
@@ -87,6 +94,7 @@ interface StorageModuleDescriptor {
 
 export interface StorageSettingsPanelProps {
   workspace: KansoWorkspace;
+  storageMode: "indexeddb" | "localstorage-fallback";
   storageLoading: boolean;
   storageBusyKey: string | null;
   confirmActionKey: string | null;
@@ -98,6 +106,9 @@ export interface StorageSettingsPanelProps {
   totalLocalStorageBytes: number;
   totalIndexedDbBytes: number;
   totalAudioIndexedDbBytes: number;
+  idbBreakdown: IndexedDbBreakdownAudit | null;
+  orphanBookCoverCount: number;
+  orphanAudioCoverCount: number;
   localKeys: StorageLocalKeyInfo[];
   auditEntries: BookFileAuditEntry[];
   audioAuditEntries: AudioFileAuditEntry[];
@@ -114,11 +125,12 @@ export interface StorageSettingsPanelProps {
   cleaningMissingAudio: boolean;
   onRefreshAudit: () => Promise<void>;
   onRequestPersistence: () => Promise<void>;
-  onBackupWorkspaceJson: () => void;
+  onBackupWorkspaceJson: () => Promise<void>;
   onExportLibraryZip: () => Promise<void>;
   onExportAudioZip: () => Promise<void>;
   onCleanBookOrphans: () => Promise<void>;
   onCleanAudioOrphans: () => Promise<void>;
+  onCleanCoverOrphans: () => Promise<void>;
   onDeleteBookOrBlob: (bookId: string) => Promise<void>;
   onDeleteAudioOrBlob: (trackId: string) => Promise<void>;
   onClearAllBookFiles: () => Promise<void>;
@@ -147,6 +159,7 @@ type MediaTypeFilter = "all" | "ebooks" | "audio";
 
 export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
   workspace,
+  storageMode,
   storageLoading,
   storageBusyKey,
   confirmActionKey,
@@ -158,6 +171,9 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
   totalLocalStorageBytes,
   totalIndexedDbBytes,
   totalAudioIndexedDbBytes,
+  idbBreakdown,
+  orphanBookCoverCount,
+  orphanAudioCoverCount,
   localKeys,
   auditEntries,
   audioAuditEntries,
@@ -179,6 +195,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
   onExportAudioZip,
   onCleanBookOrphans,
   onCleanAudioOrphans,
+  onCleanCoverOrphans,
   onDeleteBookOrBlob,
   onDeleteAudioOrBlob,
   onClearAllBookFiles,
@@ -209,14 +226,37 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
   const [mediaSearch, setMediaSearch] = useState("");
   const [mediaSortBySize, setMediaSortBySize] = useState(true);
 
-  const otherLocalStorageBytes = Math.max(
-    0,
-    totalLocalStorageBytes - workspaceJsonBytes,
-  );
-  const totalTrackedBytes =
-    totalLocalStorageBytes + totalIndexedDbBytes + totalAudioIndexedDbBytes;
+  const idbWorkspaceBytes =
+    idbBreakdown && idbBreakdown.workspaceSnapshotBytes > 0
+      ? idbBreakdown.workspaceSnapshotBytes
+      : storageMode === "indexeddb"
+        ? workspaceJsonBytes
+        : 0;
+  const idbRichMediaBytes =
+    (idbBreakdown?.richBodiesBytes ?? 0) + (idbBreakdown?.noteImagesBytes ?? 0);
+  const idbCoversBytes =
+    (idbBreakdown?.bookCoversBytes ?? 0) + (idbBreakdown?.audioCoversBytes ?? 0);
+  const idbCoversCount =
+    (idbBreakdown?.bookCoversCount ?? 0) + (idbBreakdown?.audioCoversCount ?? 0);
+  const idbAnnotationsBytes = idbBreakdown?.annotationsBytes ?? 0;
+  const idbAnnotationsCount =
+    idbBreakdown?.annotationsCount ??
+    (workspace.bookBookmarks?.length ?? 0) +
+      (workspace.bookHighlights?.length ?? 0);
 
-  const totalOrphanCount = orphanBlobs.length + audioOrphanBlobs.length;
+  const totalIdbMeasuredBytes =
+    idbWorkspaceBytes +
+    idbRichMediaBytes +
+    idbCoversBytes +
+    idbAnnotationsBytes +
+    totalIndexedDbBytes +
+    totalAudioIndexedDbBytes;
+
+  const totalTrackedBytes = totalIdbMeasuredBytes + totalLocalStorageBytes;
+
+  const totalOrphanMediaCount = orphanBlobs.length + audioOrphanBlobs.length;
+  const totalOrphanCoversCount = orphanBookCoverCount + orphanAudioCoverCount;
+  const totalOrphanCount = totalOrphanMediaCount + totalOrphanCoversCount;
   const totalOrphanBytes = orphanBytes + audioOrphanBytes;
   const totalMediaFilesCount = auditEntries.length + audioAuditEntries.length;
 
@@ -252,7 +292,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
             type="button"
             disabled={disabled}
             onClick={onConfirm}
-            className="h-7 px-2.5 rounded-lg text-[11px] font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+            className="h-7 px-2.5 rounded-lg text-[11px] font-semibold text-white inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
             style={{ backgroundColor: "var(--danger)" }}
           >
             <Check className="w-3 h-3" />
@@ -262,7 +302,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
             type="button"
             disabled={disabled}
             onClick={() => setConfirmActionKey(null)}
-            className="h-7 w-7 flex items-center justify-center rounded-lg border text-xs cursor-pointer"
+            className="h-7 w-7 flex items-center justify-center rounded-lg border text-xs cursor-pointer shrink-0"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
@@ -280,14 +320,14 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
         type="button"
         disabled={disabled}
         onClick={() => setConfirmActionKey(actionKey)}
-        className={`${compact ? "h-6.5 px-2" : "h-7 px-2.5"} rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 shrink-0 cursor-pointer`}
+        className={`${compact ? "h-6.5 px-2" : "h-7 px-2.5"} rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-40 shrink-0 whitespace-nowrap cursor-pointer`}
         style={{
           backgroundColor: "var(--bg-surface)",
           borderColor: "var(--border-subtle)",
           color: "var(--danger)",
         }}
       >
-        <Trash2 className="w-3 h-3" />
+        <Trash2 className="w-3 h-3 shrink-0" />
         <span>{label}</span>
       </button>
     );
@@ -339,7 +379,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
       },
       {
         id: "library",
-        label: "Library Catalog, Bookmarks & Highlights",
+        label: "Library Catalog & Annotations",
         summary: `${workspace.books.length} books · ${workspace.bookBookmarks?.length ?? 0} bookmarks · ${workspace.bookHighlights?.length ?? 0} highlights`,
         bytes: domainMetrics.libraryMetaBytes,
         count: domainMetrics.libraryMetaCount,
@@ -624,55 +664,79 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
     mediaSortBySize,
   ]);
 
-  const segments = useMemo(() => {
-    const denom = Math.max(1, totalTrackedBytes);
-    return [
+  const idbTiers = useMemo(() => {
+    const denom = Math.max(1, totalIdbMeasuredBytes);
+    const items = [
       {
-        id: "json",
-        label: "Workspace JSON",
-        bytes: workspaceJsonBytes,
-        pct: (workspaceJsonBytes / denom) * 100,
+        id: "workspace",
+        label: "Workspace Snapshot",
+        meta: "Tasks, events, habits, finance, dossier, settings",
+        bytes: idbWorkspaceBytes,
         color: "var(--accent)",
-        meta: `${Math.round(lsBudgetPct)}% of ~5 MB LS`,
+        icon: Database,
+      },
+      {
+        id: "rich-media",
+        label: "Rich Bodies & Embedded Images",
+        meta: `${idbBreakdown?.richBodiesCount ?? 0} bodies · ${idbBreakdown?.noteImagesCount ?? 0} images`,
+        bytes: idbRichMediaBytes,
+        color: "var(--accent-secondary)",
+        icon: FileText,
+      },
+      {
+        id: "covers",
+        label: "Book & Audio Covers",
+        meta: `${idbCoversCount} cover ${idbCoversCount === 1 ? "image" : "images"}`,
+        bytes: idbCoversBytes,
+        color: "var(--warning)",
+        icon: ImageIcon,
+      },
+      {
+        id: "annotations",
+        label: "Bookmarks & Highlights",
+        meta: `${idbAnnotationsCount} saved annotations`,
+        bytes: idbAnnotationsBytes,
+        color: "var(--text-secondary)",
+        icon: Bookmark,
       },
       {
         id: "ebooks",
         label: "Offline Ebooks",
-        bytes: totalIndexedDbBytes,
-        pct: (totalIndexedDbBytes / denom) * 100,
-        color: "var(--evergreen)",
         meta: `${auditEntries.length} ${auditEntries.length === 1 ? "file" : "files"}`,
+        bytes: totalIndexedDbBytes,
+        color: "var(--evergreen)",
+        icon: BookOpen,
       },
       {
         id: "audio",
         label: "Offline Audio",
-        bytes: totalAudioIndexedDbBytes,
-        pct: (totalAudioIndexedDbBytes / denom) * 100,
-        color: "var(--accent-secondary)",
         meta: `${audioAuditEntries.length} ${audioAuditEntries.length === 1 ? "track" : "tracks"}`,
-      },
-      {
-        id: "prefs",
-        label: "Prefs & Keys",
-        bytes: otherLocalStorageBytes,
-        pct: (otherLocalStorageBytes / denom) * 100,
-        color: "var(--border-strong)",
-        meta: `${Math.max(0, localKeys.length - 1)} ${localKeys.length - 1 === 1 ? "key" : "keys"}`,
+        bytes: totalAudioIndexedDbBytes,
+        color: "var(--text-primary)",
+        icon: Headphones,
       },
     ];
+    return items.map((item) => ({
+      ...item,
+      pct: (item.bytes / denom) * 100,
+    }));
   }, [
-    totalTrackedBytes,
-    workspaceJsonBytes,
-    lsBudgetPct,
-    totalIndexedDbBytes,
+    totalIdbMeasuredBytes,
+    idbWorkspaceBytes,
+    idbRichMediaBytes,
+    idbCoversBytes,
+    idbCoversCount,
+    idbAnnotationsBytes,
+    idbAnnotationsCount,
+    idbBreakdown,
     auditEntries.length,
-    totalAudioIndexedDbBytes,
+    totalIndexedDbBytes,
     audioAuditEntries.length,
-    otherLocalStorageBytes,
-    localKeys.length,
+    totalAudioIndexedDbBytes,
   ]);
 
-  const lsNearLimit = lsBudgetPct >= 75;
+  const fallbackLsNearLimit =
+    storageMode === "localstorage-fallback" && lsBudgetPct >= 75;
   const quotaNearLimit = quotaPct !== null && quotaPct >= 80;
   const canRequestPersistence =
     typeof navigator !== "undefined" &&
@@ -685,7 +749,21 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
     if (audioOrphanBlobs.length > 0) {
       await onCleanAudioOrphans();
     }
+    if (totalOrphanCoversCount > 0) {
+      await onCleanCoverOrphans();
+    }
   };
+
+  const formatQuotaPctLabel = (pct: number | null): string => {
+    if (pct === null) return "";
+    if (pct < 0.1) return "<0.1%";
+    return `${pct.toFixed(1)}%`;
+  };
+
+  const formattedLsPct =
+    lsBudgetPct < 1
+      ? `${lsBudgetPct.toFixed(1)}%`
+      : `${Math.round(lsBudgetPct)}%`;
 
   return (
     <div className="space-y-4">
@@ -709,19 +787,21 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
               {
                 id: "modules",
                 label: "Modules",
-                badge: formatFileSize(workspaceJsonBytes),
+                meta: formatFileSize(idbWorkspaceBytes || workspaceJsonBytes),
               },
               {
                 id: "media",
                 label: "Media Files",
-                badge:
-                  totalMediaFilesCount > 0 ? String(totalMediaFilesCount) : undefined,
-                alert: totalOrphanCount > 0,
+                meta:
+                  totalMediaFilesCount > 0
+                    ? String(totalMediaFilesCount)
+                    : undefined,
+                alert: totalOrphanMediaCount > 0,
               },
             ] as Array<{
               id: StorageSubTab;
               label: string;
-              badge?: string;
+              meta?: string;
               alert?: boolean;
             }>
           ).map((item) => {
@@ -736,7 +816,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                   setSubTab(item.id);
                   setConfirmActionKey(null);
                 }}
-                className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: active ? "var(--bg-surface)" : "transparent",
                   color: active ? "var(--text-primary)" : "var(--text-muted)",
@@ -746,24 +826,19 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                 }}
               >
                 <span>{item.label}</span>
-                {item.badge && (
+                {item.meta && (
                   <span
-                    className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-md"
-                    style={{
-                      backgroundColor: active
-                        ? "var(--bg-surface-subtle)"
-                        : "var(--bg-surface)",
-                      color: "var(--text-muted)",
-                    }}
+                    className="text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
                   >
-                    {item.badge}
+                    · {item.meta}
                   </span>
                 )}
                 {"alert" in item && item.alert && (
                   <span
                     className="w-1.5 h-1.5 rounded-full shrink-0"
                     style={{ backgroundColor: "var(--warning)" }}
-                    title={`${totalOrphanCount} orphaned media files`}
+                    title={`${totalOrphanMediaCount} orphaned media files`}
                   />
                 )}
               </button>
@@ -771,24 +846,22 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={storageLoading}
-            onClick={() => void onRefreshAudit()}
-            className="h-7.5 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] disabled:opacity-50 cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${storageLoading ? "animate-spin" : ""}`}
-            />
-            <span>{storageLoading ? "Scanning…" : "Scan Storage"}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={storageLoading}
+          onClick={() => void onRefreshAudit()}
+          className="h-7.5 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${storageLoading ? "animate-spin" : ""}`}
+          />
+          <span>{storageLoading ? "Scanning…" : "Scan Storage"}</span>
+        </button>
       </div>
 
       {/* ============================================================ */}
@@ -796,8 +869,8 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
       {/* ============================================================ */}
       {subTab === "overview" && (
         <div className="space-y-4">
-          {/* Health, Quota & Segmented Breakdown Card */}
-          <div
+          {/* 1. Origin Storage Health Hero */}
+          <section
             className="p-4 rounded-xl border space-y-3.5"
             style={{
               backgroundColor: "var(--bg-surface)",
@@ -805,18 +878,33 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
             }}
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
                   <HardDrive
                     className="w-4 h-4 shrink-0"
                     style={{ color: "var(--accent)" }}
                   />
-                  <span className="text-sm font-semibold">
-                    Local Storage Health
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    Origin Storage Health
+                  </span>
+                  <span style={{ color: "var(--text-muted)" }}>·</span>
+                  <span
+                    className="text-[11px]"
+                    style={{
+                      color:
+                        storageMode === "indexeddb"
+                          ? "var(--evergreen)"
+                          : "var(--warning)",
+                    }}
+                  >
+                    {storageMode === "indexeddb"
+                      ? "IndexedDB Primary"
+                      : "LocalStorage Fallback"}
                   </span>
                 </div>
+
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pt-0.5">
-                  <span className="text-xl font-mono tabular-nums font-bold">
+                  <span className="text-2xl font-mono tabular-nums font-bold tracking-tight">
                     {formatFileSize(
                       quota.usage !== null ? quota.usage : totalTrackedBytes,
                     )}
@@ -826,49 +914,100 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                     style={{ color: "var(--text-muted)" }}
                   >
                     {quota.quota !== null
-                      ? `of ${formatFileSize(quota.quota)} browser quota (${quotaPct !== null ? (quotaPct < 0.1 ? "<0.1" : quotaPct.toFixed(1)) : "0"}%)`
-                      : "tracked across LocalStorage & IndexedDB"}
+                      ? `used of ${formatFileSize(quota.quota)} origin quota (${formatQuotaPctLabel(quotaPct)})`
+                      : "tracked across IndexedDB & boot cache"}
                   </span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 {quota.persisted === true ? (
-                  <span
-                    className="h-7 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5"
+                  <div
+                    className="h-7.5 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                       color: "var(--evergreen)",
                     }}
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                     <span>Persistence Protected</span>
-                  </span>
+                  </div>
                 ) : quota.persisted === false && canRequestPersistence ? (
                   <button
                     type="button"
                     onClick={() => void onRequestPersistence()}
-                    className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-7.5 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor: "var(--accent-soft)",
                       color: "var(--accent)",
                       border: "1px solid var(--border-subtle)",
                     }}
                   >
-                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
                     <span>Protect Browser Storage</span>
                   </button>
                 ) : null}
               </div>
             </div>
 
-            {/* Warning banners for persistence or tight quotas */}
-            {(lsNearLimit || quotaNearLimit || quota.persisted === false) && (
-              <div className="space-y-1.5">
-                {lsNearLimit && (
+            {/* Proportional IndexedDB Category Bar */}
+            <div className="space-y-2">
+              <div
+                className="h-2.5 w-full rounded-md overflow-hidden flex gap-0.5 p-0.5 border"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+                aria-label="IndexedDB storage distribution"
+              >
+                {idbTiers.map((tier) =>
+                  tier.bytes > 0 ? (
+                    <div
+                      key={tier.id}
+                      className="h-full rounded-[3px] transition-all"
+                      style={{
+                        width: `${Math.max(2, tier.pct)}%`,
+                        backgroundColor: tier.color,
+                      }}
+                      title={`${tier.label}: ${formatFileSize(tier.bytes)} (${tier.pct.toFixed(1)}%)`}
+                    />
+                  ) : null,
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+                {idbTiers.map((tier) => (
                   <div
-                    className="px-3 py-2 rounded-lg border flex items-center gap-2 text-xs"
+                    key={tier.id}
+                    className="inline-flex items-center gap-1.5"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-[2px] shrink-0"
+                      style={{ backgroundColor: tier.color }}
+                    />
+                    <span className="truncate">{tier.label}</span>
+                    <span
+                      className="font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {formatFileSize(tier.bytes)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Conditional Health Alerts */}
+            {(storageMode === "localstorage-fallback" ||
+              fallbackLsNearLimit ||
+              quotaNearLimit ||
+              quota.persisted === false) && (
+              <div className="space-y-1.5 pt-0.5">
+                {storageMode === "localstorage-fallback" && (
+                  <div
+                    className="px-3 py-2 rounded-lg border flex items-start gap-2 text-xs"
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--warning)",
@@ -876,20 +1015,40 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                     }}
                   >
                     <AlertTriangle
-                      className="w-3.5 h-3.5 shrink-0"
+                      className="w-3.5 h-3.5 shrink-0 mt-0.5"
                       style={{ color: "var(--warning)" }}
                     />
                     <span>
-                      LocalStorage is at{" "}
-                      <strong>{Math.round(lsBudgetPct)}%</strong> of the ~5 MB
-                      browser cap. Consider backing up and pruning old tasks or
-                      notes.
+                      IndexedDB is unavailable in this browser context. Running
+                      in compact LocalStorage fallback mode (~5 MB limit).
+                    </span>
+                  </div>
+                )}
+                {fallbackLsNearLimit && (
+                  <div
+                    className="px-3 py-2 rounded-lg border flex items-start gap-2 text-xs"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--warning)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <AlertTriangle
+                      className="w-3.5 h-3.5 shrink-0 mt-0.5"
+                      style={{ color: "var(--warning)" }}
+                    />
+                    <span>
+                      LocalStorage fallback is at{" "}
+                      <strong className="font-mono tabular-nums">
+                        {Math.round(lsBudgetPct)}%
+                      </strong>{" "}
+                      of the ~5 MB cap. Back up or prune old tasks and notes.
                     </span>
                   </div>
                 )}
                 {quotaNearLimit && (
                   <div
-                    className="px-3 py-2 rounded-lg border flex items-center gap-2 text-xs"
+                    className="px-3 py-2 rounded-lg border flex items-start gap-2 text-xs"
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--danger)",
@@ -897,12 +1056,12 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                     }}
                   >
                     <AlertTriangle
-                      className="w-3.5 h-3.5 shrink-0"
+                      className="w-3.5 h-3.5 shrink-0 mt-0.5"
                       style={{ color: "var(--danger)" }}
                     />
                     <span>
-                      Browser origin storage quota is over 80% full. Remove unused
-                      offline media files to free space.
+                      Browser origin quota is over 80% full. Offload or delete
+                      unused offline ebook and audio files to free space.
                     </span>
                   </div>
                 )}
@@ -916,102 +1075,298 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                     }}
                   >
                     <span>
-                      Browser storage uses standard eviction policy. Grant
-                      persistent storage so your offline data is protected.
+                      Standard browser eviction policy is active. Grant
+                      persistent storage to prevent automatic cleanup under disk
+                      pressure.
                     </span>
                   </div>
                 )}
               </div>
             )}
+          </section>
 
-            {/* Visual Multi-Segment Storage Bar */}
-            <div className="space-y-2">
+          {/* 2. Tiered Storage Breakdown */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h4
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Tiered Storage Architecture
+              </h4>
+              <span
+                className="text-[11px] font-mono tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Total tracked · {formatFileSize(totalTrackedBytes)}
+              </span>
+            </div>
+
+            {/* Tier 1: IndexedDB Primary */}
+            <div
+              className="rounded-xl border overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
               <div
-                className="h-3 w-full rounded-lg overflow-hidden flex gap-0.5 p-0.5 border"
+                className="px-3.5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
                 }}
-                aria-label="Storage breakdown by data type"
               >
-                {segments.map((seg) =>
-                  seg.bytes > 0 ? (
-                    <div
-                      key={seg.id}
-                      className="h-full rounded-sm transition-all"
-                      style={{
-                        width: `${Math.max(2, seg.pct)}%`,
-                        backgroundColor: seg.color,
-                      }}
-                      title={`${seg.label}: ${formatFileSize(seg.bytes)} (${seg.pct.toFixed(1)}%)`}
-                    />
-                  ) : null,
-                )}
+                <div className="flex items-center gap-2 min-w-0">
+                  <Layers
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                  <span className="text-xs font-semibold">
+                    Tier 1 · IndexedDB Primary Database
+                  </span>
+                </div>
+                <span className="text-xs font-mono tabular-nums font-semibold">
+                  {formatFileSize(totalIdbMeasuredBytes)}
+                </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {segments.map((seg) => (
+              <div
+                className="divide-y"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                {idbTiers.map((tier) => {
+                  const Icon = tier.icon;
+                  const pctDisplay =
+                    totalIdbMeasuredBytes > 0
+                      ? tier.pct < 1 && tier.bytes > 0
+                        ? "<1%"
+                        : `${Math.round(tier.pct)}%`
+                      : "0%";
+                  return (
+                    <div
+                      key={tier.id}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-1.5 h-4 rounded-full shrink-0"
+                          style={{ backgroundColor: tier.color }}
+                        />
+                        <Icon
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--text-secondary)" }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">
+                            {tier.label}
+                          </div>
+                          <div
+                            className="text-[11px] font-mono tabular-nums truncate"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {tier.meta}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-xs font-mono tabular-nums font-semibold">
+                          {formatFileSize(tier.bytes)}
+                        </div>
+                        <div
+                          className="text-[10px] font-mono tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {pctDisplay}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Tier 2: Browser LocalStorage Boot Cache & Prefs */}
+            <div
+              className="rounded-xl border overflow-hidden"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen((v) => !v)}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Database
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">
+                      Tier 2 · Browser LocalStorage (Boot Cache &amp; Prefs)
+                    </div>
+                    <div
+                      className="text-[11px] truncate"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Theme cache, view prefs &amp; sync tokens only — exempt
+                      from 5 MB workspace cap
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right">
+                    <div className="text-xs font-mono tabular-nums font-semibold">
+                      {formatFileSize(totalLocalStorageBytes)}
+                    </div>
+                    <div
+                      className="text-[10px] font-mono tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {formattedLsPct} of 5 MB · {localKeys.length} keys
+                    </div>
+                  </div>
+                  {advancedOpen ? (
+                    <ChevronDown
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                  ) : (
+                    <ChevronRight
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                  )}
+                </div>
+              </button>
+
+              {advancedOpen && (
+                <div
+                  className="border-t divide-y"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
                   <div
-                    key={seg.id}
-                    className="p-2.5 rounded-lg border space-y-1"
+                    className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2"
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
                     }}
                   >
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="w-2 h-2 rounded-sm shrink-0"
-                        style={{ backgroundColor: seg.color }}
-                      />
-                      <span
-                        className="text-[11px] font-medium truncate"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {seg.label}
-                      </span>
-                    </div>
-                    <div className="text-sm font-mono tabular-nums font-bold">
-                      {formatFileSize(seg.bytes)}
-                    </div>
-                    <div
-                      className="text-[10px] font-mono tabular-nums truncate"
+                    <span
+                      className="text-[11px]"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      {seg.meta}
-                    </div>
+                      Raw browser keys including view filters, boot cache, and
+                      sync credentials.
+                    </span>
+                    {localKeys.some(
+                      (k) =>
+                        k.key !== "kanso_workspace_v1" &&
+                        k.key !== "kanso_gist_config_v1" &&
+                        k.key !== "kanso_theme_cache_v1" &&
+                        k.key !== "kanso_pending_delta_v1",
+                    ) &&
+                      renderConfirmButton(
+                        "clear-view-prefs",
+                        "Reset View Prefs",
+                        onClearViewPreferences,
+                      )}
                   </div>
-                ))}
-              </div>
+                  {localKeys.map((item) => {
+                    const isProtectedBootKey =
+                      item.key === "kanso_workspace_v1" ||
+                      item.key === "kanso_theme_cache_v1" ||
+                      item.key === "kanso_pending_delta_v1";
+                    return (
+                      <div
+                        key={item.key}
+                        className="px-3.5 py-2 flex items-center justify-between gap-3"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium truncate">
+                            {item.label}
+                          </div>
+                          <div
+                            className="text-[10px] font-mono tabular-nums truncate"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {item.key} · {formatFileSize(item.bytes)}
+                          </div>
+                        </div>
+                        {isProtectedBootKey ? (
+                          <span
+                            className="text-[10px] font-mono shrink-0"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            System Key
+                          </span>
+                        ) : (
+                          renderConfirmButton(
+                            `ls-${item.key}`,
+                            "Remove",
+                            () => onRemoveLocalStorageKey(item.key),
+                            undefined,
+                            true,
+                          )
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
+          </section>
 
-          {/* One-Click Cleanup & Maintenance */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-                Cleanup &amp; Maintenance
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {/* Orphaned Media */}
+          {/* 3. Grouped Cleanup & Portable Backups */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Group A: Cleanup & Integrity */}
+            <section
+              className="rounded-xl border overflow-hidden flex flex-col"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
               <div
-                className="p-3 rounded-xl border flex flex-col justify-between gap-2.5"
+                className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2"
                 style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor:
-                    totalOrphanCount > 0
-                      ? "var(--warning)"
-                      : "var(--border-subtle)",
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
                 }}
               >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold">
-                      Orphaned Blobs
-                    </span>
-                    <span
-                      className="text-[11px] font-mono tabular-nums"
+                <span className="text-xs font-semibold">
+                  Cleanup &amp; Integrity
+                </span>
+                {totalOrphanCount > 0 && (
+                  <span
+                    className="text-[11px] font-mono tabular-nums"
+                    style={{ color: "var(--warning)" }}
+                  >
+                    {totalOrphanCount} orphaned
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="divide-y flex-1"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                {/* Orphaned Blobs & Covers */}
+                <div
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">
+                      Orphaned Media &amp; Covers
+                    </div>
+                    <div
+                      className="text-[11px] font-mono tabular-nums truncate"
                       style={{
                         color:
                           totalOrphanCount > 0
@@ -1020,342 +1375,328 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                       }}
                     >
                       {totalOrphanCount > 0
-                        ? formatFileSize(totalOrphanBytes)
-                        : "0 B"}
-                    </span>
+                        ? `${totalOrphanMediaCount} blobs · ${totalOrphanCoversCount} covers (${formatFileSize(totalOrphanBytes)})`
+                        : "All IndexedDB blobs & covers linked"}
+                    </div>
                   </div>
-                  <p
-                    className="text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
+                  <button
+                    type="button"
+                    disabled={totalOrphanCount === 0 || storageBusyKey !== null}
+                    onClick={() => void handleCleanAllOrphans()}
+                    className="h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor:
+                        totalOrphanCount > 0
+                          ? "var(--accent)"
+                          : "var(--bg-surface-subtle)",
+                      color:
+                        totalOrphanCount > 0
+                          ? "var(--accent-fg)"
+                          : "var(--text-muted)",
+                    }}
                   >
-                    {totalOrphanCount > 0
-                      ? `${totalOrphanCount} unlinked ${totalOrphanCount === 1 ? "file" : "files"} left in IndexedDB.`
-                      : "No orphaned ebook or audio files found."}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={totalOrphanCount === 0 || storageBusyKey !== null}
-                  onClick={() => void handleCleanAllOrphans()}
-                  className="h-7.5 w-full px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-45 cursor-pointer"
-                  style={{
-                    backgroundColor:
-                      totalOrphanCount > 0
-                        ? "var(--accent)"
-                        : "var(--bg-surface-subtle)",
-                    color:
-                      totalOrphanCount > 0
-                        ? "var(--accent-fg)"
-                        : "var(--text-muted)",
-                  }}
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>
-                    {storageBusyKey === "clean-orphans" ||
-                    storageBusyKey === "clean-audio-orphans"
-                      ? "Cleaning…"
-                      : totalOrphanCount > 0
-                        ? `Clean ${totalOrphanCount} Orphans`
-                        : "All Clean"}
-                  </span>
-                </button>
-              </div>
-
-              {/* Completed Tasks */}
-              <div
-                className="p-3 rounded-xl border flex flex-col justify-between gap-2.5"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold">
-                      Completed Tasks
+                    <Trash2 className="w-3 h-3 shrink-0" />
+                    <span>
+                      {storageBusyKey === "clean-orphans" ||
+                      storageBusyKey === "clean-audio-orphans" ||
+                      storageBusyKey === "clean-cover-orphans"
+                        ? "Cleaning…"
+                        : totalOrphanCount > 0
+                          ? `Clean (${totalOrphanCount})`
+                          : "Clean"}
                     </span>
-                    <span
+                  </button>
+                </div>
+
+                {/* Completed Tasks */}
+                <div
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">Completed Tasks</div>
+                    <div
                       className="text-[11px] font-mono tabular-nums"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      {domainMetrics.completedTasks}
-                    </span>
+                      {domainMetrics.completedTasks > 0
+                        ? `${domainMetrics.completedTasks} finished tasks`
+                        : "None pending"}
+                    </div>
                   </div>
-                  <p
-                    className="text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {domainMetrics.completedTasks > 0
-                      ? "Purge finished tasks to trim Workspace JSON."
-                      : "No completed tasks pending cleanup."}
-                  </p>
-                </div>
-                {domainMetrics.completedTasks > 0 ? (
-                  <div className="flex justify-end">
-                    {renderConfirmButton(
+                  {domainMetrics.completedTasks > 0 ? (
+                    renderConfirmButton(
                       "overview-purge-done-tasks",
-                      `Purge ${domainMetrics.completedTasks} Done`,
+                      `Purge (${domainMetrics.completedTasks})`,
                       () => {
                         onPurgeDoneTasks();
                         setConfirmActionKey(null);
                       },
-                    )}
-                  </div>
-                ) : (
-                  <div
-                    className="h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center justify-center"
-                    style={{
-                      backgroundColor: "var(--bg-surface-subtle)",
-                      color: "var(--text-muted)",
-                    }}
-                  >
-                    Nothing to purge
-                  </div>
-                )}
-              </div>
-
-              {/* Archived Notes */}
-              <div
-                className="p-3 rounded-xl border flex flex-col justify-between gap-2.5"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold">
-                      Archived Notes
-                    </span>
+                      undefined,
+                      true,
+                    )
+                  ) : (
                     <span
+                      className="text-[11px] font-mono"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Clear
+                    </span>
+                  )}
+                </div>
+
+                {/* Archived Notes */}
+                <div
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">Archived Notes</div>
+                    <div
                       className="text-[11px] font-mono tabular-nums"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      {domainMetrics.archivedNotes}
-                    </span>
+                      {domainMetrics.archivedNotes > 0
+                        ? `${domainMetrics.archivedNotes} archived notes`
+                        : "None pending"}
+                    </div>
                   </div>
-                  <p
-                    className="text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {domainMetrics.archivedNotes > 0
-                      ? "Remove archived notes from local storage."
-                      : "No archived notes pending cleanup."}
-                  </p>
-                </div>
-                {domainMetrics.archivedNotes > 0 ? (
-                  <div className="flex justify-end">
-                    {renderConfirmButton(
+                  {domainMetrics.archivedNotes > 0 ? (
+                    renderConfirmButton(
                       "overview-purge-archived-notes",
-                      `Purge ${domainMetrics.archivedNotes} Archived`,
+                      `Purge (${domainMetrics.archivedNotes})`,
                       () => {
                         onPurgeArchivedNotes();
                         setConfirmActionKey(null);
                       },
-                    )}
-                  </div>
-                ) : (
+                      undefined,
+                      true,
+                    )
+                  ) : (
+                    <span
+                      className="text-[11px] font-mono"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Clear
+                    </span>
+                  )}
+                </div>
+
+                {/* Missing Binary Cards (conditional) */}
+                {(orphanedMissingBookIds.length > 0 ||
+                  orphanedMissingAudioIds.length > 0) && (
                   <div
-                    className="h-7 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center justify-center"
+                    className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
-                      color: "var(--text-muted)",
+                      borderColor: "var(--border-subtle)",
                     }}
                   >
-                    Nothing to purge
+                    <div
+                      className="text-[11px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {orphanedMissingBookIds.length > 0 && (
+                        <span>
+                          {orphanedMissingBookIds.length} missing book{" "}
+                          {orphanedMissingBookIds.length === 1
+                            ? "card"
+                            : "cards"}
+                        </span>
+                      )}
+                      {orphanedMissingBookIds.length > 0 &&
+                        orphanedMissingAudioIds.length > 0 &&
+                        " · "}
+                      {orphanedMissingAudioIds.length > 0 && (
+                        <span>
+                          {orphanedMissingAudioIds.length} missing audio{" "}
+                          {orphanedMissingAudioIds.length === 1
+                            ? "track"
+                            : "tracks"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {orphanedMissingBookIds.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={cleaningMissingBooks}
+                          onClick={() => void onCleanUpMissingBookCards()}
+                          className="h-6.5 px-2 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface)] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {cleaningMissingBooks
+                            ? "Cleaning…"
+                            : "Clean Missing Books"}
+                        </button>
+                      )}
+                      {orphanedMissingAudioIds.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={cleaningMissingAudio}
+                          onClick={() => void onCleanUpMissingAudioCards()}
+                          className="h-6.5 px-2 rounded-md border text-[11px] font-medium hover:bg-[var(--bg-surface)] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {cleaningMissingAudio
+                            ? "Cleaning…"
+                            : "Clean Missing Audio"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
-            </div>
+            </section>
 
-            {/* Unlinked Library/Audio Cards warning if detected */}
-            {(orphanedMissingBookIds.length > 0 ||
-              orphanedMissingAudioIds.length > 0) && (
+            {/* Group B: Portable Backups */}
+            <section
+              className="rounded-xl border overflow-hidden flex flex-col"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
               <div
-                className="p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2"
+                className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2"
                 style={{
                   backgroundColor: "var(--bg-surface-subtle)",
                   borderColor: "var(--border-subtle)",
                 }}
               >
-                <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                  Found{" "}
-                  {orphanedMissingBookIds.length > 0 && (
-                    <strong>
-                      {orphanedMissingBookIds.length} missing book{" "}
-                      {orphanedMissingBookIds.length === 1 ? "card" : "cards"}
-                    </strong>
-                  )}
-                  {orphanedMissingBookIds.length > 0 &&
-                    orphanedMissingAudioIds.length > 0 &&
-                    " and "}
-                  {orphanedMissingAudioIds.length > 0 && (
-                    <strong>
-                      {orphanedMissingAudioIds.length} missing audio{" "}
-                      {orphanedMissingAudioIds.length === 1 ? "track" : "tracks"}
-                    </strong>
-                  )}{" "}
-                  without local binary files.
-                </div>
-                <div className="flex items-center gap-2">
-                  {orphanedMissingBookIds.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={cleaningMissingBooks}
-                      onClick={() => void onCleanUpMissingBookCards()}
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface)] disabled:opacity-50 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      {cleaningMissingBooks
-                        ? "Cleaning…"
-                        : "Remove Missing Books"}
-                    </button>
-                  )}
-                  {orphanedMissingAudioIds.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={cleaningMissingAudio}
-                      onClick={() => void onCleanUpMissingAudioCards()}
-                      className="h-7 px-2.5 rounded-lg border text-[11px] font-medium hover:bg-[var(--bg-surface)] disabled:opacity-50 cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-surface)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      {cleaningMissingAudio
-                        ? "Cleaning…"
-                        : "Remove Missing Audio"}
-                    </button>
-                  )}
-                </div>
+                <span className="text-xs font-semibold">Portable Backups</span>
+                <span
+                  className="text-[11px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Self-contained exports
+                </span>
               </div>
-            )}
+
+              <div
+                className="divide-y flex-1"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <button
+                  type="button"
+                  disabled={storageBusyKey !== null}
+                  onClick={() => void onBackupWorkspaceJson()}
+                  className="w-full px-3.5 py-2.5 text-left hover:bg-[var(--bg-surface-subtle)] transition-colors flex items-center justify-between gap-3 disabled:opacity-45 cursor-pointer"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">Workspace JSON</div>
+                    <div
+                      className="text-[11px] font-mono tabular-nums truncate"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {storageBusyKey === "export-workspace-json"
+                        ? "Bundling covers & rich bodies…"
+                        : `Snapshot + bodies + covers (${formatFileSize(idbWorkspaceBytes + idbRichMediaBytes + idbCoversBytes)})`}
+                    </div>
+                  </div>
+                  <Download
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={inAppBookCount === 0 || storageBusyKey !== null}
+                  onClick={() => void onExportLibraryZip()}
+                  className="w-full px-3.5 py-2.5 text-left hover:bg-[var(--bg-surface-subtle)] transition-colors flex items-center justify-between gap-3 disabled:opacity-45 cursor-pointer"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">
+                      {storageBusyKey === "export-library-zip"
+                        ? "Exporting Library…"
+                        : "Library ZIP Archive"}
+                    </div>
+                    <div
+                      className="text-[11px] font-mono tabular-nums truncate"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {inAppBookCount}{" "}
+                      {inAppBookCount === 1 ? "book" : "books"} ·{" "}
+                      {formatFileSize(totalIndexedDbBytes)}
+                    </div>
+                  </div>
+                  <Download
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--evergreen)" }}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={inAppAudioCount === 0 || storageBusyKey !== null}
+                  onClick={() => void onExportAudioZip()}
+                  className="w-full px-3.5 py-2.5 text-left hover:bg-[var(--bg-surface-subtle)] transition-colors flex items-center justify-between gap-3 disabled:opacity-45 cursor-pointer"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">
+                      {storageBusyKey === "export-audio-zip"
+                        ? "Exporting Audio…"
+                        : "Audio ZIP Archive"}
+                    </div>
+                    <div
+                      className="text-[11px] font-mono tabular-nums truncate"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {inAppAudioCount}{" "}
+                      {inAppAudioCount === 1 ? "track" : "tracks"} ·{" "}
+                      {formatFileSize(totalAudioIndexedDbBytes)}
+                    </div>
+                  </div>
+                  <Download
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--accent-secondary)" }}
+                  />
+                </button>
+              </div>
+            </section>
           </div>
 
-          {/* Quick Backups */}
-          <div className="space-y-2">
-            <div
-              className="text-xs font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Quick Backups
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <button
-                type="button"
-                onClick={onBackupWorkspaceJson}
-                className="p-3 rounded-xl border text-left hover:bg-[var(--bg-surface-subtle)] transition-colors flex items-center justify-between gap-2 cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold">Workspace JSON</div>
-                  <div
-                    className="text-[11px] font-mono tabular-nums"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {formatFileSize(workspaceJsonBytes)}
-                  </div>
-                </div>
-                <Download
-                  className="w-4 h-4 shrink-0"
-                  style={{ color: "var(--accent)" }}
-                />
-              </button>
-
-              <button
-                type="button"
-                disabled={inAppBookCount === 0 || storageBusyKey !== null}
-                onClick={() => void onExportLibraryZip()}
-                className="p-3 rounded-xl border text-left hover:bg-[var(--bg-surface-subtle)] transition-colors flex items-center justify-between gap-2 disabled:opacity-45 cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold">
-                    {storageBusyKey === "export-library-zip"
-                      ? "Exporting Library…"
-                      : "Library ZIP"}
-                  </div>
-                  <div
-                    className="text-[11px] font-mono tabular-nums"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {inAppBookCount} {inAppBookCount === 1 ? "book" : "books"} ·{" "}
-                    {formatFileSize(totalIndexedDbBytes)}
-                  </div>
-                </div>
-                <Download
-                  className="w-4 h-4 shrink-0"
-                  style={{ color: "var(--evergreen)" }}
-                />
-              </button>
-
-              <button
-                type="button"
-                disabled={inAppAudioCount === 0 || storageBusyKey !== null}
-                onClick={() => void onExportAudioZip()}
-                className="p-3 rounded-xl border text-left hover:bg-[var(--bg-surface-subtle)] transition-colors flex items-center justify-between gap-2 disabled:opacity-45 cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold">
-                    {storageBusyKey === "export-audio-zip"
-                      ? "Exporting Audio…"
-                      : "Audio ZIP"}
-                  </div>
-                  <div
-                    className="text-[11px] font-mono tabular-nums"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {inAppAudioCount}{" "}
-                    {inAppAudioCount === 1 ? "track" : "tracks"} ·{" "}
-                    {formatFileSize(totalAudioIndexedDbBytes)}
-                  </div>
-                </div>
-                <Download
-                  className="w-4 h-4 shrink-0"
-                  style={{ color: "var(--accent-secondary)" }}
-                />
-              </button>
-            </div>
-          </div>
-
-          {/* Top Workspace Modules Preview */}
-          <div
-            className="p-3.5 rounded-xl border space-y-2.5"
+          {/* 4. Top Workspace Modules Preview */}
+          <section
+            className="rounded-xl border overflow-hidden"
             style={{
               backgroundColor: "var(--bg-surface)",
               borderColor: "var(--border-subtle)",
             }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold">
+            <div
+              className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2"
+              style={{
+                backgroundColor: "var(--bg-surface-subtle)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <span className="text-xs font-semibold">
                 Largest Workspace Modules
-              </div>
+              </span>
               <button
                 type="button"
                 onClick={() => setSubTab("modules")}
-                className="text-[11px] font-medium inline-flex items-center gap-1 hover:underline cursor-pointer"
+                className="text-[11px] font-medium inline-flex items-center gap-1 hover:underline cursor-pointer whitespace-nowrap"
                 style={{ color: "var(--accent)" }}
               >
                 <span>View all {modules.length}</span>
                 <ChevronRight className="w-3 h-3" />
               </button>
             </div>
-            <div className="space-y-2">
+            <div className="p-3.5 space-y-2.5">
               {topConsumers.map((mod) => {
                 const Icon = mod.icon;
                 const share =
@@ -1378,7 +1719,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                         className="text-[11px] font-mono tabular-nums shrink-0"
                         style={{ color: "var(--text-muted)" }}
                       >
-                        {formatFileSize(mod.bytes)} ({share}%)
+                        {formatFileSize(mod.bytes)} · {share}%
                       </span>
                     </div>
                     <div
@@ -1397,122 +1738,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                 );
               })}
             </div>
-          </div>
-
-          {/* Collapsible Advanced: Raw LocalStorage Keys & Preferences */}
-          <div
-            className="rounded-xl border overflow-hidden"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setAdvancedOpen((v) => !v)}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Database
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                />
-                <span className="text-xs font-semibold">
-                  Advanced: Browser LocalStorage Keys &amp; Preferences
-                </span>
-                <span
-                  className="text-[11px] font-mono tabular-nums"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  ({localKeys.length} keys ·{" "}
-                  {formatFileSize(totalLocalStorageBytes)})
-                </span>
-              </div>
-              {advancedOpen ? (
-                <ChevronDown
-                  className="w-4 h-4 shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              ) : (
-                <ChevronRight
-                  className="w-4 h-4 shrink-0"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              )}
-            </button>
-
-            {advancedOpen && (
-              <div
-                className="border-t divide-y"
-                style={{ borderColor: "var(--border-subtle)" }}
-              >
-                <div
-                  className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  <span
-                    className="text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    Raw browser keys including saved filters, voice overrides,
-                    and sync metadata.
-                  </span>
-                  {localKeys.some(
-                    (k) =>
-                      k.key !== "kanso_workspace_v1" &&
-                      k.key !== "kanso_gist_config_v1",
-                  ) &&
-                    renderConfirmButton(
-                      "clear-view-prefs",
-                      "Reset View Prefs",
-                      onClearViewPreferences,
-                    )}
-                </div>
-                {localKeys.map((item) => {
-                  const isPrimaryWorkspace = item.key === "kanso_workspace_v1";
-                  return (
-                    <div
-                      key={item.key}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-3"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium truncate">
-                          {item.label}
-                        </div>
-                        <div
-                          className="text-[10px] font-mono tabular-nums truncate"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {item.key} · {formatFileSize(item.bytes)}
-                        </div>
-                      </div>
-                      {isPrimaryWorkspace ? (
-                        <span
-                          className="text-[10px] font-mono px-2 py-0.5 rounded-md border shrink-0"
-                          style={{
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-muted)",
-                          }}
-                        >
-                          Active DB
-                        </span>
-                      ) : (
-                        renderConfirmButton(
-                          `ls-${item.key}`,
-                          "Remove",
-                          () => onRemoveLocalStorageKey(item.key),
-                        )
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          </section>
         </div>
       )}
 
@@ -1545,7 +1771,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setModuleSortBySize((v) => !v)}
-                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -1556,8 +1782,9 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onBackupWorkspaceJson}
-                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                disabled={storageBusyKey !== null}
+                onClick={() => void onBackupWorkspaceJson()}
+                className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
@@ -1565,7 +1792,11 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                 }}
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Backup JSON</span>
+                <span>
+                  {storageBusyKey === "export-workspace-json"
+                    ? "Exporting…"
+                    : "Backup JSON"}
+                </span>
               </button>
             </div>
           </div>
@@ -1582,7 +1813,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                 className="p-5 text-center text-xs"
                 style={{ color: "var(--text-muted)" }}
               >
-                No modules match "{moduleSearch}".
+                No modules match &ldquo;{moduleSearch}&rdquo;.
               </div>
             ) : (
               visibleModules.map((mod) => {
@@ -1679,7 +1910,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                     key={f.id}
                     type="button"
                     onClick={() => setMediaFilter(f.id)}
-                    className="h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+                    className="h-7 px-2.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap"
                     style={{
                       backgroundColor: active
                         ? "var(--bg-surface)"
@@ -1701,7 +1932,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                   type="button"
                   disabled={inAppBookCount === 0 || storageBusyKey !== null}
                   onClick={() => void onExportLibraryZip()}
-                  className="h-7.5 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] disabled:opacity-45 cursor-pointer"
+                  className="h-7.5 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] disabled:opacity-45 cursor-pointer whitespace-nowrap"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -1721,7 +1952,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                   type="button"
                   disabled={inAppAudioCount === 0 || storageBusyKey !== null}
                   onClick={() => void onExportAudioZip()}
-                  className="h-7.5 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] disabled:opacity-45 cursor-pointer"
+                  className="h-7.5 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] disabled:opacity-45 cursor-pointer whitespace-nowrap"
                   style={{
                     backgroundColor: "var(--bg-surface)",
                     borderColor: "var(--border-subtle)",
@@ -1778,7 +2009,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
             <button
               type="button"
               onClick={() => setMediaSortBySize((v) => !v)}
-              className="h-8 px-2.5 rounded-lg border text-xs font-medium shrink-0 cursor-pointer"
+              className="h-8 px-2.5 rounded-lg border text-xs font-medium shrink-0 cursor-pointer whitespace-nowrap"
               style={{
                 backgroundColor: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
@@ -1807,22 +2038,39 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                 <span>
                   {mediaFilter === "ebooks" ? (
                     <>
-                      <strong>{orphanBlobs.length}</strong> orphaned ebook{" "}
+                      <strong className="font-mono tabular-nums">
+                        {orphanBlobs.length}
+                      </strong>{" "}
+                      orphaned ebook{" "}
                       {orphanBlobs.length === 1 ? "file" : "files"} (
-                      {formatFileSize(orphanBytes)})
+                      <span className="font-mono tabular-nums">
+                        {formatFileSize(orphanBytes)}
+                      </span>
+                      )
                     </>
                   ) : mediaFilter === "audio" ? (
                     <>
-                      <strong>{audioOrphanBlobs.length}</strong> orphaned audio{" "}
+                      <strong className="font-mono tabular-nums">
+                        {audioOrphanBlobs.length}
+                      </strong>{" "}
+                      orphaned audio{" "}
                       {audioOrphanBlobs.length === 1 ? "file" : "files"} (
-                      {formatFileSize(audioOrphanBytes)})
+                      <span className="font-mono tabular-nums">
+                        {formatFileSize(audioOrphanBytes)}
+                      </span>
+                      )
                     </>
                   ) : (
                     <>
-                      <strong>{totalOrphanCount}</strong> orphaned media{" "}
-                      {totalOrphanCount === 1 ? "file" : "files"} (
-                      {formatFileSize(totalOrphanBytes)}) not linked to any
-                      item
+                      <strong className="font-mono tabular-nums">
+                        {totalOrphanMediaCount}
+                      </strong>{" "}
+                      orphaned media{" "}
+                      {totalOrphanMediaCount === 1 ? "file" : "files"} (
+                      <span className="font-mono tabular-nums">
+                        {formatFileSize(totalOrphanBytes)}
+                      </span>
+                      ) not linked to any item
                     </>
                   )}
                 </span>
@@ -1837,7 +2085,7 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                       ? onCleanAudioOrphans()
                       : handleCleanAllOrphans())
                 }
-                className="h-7 px-2.5 rounded-lg text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                className="h-7 px-2.5 rounded-lg text-[11px] font-semibold disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor: "var(--accent)",
                   color: "var(--accent-fg)",
@@ -1897,19 +2145,16 @@ export const StorageSettingsPanel: React.FC<StorageSettingsPanelProps> = ({
                         />
                       )}
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
                           <span className="text-xs font-semibold truncate">
                             {item.title}
                           </span>
                           {item.isOrphan && (
                             <span
-                              className="text-[10px] font-medium px-1.5 py-0.5 rounded border shrink-0"
-                              style={{
-                                borderColor: "var(--warning)",
-                                color: "var(--warning)",
-                              }}
+                              className="text-[10px] font-medium shrink-0"
+                              style={{ color: "var(--warning)" }}
                             >
-                              Orphan
+                              · Orphan
                             </span>
                           )}
                         </div>

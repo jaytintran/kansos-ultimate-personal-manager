@@ -6,6 +6,7 @@ import type {
   AudioTrackRecord,
 } from "../types/audio";
 import { resolveAudioFileBuffer } from "./audioFileLoader";
+import { resolveAudioCoverDataUrl } from "./coverStore";
 import { audioDb } from "./db";
 
 export interface AudioBackupFileEntry {
@@ -88,9 +89,17 @@ export async function exportAudioBackupZip(params: {
     exportedTrackIds.add(track.id);
   }
 
-  const exportedTracks = params.inAppOnly
+  const baseExportedTracks = params.inAppOnly
     ? candidateTracks.filter((t) => exportedTrackIds.has(t.id))
     : params.tracks;
+
+  const exportedTracks = await Promise.all(
+    baseExportedTracks.map(async (t) => {
+      if (!t.coverDataUrl?.startsWith("kanso-idb-cover://")) return t;
+      const resolved = await resolveAudioCoverDataUrl(t.coverDataUrl);
+      return { ...t, coverDataUrl: resolved ?? null };
+    }),
+  );
 
   const exportedPlaylists = params.inAppOnly
     ? params.playlists.map((pl) => ({

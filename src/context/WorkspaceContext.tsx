@@ -94,9 +94,12 @@ import { normalizeTimelineDisplayMode } from "../lib/timelineDisplayModes";
 import { normalizeIdentityKey } from "../utils/achievementEvidence";
 import {
   aiVaultDb,
+  audioCoverDb,
   audioDb,
+  bookCoverDb,
   contactBodiesDb,
   contactPhotoDb,
+  isIndexedDbAvailable,
   libraryDb,
   listCoverDb,
   listItemBodiesDb,
@@ -104,6 +107,25 @@ import {
   noteImageDb,
   type StoredNoteImage,
 } from "../lib/db";
+import { KansoLogo } from "../components/KansoLogo";
+import {
+  clearAllCoverCaches,
+  deleteCachedAudioCover,
+  deleteCachedBookCover,
+  externalizeAudioCoverSync,
+  externalizeBookCoverSync,
+  isDataImageUrl,
+  migrateInlineCoversToIndexedDb,
+} from "../lib/coverStore";
+import {
+  applyBootThemeToDocument,
+  applyPendingWorkspaceDelta,
+  clearPendingWorkspaceDelta,
+  loadCachedBootTheme,
+  loadPendingWorkspaceDelta,
+  saveCachedBootTheme,
+  savePendingWorkspaceDelta,
+} from "../lib/workspaceBootStorage";
 import {
   applyPulledAiBodies,
   applyPulledContactBodies,
@@ -1376,6 +1398,37 @@ function stripOversizedInlineNoteImages(content: string): string {
   return content.replace(OVERSIZED_DATA_IMAGE_URI_REGEX, "$1$2");
 }
 
+function toPersistedWorkspaceSnapshot(ws: KansoWorkspace): KansoWorkspace {
+  let booksChanged = false;
+  const books = ws.books.map((b) => {
+    if (!isDataImageUrl(b.coverDataUrl)) return b;
+    booksChanged = true;
+    return {
+      ...b,
+      coverDataUrl: externalizeBookCoverSync(b.id, b.coverDataUrl),
+    };
+  });
+
+  let tracksChanged = false;
+  const audioTracks = (ws.audioTracks ?? []).map((t) => {
+    if (!isDataImageUrl(t.coverDataUrl)) return t;
+    tracksChanged = true;
+    return {
+      ...t,
+      coverDataUrl: externalizeAudioCoverSync(t.id, t.coverDataUrl),
+    };
+  });
+
+  return {
+    ...ws,
+    ...(booksChanged ? { books } : {}),
+    ...(tracksChanged ? { audioTracks } : {}),
+    // Stored strictly in IndexedDB stores (`bookmarks` & `highlights`), hydrated in memory on boot
+    bookBookmarks: [],
+    bookHighlights: [],
+  };
+}
+
 function persistWorkspaceToLocalStorage(
   ws: KansoWorkspace,
 ): "full" | "compact" | "failed" {
@@ -1397,7 +1450,7 @@ function persistWorkspaceToLocalStorage(
       localStorage.setItem(STORAGE_WORKSPACE_KEY, JSON.stringify(compactWs));
       return "compact";
     } catch {
-      // Stage-2 silent fallback: strip oversized legacy inline data:image/* strings from note HTML in localStorage only (IndexedDB retains full payload)
+      // Stage-2 silent fallback: strip oversized legacy inline data:image/* strings from note HTML in localStorage only
       try {
         const ultraCompactWs: KansoWorkspace = {
           ...compactWs,
@@ -1518,6 +1571,7 @@ interface GistSyncStatusContextValue {
 
 interface WorkspaceContextValue {
   workspace: KansoWorkspace;
+  storageMode: "indexeddb" | "localstorage-fallback";
   syncProvider: WorkspaceSyncProvider;
   setSyncProvider: (provider: WorkspaceSyncProvider) => void;
   r2SyncConfig: R2WorkspaceSyncConfig;
@@ -2174,17 +2228,37 @@ const GistSyncStatusContext =
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const initialLoadRef = useRef<{
-    workspace: KansoWorkspace;
-    fromLocalStorage: boolean;
-  } | null>(null);
-  if (!initialLoadRef.current) {
-    initialLoadRef.current = loadInitialWorkspaceState();
+  const bootThemeRef = useRef<ReturnType<typeof loadCachedBootTheme> | null>(
+    null,
+  );
+  if (bootThemeRef.current === null) {
+    bootThemeRef.current = loadCachedBootTheme(STORAGE_WORKSPACE_KEY);
+    if (bootThemeRef.current) {
+      applyBootThemeToDocument(bootThemeRef.current);
+    }
   }
 
-  const [workspace, setWorkspace] = useState<KansoWorkspace>(
-    () => initialLoadRef.current!.workspace,
-  );
+  const [isWorkspaceHydrated, setIsWorkspaceHydrated] = useState(false);
+  const [storageMode, setStorageMode] = useState<
+    "indexeddb" | "localstorage-fallback"
+  >("indexeddb");
+  const [workspace, setWorkspace] = useState<KansoWorkspace>(() => {
+    const empty = createEmptyWorkspace();
+    const boot = bootThemeRef.current;
+    if (!boot) return empty;
+    return {
+      ...empty,
+      settings: {
+        ...empty.settings,
+        theme: boot.theme,
+        colorMode: boot.colorMode,
+        ...(boot.fontBody ? { fontBody: boot.fontBody } : {}),
+        ...(boot.fontDisplay ? { fontDisplay: boot.fontDisplay } : {}),
+        ...(boot.fontNotes ? { fontNotes: boot.fontNotes } : {}),
+        ...(boot.fontMono ? { fontMono: boot.fontMono } : {}),
+      },
+    };
+  });
   const [gistConfig, setGistConfig] = useState<GistSyncConfig>(
     loadInitialGistConfig,
   );
@@ -2227,6 +2301,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const latestWorkspaceRef = useRef<KansoWorkspace>(workspace);
   latestWorkspaceRef.current = workspace;
+  const committedWorkspaceRef = useRef<KansoWorkspace>(workspace);
+  const isWorkspaceHydratedRef = useRef(isWorkspaceHydrated);
+  isWorkspaceHydratedRef.current = isWorkspaceHydrated;
+  const storageModeRef = useRef(storageMode);
+  storageModeRef.current = storageMode;
   const latestGistConfigRef = useRef<GistSyncConfig>(gistConfig);
   latestGistConfigRef.current = gistConfig;
   const latestSyncProviderRef = useRef<WorkspaceSyncProvider>(syncProvider);
@@ -2291,28 +2370,52 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     return task;
   }, []);
 
-  // Debounce durable persistence (350ms) to both localStorage (with compact fallbacks) and IndexedDB
+  // Debounce durable persistence (350ms) to IndexedDB primary (with localStorage pending delta protection) or compact localStorage fallback
   useEffect(() => {
+    if (!isWorkspaceHydrated) return;
     if (skipInitialPersistRef.current) {
       skipInitialPersistRef.current = false;
       return;
     }
+
+    saveCachedBootTheme(workspace.settings);
+
+    if (storageMode === "indexeddb") {
+      savePendingWorkspaceDelta(committedWorkspaceRef.current, workspace);
+    }
+
     if (persistTimerRef.current !== null) {
       window.clearTimeout(persistTimerRef.current);
     }
     persistTimerRef.current = window.setTimeout(() => {
       persistTimerRef.current = null;
       const snapshot = latestWorkspaceRef.current;
-      const lsResult = persistWorkspaceToLocalStorage(snapshot);
-      void enqueueIdbWorkspaceSave(snapshot).then((idbOk) => {
-        if (lsResult === "failed" && !idbOk && !quotaToastShownRef.current) {
+      const persisted = toPersistedWorkspaceSnapshot(snapshot);
+      if (storageModeRef.current === "indexeddb") {
+        void enqueueIdbWorkspaceSave(persisted).then((idbOk) => {
+          if (idbOk) {
+            committedWorkspaceRef.current = snapshot;
+            if (latestWorkspaceRef.current === snapshot) {
+              clearPendingWorkspaceDelta();
+            }
+          } else if (!quotaToastShownRef.current) {
+            quotaToastShownRef.current = true;
+            pushToast(
+              "Browser storage is full — free up space in Settings → Storage.",
+              "error",
+            );
+          }
+        });
+      } else {
+        const lsResult = persistWorkspaceToLocalStorage(persisted);
+        if (lsResult === "failed" && !quotaToastShownRef.current) {
           quotaToastShownRef.current = true;
           pushToast(
             "Browser storage is full — free up space in Settings → Storage.",
             "error",
           );
         }
-      });
+      }
     }, 350);
     return () => {
       if (persistTimerRef.current !== null) {
@@ -2320,22 +2423,36 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         persistTimerRef.current = null;
       }
     };
-  }, [workspace, enqueueIdbWorkspaceSave, pushToast]);
+  }, [workspace, isWorkspaceHydrated, storageMode, enqueueIdbWorkspaceSave, pushToast]);
 
-  // Flush workspace immediately if the tab is hidden, closed, or refreshed
+  // Flush pending delta synchronously and trigger IndexedDB commit if tab is hidden, closed, or refreshed
   useEffect(() => {
     const flushNow = (alsoIdb: boolean) => {
+      if (!isWorkspaceHydratedRef.current) return;
       if (persistTimerRef.current !== null) {
         window.clearTimeout(persistTimerRef.current);
         persistTimerRef.current = null;
       }
       const snapshot = latestWorkspaceRef.current;
-      persistWorkspaceToLocalStorage(snapshot);
-      if (alsoIdb) {
-        void enqueueIdbWorkspaceSave(snapshot);
+      saveCachedBootTheme(snapshot.settings);
+      if (storageModeRef.current === "indexeddb") {
+        savePendingWorkspaceDelta(committedWorkspaceRef.current, snapshot);
+        if (alsoIdb) {
+          const persisted = toPersistedWorkspaceSnapshot(snapshot);
+          void enqueueIdbWorkspaceSave(persisted).then((ok) => {
+            if (ok) {
+              committedWorkspaceRef.current = snapshot;
+              if (latestWorkspaceRef.current === snapshot) {
+                clearPendingWorkspaceDelta();
+              }
+            }
+          });
+        }
+      } else {
+        persistWorkspaceToLocalStorage(toPersistedWorkspaceSnapshot(snapshot));
       }
     };
-    const handlePageHide = () => flushNow(false);
+    const handlePageHide = () => flushNow(true);
     const handleBeforeUnload = () => flushNow(false);
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
@@ -3187,6 +3304,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Trigger Clean-State Auto-Pull on initial boot / toggle enable, app resume, and reconnect
   useEffect(() => {
+    if (!isWorkspaceHydrated) return;
     const isActive =
       Boolean(gistConfig.autoPullEnabled) &&
       (syncProvider === "r2"
@@ -3244,6 +3362,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       clearAutoPullTimers();
     };
   }, [
+    isWorkspaceHydrated,
     syncProvider,
     r2WorkerConfigured,
     gistConfig.autoPullEnabled,
@@ -3328,68 +3447,96 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     workspace.settings.fontMono,
   ]);
 
-  // Hydrate workspace from IndexedDB if newer/more complete, compact oversized legacy covers, and seed annotations
+  // Primary startup hydration from IndexedDB (migrating legacy localStorage + inline covers/bodies & deduplicating annotations)
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        let effectiveWorkspace = latestWorkspaceRef.current;
-
-        const snapshot = await libraryDb
-          .loadWorkspaceSnapshot()
-          .catch(() => null);
+        const idbAvailable = await isIndexedDbAvailable();
         if (cancelled) return;
 
-        if (!hasUserMutatedRef.current && snapshot?.workspace) {
-          const hydrated = normalizeParsedWorkspace(
-            snapshot.workspace as Partial<KansoWorkspace>,
-          );
-          if (hydrated) {
-            const lsWs = latestWorkspaceRef.current;
-            const lsTime = Date.parse(lsWs.updatedAt || "") || 0;
-            const idbTime = Date.parse(hydrated.updatedAt || "") || 0;
-            const lsMissingCovers = lsWs.books.some(
-              (b) =>
-                !b.coverDataUrl &&
-                hydrated.books.some(
-                  (hb) => hb.id === b.id && Boolean(hb.coverDataUrl),
-                ),
-            );
-            const lsEntryMap = new Map(lsWs.entries.map((e) => [e.id, e]));
-            const lsMissingInlineImages = hydrated.entries.some((he) => {
-              if (!he.content || !he.content.includes("data:image/")) {
-                return false;
-              }
-              const lsEntry = lsEntryMap.get(he.id);
-              return !lsEntry || he.content.length > lsEntry.content.length + 1024;
-            });
-
-            const shouldPreferIdb =
-              !initialLoadRef.current?.fromLocalStorage ||
-              idbTime > lsTime ||
-              (idbTime === lsTime &&
-                (lsMissingCovers ||
-                  lsMissingInlineImages ||
-                  hydrated.books.length > lsWs.books.length));
-
-            if (shouldPreferIdb) {
-              effectiveWorkspace = hydrated;
-              setWorkspace(hydrated);
-            } else if (lsTime > idbTime) {
-              void enqueueIdbWorkspaceSave(lsWs);
-            }
-          }
-        } else if (!hasUserMutatedRef.current && !snapshot?.workspace) {
-          void enqueueIdbWorkspaceSave(effectiveWorkspace);
+        if (!idbAvailable) {
+          const fallback = loadInitialWorkspaceState();
+          committedWorkspaceRef.current = fallback.workspace;
+          prevSyncableWsRef.current = fallback.workspace;
+          suppressAutoPushDirtyRef.current = true;
+          saveCachedBootTheme(fallback.workspace.settings);
+          setStorageMode("localstorage-fallback");
+          setWorkspace(fallback.workspace);
+          setIsWorkspaceHydrated(true);
+          return;
         }
 
-        seedStreamerLocalAudioPrefs(
-          effectiveWorkspace.streamerState,
-          effectiveWorkspace.streamPresets,
-        );
+        const [snapshot, dbBookmarks, dbHighlights] = await Promise.all([
+          libraryDb.loadWorkspaceSnapshot().catch(() => null),
+          libraryDb.getAllBookmarks().catch(() => []),
+          libraryDb.getAllHighlights().catch(() => []),
+        ]);
+        if (cancelled) return;
 
-        // One-time compaction of any legacy uncompressed book covers (> 100 KB)
-        const oversizedBooks = effectiveWorkspace.books.filter(
+        let lsWs: KansoWorkspace | null = null;
+        let hasLegacyLsKey = false;
+        try {
+          const rawLs =
+            typeof localStorage !== "undefined"
+              ? localStorage.getItem(STORAGE_WORKSPACE_KEY)
+              : null;
+          if (rawLs) {
+            hasLegacyLsKey = true;
+            const parsedLs = JSON.parse(rawLs) as Partial<KansoWorkspace>;
+            lsWs = normalizeParsedWorkspace(parsedLs);
+          }
+        } catch {
+          lsWs = null;
+        }
+
+        const idbWs = snapshot?.workspace
+          ? normalizeParsedWorkspace(snapshot.workspace as Partial<KansoWorkspace>)
+          : null;
+
+        let baseWorkspace: KansoWorkspace;
+        if (idbWs && lsWs) {
+          const lsTime = Date.parse(lsWs.updatedAt || "") || 0;
+          const idbTime = Date.parse(idbWs.updatedAt || "") || 0;
+          const lsMissingCovers = lsWs.books.some(
+            (b) =>
+              !b.coverDataUrl &&
+              idbWs.books.some((hb) => hb.id === b.id && Boolean(hb.coverDataUrl)),
+          );
+          const lsEntryMap = new Map(lsWs.entries.map((e) => [e.id, e]));
+          const lsMissingInlineImages = idbWs.entries.some((he) => {
+            if (!he.content || !he.content.includes("data:image/")) {
+              return false;
+            }
+            const lsEntry = lsEntryMap.get(he.id);
+            return !lsEntry || he.content.length > lsEntry.content.length + 1024;
+          });
+          const preferIdb =
+            idbTime > lsTime ||
+            (idbTime === lsTime &&
+              (lsMissingCovers ||
+                lsMissingInlineImages ||
+                idbWs.books.length >= lsWs.books.length));
+          baseWorkspace = preferIdb ? idbWs : lsWs;
+        } else if (idbWs) {
+          baseWorkspace = idbWs;
+        } else if (lsWs) {
+          baseWorkspace = lsWs;
+        } else {
+          baseWorkspace = loadInitialWorkspaceState().workspace;
+        }
+
+        const pendingDelta = loadPendingWorkspaceDelta();
+        if (pendingDelta) {
+          const applied = applyPendingWorkspaceDelta(baseWorkspace, pendingDelta);
+          if (applied.applied) {
+            baseWorkspace =
+              normalizeParsedWorkspace(applied.workspace) ?? applied.workspace;
+          }
+        }
+
+        // One-time compaction of any legacy uncompressed book covers (> 100 KB) before moving to IDB
+        const oversizedBooks = baseWorkspace.books.filter(
           (b) =>
             typeof b.coverDataUrl === "string" && b.coverDataUrl.length > 100_000,
         );
@@ -3410,32 +3557,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 .map((c) => [c.id, c.compressed]),
             );
             if (patchMap.size > 0) {
-              setWorkspace((prev) => ({
-                ...prev,
-                books: prev.books.map((b) => {
+              baseWorkspace = {
+                ...baseWorkspace,
+                books: baseWorkspace.books.map((b) => {
                   const nextCover = patchMap.get(b.id);
-                  return nextCover &&
-                    b.coverDataUrl &&
-                    b.coverDataUrl.length > 100_000
-                    ? { ...b, coverDataUrl: nextCover }
-                    : b;
+                  return nextCover ? { ...b, coverDataUrl: nextCover } : b;
                 }),
-                updatedAt: new Date().toISOString(),
-              }));
+              };
             }
           }
         }
 
-        const [dbBookmarks, dbHighlights] = await Promise.all([
-          libraryDb.getAllBookmarks(),
-          libraryDb.getAllHighlights(),
-        ]);
-        if (cancelled) return;
+        const wsBookmarks = baseWorkspace.bookBookmarks ?? [];
+        const wsHighlights = baseWorkspace.bookHighlights ?? [];
 
-        const wsBookmarks = effectiveWorkspace.bookBookmarks ?? [];
-        const wsHighlights = effectiveWorkspace.bookHighlights ?? [];
-
-        // If IndexedDB is empty but workspace has synced/seeded annotations, seed IndexedDB
         if (dbBookmarks.length === 0 && wsBookmarks.length > 0) {
           for (const bm of wsBookmarks) await libraryDb.saveBookmark(bm);
         }
@@ -3443,27 +3578,100 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           for (const hl of wsHighlights) await libraryDb.saveHighlight(hl);
         }
 
-        // One-time / idempotent local migration: externalize Note, long Entry, ListItem, and Contact bodies into IndexedDB
-        const migrated = await migrateInlineBodiesToIndexedDb({
-          entries: effectiveWorkspace.entries,
-          listItems: effectiveWorkspace.listItems,
-          contacts: effectiveWorkspace.contacts,
-        });
-        if (!cancelled && migrated.changed) {
-          suppressAutoPushDirtyRef.current = true;
-          const nextSlim: KansoWorkspace = {
-            ...effectiveWorkspace,
-            entries: migrated.entries,
-            listItems: migrated.listItems,
-            contacts: migrated.contacts,
-          };
-          effectiveWorkspace = nextSlim;
-          setWorkspace(nextSlim);
-          persistWorkspaceToLocalStorage(nextSlim);
-          void enqueueIdbWorkspaceSave(nextSlim);
+        const hydratedBookmarks =
+          dbBookmarks.length > 0 ? dbBookmarks : wsBookmarks;
+        const hydratedHighlights =
+          dbHighlights.length > 0 ? dbHighlights : wsHighlights;
+
+        const [migratedBodies, migratedCovers] = await Promise.all([
+          migrateInlineBodiesToIndexedDb({
+            entries: baseWorkspace.entries,
+            listItems: baseWorkspace.listItems,
+            contacts: baseWorkspace.contacts,
+          }),
+          migrateInlineCoversToIndexedDb({
+            books: baseWorkspace.books,
+            audioTracks: baseWorkspace.audioTracks,
+          }),
+        ]);
+        if (cancelled) return;
+
+        const effectiveWorkspace: KansoWorkspace = {
+          ...baseWorkspace,
+          ...(migratedBodies.changed
+            ? {
+                entries: migratedBodies.entries,
+                listItems: migratedBodies.listItems,
+                contacts: migratedBodies.contacts,
+              }
+            : {}),
+          ...(migratedCovers.changed
+            ? {
+                books: migratedCovers.books,
+                audioTracks: migratedCovers.audioTracks,
+              }
+            : {}),
+          bookBookmarks: hydratedBookmarks,
+          bookHighlights: hydratedHighlights,
+        };
+
+        if (loadStreamerLocalTabs() === null) {
+          seedStreamerLocalTabs(effectiveWorkspace.streamerState);
         }
+        seedStreamerLocalAudioPrefs(
+          effectiveWorkspace.streamerState,
+          effectiveWorkspace.streamPresets,
+        );
+
+        const persistedSnapshot = toPersistedWorkspaceSnapshot(effectiveWorkspace);
+        const shouldSaveIdb =
+          !idbWs ||
+          hasLegacyLsKey ||
+          Boolean(pendingDelta) ||
+          migratedBodies.changed ||
+          migratedCovers.changed ||
+          (idbWs.bookBookmarks?.length ?? 0) > 0 ||
+          (idbWs.bookHighlights?.length ?? 0) > 0;
+
+        let verifiedIdb = true;
+        if (shouldSaveIdb) {
+          verifiedIdb = await libraryDb.saveWorkspaceSnapshotAndVerify(
+            persistedSnapshot,
+          );
+        }
+        if (cancelled) return;
+
+        if (verifiedIdb) {
+          if (hasLegacyLsKey && typeof localStorage !== "undefined") {
+            try {
+              localStorage.removeItem(STORAGE_WORKSPACE_KEY);
+            } catch {
+              // Ignore
+            }
+          }
+          clearPendingWorkspaceDelta();
+          committedWorkspaceRef.current = effectiveWorkspace;
+          saveCachedBootTheme(effectiveWorkspace.settings);
+          setStorageMode("indexeddb");
+        } else {
+          setStorageMode("localstorage-fallback");
+          persistWorkspaceToLocalStorage(persistedSnapshot);
+        }
+
+        prevSyncableWsRef.current = effectiveWorkspace;
+        suppressAutoPushDirtyRef.current = true;
+        setWorkspace(effectiveWorkspace);
+        setIsWorkspaceHydrated(true);
       } catch {
-        // IndexedDB may be unavailable in restricted contexts
+        if (cancelled) return;
+        const fallback = loadInitialWorkspaceState();
+        committedWorkspaceRef.current = fallback.workspace;
+        prevSyncableWsRef.current = fallback.workspace;
+        suppressAutoPushDirtyRef.current = true;
+        saveCachedBootTheme(fallback.workspace.settings);
+        setStorageMode("localstorage-fallback");
+        setWorkspace(fallback.workspace);
+        setIsWorkspaceHydrated(true);
       }
     })();
     return () => {
@@ -6436,9 +6644,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         addedAt?: number;
       },
     ): BookRecord => {
+      const bookId = book.id || uid("book");
       const created: BookRecord = {
         ...book,
-        id: book.id || uid("book"),
+        id: bookId,
+        coverDataUrl: externalizeBookCoverSync(bookId, book.coverDataUrl),
         addedAt: book.addedAt ?? Date.now(),
       };
       mutateWorkspace((prev) => ({
@@ -6452,9 +6662,23 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateBook = useCallback(
     (id: string, patch: Partial<BookRecord>) => {
+      let nextPatch = patch;
+      if ("coverDataUrl" in patch) {
+        if (!patch.coverDataUrl) {
+          deleteCachedBookCover(id);
+          void bookCoverDb.deleteCover(id).catch(() => undefined);
+        } else if (isDataImageUrl(patch.coverDataUrl)) {
+          nextPatch = {
+            ...patch,
+            coverDataUrl: externalizeBookCoverSync(id, patch.coverDataUrl),
+          };
+        }
+      }
       mutateWorkspace((prev) => ({
         ...prev,
-        books: prev.books.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+        books: prev.books.map((b) =>
+          b.id === id ? { ...b, ...nextPatch } : b,
+        ),
       }));
     },
     [mutateWorkspace],
@@ -6476,7 +6700,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         (b) => !deleteSet.has(b.id),
       );
 
-      await libraryDb.deleteBooksData(uniqueIds);
+      for (const bid of uniqueIds) deleteCachedBookCover(bid);
+      await Promise.all([
+        libraryDb.deleteBooksData(uniqueIds),
+        bookCoverDb.deleteCovers(uniqueIds).catch(() => undefined),
+      ]);
       pruneBookVoicePreferences(uniqueIds);
       const nowIso = new Date().toISOString();
       const deletedLinkedNoteIds: string[] = [];
@@ -6632,6 +6860,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const applyBookSyncPulledLibrary = useCallback(
     (snapshot: BookSyncSnapshotInput) => {
+      const externalizedBooks = snapshot.books.map((b) =>
+        isDataImageUrl(b.coverDataUrl)
+          ? { ...b, coverDataUrl: externalizeBookCoverSync(b.id, b.coverDataUrl) }
+          : b,
+      );
       mutateWorkspace((prev) => {
         const nextFolders = applySyncedLibraryFolderOrder(
           snapshot.libraryFolders,
@@ -6643,7 +6876,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         );
         return {
           ...prev,
-          books: snapshot.books,
+          books: externalizedBooks,
           libraryFolders: nextFolders,
           libraryCategories: nextCategories,
           libraryFolderOrder: extractLibraryFolderOrderMap(nextFolders),
@@ -6683,7 +6916,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }>,
     ) => {
       mutateWorkspace((prev) => {
-        const patch = updater({
+        const rawPatch = updater({
           books: prev.books,
           libraryFolders: prev.libraryFolders ?? [],
           libraryCategories: prev.libraryCategories ?? [],
@@ -6691,6 +6924,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           bookBookmarks: prev.bookBookmarks ?? [],
           bookHighlights: prev.bookHighlights ?? [],
         });
+        const patch = rawPatch.books
+          ? {
+              ...rawPatch,
+              books: rawPatch.books.map((b) =>
+                isDataImageUrl(b.coverDataUrl)
+                  ? {
+                      ...b,
+                      coverDataUrl: externalizeBookCoverSync(
+                        b.id,
+                        b.coverDataUrl,
+                      ),
+                    }
+                  : b,
+              ),
+            }
+          : rawPatch;
         const nextFolders = patch.libraryFolders ?? prev.libraryFolders ?? [];
         const nextCategories =
           patch.libraryCategories ?? prev.libraryCategories ?? [];
@@ -9302,9 +9551,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         addedAt?: number;
       },
     ): AudioTrackRecord => {
+      const trackId = track.id || uid("aud");
       const created: AudioTrackRecord = {
         ...track,
-        id: track.id || uid("aud"),
+        id: trackId,
+        coverDataUrl: externalizeAudioCoverSync(trackId, track.coverDataUrl),
         addedAt: track.addedAt ?? Date.now(),
         tags: Array.isArray(track.tags) ? track.tags : [],
         folderIds: Array.isArray(track.folderIds)
@@ -9327,10 +9578,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateAudioTrack = useCallback(
     (id: string, patch: Partial<AudioTrackRecord>) => {
+      let nextPatch = patch;
+      if ("coverDataUrl" in patch) {
+        if (!patch.coverDataUrl) {
+          deleteCachedAudioCover(id);
+          void audioCoverDb.deleteCover(id).catch(() => undefined);
+        } else if (isDataImageUrl(patch.coverDataUrl)) {
+          nextPatch = {
+            ...patch,
+            coverDataUrl: externalizeAudioCoverSync(id, patch.coverDataUrl),
+          };
+        }
+      }
       mutateWorkspace((prev) => ({
         ...prev,
         audioTracks: (prev.audioTracks ?? []).map((t) =>
-          t.id === id ? { ...t, ...patch } : t,
+          t.id === id ? { ...t, ...nextPatch } : t,
         ),
       }));
     },
@@ -9343,20 +9606,30 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       patch: Partial<AudioTrackRecord>,
       remoteMeta?: R2SyncedAudioTrackMeta,
     ) => {
+      const nextPatch =
+        "coverDataUrl" in patch && isDataImageUrl(patch.coverDataUrl)
+          ? {
+              ...patch,
+              coverDataUrl: externalizeAudioCoverSync(
+                trackId,
+                patch.coverDataUrl,
+              ),
+            }
+          : patch;
       mutateWorkspace((prev) => {
         const tracks = prev.audioTracks ?? [];
         const existingIdx = tracks.findIndex((t) => t.id === trackId);
         let nextTracks: AudioTrackRecord[];
         if (existingIdx !== -1) {
           nextTracks = tracks.map((t, i) =>
-            i === existingIdx ? { ...t, ...patch } : t,
+            i === existingIdx ? { ...t, ...nextPatch } : t,
           );
         } else if (remoteMeta) {
           const { coverKey: _ck, ...cleanRemote } = remoteMeta;
           const created: AudioTrackRecord = {
             ...cleanRemote,
             coverDataUrl: null,
-            ...patch,
+            ...nextPatch,
           };
           nextTracks = [created, ...tracks];
         } else {
@@ -9373,8 +9646,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const applyAudioSyncPulled = useCallback(
     (snapshot: AudioSyncSnapshotInput) => {
+      const externalizedTracks = snapshot.tracks.map((t) =>
+        isDataImageUrl(t.coverDataUrl)
+          ? {
+              ...t,
+              coverDataUrl: externalizeAudioCoverSync(t.id, t.coverDataUrl),
+            }
+          : t,
+      );
       mutateWorkspace((prev) => {
-        const validIds = new Set(snapshot.tracks.map((t) => t.id));
+        const validIds = new Set(externalizedTracks.map((t) => t.id));
         const currentState = prev.audioState ?? { ...DEFAULT_AUDIO_STATE };
         const nextSlots = currentState.activeSlots.filter((sl) =>
           validIds.has(sl.trackId),
@@ -9389,7 +9670,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
         return {
           ...prev,
-          audioTracks: snapshot.tracks,
+          audioTracks: externalizedTracks,
           audioFolders: snapshot.audioFolders,
           audioPlaylists: snapshot.audioPlaylists,
           audioMixPresets: snapshot.audioMixPresets,
@@ -9418,7 +9699,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         (t) => !deleteSet.has(t.id),
       );
 
-      await audioDb.deleteAudioFiles(uniqueIds).catch(() => undefined);
+      for (const tid of uniqueIds) deleteCachedAudioCover(tid);
+      await Promise.all([
+        audioDb.deleteAudioFiles(uniqueIds).catch(() => undefined),
+        audioCoverDb.deleteCovers(uniqueIds).catch(() => undefined),
+      ]);
 
       mutateWorkspace((prev) => {
         const tracks = prev.audioTracks ?? [];
@@ -11479,7 +11764,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               (remoteBook.fileHash
                 ? localBindingByHash.get(remoteBook.fileHash)
                 : undefined);
-            return localBinding ? { ...cleanRemote, ...localBinding } : cleanRemote;
+            const merged = localBinding ? { ...cleanRemote, ...localBinding } : cleanRemote;
+            return isDataImageUrl(merged.coverDataUrl)
+              ? {
+                  ...merged,
+                  coverDataUrl: externalizeBookCoverSync(
+                    merged.id,
+                    merged.coverDataUrl,
+                  ),
+                }
+              : merged;
           });
           finalLibraryFolders = applySyncedLibraryFolderOrder(
             lib.libraryFolders,
@@ -11493,6 +11787,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           finalBookBookmarks = lib.bookBookmarks;
           finalBookHighlights = lib.bookHighlights;
         }
+
+        const nextAudioTracks = preserveLocalLibrary
+          ? prev.audioTracks ?? []
+          : (Array.isArray(cleanNext.audioTracks) ? cleanNext.audioTracks : []).map(
+              (t) =>
+                isDataImageUrl(t.coverDataUrl)
+                  ? {
+                      ...t,
+                      coverDataUrl: externalizeAudioCoverSync(
+                        t.id,
+                        t.coverDataUrl,
+                      ),
+                    }
+                  : t,
+            );
 
         return purgeWorkspace({
           ...empty,
@@ -11532,11 +11841,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           libraryViewFolders: finalLibraryViewFolders,
           bookBookmarks: finalBookBookmarks,
           bookHighlights: finalBookHighlights,
-          audioTracks: preserveLocalLibrary
-            ? prev.audioTracks ?? []
-            : Array.isArray(cleanNext.audioTracks)
-              ? cleanNext.audioTracks
-              : [],
+          audioTracks: nextAudioTracks,
           audioFolders: preserveLocalLibrary
             ? prev.audioFolders ?? []
             : Array.isArray(cleanNext.audioFolders)
@@ -11723,6 +12028,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
               ),
               libraryDb.pruneBookFiles(validBookIds),
               audioDb.pruneAudioFiles(validAudioIds),
+              bookCoverDb.pruneCovers(validBookIds),
+              audioCoverDb.pruneCovers(validAudioIds),
             ]);
           } catch {
             // Ignore
@@ -12392,8 +12699,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const clearWorkspaceData = useCallback(() => {
     hasUserMutatedRef.current = true;
     clearAllBodyCaches();
+    clearAllCoverCaches();
+    clearPendingWorkspaceDelta();
     void libraryDb.clearAllData();
     if (typeof localStorage !== "undefined") {
+      try {
+        localStorage.removeItem(STORAGE_WORKSPACE_KEY);
+      } catch {
+        // Ignore
+      }
       for (const key of VIEW_PREFERENCE_STORAGE_KEYS) {
         try {
           localStorage.removeItem(key);
@@ -12414,6 +12728,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const restoreSampleData = useCallback(() => {
     hasUserMutatedRef.current = true;
     clearAllBodyCaches();
+    clearAllCoverCaches();
+    clearPendingWorkspaceDelta();
     const seeded = createSeedWorkspace();
     const validBookIds = new Set(seeded.books.map((b) => b.id));
     pruneMissingBookVoicePreferences(validBookIds);
@@ -12442,23 +12758,41 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             seeded.bookHighlights ?? [],
           ),
           libraryDb.pruneBookFiles(validBookIds),
+          bookCoverDb.clearAllCovers(),
+          audioCoverDb.clearAllCovers(),
           noteBodiesDb.clearAllBodies(),
           listItemBodiesDb.clearAllBodies(),
           contactBodiesDb.clearAllBodies(),
           noteImageDb.replaceAllImages([]),
           aiVaultDb.replaceAllBodies([]),
         ]);
-        const migrated = await migrateInlineBodiesToIndexedDb({
-          entries: seeded.entries,
-          listItems: seeded.listItems,
-          contacts: seeded.contacts,
-        });
-        if (migrated.changed) {
+        const [migratedBodies, migratedCovers] = await Promise.all([
+          migrateInlineBodiesToIndexedDb({
+            entries: seeded.entries,
+            listItems: seeded.listItems,
+            contacts: seeded.contacts,
+          }),
+          migrateInlineCoversToIndexedDb({
+            books: seeded.books,
+            audioTracks: seeded.audioTracks,
+          }),
+        ]);
+        if (migratedBodies.changed || migratedCovers.changed) {
           setWorkspace((prev) => ({
             ...prev,
-            entries: migrated.entries,
-            listItems: migrated.listItems,
-            contacts: migrated.contacts,
+            ...(migratedBodies.changed
+              ? {
+                  entries: migratedBodies.entries,
+                  listItems: migratedBodies.listItems,
+                  contacts: migratedBodies.contacts,
+                }
+              : {}),
+            ...(migratedCovers.changed
+              ? {
+                  books: migratedCovers.books,
+                  audioTracks: migratedCovers.audioTracks,
+                }
+              : {}),
           }));
         }
       } catch {
@@ -12499,6 +12833,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const workspaceContextValue = useMemo<WorkspaceContextValue>(
     () => ({
       workspace,
+      storageMode,
       syncProvider,
       setSyncProvider,
       r2SyncConfig,
@@ -12735,6 +13070,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }),
     [
       workspace,
+      storageMode,
       syncProvider,
       setSyncProvider,
       r2SyncConfig,
@@ -12975,19 +13311,36 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     <WorkspaceContext.Provider value={workspaceContextValue}>
       <GistSyncStatusContext.Provider value={gistSyncStatusValue}>
         <ToastContext.Provider value={toastContextValue}>
-          {children}
-          {r2PushConflictPrompt && (
-            <R2PushConflictModal
-              isOpen
-              mode="workspace"
-              reason={r2PushConflictPrompt.conflict.reason}
-              cloudTimestamp={r2PushConflictPrompt.conflict.cloudUpdatedAt}
-              localTimestamp={r2PushConflictPrompt.conflict.localLastSyncedAt}
-              cloudCounts={r2PushConflictPrompt.conflict.cloudCounts}
-              localCounts={r2PushConflictPrompt.conflict.localCounts}
-              busyAction={r2PushConflictPrompt.busyAction}
-              onAction={(action) => void handleR2PushConflictAction(action)}
-            />
+          {!isWorkspaceHydrated ? (
+            <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-primary)] select-none px-6">
+              <div className="flex flex-col items-center gap-3.5">
+                <KansoLogo size={40} />
+                <div className="flex items-center gap-2 text-xs font-medium tracking-wide text-[var(--text-muted)]">
+                  <span
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 rounded-full border-2 border-[var(--border-strong)] border-t-[var(--accent)] animate-spin"
+                  />
+                  <span>Opening workspace…</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              {children}
+              {r2PushConflictPrompt && (
+                <R2PushConflictModal
+                  isOpen
+                  mode="workspace"
+                  reason={r2PushConflictPrompt.conflict.reason}
+                  cloudTimestamp={r2PushConflictPrompt.conflict.cloudUpdatedAt}
+                  localTimestamp={r2PushConflictPrompt.conflict.localLastSyncedAt}
+                  cloudCounts={r2PushConflictPrompt.conflict.cloudCounts}
+                  localCounts={r2PushConflictPrompt.conflict.localCounts}
+                  busyAction={r2PushConflictPrompt.busyAction}
+                  onAction={(action) => void handleR2PushConflictAction(action)}
+                />
+              )}
+            </>
           )}
         </ToastContext.Provider>
       </GistSyncStatusContext.Provider>

@@ -60,6 +60,7 @@ import {
   useWorkspaceToasts,
   WorkspaceProvider,
 } from "./context/WorkspaceContext";
+import { useResolvedAudioCover } from "./lib/coverStore";
 import {
   emitDomainJump,
   type CrossViewBacklink,
@@ -377,6 +378,9 @@ const KansoShell: React.FC = () => {
     currentTime: 0,
     duration: 0,
   });
+  const resolvedPrimaryAudioCover = useResolvedAudioCover(
+    audioPlayback.primaryCoverDataUrl,
+  );
   const [streamerMiniCollapsed, setStreamerMiniCollapsed] = useState(false);
   const [audioMiniCollapsed, setAudioMiniCollapsed] = useState(false);
   const [mobileDockCollapsed, setMobileDockCollapsed] = useState(false);
@@ -2807,9 +2811,9 @@ const KansoShell: React.FC = () => {
                   onClick={() => navigateToView("audio")}
                   className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                 >
-                  {audioPlayback.primaryCoverDataUrl ? (
+                  {resolvedPrimaryAudioCover ? (
                     <img
-                      src={audioPlayback.primaryCoverDataUrl}
+                      src={resolvedPrimaryAudioCover}
                       alt={audioPlayback.primaryTitle || "Audio"}
                       className="w-8 h-8 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
                     />
@@ -3953,9 +3957,9 @@ const KansoShell: React.FC = () => {
                       className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
                       title="Open Audio Studio"
                     >
-                      {audioPlayback.primaryCoverDataUrl ? (
+                      {resolvedPrimaryAudioCover ? (
                         <img
-                          src={audioPlayback.primaryCoverDataUrl}
+                          src={resolvedPrimaryAudioCover}
                           alt={audioPlayback.primaryTitle || "Audio"}
                           className="w-8 h-8 rounded-lg object-cover shrink-0 border border-[var(--border-subtle)]"
                         />

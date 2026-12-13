@@ -1,5 +1,6 @@
 import { Disc3 } from "lucide-react";
 import React, { useEffect, useState } from "react";
+import { useResolvedAudioCover } from "../../lib/coverStore";
 import { COVER_PALETTES } from "../../lib/formatters";
 import type { AudioFormat } from "../../types/audio";
 import type { CoverStyle } from "../../types/library";
@@ -36,19 +37,20 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
     w: number;
     h: number;
   } | null>(null);
+  const resolvedCover = useResolvedAudioCover(coverDataUrl);
 
   useEffect(() => {
     setImgFailed(false);
     setImgDimensions(null);
-  }, [coverDataUrl]);
+  }, [resolvedCover]);
 
   const palette =
     COVER_PALETTES[Math.abs(paletteIndex) % COVER_PALETTES.length];
-  const showImage = Boolean(coverDataUrl && !imgFailed);
+  const showImage = Boolean(resolvedCover && !imgFailed);
   const isVideoAspect = aspect === "video";
   const aspectClass = isVideoAspect ? "aspect-video" : "aspect-square";
 
-  if (showImage && coverDataUrl) {
+  if (showImage && resolvedCover) {
     const naturalRatio = imgDimensions
       ? imgDimensions.w / Math.max(1, imgDimensions.h)
       : null;
@@ -62,7 +64,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
         {isSquareOrPortrait && !lowPowerMode && (
           <>
             <img
-              src={coverDataUrl}
+              src={resolvedCover}
               alt=""
               aria-hidden="true"
               draggable={false}
@@ -84,7 +86,7 @@ export const AudioArtwork: React.FC<AudioArtworkProps> = ({
           }
         >
           <img
-            src={coverDataUrl}
+            src={resolvedCover}
             alt={`Artwork for ${title}`}
             draggable={false}
             referrerPolicy="no-referrer"

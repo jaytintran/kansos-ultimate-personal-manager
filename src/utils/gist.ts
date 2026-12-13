@@ -18,6 +18,7 @@ import {
   shouldExternalizeEntryBody,
   shouldExternalizeListItemBody,
 } from "../lib/bodyStore";
+import { hydrateWorkspaceForPortableExport } from "../lib/coverStore";
 import { stripHtmlToText } from "./noteMarkdown";
 import type {
   AiChatBodyRecord,
@@ -2708,17 +2709,24 @@ export function extractLegacyInlineBodies(ws: KansoWorkspace): {
 export async function downloadWorkspaceJson(
   workspace: KansoWorkspace,
 ): Promise<void> {
-  const [noteBodies, listItemBodies, contactBodies, noteImages, aiBodies] =
-    await Promise.all([
-      noteBodiesDb.getAllBodies(),
-      listItemBodiesDb.getAllBodies(),
-      contactBodiesDb.getAllBodies(),
-      noteImageDb.listAllImages(),
-      aiVaultDb.getAllBodies(),
-    ]);
+  const [
+    hydratedWorkspace,
+    noteBodies,
+    listItemBodies,
+    contactBodies,
+    noteImages,
+    aiBodies,
+  ] = await Promise.all([
+    hydrateWorkspaceForPortableExport(workspace),
+    noteBodiesDb.getAllBodies(),
+    listItemBodiesDb.getAllBodies(),
+    contactBodiesDb.getAllBodies(),
+    noteImageDb.listAllImages(),
+    aiVaultDb.getAllBodies(),
+  ]);
 
   const payload = {
-    ...workspace,
+    ...hydratedWorkspace,
     viewPreferences: collectSyncedViewPreferences(),
     _kansoExportedBodies: {
       version: 1 as const,

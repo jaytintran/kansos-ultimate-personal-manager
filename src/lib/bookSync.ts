@@ -11,6 +11,10 @@ import {
   auditLocalBookAvailability,
   resolveBookFileBuffer,
 } from "./bookFileLoader";
+import {
+  externalizeBookCoverSync,
+  resolveBookCoverDataUrl,
+} from "./coverStore";
 import { computeSha256Hex, libraryDb } from "./db";
 
 export type AndroidBookPullTarget = "ask" | "indexeddb" | "android-uri";
@@ -1779,8 +1783,10 @@ export async function pushLibraryToR2(
     const coverEntries = await Promise.all(
       nonSampleBooks.map(async (book) => {
         if (!book.coverDataUrl) return null;
-        const coverKey = await computeStringHash(book.coverDataUrl);
-        return { bookId: book.id, coverKey, coverDataUrl: book.coverDataUrl };
+        const resolvedCover = await resolveBookCoverDataUrl(book.coverDataUrl);
+        if (!resolvedCover) return null;
+        const coverKey = await computeStringHash(resolvedCover);
+        return { bookId: book.id, coverKey, coverDataUrl: resolvedCover };
       }),
     );
     assertNotAborted(signal);
@@ -2437,8 +2443,13 @@ export async function pullLibraryFromR2(
     for (const item of merged.neededCovers) {
       const targetBook = merged.mergedBooks.find((b) => b.id === item.bookId);
       if (targetBook?.coverDataUrl) {
-        const currentHash = await computeStringHash(targetBook.coverDataUrl);
-        if (currentHash === item.coverKey) continue;
+        const resolvedExisting = await resolveBookCoverDataUrl(
+          targetBook.coverDataUrl,
+        );
+        if (resolvedExisting) {
+          const currentHash = await computeStringHash(resolvedExisting);
+          if (currentHash === item.coverKey) continue;
+        }
       }
       coversToFetch.push(item);
     }
@@ -2488,7 +2499,10 @@ export async function pullLibraryFromR2(
     for (const { bookId, coverKey } of coversToFetch) {
       const resolvedCover = coverCache.get(coverKey);
       if (resolvedCover) {
-        coverByBookId.set(bookId, resolvedCover);
+        const storedPointer = externalizeBookCoverSync(bookId, resolvedCover);
+        if (storedPointer) {
+          coverByBookId.set(bookId, storedPointer);
+        }
       }
     }
 
@@ -2758,7 +2772,9 @@ export async function downloadSingleBookFromR2(
       signal,
       directCoverUrl,
     ).catch(() => null);
-    if (cover) patch.coverDataUrl = cover;
+    if (cover) {
+      patch.coverDataUrl = externalizeBookCoverSync(book.id, cover) ?? cover;
+    }
   }
 
   onProgress?.({
@@ -2799,7 +2815,10 @@ export async function deleteBooksFromR2(
   for (const b of remainingLocalBooks) {
     if (b.fileHash) remainingHashes.add(b.fileHash);
     if (b.coverDataUrl) {
-      remainingCoverKeys.add(await computeStringHash(b.coverDataUrl));
+      const resolvedCover = await resolveBookCoverDataUrl(b.coverDataUrl);
+      if (resolvedCover) {
+        remainingCoverKeys.add(await computeStringHash(resolvedCover));
+      }
     }
   }
 
@@ -2821,8 +2840,11 @@ export async function deleteBooksFromR2(
       candidateHashesToDelete.add(b.fileHash);
     }
     if (b.coverDataUrl) {
-      const ck = await computeStringHash(b.coverDataUrl);
-      if (!remainingCoverKeys.has(ck)) candidateCoversToDelete.add(ck);
+      const resolvedCover = await resolveBookCoverDataUrl(b.coverDataUrl);
+      if (resolvedCover) {
+        const ck = await computeStringHash(resolvedCover);
+        if (!remainingCoverKeys.has(ck)) candidateCoversToDelete.add(ck);
+      }
     }
     const remoteMatch = manifest.library?.books.find((rb) => rb.id === b.id);
     if (remoteMatch?.fileHash && !remainingHashes.has(remoteMatch.fileHash)) {

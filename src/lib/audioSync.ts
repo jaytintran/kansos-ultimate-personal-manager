@@ -36,6 +36,10 @@ import {
   type R2ManifestCoverEntry,
   type ResolvedAndroidPullDestination,
 } from "./bookSync";
+import {
+  externalizeAudioCoverSync,
+  resolveAudioCoverDataUrl,
+} from "./coverStore";
 import { computeSha256Hex, audioDb } from "./db";
 
 export type AndroidAudioPullTarget = AndroidBookPullTarget;
@@ -582,9 +586,11 @@ export async function pushAudioToR2(
     const coverEntries = await Promise.all(
       snapshot.tracks.map(async (track) => {
         if (!track.coverDataUrl) return null;
-        const rawHash = await computeStringHash(track.coverDataUrl);
+        const resolvedCover = await resolveAudioCoverDataUrl(track.coverDataUrl);
+        if (!resolvedCover) return null;
+        const rawHash = await computeStringHash(resolvedCover);
         const coverKey = `${AUDIO_COVER_KEY_PREFIX}${rawHash}`;
-        return { trackId: track.id, coverKey, coverDataUrl: track.coverDataUrl };
+        return { trackId: track.id, coverKey, coverDataUrl: resolvedCover };
       }),
     );
     assertNotAborted(signal);
@@ -1254,8 +1260,13 @@ export async function pullAudioFromR2(
         (t) => t.id === item.trackId,
       );
       if (targetTrack?.coverDataUrl) {
-        const currentHash = `${AUDIO_COVER_KEY_PREFIX}${await computeStringHash(targetTrack.coverDataUrl)}`;
-        if (currentHash === item.coverKey) continue;
+        const resolvedExisting = await resolveAudioCoverDataUrl(
+          targetTrack.coverDataUrl,
+        );
+        if (resolvedExisting) {
+          const currentHash = `${AUDIO_COVER_KEY_PREFIX}${await computeStringHash(resolvedExisting)}`;
+          if (currentHash === item.coverKey) continue;
+        }
       }
       coversToFetch.push(item);
     }
@@ -1305,7 +1316,10 @@ export async function pullAudioFromR2(
     for (const { trackId, coverKey } of coversToFetch) {
       const resolvedCover = coverCache.get(coverKey);
       if (resolvedCover) {
-        coverByTrackId.set(trackId, resolvedCover);
+        const storedPointer = externalizeAudioCoverSync(trackId, resolvedCover);
+        if (storedPointer) {
+          coverByTrackId.set(trackId, storedPointer);
+        }
       }
     }
 
@@ -1600,7 +1614,10 @@ export async function downloadSingleAudioTrackFromR2(
       signal,
       directCoverUrl,
     ).catch(() => null);
-    if (cover) patch.coverDataUrl = cover;
+    if (cover) {
+      patch.coverDataUrl =
+        externalizeAudioCoverSync(target.id, cover) ?? cover;
+    }
   }
 
   onProgress?.({
@@ -1637,8 +1654,11 @@ export async function deleteAudioTracksFromR2(
   for (const t of remainingLocalTracks) {
     if (t.fileHash) remainingHashes.add(t.fileHash);
     if (t.coverDataUrl) {
-      const ck = `${AUDIO_COVER_KEY_PREFIX}${await computeStringHash(t.coverDataUrl)}`;
-      remainingCoverKeys.add(ck);
+      const resolvedCover = await resolveAudioCoverDataUrl(t.coverDataUrl);
+      if (resolvedCover) {
+        const ck = `${AUDIO_COVER_KEY_PREFIX}${await computeStringHash(resolvedCover)}`;
+        remainingCoverKeys.add(ck);
+      }
     }
   }
 
@@ -1660,8 +1680,11 @@ export async function deleteAudioTracksFromR2(
       candidateHashesToDelete.add(t.fileHash);
     }
     if (t.coverDataUrl) {
-      const ck = `${AUDIO_COVER_KEY_PREFIX}${await computeStringHash(t.coverDataUrl)}`;
-      if (!remainingCoverKeys.has(ck)) candidateCoversToDelete.add(ck);
+      const resolvedCover = await resolveAudioCoverDataUrl(t.coverDataUrl);
+      if (resolvedCover) {
+        const ck = `${AUDIO_COVER_KEY_PREFIX}${await computeStringHash(resolvedCover)}`;
+        if (!remainingCoverKeys.has(ck)) candidateCoversToDelete.add(ck);
+      }
     }
     const remoteMatch = manifest.audio?.tracks.find((rt) => rt.id === t.id);
     if (remoteMatch?.fileHash && !remainingHashes.has(remoteMatch.fileHash)) {

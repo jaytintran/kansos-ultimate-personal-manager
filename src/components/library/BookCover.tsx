@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useResolvedBookCover } from "../../lib/coverStore";
 import { COVER_PALETTES } from "../../lib/formatters";
 import type { BookFormat, CoverStyle } from "../../types/library";
 
@@ -24,22 +25,23 @@ export const BookCover: React.FC<BookCoverProps> = React.memo(({
   className = "",
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const resolvedCover = useResolvedBookCover(coverDataUrl);
 
   useEffect(() => {
     setImgFailed(false);
-  }, [coverDataUrl]);
+  }, [resolvedCover]);
 
   const palette =
     COVER_PALETTES[Math.abs(paletteIndex) % COVER_PALETTES.length];
-  const showImage = Boolean(coverDataUrl && !imgFailed);
+  const showImage = Boolean(resolvedCover && !imgFailed);
 
-  if (showImage && coverDataUrl) {
+  if (showImage && resolvedCover) {
     return (
       <div
         className={`relative overflow-hidden rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-sidebar)] aspect-[3/4] ${className}`}
       >
         <img
-          src={coverDataUrl}
+          src={resolvedCover}
           alt={`Cover of ${title}`}
           loading="lazy"
           decoding="async"
