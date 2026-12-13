@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -181,7 +182,7 @@ public class YouTubeAudioExtractor {
         body.put("contentCheckOk", true);
         body.put("racyCheckOk", true);
 
-        URL url = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
+        URL url = URI.create("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
         conn.setConnectTimeout(7000);

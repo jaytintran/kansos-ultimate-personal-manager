@@ -98,6 +98,13 @@ if (fs.existsSync(manifestPath)) {
     changed = true;
   }
 
+  // Remove stale MediaActionReceiver tag if present from older builds
+  const staleReceiverRegex = /\s*<receiver\s+android:name="\.KansoMediaPlaybackService\$MediaActionReceiver"[^>]*\/>/g;
+  if (staleReceiverRegex.test(manifest)) {
+    manifest = manifest.replace(staleReceiverRegex, '');
+    changed = true;
+  }
+
   // Ensure full portrait + landscape configChanges on MainActivity so WebView never reloads on rotation
   const desiredConfigChanges =
     'orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode';
@@ -312,6 +319,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
@@ -487,7 +495,7 @@ public class YouTubeAudioExtractor {
         body.put("contentCheckOk", true);
         body.put("racyCheckOk", true);
 
-        URL url = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
+        URL url = URI.create("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("POST");
         conn.setConnectTimeout(7000);
