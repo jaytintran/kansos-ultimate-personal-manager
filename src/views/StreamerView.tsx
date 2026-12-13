@@ -2440,6 +2440,7 @@ export const StreamerView = forwardRef<
           isOpen={addSourceModalOpen}
           targetTabLabel={activeTabDescriptor?.tabLabel || "Scratch Mix"}
           streams={streams}
+          streamChannels={streamChannels}
           activeTabStreamIdSet={activeTabStreamIdSet}
           audioTrackById={audioTrackById}
           availableAudioTrackIds={availableAudioTrackIds}
@@ -2453,6 +2454,30 @@ export const StreamerView = forwardRef<
             if (target) {
               pushToast(
                 `Added "${target.customLabel || target.title}" to "${activeTabDescriptor?.tabLabel || "Scratch Mix"}"`,
+                "success",
+              );
+            }
+          }}
+          onPickVaultStreams={(streamIds) => {
+            if (streamIds.length === 0) return;
+            promoteIfPreview(activeTabKey);
+            let added = 0;
+            for (const sid of streamIds) {
+              if (addStreamSlot(sid, undefined, activeTabKey)) {
+                added++;
+              }
+            }
+            if (added === 1) {
+              const target = streamById.get(streamIds[0]);
+              if (target) {
+                pushToast(
+                  `Added "${target.customLabel || target.title}" to "${activeTabDescriptor?.tabLabel || "Scratch Mix"}"`,
+                  "success",
+                );
+              }
+            } else if (added > 1) {
+              pushToast(
+                `Added ${added} streams to "${activeTabDescriptor?.tabLabel || "Scratch Mix"}"`,
                 "success",
               );
             }
