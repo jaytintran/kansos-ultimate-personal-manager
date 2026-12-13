@@ -196,7 +196,7 @@ export const MobileBookActionSheet: React.FC<MobileBookActionSheetProps> = ({
           className="w-full min-h-[48px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium text-[var(--text-primary)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
         >
           <FolderInput className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          <span>Move to Folder, Category &amp; Tags</span>
+          <span>Organize Collections, Folders &amp; Tags</span>
         </button>
 
         <button

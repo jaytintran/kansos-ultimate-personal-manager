@@ -41,6 +41,7 @@ import {
   splitFileName,
   withBookFolderIds,
 } from "../../lib/formatters";
+import { DynamicIcon } from "../IconLibrary";
 import type {
   BookRecord,
   BookmarkRecord,
@@ -1037,12 +1038,12 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
         {/* 4. FOLDERS & CATEGORIES (50/50 Side-by-Side Scrollable Containers on sm+, Stacked on Mobile) */}
         <section className="pt-4 border-t border-[var(--border-subtle)]">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Left 50%: Scrollable Folders Checklist (Indented Tree) */}
+            {/* Left 50%: Scrollable Collections Checklist (Indented Tree) */}
             <div className="space-y-2 min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 min-w-0 text-xs">
                   <span className="font-medium text-[var(--text-secondary)]">
-                    Folders
+                    Collections
                   </span>
                   {folderIds.length > 0 && (
                     <span className="text-[11px] text-[var(--text-muted)] font-mono-tabular">
@@ -1093,7 +1094,7 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                         setShowQuickFolder(false);
                       }
                     }}
-                    placeholder="New folder name…"
+                    placeholder="New collection name…"
                     className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                   />
                   <button
@@ -1118,12 +1119,12 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
 
               <div
                 role="group"
-                aria-label="Assign folders"
+                aria-label="Assign collections"
                 className="h-44 overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-input)] divide-y divide-[var(--border-subtle)]"
               >
                 {flatFolders.length === 0 ? (
                   <div className="h-full flex items-center justify-center p-4 text-center text-xs text-[var(--text-muted)]">
-                    No folders yet. Click + New to create one.
+                    No collections yet. Click + New to create one.
                   </div>
                 ) : (
                   flatFolders.map(({ folder, depth, pathLabel }) => {
@@ -1148,7 +1149,12 @@ export const BookInspector: React.FC<BookInspectorProps> = ({
                         style={{ paddingLeft: `${10 + depth * 12}px` }}
                       >
                         <span className="flex items-center gap-1.5 min-w-0">
-                          <Folder
+                          <DynamicIcon
+                            name={
+                              folder.icon && folder.icon !== "Folder"
+                                ? folder.icon
+                                : "Landmark"
+                            }
                             className="w-3.5 h-3.5 shrink-0"
                             style={{
                               color:

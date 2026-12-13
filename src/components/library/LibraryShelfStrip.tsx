@@ -3,9 +3,10 @@ import {
   BookOpen,
   CheckCircle2,
   Circle,
-  FolderPlus,
   Highlighter,
+  Landmark,
   Library,
+  Plus,
   Star,
 } from "lucide-react";
 import React, { useMemo, useState } from "react";
@@ -183,7 +184,7 @@ export const LibraryShelfStrip: React.FC<LibraryShelfStripProps> = ({
   return (
     <nav
       ref={stripRef}
-      aria-label="Library shelves and folders"
+      aria-label="Library shelves and collections"
       className="flex items-center gap-0.5 overflow-x-auto no-scrollbar border-b px-4 sm:px-6 bg-[var(--bg-canvas)] shrink-0"
       style={{ borderColor: "var(--border-subtle)" }}
     >
@@ -328,7 +329,11 @@ export const LibraryShelfStrip: React.FC<LibraryShelfStripProps> = ({
                 }}
               >
                 <DynamicIcon
-                  name={folder.icon || "Folder"}
+                  name={
+                    folder.icon && folder.icon !== "Folder"
+                      ? folder.icon
+                      : "Landmark"
+                  }
                   className="w-3.5 h-3.5 shrink-0"
                   style={{
                     color:
@@ -448,16 +453,17 @@ export const LibraryShelfStrip: React.FC<LibraryShelfStripProps> = ({
         </>
       )}
 
-      {/* + Folder Action */}
+      {/* + Collection Action */}
       <button
         type="button"
         onClick={onRequestCreateFolder}
         className="h-8 ml-2 px-2.5 inline-flex items-center gap-1 text-xs font-medium rounded-lg shrink-0 whitespace-nowrap transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
         style={{ color: "var(--text-muted)" }}
-        title="Create new library folder"
+        title="Create new collection"
       >
-        <FolderPlus className="w-3.5 h-3.5" />
-        <span>New Folder</span>
+        <Landmark className="w-3.5 h-3.5" />
+        <Plus className="w-2.5 h-2.5 -ml-0.5" />
+        <span>New Collection</span>
       </button>
     </nav>
   );

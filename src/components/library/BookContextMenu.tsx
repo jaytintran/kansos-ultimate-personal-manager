@@ -13,6 +13,7 @@ import {
   FolderPlus,
   Info,
   Minus,
+  Plus,
   Search,
   SlidersHorizontal,
   Star,
@@ -37,6 +38,7 @@ import type {
   ReadingStatus,
   ViewFolderRecord,
 } from "../../types/library";
+import { DynamicIcon } from "../IconLibrary";
 
 export interface BookContextMenuState {
   x: number;
@@ -730,7 +732,7 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
           >
             <span className="inline-flex items-center gap-2.5 min-w-0">
               <Folder className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              <span>Add to Folder</span>
+              <span>Folders &amp; Collections</span>
             </span>
             <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
           </button>
@@ -935,7 +937,7 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
         <div
           ref={submenuRef}
           role="menu"
-          aria-label="Folders submenu"
+          aria-label="Folders and Collections submenu"
           onMouseEnter={cancelSubmenuTimer}
           onContextMenu={(e) => e.preventDefault()}
           className="fixed z-50 w-72 flex flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl select-none"
@@ -954,15 +956,15 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
                 value={folderSearch}
                 onChange={(e) => setFolderSearch(e.target.value)}
                 onMouseDown={(e) => e.stopPropagation()}
-                placeholder="Search folders..."
-                aria-label="Filter folders"
+                placeholder="Search folders & collections..."
+                aria-label="Filter folders and collections"
                 className="w-full pl-8 pr-7 py-1.5 text-xs rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
               />
               {folderSearch && (
                 <button
                   type="button"
                   onClick={() => setFolderSearch("")}
-                  aria-label="Clear folder filter"
+                  aria-label="Clear filter"
                   className="absolute right-2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-3 h-3" />
@@ -971,13 +973,13 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
             </div>
           </div>
 
-          {/* Scrollable Folder Groups */}
+          {/* Scrollable Folder & Collection Groups */}
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-1 py-1.5 space-y-2">
             {/* Per-View Folders */}
             <div>
               <div className="px-2.5 py-1 flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-[var(--text-muted)] truncate">
-                  In {activeViewLabel}
+                  Folders in {activeViewLabel}
                 </span>
                 <button
                   type="button"
@@ -1064,11 +1066,11 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
 
             <div className="border-t border-[var(--border-subtle)]" />
 
-            {/* Sidebar Library Folders */}
+            {/* Global Collections */}
             <div>
               <div className="px-2.5 py-1 flex items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-[var(--text-muted)]">
-                  Library Folders
+                  Collections
                 </span>
                 <button
                   type="button"
@@ -1078,7 +1080,7 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
                   }}
                   className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--accent)] hover:underline cursor-pointer shrink-0"
                 >
-                  <FolderPlus className="w-3 h-3" />
+                  <Plus className="w-3 h-3" />
                   <span>New</span>
                 </button>
               </div>
@@ -1093,7 +1095,7 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
                     autoFocus
                     value={newFolderDraft}
                     onChange={(e) => setNewFolderDraft(e.target.value)}
-                    placeholder="New library folder..."
+                    placeholder="New collection..."
                     className="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--accent)] bg-[var(--bg-input)] text-[var(--text-primary)] focus:outline-none"
                   />
                   <button
@@ -1107,11 +1109,11 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
 
               {flatSidebarFolders.length === 0 ? (
                 <p className="px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
-                  No library folders yet.
+                  No collections yet.
                 </p>
               ) : filteredSidebarFolders.length === 0 ? (
                 <p className="px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
-                  No matching library folders.
+                  No matching collections.
                 </p>
               ) : (
                 <div className="space-y-0.5">
@@ -1145,7 +1147,12 @@ export const BookContextMenu: React.FC<BookContextMenuProps> = ({
                           }}
                         >
                           <span className="flex items-center gap-2 min-w-0">
-                            <Folder
+                            <DynamicIcon
+                              name={
+                                folder.icon && folder.icon !== "Folder"
+                                  ? folder.icon
+                                  : "Landmark"
+                              }
                               className="w-3.5 h-3.5 shrink-0"
                               style={{
                                 color:

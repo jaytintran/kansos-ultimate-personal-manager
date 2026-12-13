@@ -31,7 +31,9 @@ export const LibraryFolderModal: React.FC<LibraryFolderModalProps> = ({
 }) => {
   const [name, setName] = useState(folder?.name ?? "");
   const [color, setColor] = useState<FolderColor>(folder?.color ?? "neutral");
-  const [icon, setIcon] = useState<string>(folder?.icon ?? "Folder");
+  const [icon, setIcon] = useState<string>(
+    folder?.icon && folder.icon !== "Folder" ? folder.icon : "Landmark",
+  );
   const [parentId, setParentId] = useState<string | null>(
     folder?.parentId ?? null,
   );
@@ -58,13 +60,13 @@ export const LibraryFolderModal: React.FC<LibraryFolderModalProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={mode === "create" ? "Create folder" : "Edit folder"}
+        aria-label={mode === "create" ? "Create collection" : "Edit collection"}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl overflow-hidden"
       >
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
-            {mode === "create" ? "New Folder" : "Edit Folder"}
+            {mode === "create" ? "New Collection" : "Edit Collection"}
           </h2>
           <button
             type="button"
@@ -82,7 +84,7 @@ export const LibraryFolderModal: React.FC<LibraryFolderModalProps> = ({
               htmlFor="library-folder-name"
               className="block text-xs font-medium text-[var(--text-secondary)]"
             >
-              Folder Name
+              Collection Name
             </label>
             <input
               id="library-folder-name"
@@ -101,7 +103,7 @@ export const LibraryFolderModal: React.FC<LibraryFolderModalProps> = ({
                 htmlFor="library-folder-parent"
                 className="block text-xs font-medium text-[var(--text-secondary)]"
               >
-                Parent Folder (optional)
+                Parent Collection (optional)
               </label>
               <select
                 id="library-folder-parent"
@@ -109,7 +111,7 @@ export const LibraryFolderModal: React.FC<LibraryFolderModalProps> = ({
                 onChange={(e) => setParentId(e.target.value || null)}
                 className="w-full h-9 px-2.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] outline-none cursor-pointer"
               >
-                <option value="">Top-level folder</option>
+                <option value="">Top-level collection</option>
                 {parentCandidates.map((item) => (
                   <option key={item.folder.id} value={item.folder.id}>
                     {item.pathLabel}
@@ -148,7 +150,7 @@ export const LibraryFolderModal: React.FC<LibraryFolderModalProps> = ({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-[var(--text-secondary)]">
-                Folder Icon
+                Collection Icon
               </span>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--text-muted)]">
                 <DynamicIcon
@@ -180,7 +182,7 @@ export const LibraryFolderModal: React.FC<LibraryFolderModalProps> = ({
               disabled={!name.trim()}
               className="h-8 px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] disabled:opacity-45 text-xs font-semibold cursor-pointer"
             >
-              {mode === "create" ? "Create Folder" : "Save Changes"}
+              {mode === "create" ? "Create Collection" : "Save Changes"}
             </button>
           </div>
         </form>

@@ -621,7 +621,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       return labels[activeFilter.id] ?? "Library";
     }
     if (activeFilter.kind === "folder") {
-      return folders.find((f) => f.id === activeFilter.id)?.name ?? "Folder";
+      return folders.find((f) => f.id === activeFilter.id)?.name ?? "Collection";
     }
     return categories.find((c) => c.id === activeFilter.id)?.name ?? "Category";
   }, [activeFilter, folders, categories]);
@@ -2032,10 +2032,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       );
       const created: FolderRecord = {
         id: makeId("fld"),
-        name: name.trim() || "Untitled Folder",
+        name: name.trim() || "Untitled Collection",
         parentId,
         color,
-        icon: icon || "Folder",
+        icon: icon || "Landmark",
         sortOrder: siblingSortOrder,
         createdAt: Date.now(),
       };
@@ -3335,12 +3335,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight text-[var(--text-primary)] truncate">
                   {drilledViewFolder ? drilledViewFolder.name : activeViewLabel}
                 </h1>
-                <span className="font-mono tabular-nums text-xs text-[var(--text-muted)] shrink-0">
+                {/* <span className="font-mono tabular-nums text-xs text-[var(--text-muted)] shrink-0">
                   {activeFilter.kind === "smart" &&
                   activeFilter.id === "highlights"
                     ? highlights.length
                     : visibleBooks.length}
-                </span>
+                </span> */}
               </div>
             </div>
 
@@ -3360,7 +3360,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         onClick={() =>
                           setFolderModal({ mode: "edit", folder: activeFolder })
                         }
-                        title="Edit folder"
+                        title="Edit collection"
                         className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5" />
@@ -3369,7 +3369,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleDeleteFolder(activeFolder.id)}
-                        title="Delete folder (books are preserved)"
+                        title="Delete collection (books are preserved)"
                         className="h-8 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--danger)] hover:bg-[var(--bg-surface-hover)] text-xs font-medium inline-flex items-center gap-1 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

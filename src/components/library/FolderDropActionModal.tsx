@@ -41,6 +41,9 @@ export const FolderDropActionModal: React.FC<FolderDropActionModalProps> = ({
   if (!pendingDrop) return null;
 
   const isRemoveMode = pendingDrop.actionMode === 'remove';
+  const isCollection = pendingDrop.kind === 'sidebar';
+  const targetNoun = isCollection ? 'collection' : 'folder';
+  const targetNounPlural = isCollection ? 'collections' : 'folders';
   const count = pendingDrop.bookIds.length;
   const singleTitle = count === 1 ? pendingDrop.bookTitles[0] : null;
   const existingLabel = pendingDrop.existingFolderNames.slice(0, 3).join(' · ');
@@ -77,14 +80,14 @@ export const FolderDropActionModal: React.FC<FolderDropActionModalProps> = ({
                     <span className="font-medium text-[var(--text-primary)]">
                       &ldquo;{singleTitle}&rdquo;
                     </span>{' '}
-                    is already in this folder. Would you like to remove it?
+                    is already in this {targetNoun}. Would you like to remove it?
                   </>
                 ) : (
                   <>
                     <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
                       {count}
                     </span>{' '}
-                    selected books are already in this folder. Would you like to remove them?
+                    selected books are already in this {targetNoun}. Would you like to remove them?
                   </>
                 )
               ) : singleTitle ? (
@@ -92,14 +95,14 @@ export const FolderDropActionModal: React.FC<FolderDropActionModalProps> = ({
                   <span className="font-medium text-[var(--text-primary)]">
                     &ldquo;{singleTitle}&rdquo;
                   </span>{' '}
-                  is already filed in another folder.
+                  is already filed in another {targetNoun}.
                 </>
               ) : (
                 <>
                   <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
                     {count}
                   </span>{' '}
-                  selected books include titles already filed in other folders.
+                  selected books include titles already filed in other {targetNounPlural}.
                 </>
               )}
             </p>
@@ -159,7 +162,7 @@ export const FolderDropActionModal: React.FC<FolderDropActionModalProps> = ({
                     Add to &ldquo;{pendingDrop.targetFolderName}&rdquo;
                   </span>
                   <span className="block text-[11px] opacity-85">
-                    Keep in current {pendingDrop.existingFolderNames.length === 1 ? 'folder' : 'folders'} as well
+                    Keep in current {pendingDrop.existingFolderNames.length === 1 ? targetNoun : targetNounPlural} as well
                   </span>
                 </div>
               </button>
@@ -176,7 +179,7 @@ export const FolderDropActionModal: React.FC<FolderDropActionModalProps> = ({
                   </span>
                   <span className="block text-[11px] text-[var(--text-secondary)]">
                     Remove from previous{' '}
-                    {pendingDrop.kind === 'sidebar' ? 'library folders' : 'folders in this view'}
+                    {isCollection ? 'collections' : 'folders in this view'}
                   </span>
                 </div>
               </button>
@@ -191,7 +194,7 @@ export const FolderDropActionModal: React.FC<FolderDropActionModalProps> = ({
             onClick={onCancel}
             className="px-3.5 py-1.5 text-xs font-medium rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
-            {isRemoveMode ? 'Keep in Folder' : 'Cancel'}
+            {isRemoveMode ? (isCollection ? 'Keep in Collection' : 'Keep in Folder') : 'Cancel'}
           </button>
         </div>
       </div>

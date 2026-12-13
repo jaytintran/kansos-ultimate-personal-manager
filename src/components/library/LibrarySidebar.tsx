@@ -10,10 +10,10 @@ import {
   CloudUpload,
   CornerLeftUp,
   Download,
-  FolderPlus,
   GripVertical,
   HardDrive,
   Highlighter,
+  Landmark,
   Library,
   Loader2,
   PanelLeftClose,
@@ -199,15 +199,15 @@ const LibraryWorkspaceTreeBody: React.FC<
   >(undefined);
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderColor, setNewFolderColor] = useState<FolderColor>("neutral");
-  const [newFolderIcon, setNewFolderIcon] = useState("Folder");
+  const [newFolderIcon, setNewFolderIcon] = useState("Landmark");
   const [newFolderIconOpen, setNewFolderIconOpen] = useState(false);
 
-  // Inline folder editing state (name + color + icon)
+  // Inline collection editing state (name + color + icon)
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [editingFolderName, setEditingFolderName] = useState("");
   const [editingFolderColor, setEditingFolderColor] =
     useState<FolderColor>("neutral");
-  const [editingFolderIcon, setEditingFolderIcon] = useState("Folder");
+  const [editingFolderIcon, setEditingFolderIcon] = useState("Landmark");
   const [editingFolderIconOpen, setEditingFolderIconOpen] = useState(false);
 
   // Collapsed folder tree nodes
@@ -310,7 +310,6 @@ const LibraryWorkspaceTreeBody: React.FC<
 
   const {
     totalBytes,
-    smartCounts,
     categoryBookCountMap,
     folderBookCountMap,
   } = useMemo(() => {
@@ -520,7 +519,7 @@ const LibraryWorkspaceTreeBody: React.FC<
       }
       setNewFolderName("");
       setNewFolderColor("neutral");
-      setNewFolderIcon("Folder");
+      setNewFolderIcon("Landmark");
       setNewFolderIconOpen(false);
       setAddingFolderParentId(undefined);
     }
@@ -662,7 +661,7 @@ const LibraryWorkspaceTreeBody: React.FC<
           key={col.id}
           type="button"
           title={col.label}
-          aria-label={`Folder color ${col.label}`}
+          aria-label={`Collection color ${col.label}`}
           onClick={() => onSelect(col.id)}
           className={`w-3.5 h-3.5 rounded-full border transition-transform cursor-pointer ${
             selected === col.id
@@ -688,8 +687,8 @@ const LibraryWorkspaceTreeBody: React.FC<
             <button
               type="button"
               onClick={() => setNewFolderIconOpen((v) => !v)}
-              title="Choose folder icon"
-              aria-label="Choose folder icon"
+              title="Choose collection icon"
+              aria-label="Choose collection icon"
               className="w-7 h-7 rounded border border-[var(--border-strong)] bg-[var(--bg-input)] flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={
                 newFolderHex
@@ -705,7 +704,7 @@ const LibraryWorkspaceTreeBody: React.FC<
               value={newFolderIcon}
               onChange={setNewFolderIcon}
               accentColor={newFolderHex}
-              title="Folder Icon"
+              title="Collection Icon"
               widthClass="w-[268px]"
             />
           </div>
@@ -714,7 +713,7 @@ const LibraryWorkspaceTreeBody: React.FC<
             autoFocus
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
-            placeholder={parentId ? "Sub-folder name..." : "Folder name..."}
+            placeholder={parentId ? "Sub-collection name..." : "Collection name..."}
             className="flex-1 min-w-0 px-2 py-1 text-xs rounded border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -767,11 +766,8 @@ const LibraryWorkspaceTreeBody: React.FC<
         folderDropTarget?.id === folder.id ? folderDropTarget.mode : null;
       const accentHex = getFolderColorHex(folder.color);
       const selectedColor = accentHex || "var(--accent)";
-      const isDefaultFolderIcon = !folder.icon || folder.icon === "Folder";
       const resolvedFolderIcon =
-        isDefaultFolderIcon && (active || (hasChildren && isExpanded))
-          ? "FolderOpen"
-          : folder.icon || "Folder";
+        folder.icon && folder.icon !== "Folder" ? folder.icon : "Landmark";
       const editingHex = getFolderColorHex(editingFolderColor) ?? undefined;
 
       return (
@@ -787,8 +783,8 @@ const LibraryWorkspaceTreeBody: React.FC<
                   <button
                     type="button"
                     onClick={() => setEditingFolderIconOpen((v) => !v)}
-                    title="Choose folder icon"
-                    aria-label="Choose folder icon"
+                    title="Choose collection icon"
+                    aria-label="Choose collection icon"
                     className="w-7 h-7 rounded border border-[var(--border-strong)] bg-[var(--bg-input)] flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                     style={
                       editingHex
@@ -804,7 +800,7 @@ const LibraryWorkspaceTreeBody: React.FC<
                     value={editingFolderIcon}
                     onChange={setEditingFolderIcon}
                     accentColor={editingHex}
-                    title="Folder Icon"
+                    title="Collection Icon"
                     widthClass="w-[268px]"
                   />
                 </div>
@@ -968,7 +964,7 @@ const LibraryWorkspaceTreeBody: React.FC<
                   <div
                     role="button"
                     tabIndex={0}
-                    aria-label={`Reorder folder ${folder.name}`}
+                    aria-label={`Reorder collection ${folder.name}`}
                     onClick={(e) => e.stopPropagation()}
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -1125,13 +1121,13 @@ const LibraryWorkspaceTreeBody: React.FC<
                           setAddingFolderParentId(folder.id);
                           setNewFolderName("");
                           setNewFolderColor(folder.color ?? "neutral");
-                          setNewFolderIcon("Folder");
+                          setNewFolderIcon("Landmark");
                         }}
-                        title={`Add sub-folder inside ${folder.name}`}
-                        aria-label={`Add sub-folder inside ${folder.name}`}
+                        title={`Add sub-collection inside ${folder.name}`}
+                        aria-label={`Add sub-collection inside ${folder.name}`}
                         className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer opacity-75 hover:opacity-100"
                       >
-                        <FolderPlus className="w-3.5 h-3.5" />
+                        <Plus className="w-3.5 h-3.5" />
                       </button>
                     )}
                     <button
@@ -1141,10 +1137,14 @@ const LibraryWorkspaceTreeBody: React.FC<
                         setEditingFolderId(folder.id);
                         setEditingFolderName(folder.name);
                         setEditingFolderColor(folder.color ?? "neutral");
-                        setEditingFolderIcon(folder.icon || "Folder");
+                        setEditingFolderIcon(
+                          folder.icon && folder.icon !== "Folder"
+                            ? folder.icon
+                            : "Landmark",
+                        );
                         setEditingFolderIconOpen(false);
                       }}
-                      title="Edit folder name, color & icon"
+                      title="Edit collection name, color & icon"
                       aria-label={`Edit ${folder.name}`}
                       className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer opacity-75 hover:opacity-100"
                     >
@@ -1156,7 +1156,7 @@ const LibraryWorkspaceTreeBody: React.FC<
                         e.stopPropagation();
                         onDeleteFolder(folder.id);
                       }}
-                      title="Delete folder"
+                      title="Delete collection"
                       aria-label={`Delete ${folder.name}`}
                       className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--danger)] cursor-pointer opacity-75 hover:opacity-100"
                     >
@@ -1236,7 +1236,7 @@ const LibraryWorkspaceTreeBody: React.FC<
             type="text"
             value={sidebarSearch}
             onChange={(e) => setSidebarSearch(e.target.value)}
-            placeholder="Search shelves, folders..."
+            placeholder="Search shelves, collections..."
             aria-label="Search library workspace"
             className={`w-full pl-8 pr-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] ${
               isTab ? "h-9 text-xs" : "h-7 text-[11.5px]"
@@ -1321,43 +1321,28 @@ const LibraryWorkspaceTreeBody: React.FC<
                         }
                         setDragOverKey(null);
                       }}
-                      className={`min-w-0 flex items-center justify-between gap-1.5 rounded-lg transition-colors cursor-pointer ${
+                      className={`min-w-0 flex items-center justify-start gap-1.5 rounded-lg transition-colors cursor-pointer ${
                         isTab
-                          ? "min-h-[36px] px-2.5 py-2 text-xs"
-                          : "min-h-[28px] px-2 py-1 text-[12px]"
+                          ? "min-h-[38px] px-2.5 py-2 text-xs"
+                          : "min-h-[30px] px-2 py-1 text-[12px]"
                       } ${
                         isDragOver
                           ? "ring-1 ring-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                           : active
-                            ? "text-[var(--accent)] font-normal hover:bg-[var(--bg-surface-hover)]"
-                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
+                            ? "bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                            : "bg-[var(--bg-surface)]/55 text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
                       }`}
                     >
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={
-                            active || isDragOver
-                              ? "text-[var(--accent)] shrink-0"
-                              : "text-[var(--text-secondary)] shrink-0"
-                          }
-                        >
-                          {item.icon}
-                        </span>
-                        <span className="truncate font-normal">
-                          {item.label}
-                        </span>
-                      </span>
                       <span
-                        className="font-mono-tabular text-[11px] shrink-0"
-                        style={{
-                          color:
-                            active || isDragOver
-                              ? "var(--accent)"
-                              : "var(--text-muted)",
-                        }}
+                        className={
+                          active || isDragOver
+                            ? "text-[var(--accent)] shrink-0"
+                            : "text-[var(--text-secondary)] shrink-0"
+                        }
                       >
-                        {smartCounts[item.id]}
+                        {item.icon}
                       </span>
+                      <span className="truncate">{item.label}</span>
                     </button>
                   );
                 })}
@@ -1366,7 +1351,7 @@ const LibraryWorkspaceTreeBody: React.FC<
           </div>
         )}
 
-        {/* Nested Colored Folders Section (Drag-to-Order + Nesting/Un-nesting) */}
+        {/* Nested Colored Collections Section (Drag-to-Order + Nesting/Un-nesting) */}
         {showFoldersSection && (
           <div>
             <div className="px-1.5 mb-1 flex items-center justify-between">
@@ -1380,7 +1365,7 @@ const LibraryWorkspaceTreeBody: React.FC<
                 ) : (
                   <ChevronDown className="w-3 h-3" />
                 )}
-                <span>Folders</span>
+                <span>Collections</span>
               </button>
               <button
                 type="button"
@@ -1391,12 +1376,13 @@ const LibraryWorkspaceTreeBody: React.FC<
                   );
                   setNewFolderName("");
                   setNewFolderColor("neutral");
+                  setNewFolderIcon("Landmark");
                 }}
-                title="New folder"
-                aria-label="Create new folder"
+                title="New collection"
+                aria-label="Create new collection"
                 className="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
               >
-                <FolderPlus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
 
@@ -1441,7 +1427,7 @@ const LibraryWorkspaceTreeBody: React.FC<
 
                 {folders.length === 0 && addingFolderParentId === undefined ? (
                   <p className="px-2 py-1 text-[11px] text-[var(--text-muted)]">
-                    No folders yet
+                    No collections yet
                   </p>
                 ) : (
                   <div className="space-y-0.5">{renderFolderTree(null, 0)}</div>
@@ -1898,7 +1884,7 @@ const LibraryWorkspaceTreeBody: React.FC<
           !showFoldersSection &&
           !showCategoriesSection && (
             <p className="px-2 py-4 text-xs text-center text-[var(--text-muted)]">
-              No matching shelves, folders, or categories.
+              No matching shelves, collections, or categories.
             </p>
           )}
       </div>
@@ -1935,7 +1921,7 @@ const LibraryWorkspaceTreeBody: React.FC<
             type="button"
             disabled={isExportingBackup || isParsingBackup}
             onClick={onExportBackup}
-            title="Export full library ZIP backup (books, folders, notes, settings)"
+            title="Export full library ZIP backup (books, collections, folders, notes, settings)"
             className={`inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap truncate ${
               isTab ? "px-3 py-2 text-xs font-medium" : "px-2 py-1.5 text-[11px] font-medium"
             }`}
@@ -2080,13 +2066,13 @@ const LibraryWorkspaceTreeBody: React.FC<
                       setAddingFolderParentId(target.id);
                       setNewFolderName("");
                       setNewFolderColor(target.color ?? "neutral");
-                      setNewFolderIcon("Folder");
+                      setNewFolderIcon("Landmark");
                     }}
                     className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    <FolderPlus className="w-3.5 h-3.5 opacity-75" />
-                    <span>New Sub-folder</span>
+                    <Landmark className="w-3.5 h-3.5 opacity-75" />
+                    <span>New Sub-collection</span>
                   </button>
                 )}
                 <button
@@ -2097,7 +2083,11 @@ const LibraryWorkspaceTreeBody: React.FC<
                     setEditingFolderId(target.id);
                     setEditingFolderName(target.name);
                     setEditingFolderColor(target.color ?? "neutral");
-                    setEditingFolderIcon(target.icon || "Folder");
+                    setEditingFolderIcon(
+                      target.icon && target.icon !== "Folder"
+                        ? target.icon
+                        : "Landmark",
+                    );
                     setEditingFolderIconOpen(false);
                   }}
                   className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
@@ -2117,7 +2107,7 @@ const LibraryWorkspaceTreeBody: React.FC<
                   style={{ color: "var(--danger)" }}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete Folder</span>
+                  <span>Delete Collection</span>
                 </button>
               </>
             ) : (

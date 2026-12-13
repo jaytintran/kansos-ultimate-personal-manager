@@ -1,7 +1,6 @@
 import {
   BookOpen,
   CornerDownLeft,
-  Folder,
   HardDrive,
   Highlighter,
   Moon,
@@ -22,6 +21,7 @@ import type {
   ThemeMode,
 } from "../../types/library";
 import { stripHtmlToText } from "../../utils/noteMarkdown";
+import { DynamicIcon } from "../IconLibrary";
 import { BookCover } from "./BookCover";
 
 interface CommandPaletteProps {
@@ -45,7 +45,7 @@ interface CommandPaletteProps {
 
 interface PaletteItem {
   id: string;
-  section: "Books" | "Folders & Categories" | "Highlights" | "Actions";
+  section: "Books" | "Collections & Categories" | "Highlights" | "Actions";
   title: string;
   subtitle?: string;
   book?: BookRecord;
@@ -125,15 +125,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
     }
 
-    // 2. Folders & Categories
+    // 2. Collections & Categories
     for (const item of flatFolders) {
       if (!q || item.pathLabel.toLowerCase().includes(q)) {
         results.push({
           id: `folder-${item.folder.id}`,
-          section: "Folders & Categories",
+          section: "Collections & Categories",
           title: item.pathLabel,
-          subtitle: "Folder",
-          icon: <Folder className="w-4 h-4 text-[var(--text-secondary)]" />,
+          subtitle: "Collection",
+          icon: (
+            <DynamicIcon
+              name={
+                item.folder.icon && item.folder.icon !== "Folder"
+                  ? item.folder.icon
+                  : "Landmark"
+              }
+              className="w-4 h-4 text-[var(--text-secondary)]"
+            />
+          ),
           onExecute: () => {
             onSelectFolder(item.folder.id);
             onClose();
@@ -146,7 +155,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (q && cat.name.toLowerCase().includes(q)) {
         results.push({
           id: `cat-${cat.id}`,
-          section: "Folders & Categories",
+          section: "Collections & Categories",
           title: cat.name,
           subtitle: "Category",
           icon: <Tag className="w-4 h-4 text-[var(--text-secondary)]" />,
@@ -342,7 +351,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Jump to a book, folder, highlight, or action..."
+            placeholder="Jump to a book, collection, highlight, or action..."
             className="flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           {query && (
@@ -364,7 +373,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="flex-1 overflow-y-auto py-2">
           {items.length === 0 ? (
             <div className="py-12 text-center text-xs text-[var(--text-muted)]">
-              No matching books, folders, or commands for &ldquo;{query}&rdquo;.
+              No matching books, collections, or commands for &ldquo;{query}&rdquo;.
             </div>
           ) : (
             <div className="space-y-3">

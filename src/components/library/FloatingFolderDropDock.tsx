@@ -140,7 +140,7 @@ export const FloatingFolderDropDock: React.FC<FloatingFolderDropDockProps> = Rea
 
   return (
     <div
-      aria-label="Folder drop tray"
+      aria-label="Folders and Collections drop tray"
       className="absolute inset-x-0 bottom-3 z-30 pointer-events-none px-3 sm:px-5 lg:px-7 flex justify-center"
     >
       <div
@@ -148,11 +148,11 @@ export const FloatingFolderDropDock: React.FC<FloatingFolderDropDockProps> = Rea
         className="pointer-events-auto w-full max-w-[960px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-2.5 flex items-stretch gap-2.5 animate-folio-sheet-up"
         style={{ boxShadow: "var(--shadow-popover)" }}
       >
-        {/* Left/Main Wrapped Minimal Folder Cards (View + Library Folders, capped at 3 rows) */}
+        {/* Left/Main Wrapped Minimal Folder & Collection Cards (capped at 3 rows) */}
         <div className="flex-1 min-w-0 flex items-center">
           {totalFoldersCount === 0 ? (
             <div className="w-full px-3 py-2 text-xs text-[var(--text-muted)]">
-              No folders yet — drop on More to organize
+              No folders or collections yet — drop on More to organize
             </div>
           ) : (
             <div
@@ -242,7 +242,11 @@ export const FloatingFolderDropDock: React.FC<FloatingFolderDropDockProps> = Rea
                     }`}
                   >
                     <DynamicIcon
-                      name={folder.icon || "Folder"}
+                      name={
+                        folder.icon && folder.icon !== "Folder"
+                          ? folder.icon
+                          : "Landmark"
+                      }
                       className="w-4 h-4 shrink-0"
                       style={{ color: hex ?? "var(--text-muted)" }}
                     />
@@ -258,7 +262,7 @@ export const FloatingFolderDropDock: React.FC<FloatingFolderDropDockProps> = Rea
         <div className="shrink-0 pl-2.5 border-l border-[var(--border-subtle)] flex items-stretch">
           <div
             data-library-drop-kind="dock-more"
-            data-library-drop-label="Choose folders…"
+            data-library-drop-label="Choose folders or collections…"
             onDragOver={handleDragOver("__more__")}
             onDragLeave={handleDragLeave("__more__")}
             onDrop={(e) => {

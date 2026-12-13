@@ -21,6 +21,7 @@ import type {
   ViewFolderRecord,
 } from "../../types/library";
 import { BottomSheet } from "../ui/BottomSheet";
+import { DynamicIcon } from "../IconLibrary";
 
 export interface MobileOrganizePayload {
   bookIds: string[];
@@ -364,7 +365,7 @@ export const MobileOrganizeSheet: React.FC<MobileOrganizeSheetProps> = ({
     : `Organize ${targetBooks.length} Books`;
   const subtitle = singleBook
     ? singleBook.title
-    : "File selected books into folders, categories, or tags";
+    : "File selected books into folders, collections, categories, or tags";
 
   const renderTriCheck = (state: TriState) => (
     <span
@@ -390,15 +391,15 @@ export const MobileOrganizeSheet: React.FC<MobileOrganizeSheetProps> = ({
           type="text"
           value={folderSearch}
           onChange={(e) => setFolderSearch(e.target.value)}
-          placeholder="Search folders..."
-          aria-label="Search folders"
+          placeholder="Search folders & collections..."
+          aria-label="Search folders and collections"
           className="w-full pl-8 pr-8 py-2 text-xs rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
         />
         {folderSearch && (
           <button
             type="button"
             onClick={() => setFolderSearch("")}
-            aria-label="Clear folder search"
+            aria-label="Clear filter"
             className="absolute right-2.5 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -478,11 +479,11 @@ export const MobileOrganizeSheet: React.FC<MobileOrganizeSheetProps> = ({
         )}
       </section>
 
-      {/* Global Sidebar Library Folders */}
+      {/* Global Collections */}
       <section>
         <div className="flex items-center justify-between mb-2">
           <p className="text-xs font-medium text-[var(--text-secondary)]">
-            Library Folders
+            Collections
           </p>
           {onCreateSidebarFolder && (
             <button
@@ -490,7 +491,7 @@ export const MobileOrganizeSheet: React.FC<MobileOrganizeSheetProps> = ({
               onClick={() => setCreatingSidebarFolder((v) => !v)}
               className="min-h-[30px] px-2 inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer whitespace-nowrap"
             >
-              <FolderPlus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" />
               <span>New</span>
             </button>
           )}
@@ -506,7 +507,7 @@ export const MobileOrganizeSheet: React.FC<MobileOrganizeSheetProps> = ({
               autoFocus
               value={newSidebarFolderName}
               onChange={(e) => setNewSidebarFolderName(e.target.value)}
-              placeholder="New library folder..."
+              placeholder="New collection..."
               className="flex-1 min-w-0 h-9 px-3 text-xs rounded-md border border-[var(--accent)] bg-[var(--bg-input)] text-[var(--text-primary)] focus:outline-none"
             />
             <button
@@ -520,11 +521,11 @@ export const MobileOrganizeSheet: React.FC<MobileOrganizeSheetProps> = ({
 
         {flatSidebarFolders.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)] py-1.5">
-            No library folders created yet.
+            No collections created yet.
           </p>
         ) : filteredSidebarFolders.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)] py-1.5">
-            No matching library folders.
+            No matching collections.
           </p>
         ) : (
           <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-y divide-[var(--border-subtle)]">
@@ -542,7 +543,12 @@ export const MobileOrganizeSheet: React.FC<MobileOrganizeSheetProps> = ({
                   }}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <Folder
+                    <DynamicIcon
+                      name={
+                        folder.icon && folder.icon !== "Folder"
+                          ? folder.icon
+                          : "Landmark"
+                      }
                       className="w-4 h-4 shrink-0"
                       style={{
                         color:

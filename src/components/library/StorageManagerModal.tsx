@@ -987,8 +987,8 @@ export const StorageManagerModal: React.FC<StorageManagerModalProps> = ({
         {/* Footer */}
         <div className="px-5 sm:px-6 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <p className="text-[11px] text-[var(--text-secondary)]">
-            Replacing a file keeps all metadata, covers, folders, bookmarks, and
-            highlights intact.
+            Replacing a file keeps all metadata, covers, collections, folders,
+            bookmarks, and highlights intact.
           </p>
           <button
             type="button"

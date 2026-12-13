@@ -42,6 +42,7 @@ import {
   Home,
   Hourglass,
   Inbox,
+  Landmark,
   Layers,
   Leaf,
   Library,
@@ -104,6 +105,7 @@ export const ICON_MAP: Record<string, IconComponent> = {
   Layers,
   Inbox,
   Archive,
+  Landmark,
   // Media, audio & video
   Music,
   Headphones,
@@ -195,6 +197,7 @@ export const SHARED_ICON_CATALOG: SharedIconItem[] = [
   { key: 'PenLine', label: 'Writing', category: 'knowledge', keywords: ['draft', 'essay', 'author', 'edit', 'pen'] },
   { key: 'Bookmark', label: 'Bookmark', category: 'knowledge', keywords: ['save', 'reference', 'marked'] },
   { key: 'Library', label: 'Library', category: 'knowledge', keywords: ['bookshelf', 'archive', 'collection', 'knowledge'] },
+  { key: 'Landmark', label: 'Collection', category: 'knowledge', keywords: ['collection', 'archive', 'library', 'curated', 'museum'] },
   { key: 'GraduationCap', label: 'Study', category: 'knowledge', keywords: ['course', 'learn', 'school', 'degree', 'academic'] },
   { key: 'Quote', label: 'Quote', category: 'knowledge', keywords: ['excerpt', 'citation', 'passage', 'highlight'] },
   { key: 'Lightbulb', label: 'Idea', category: 'knowledge', keywords: ['insight', 'brainstorm', 'concept', 'creative'] },
