@@ -34,8 +34,6 @@ interface StreamSlotCardProps {
   viewMode: StreamViewMode;
   cleanPlayer: boolean;
   lowPowerMode?: boolean;
-  deferIframeMount?: boolean;
-  autoPlayIframe?: boolean;
   isDenseGrid?: boolean;
   isDesktopGridViewport?: boolean;
   isFirstRow?: boolean;
@@ -112,8 +110,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   viewMode,
   cleanPlayer,
   lowPowerMode = false,
-  deferIframeMount = false,
-  autoPlayIframe = false,
   isDenseGrid = false,
   isDesktopGridViewport = true,
   isFirstRow = false,
@@ -229,17 +225,8 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       : typeof stream.startSeconds === 'number' && stream.startSeconds > 0
         ? Math.floor(stream.startSeconds)
         : 0;
-  const skipIframeMount = deferIframeMount;
   const mountKey = `${slot.slotId}:${stream.videoId}`;
-  if (skipIframeMount) {
-    const resumeAt =
-      currentTime >= 1
-        ? Math.floor(currentTime)
-        : savedStartSeconds > 0
-          ? savedStartSeconds
-          : undefined;
-    mountStartRef.current = { key: mountKey, seconds: resumeAt };
-  } else if (mountStartRef.current.key !== mountKey) {
+  if (mountStartRef.current.key !== mountKey) {
     const initialSec =
       currentTime >= 1
         ? Math.floor(currentTime)
@@ -256,9 +243,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     url: '',
   });
   const embedKey = `${slot.slotId}:${stream.videoId}:${cleanPlayer ? 1 : 0}`;
-  if (skipIframeMount) {
-    mountEmbedRef.current = { key: '', url: '' };
-  } else if (mountEmbedRef.current.key !== embedKey) {
+  if (mountEmbedRef.current.key !== embedKey) {
     mountEmbedRef.current = {
       key: embedKey,
       url: buildYouTubeEmbedUrl(
@@ -268,7 +253,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
         {
           lowPower: lowPowerMode,
           capMobileQuality: !isDesktopGridViewport,
-          autoplay: autoPlayIframe,
         },
       ),
     };
@@ -1732,27 +1716,24 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 </>
               ) : (
                 <>
-                  {!skipIframeMount && (
-                    <iframe
-                      ref={iframeRef}
-                      onLoad={(e) => onIframeLoad(e.currentTarget)}
-                      src={mountEmbedRef.current.url}
-                      loading="lazy"
-                      title={displayTitle}
-                      className={
-                        lowPowerMode || isAudioMode
-                          ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
-                          : `absolute inset-0 w-full h-full border-0 ${
-                              cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
-                                ? 'pointer-events-none'
-                                : ''
-                            }`
-                      }
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      allowFullScreen
-                    />
-                  )}
-                  {(lowPowerMode || skipIframeMount || isAudioMode) && (
+                  <iframe
+                    ref={iframeRef}
+                    onLoad={(e) => onIframeLoad(e.currentTarget)}
+                    src={mountEmbedRef.current.url}
+                    title={displayTitle}
+                    className={
+                      lowPowerMode || isAudioMode
+                        ? 'absolute bottom-0 right-0 w-px h-px opacity-0 pointer-events-none border-0'
+                        : `absolute inset-0 w-full h-full border-0 ${
+                            cleanPlayer || isAnyDragging || (isTable && !isTableExpanded) || isMobileMixer
+                              ? 'pointer-events-none'
+                              : ''
+                          }`
+                    }
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                  {(lowPowerMode || isAudioMode) && (
                     <div
                       aria-hidden="true"
                       className="absolute inset-0 z-[5] bg-neutral-950 select-none overflow-hidden"
@@ -1793,7 +1774,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                             <Headphones className="w-3.5 h-3.5 text-white/90 drop-shadow" />
                           )}
                         </div>
-                      ) : lowPowerMode ? (
+                      ) : (
                         <div
                           className={`pointer-events-none absolute left-2.5 flex items-center gap-1.5 text-white/90 font-medium drop-shadow ${
                             isTiles || compactDense ? 'bottom-3 text-[10px]' : 'bottom-3.5 text-[11px]'
@@ -1804,12 +1785,6 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                             {isTiles || compactDense
                               ? 'Audio'
                               : 'Audio only · Low-Power'}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                          <span className="w-10 h-10 rounded-full bg-black/70 border border-white/20 text-white flex items-center justify-center shadow-md">
-                            <Play className="w-4 h-4 fill-current ml-0.5" />
                           </span>
                         </div>
                       )}
@@ -1884,20 +1859,20 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   />
                 )
               ) : (
-                /* Clean-player, Low-Power, Native/Deferred Audio & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
-                (cleanPlayer || lowPowerMode || skipIframeMount || isAudioStream || isAnyDragging) && !audioMissing && (
+                /* Clean-player, Low-Power, Native Audio & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
+                (cleanPlayer || lowPowerMode || isAudioStream || isAnyDragging) && !audioMissing && (
                   <div
-                    role={cleanPlayer || lowPowerMode || skipIframeMount || isAudioStream ? 'button' : undefined}
-                    tabIndex={cleanPlayer || lowPowerMode || skipIframeMount || isAudioStream ? 0 : undefined}
-                    aria-hidden={cleanPlayer || lowPowerMode || skipIframeMount || isAudioStream ? undefined : true}
+                    role={cleanPlayer || lowPowerMode || isAudioStream ? 'button' : undefined}
+                    tabIndex={cleanPlayer || lowPowerMode || isAudioStream ? 0 : undefined}
+                    aria-hidden={cleanPlayer || lowPowerMode || isAudioStream ? undefined : true}
                     aria-label={
-                      cleanPlayer || lowPowerMode || skipIframeMount || isAudioStream
+                      cleanPlayer || lowPowerMode || isAudioStream
                         ? isPlaying
                           ? `Pause ${displayTitle}`
                           : `Play ${displayTitle}`
                         : undefined
                     }
-                    aria-pressed={cleanPlayer || lowPowerMode || skipIframeMount || isAudioStream ? isPlaying : undefined}
+                    aria-pressed={cleanPlayer || lowPowerMode || isAudioStream ? isPlaying : undefined}
                     onPointerDown={(e) => {
                       lastVideoPointerTypeRef.current = e.pointerType;
                       didDragRef.current = false;
@@ -1906,13 +1881,13 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       didDragRef.current = false;
                     }}
                     onClick={(e) => {
-                      if ((!cleanPlayer && !lowPowerMode && !skipIframeMount && !isAudioStream) || isAnyDragging || didDragRef.current) return;
+                      if ((!cleanPlayer && !lowPowerMode && !isAudioStream) || isAnyDragging || didDragRef.current) return;
                       if (lastVideoPointerTypeRef.current !== 'mouse') return;
                       e.stopPropagation();
                       onTogglePlayPause();
                     }}
                     onKeyDown={(e) => {
-                      if (!cleanPlayer && !lowPowerMode && !skipIframeMount && !isAudioStream) return;
+                      if (!cleanPlayer && !lowPowerMode && !isAudioStream) return;
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1920,7 +1895,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       }
                     }}
                     className={`absolute inset-0 z-10 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] ${
-                      cleanPlayer || lowPowerMode || skipIframeMount || isAudioStream
+                      cleanPlayer || lowPowerMode || isAudioStream
                         ? isAnyDragging
                           ? 'cursor-grabbing'
                           : 'lg:cursor-pointer'
@@ -1932,7 +1907,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             </div>
 
             {/* Top-left Play/Pause pill + Mini Clickable Time Badge on the video frame */}
-            {(cleanPlayer || lowPowerMode || skipIframeMount || isAudioStream) &&
+            {(cleanPlayer || lowPowerMode || isAudioStream) &&
               !audioMissing &&
               !isAnyDragging &&
               (!isTable || isTableExpanded) &&

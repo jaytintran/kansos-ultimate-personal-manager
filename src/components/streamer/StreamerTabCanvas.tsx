@@ -320,7 +320,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   >({});
   const pausedSlotIdsRef = useRef<string[]>([]);
   const handshakeTimersRef = useRef<Record<string, number[]>>({});
-  const idleReclaimTimersRef = useRef<Record<string, number>>({});
   const allPausedRef = useRef(allPaused);
   allPausedRef.current = allPaused;
   const playerStatesRef = useRef(playerStates);
@@ -342,46 +341,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
   isMobilePlaybackRef.current = isMobilePlayback;
   const shouldThrottleProgressRef = useRef(shouldThrottleProgress);
   shouldThrottleProgressRef.current = shouldThrottleProgress;
-
-  const [activatedSlotIds, setActivatedSlotIds] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const activatedSlotIdsRef = useRef(activatedSlotIds);
-  activatedSlotIdsRef.current = activatedSlotIds;
-  const autoPlayOnMountRef = useRef<Set<string>>(new Set());
-  const pendingSeekOnMountRef = useRef<Record<string, number>>({});
-
-  const cancelIdleIframeReclaim = useCallback((slotId: string) => {
-    const existing = idleReclaimTimersRef.current[slotId];
-    if (existing) {
-      window.clearTimeout(existing);
-      delete idleReclaimTimersRef.current[slotId];
-    }
-  }, []);
-
-  const activateSlots = useCallback(
-    (slotIds: string[], opts?: { autoPlay?: boolean }) => {
-      if (slotIds.length === 0) return;
-      for (const id of slotIds) {
-        cancelIdleIframeReclaim(id);
-        if (opts?.autoPlay) {
-          autoPlayOnMountRef.current.add(id);
-        }
-      }
-      setActivatedSlotIds((prev) => {
-        let changed = false;
-        const next = new Set(prev);
-        for (const id of slotIds) {
-          if (!next.has(id)) {
-            next.add(id);
-            changed = true;
-          }
-        }
-        return changed ? next : prev;
-      });
-    },
-    [cancelIdleIframeReclaim],
-  );
   const sleepTimerActiveRef = useRef(Boolean(sleepTimerActive));
   sleepTimerActiveRef.current = Boolean(sleepTimerActive);
   const streamByIdRef = useRef(streamById);
@@ -429,49 +388,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
     },
     [],
-  );
-
-  const scheduleIdleIframeReclaim = useCallback(
-    (slotId: string) => {
-      if (!isMobilePlaybackRef.current) return;
-      const slot = activeSlotByIdMapRef.current.get(slotId);
-      const stream = slot ? streamByIdRef.current.get(slot.streamId) : undefined;
-      if (!slot || !stream || isAudioStreamItem(stream)) return;
-
-      cancelIdleIframeReclaim(slotId);
-      idleReclaimTimersRef.current[slotId] = window.setTimeout(() => {
-        delete idleReclaimTimersRef.current[slotId];
-        const st = playerStatesRef.current[slotId];
-        if (
-          st === 1 ||
-          st === 3 ||
-          playingIntentsRef.current.has(slotId) ||
-          autoPlayOnMountRef.current.has(slotId)
-        ) {
-          return;
-        }
-        const prog = latestProgressRef.current[slotId];
-        if (prog && prog.currentTime > 0) {
-          pendingSeekOnMountRef.current[slotId] = prog.currentTime;
-          const latestSlot = activeSlotByIdMapRef.current.get(slotId);
-          if (latestSlot) {
-            persistResumeIfLongVideo(
-              latestSlot,
-              prog.currentTime,
-              prog.duration,
-              true,
-            );
-          }
-        }
-        setActivatedSlotIds((prev) => {
-          if (!prev.has(slotId)) return prev;
-          const next = new Set(prev);
-          next.delete(slotId);
-          return next;
-        });
-      }, 15_000);
-    },
-    [cancelIdleIframeReclaim, persistResumeIfLongVideo],
   );
 
   useEffect(() => {
@@ -604,7 +520,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const controlSlotPlay = useCallback(
     (slot: StackSlot) => {
-      cancelIdleIframeReclaim(slot.slotId);
       const audioEl = audioRefs.current[slot.slotId] || null;
       if (audioEl) {
         applySlotAudio(slot, null, sleepFadeRef.current);
@@ -615,22 +530,18 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       const iframe = iframeRefs.current[slot.slotId] || null;
       sendYouTubeCommand(iframe, "playVideo", [], slot.slotId);
     },
-    [applySlotAudio, cancelIdleIframeReclaim],
+    [applySlotAudio],
   );
 
-  const controlSlotPause = useCallback(
-    (slotId: string) => {
-      const audioEl = audioRefs.current[slotId] || null;
-      if (audioEl) {
-        audioEl.pause();
-        return;
-      }
-      const iframe = iframeRefs.current[slotId] || null;
-      sendYouTubeCommand(iframe, "pauseVideo", [], slotId);
-      scheduleIdleIframeReclaim(slotId);
-    },
-    [scheduleIdleIframeReclaim],
-  );
+  const controlSlotPause = useCallback((slotId: string) => {
+    const audioEl = audioRefs.current[slotId] || null;
+    if (audioEl) {
+      audioEl.pause();
+      return;
+    }
+    const iframe = iframeRefs.current[slotId] || null;
+    sendYouTubeCommand(iframe, "pauseVideo", [], slotId);
+  }, []);
 
   const controlSlotSeek = useCallback((slotId: string, seconds: number) => {
     const safeSeconds = Math.max(0, seconds);
@@ -816,42 +727,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     }
   }, [lowPowerMode, isMobilePlayback, activeSlots]);
 
-  // On mobile, pause idle offscreen slots and unload ALL paused iframes immediately when switching tabs/views
-  useEffect(() => {
-    if (isVisible || !isMobilePlayback) return;
-    const playingIds = new Set<string>();
-    for (const sl of activeSlotsRef.current) {
-      const st = playerStatesRef.current[sl.slotId];
-      const isPlayingNow =
-        st === 1 ||
-        st === 3 ||
-        playingIntentsRef.current.has(sl.slotId) ||
-        autoPlayOnMountRef.current.has(sl.slotId);
-      if (isPlayingNow) {
-        playingIds.add(sl.slotId);
-      } else {
-        cancelIdleIframeReclaim(sl.slotId);
-        const iframe = iframeRefs.current[sl.slotId] || null;
-        if (iframe) {
-          sendYouTubeCommand(iframe, "pauseVideo", [], sl.slotId);
-        }
-        const prog = latestProgressRef.current[sl.slotId];
-        if (prog && prog.currentTime > 0) {
-          pendingSeekOnMountRef.current[sl.slotId] = prog.currentTime;
-        }
-      }
-    }
-    setActivatedSlotIds((prev) => {
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (playingIds.has(id)) next.add(id);
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-  }, [isVisible, isMobilePlayback, cancelIdleIframeReclaim]);
-
   // Clean up runtime playback state & handshake timers when slots leave the stack
   useEffect(() => {
     setPlayerStates((prev) => {
@@ -921,35 +796,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       }
     }
 
-    for (const key of Object.keys(idleReclaimTimersRef.current)) {
-      if (!activeSlotIdSet.has(key)) {
-        window.clearTimeout(idleReclaimTimersRef.current[key]);
-        delete idleReclaimTimersRef.current[key];
-      }
-    }
-
     if (activeSlots.length === 0) {
       setViewMuted(false);
       setAllPaused(false);
       pausedSlotIdsRef.current = [];
       playingIntentsRef.current.clear();
-      autoPlayOnMountRef.current.clear();
-      pendingSeekOnMountRef.current = {};
     }
-
-    setActivatedSlotIds((prev) => {
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (activeSlotIdSet.has(id)) next.add(id);
-        else {
-          changed = true;
-          autoPlayOnMountRef.current.delete(id);
-          delete pendingSeekOnMountRef.current[id];
-        }
-      }
-      return changed ? next : prev;
-    });
   }, [activeSlotIdSet, activeSlots.length]);
 
   // Close desktop card context menu when switching tabs, resizing to mobile, or removing slot
@@ -963,7 +815,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     }
   }, [isVisible, isDesktopGridViewport, cardContextMenu, activeSlotIdSet]);
 
-  // Clean up handshake, idle reclaim & recovery timers on unmount
+  // Clean up handshake & recovery timers on unmount
   useEffect(() => {
     return () => {
       for (const timers of Object.values(handshakeTimersRef.current)) {
@@ -972,10 +824,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         }
       }
       handshakeTimersRef.current = {};
-      for (const timer of Object.values(idleReclaimTimersRef.current)) {
-        window.clearTimeout(timer);
-      }
-      idleReclaimTimersRef.current = {};
       for (const timer of Object.values(backgroundRecoveryTimersRef.current)) {
         window.clearTimeout(timer);
       }
@@ -1124,20 +972,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         delete handshakeTimersRef.current[matchedSlotId];
       }
 
-      const pendingSeek = pendingSeekOnMountRef.current[matchedSlotId];
-      if (pendingSeek !== undefined) {
-        delete pendingSeekOnMountRef.current[matchedSlotId];
-        const targetIframe = iframeRefs.current[matchedSlotId] || null;
-        if (targetIframe) {
-          sendYouTubeCommand(
-            targetIframe,
-            "seekTo",
-            [pendingSeek, true],
-            matchedSlotId,
-          );
-        }
-      }
-
       if (parsed.playerState !== undefined) {
         const nextState = parsed.playerState;
         const slot = activeSlotByIdMapRef.current.get(matchedSlotId);
@@ -1208,21 +1042,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         }
 
         if (nextState === 1 || nextState === 3) {
-          cancelIdleIframeReclaim(matchedSlotId);
-          autoPlayOnMountRef.current.delete(matchedSlotId);
           playingIntentsRef.current.add(matchedSlotId);
           setAllPaused(false);
           if (slot && iframe) {
-            applySlotAudio(slot, iframe, sleepFadeRef.current);
-          }
-        } else if (
-          (nextState === -1 || nextState === 5) &&
-          autoPlayOnMountRef.current.has(matchedSlotId) &&
-          Date.now() > intentionalPauseUntilRef.current &&
-          iframe
-        ) {
-          sendYouTubeCommand(iframe, "playVideo", [], matchedSlotId);
-          if (slot) {
             applySlotAudio(slot, iframe, sleepFadeRef.current);
           }
         } else if (nextState === 2) {
@@ -1233,7 +1055,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
               persistResumeIfLongVideo(slot, prog.currentTime, prog.duration, true);
             }
           }
-          scheduleIdleIframeReclaim(matchedSlotId);
         } else if (nextState === 0 && slot) {
           const nextCount = (completedLoopsRef.current[matchedSlotId] || 0) + 1;
           completedLoopsRef.current = {
@@ -1246,7 +1067,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           }));
 
           if (slot.loopMode === "infinite" || nextCount < slot.loopCount) {
-            cancelIdleIframeReclaim(matchedSlotId);
             playingIntentsRef.current.add(matchedSlotId);
             setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: false }));
             sendYouTubeCommand(iframe, "seekTo", [0, true], slot.slotId);
@@ -1257,7 +1077,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             markIntentionalPause();
             setLoopDoneMap((prev) => ({ ...prev, [matchedSlotId!]: true }));
             sendYouTubeCommand(iframe, "pauseVideo", [], slot.slotId);
-            scheduleIdleIframeReclaim(matchedSlotId);
             const prog = latestProgressRef.current[matchedSlotId];
             if (prog && prog.duration > 2700) {
               persistResumeIfLongVideo(slot, 0, prog.duration, true);
@@ -1356,10 +1175,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
     return () => window.removeEventListener("message", handleMessage);
   }, [
     applySlotAudio,
-    cancelIdleIframeReclaim,
     markIntentionalPause,
     persistResumeIfLongVideo,
-    scheduleIdleIframeReclaim,
   ]);
 
   // Native HTML5 <audio> element lifecycle handlers (matching YouTube event semantics)
@@ -1544,16 +1361,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       } else if (isMobilePlaybackRef.current) {
         sendYouTubeCommand(iframe, "setPlaybackQuality", ["medium"], slotId);
       }
-      if (
-        autoPlayOnMountRef.current.has(slotId) &&
-        Date.now() > intentionalPauseUntilRef.current
-      ) {
-        sendYouTubeCommand(iframe, "playVideo", [], slotId);
-      }
 
-      const wantsPlay =
-        playingIntentsRef.current.has(slotId) ||
-        autoPlayOnMountRef.current.has(slotId);
+      const wantsPlay = playingIntentsRef.current.has(slotId);
       const delays = wantsPlay
         ? [450, 1100, 2200, 4200]
         : [600, 2000];
@@ -1578,7 +1387,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
             sendYouTubeCommand(el, "setPlaybackQuality", ["medium"], slotId);
           }
           if (
-            autoPlayOnMountRef.current.has(slotId) &&
+            playingIntentsRef.current.has(slotId) &&
             Date.now() > intentionalPauseUntilRef.current
           ) {
             sendYouTubeCommand(el, "playVideo", [], slotId);
@@ -1751,8 +1560,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         pausedSlotIdsRef.current = currentlyPlayingIds;
       }
       for (const sl of currentSlots) {
-        autoPlayOnMountRef.current.delete(sl.slotId);
-        delete pendingSeekOnMountRef.current[sl.slotId];
         controlSlotPause(sl.slotId);
       }
       allPausedRef.current = true;
@@ -1787,20 +1594,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
       allPausedRef.current = false;
       const resetSlotIds: string[] = [];
-      const deferredActivateIds: string[] = [];
       const nextStatesPatch: Record<string, number> = {};
 
       for (const slotId of targets) {
         playingIntentsRef.current.add(slotId);
         const slot = currentSlots.find((sl) => sl.slotId === slotId);
-        const stream = slot ? streamByIdRef.current.get(slot.streamId) : undefined;
-        const isDeferredYt = Boolean(
-          slot &&
-            stream &&
-            !isAudioStreamItem(stream) &&
-            isMobilePlaybackRef.current &&
-            !activatedSlotIdsRef.current.has(slotId),
-        );
         const needsLoopReset = Boolean(
           slot &&
             slot.loopMode === "count" &&
@@ -1808,22 +1606,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         );
         if (needsLoopReset) {
           resetSlotIds.push(slotId);
-          if (isDeferredYt) {
-            pendingSeekOnMountRef.current[slotId] = 0;
-          } else {
-            controlSlotSeek(slotId, 0);
-          }
+          controlSlotSeek(slotId, 0);
         }
-        if (isDeferredYt) {
-          deferredActivateIds.push(slotId);
-          nextStatesPatch[slotId] = 3;
-        } else if (slot) {
+        if (slot) {
           controlSlotPlay(slot);
           nextStatesPatch[slotId] = 1;
         }
-      }
-      if (deferredActivateIds.length > 0) {
-        activateSlots(deferredActivateIds, { autoPlay: true });
       }
       if (resetSlotIds.length > 0) {
         const nextLoops = { ...completedLoopsRef.current };
@@ -1848,7 +1636,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       setPlayerStates((prev) => ({ ...prev, ...nextStatesPatch }));
       if (!silentToast) onNotify("Playing streams in tab");
     },
-    [activateSlots, controlSlotPlay, controlSlotSeek, onNotify],
+    [controlSlotPlay, controlSlotSeek, onNotify],
   );
 
   const handleTogglePauseAll = useCallback(
@@ -1880,29 +1668,12 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
 
   const handleSyncAll = useCallback(() => {
     if (activeSlots.length === 0) return;
-    const deferredActivateIds: string[] = [];
     const nextStatesPatch: Record<string, number> = {};
     for (const slot of activeSlots) {
       playingIntentsRef.current.add(slot.slotId);
-      const stream = streamByIdRef.current.get(slot.streamId);
-      const isDeferredYt = Boolean(
-        stream &&
-          !isAudioStreamItem(stream) &&
-          isMobilePlaybackRef.current &&
-          !activatedSlotIdsRef.current.has(slot.slotId),
-      );
-      if (isDeferredYt) {
-        pendingSeekOnMountRef.current[slot.slotId] = 0;
-        deferredActivateIds.push(slot.slotId);
-        nextStatesPatch[slot.slotId] = 3;
-      } else {
-        controlSlotSeek(slot.slotId, 0);
-        controlSlotPlay(slot);
-        nextStatesPatch[slot.slotId] = 1;
-      }
-    }
-    if (deferredActivateIds.length > 0) {
-      activateSlots(deferredActivateIds, { autoPlay: true });
+      controlSlotSeek(slot.slotId, 0);
+      controlSlotPlay(slot);
+      nextStatesPatch[slot.slotId] = 1;
     }
     setAllPaused(false);
     completedLoopsRef.current = {};
@@ -1918,7 +1689,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       return next;
     });
     onNotify("Synced all streams to 0:00", "success");
-  }, [activeSlots, activateSlots, controlSlotPlay, controlSlotSeek, onNotify]);
+  }, [activeSlots, controlSlotPlay, controlSlotSeek, onNotify]);
 
   const stopAllStreams = useCallback(
     (silentToast = false) => {
@@ -1927,8 +1698,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       preBackgroundPlayingRef.current.clear();
       pausedSlotIdsRef.current = [];
       playingIntentsRef.current.clear();
-      autoPlayOnMountRef.current.clear();
-      pendingSeekOnMountRef.current = {};
       allPausedRef.current = false;
       setAllPaused(false);
       completedLoopsRef.current = {};
@@ -1936,13 +1705,8 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       setLoopDoneMap({});
 
       for (const sl of currentSlots) {
-        cancelIdleIframeReclaim(sl.slotId);
         controlSlotPause(sl.slotId);
         controlSlotSeek(sl.slotId, 0);
-      }
-
-      if (isMobilePlaybackRef.current) {
-        setActivatedSlotIds((prev) => (prev.size === 0 ? prev : new Set()));
       }
 
       setPlayerStates((prev) => {
@@ -1965,7 +1729,7 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         onNotify("Stopped and reset streams");
       }
     },
-    [cancelIdleIframeReclaim, controlSlotPause, controlSlotSeek, markIntentionalPause, onNotify],
+    [controlSlotPause, controlSlotSeek, markIntentionalPause, onNotify],
   );
 
   // Register imperative controller for parent StreamerView
@@ -2019,24 +1783,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
       });
 
       playingIntentsRef.current.add(slot.slotId);
-      const stream = streamByIdRef.current.get(slot.streamId);
-      const isDeferredYt = Boolean(
-        stream &&
-          !isAudioStreamItem(stream) &&
-          isMobilePlaybackRef.current &&
-          !activatedSlotIdsRef.current.has(slot.slotId),
-      );
-      if (isDeferredYt) {
-        pendingSeekOnMountRef.current[slot.slotId] = 0;
-        activateSlots([slot.slotId], { autoPlay: true });
-        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 3 }));
-      } else {
-        controlSlotSeek(slot.slotId, 0);
-        controlSlotPlay(slot);
-        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
-      }
+      controlSlotSeek(slot.slotId, 0);
+      controlSlotPlay(slot);
+      setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
     },
-    [activateSlots, controlSlotPlay, controlSlotSeek],
+    [controlSlotPlay, controlSlotSeek],
   );
 
   // Restart single slot from 0:00 without resetting finite loop counter
@@ -2056,24 +1807,11 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         };
       });
       playingIntentsRef.current.add(slot.slotId);
-      const stream = streamByIdRef.current.get(slot.streamId);
-      const isDeferredYt = Boolean(
-        stream &&
-          !isAudioStreamItem(stream) &&
-          isMobilePlaybackRef.current &&
-          !activatedSlotIdsRef.current.has(slot.slotId),
-      );
-      if (isDeferredYt) {
-        pendingSeekOnMountRef.current[slot.slotId] = 0;
-        activateSlots([slot.slotId], { autoPlay: true });
-        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 3 }));
-      } else {
-        controlSlotSeek(slot.slotId, 0);
-        controlSlotPlay(slot);
-        setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
-      }
+      controlSlotSeek(slot.slotId, 0);
+      controlSlotPlay(slot);
+      setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
     },
-    [activateSlots, controlSlotPlay, controlSlotSeek],
+    [controlSlotPlay, controlSlotSeek],
   );
 
   // Per-card Play/Pause toggle
@@ -2086,8 +1824,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
         intentionalPauseUntilRef.current = Date.now() + 1200;
         playingIntentsRef.current.delete(slot.slotId);
         preBackgroundPlayingRef.current.delete(slot.slotId);
-        autoPlayOnMountRef.current.delete(slot.slotId);
-        delete pendingSeekOnMountRef.current[slot.slotId];
         controlSlotPause(slot.slotId);
         setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 2 }));
       } else {
@@ -2105,27 +1841,14 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           prev[slot.slotId] ? { ...prev, [slot.slotId]: false } : prev,
         );
         playingIntentsRef.current.add(slot.slotId);
-        const stream = streamByIdRef.current.get(slot.streamId);
-        const isDeferredYt = Boolean(
-          stream &&
-            !isAudioStreamItem(stream) &&
-            isMobilePlaybackRef.current &&
-            !activatedSlotIdsRef.current.has(slot.slotId),
-        );
-        if (isDeferredYt) {
-          activateSlots([slot.slotId], { autoPlay: true });
-          setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 3 }));
-        } else {
-          controlSlotPlay(slot);
-          setPlayerStates((prev) => ({
-            ...prev,
-            [slot.slotId]: 1,
-          }));
-        }
+        controlSlotPlay(slot);
+        setPlayerStates((prev) => ({
+          ...prev,
+          [slot.slotId]: 1,
+        }));
       }
     },
     [
-      activateSlots,
       controlSlotPause,
       controlSlotPlay,
       handleResetSlotLoop,
@@ -2158,21 +1881,9 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
           [slot.slotId]: { ...cur, currentTime: clamped },
         };
       });
-      const stream = streamByIdRef.current.get(slot.streamId);
-      const isDeferredYt = Boolean(
-        stream &&
-          !isAudioStreamItem(stream) &&
-          isMobilePlaybackRef.current &&
-          !activatedSlotIdsRef.current.has(slot.slotId),
-      );
-      if (isDeferredYt) {
-        pendingSeekOnMountRef.current[slot.slotId] = safeSeconds;
-        activateSlots([slot.slotId]);
-      } else {
-        controlSlotSeek(slot.slotId, safeSeconds);
-      }
+      controlSlotSeek(slot.slotId, safeSeconds);
     },
-    [activateSlots, controlSlotSeek],
+    [controlSlotSeek],
   );
 
   const handleToggleCardMute = useCallback(
@@ -3100,13 +2811,6 @@ export const StreamerTabCanvas: React.FC<StreamerTabCanvasProps> = ({
                 viewMode={viewMode}
                 cleanPlayer={playerMode === "clean"}
                 lowPowerMode={lowPowerMode}
-                deferIframeMount={
-                  !isAudio &&
-                  isMobilePlayback &&
-                  !activatedSlotIds.has(slot.slotId) &&
-                  !isSlotPlaying
-                }
-                autoPlayIframe={autoPlayOnMountRef.current.has(slot.slotId)}
                 isDenseGrid={isDenseGrid}
                 isDesktopGridViewport={isDesktopGridViewport}
                 isFirstRow={visualIndex === 0}

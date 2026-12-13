@@ -959,10 +959,9 @@ export const StreamerView = forwardRef<
     [],
   );
 
-  // Mounted tab keys (Lazy-mount on visit + LRU cache capped at 6 tabs):
-  // 1) Active tab (if non-null)
-  // 2) Any INACTIVE open tab that currently has at least 1 stream playing (audio never drops)
-  // 3) Up to MAX_MOUNTED_STREAMER_TABS (6) recently visited open tabs (so switching tabs avoids refetching)
+  // Mounted tab keys:
+  // - Mobile: strictly 1 tab at a time (activeTabKey only) so switching tabs unmounts the previous tab and preloads the new tab cleanly.
+  // - Desktop: Active tab + any inactive open tab with active playback + up to MAX_MOUNTED_STREAMER_TABS (6) recently visited open tabs.
   const openTabKeySet = useMemo(() => {
     const set = new Set<string>(
       openPresetIds.filter((id) => presetById.has(id)),
@@ -1027,12 +1026,12 @@ export const StreamerView = forwardRef<
     };
 
     if (activeTabKey) addKey(activeTabKey);
-    for (const k of openTabKeySet) {
-      if (k !== activeTabKey && (tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
-        addKey(k);
-      }
-    }
     if (!isMobileDevice) {
+      for (const k of openTabKeySet) {
+        if (k !== activeTabKey && (tabRuntimeMap[k]?.playingCount ?? 0) > 0) {
+          addKey(k);
+        }
+      }
       for (const k of lruTabKeys) {
         if (keys.length >= MAX_MOUNTED_STREAMER_TABS) break;
         addKey(k);
