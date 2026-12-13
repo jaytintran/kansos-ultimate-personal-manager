@@ -41,9 +41,6 @@
             android:name=".KansoMediaPlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
-        <receiver
-            android:name=".KansoMediaPlaybackService$MediaActionReceiver"
-            android:exported="false" />
     </application>
 
     <!-- Permissions -->
