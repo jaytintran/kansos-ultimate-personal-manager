@@ -1492,23 +1492,43 @@ export async function getCoverFromR2(
   signal?: AbortSignal,
   presignedGetUrl?: string,
 ): Promise<string | null> {
-  const res = presignedGetUrl
-    ? await nativeFetch(presignedGetUrl, { method: "GET", signal })
-    : await (() => {
-        const { baseUrl, token } = assertConfigured(config);
-        return nativeFetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
-          method: "GET",
-          headers: { Authorization: `Bearer ${token}` },
-          signal,
-        });
-      })();
+  const fetchViaWorker = () => {
+    const { baseUrl, token } = assertConfigured(config);
+    return nativeFetch(`${baseUrl}/covers/${encodeURIComponent(coverKey)}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    });
+  };
+
+  let res: Response;
+  if (presignedGetUrl) {
+    try {
+      const directRes = await nativeFetch(presignedGetUrl, {
+        method: "GET",
+        signal,
+      });
+      if (directRes.ok || directRes.status === 404) {
+        res = directRes;
+      } else {
+        res = await fetchViaWorker();
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+      res = await fetchViaWorker();
+    }
+  } else {
+    res = await fetchViaWorker();
+  }
 
   if (res.status === 404) return null;
   if (!res.ok) {
     throw new Error(`Failed to download cover (${res.status}).`);
   }
-  const text = await res.text();
-  return text.startsWith("data:") ? text : null;
+  const trimmed = (await res.text()).trim();
+  return trimmed.startsWith("data:") || /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : null;
 }
 
 export async function deleteObjectFromR2(

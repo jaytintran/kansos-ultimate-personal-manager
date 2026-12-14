@@ -111,6 +111,57 @@ export function externalizeAudioCoverSync(
   return buildAudioCoverUri(trackId);
 }
 
+export async function externalizeAudioCoverAsync(
+  trackId: string,
+  coverDataUrl: string | null | undefined,
+): Promise<string | null> {
+  if (!coverDataUrl) return null;
+  if (!trackId || !isDataImageUrl(coverDataUrl)) {
+    return coverDataUrl;
+  }
+  audioCoverCache.set(trackId, coverDataUrl);
+  try {
+    await audioCoverDb.saveCover(trackId, coverDataUrl);
+  } catch {
+    // Non-fatal: cache still serves the cover for the active session
+  }
+  return buildAudioCoverUri(trackId);
+}
+
+export async function externalizeAudioCoversBatch(
+  entries: Array<{ trackId: string; coverDataUrl: string }>,
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const recordsToSave: StoredAudioCover[] = [];
+  const now = Date.now();
+
+  for (const { trackId, coverDataUrl } of entries) {
+    if (!trackId || !coverDataUrl) continue;
+    if (!isDataImageUrl(coverDataUrl)) {
+      result.set(trackId, coverDataUrl);
+      continue;
+    }
+    audioCoverCache.set(trackId, coverDataUrl);
+    recordsToSave.push({
+      trackId,
+      dataUrl: coverDataUrl,
+      byteLength: coverDataUrl.length,
+      updatedAt: now,
+    });
+    result.set(trackId, buildAudioCoverUri(trackId));
+  }
+
+  if (recordsToSave.length > 0) {
+    try {
+      await audioCoverDb.saveManyCovers(recordsToSave);
+    } catch {
+      // Non-fatal: cache still serves covers for the active session
+    }
+  }
+
+  return result;
+}
+
 export async function resolveBookCoverDataUrl(
   coverDataUrl: string | null | undefined,
 ): Promise<string | null> {

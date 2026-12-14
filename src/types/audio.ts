@@ -102,6 +102,7 @@ export interface AudioTrackRecord {
   playCount: number;
   lastPlayedAt: number | null;
   addedAt: number;
+  updatedAt?: number;
   folderId?: string | null;
   folderIds?: string[];
   tags: string[];

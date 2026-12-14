@@ -268,6 +268,25 @@ const STORAGE_GIST_KEY = "kanso_gist_config_v1";
 const STORAGE_GIST_DIRTY_KEY = "kanso_gist_dirty_v1";
 const STORAGE_SYNC_PROVIDER_KEY = "kanso_sync_provider_v1";
 const STORAGE_R2_SYNC_KEY = "kanso_r2_sync_config_v1";
+const AUDIO_METADATA_EDIT_KEYS = new Set<keyof AudioTrackRecord>([
+  "title",
+  "fileName",
+  "artist",
+  "album",
+  "trackNumber",
+  "year",
+  "genre",
+  "sourceUrl",
+  "notes",
+  "isFavorite",
+  "folderId",
+  "folderIds",
+  "tags",
+  "coverDataUrl",
+  "coverPaletteIndex",
+  "coverStyle",
+  "sortOrder",
+]);
 const VIEW_PREFERENCE_STORAGE_KEYS = [
   "kanso_habits_view_mode_v1",
   "kanso_habits_range_v1",
@@ -9628,6 +9647,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           };
         }
       }
+      const touchesMetadata = (
+        Object.keys(patch) as Array<keyof AudioTrackRecord>
+      ).some((k) => AUDIO_METADATA_EDIT_KEYS.has(k));
+      if (touchesMetadata && nextPatch.updatedAt === undefined) {
+        nextPatch = { ...nextPatch, updatedAt: Date.now() };
+      }
       mutateWorkspace((prev) => ({
         ...prev,
         audioTracks: (prev.audioTracks ?? []).map((t) =>
@@ -9659,9 +9684,36 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const existingIdx = tracks.findIndex((t) => t.id === trackId);
         let nextTracks: AudioTrackRecord[];
         if (existingIdx !== -1) {
-          nextTracks = tracks.map((t, i) =>
-            i === existingIdx ? { ...t, ...nextPatch } : t,
-          );
+          nextTracks = tracks.map((t, i) => {
+            if (i !== existingIdx) return t;
+            if (!remoteMeta) return { ...t, ...nextPatch };
+            const localMetaTs = t.updatedAt ?? t.addedAt ?? 0;
+            const remoteMetaTs = remoteMeta.updatedAt ?? remoteMeta.addedAt ?? 0;
+            const keepLocalMeta = localMetaTs > remoteMetaTs;
+            const localPlayedTs = t.lastPlayedAt ?? 0;
+            const remotePlayedTs = remoteMeta.lastPlayedAt ?? 0;
+            const keepLocalPlayback = localPlayedTs > remotePlayedTs;
+            const { coverKey: _ck, ...cleanRemote } = remoteMeta;
+            return {
+              ...(keepLocalMeta ? t : { ...t, ...cleanRemote }),
+              id: t.id,
+              storageMode: t.storageMode,
+              externalUri: t.externalUri,
+              coverDataUrl: nextPatch.coverDataUrl ?? t.coverDataUrl,
+              waveformPeaks:
+                t.waveformPeaks && t.waveformPeaks.length > 0
+                  ? t.waveformPeaks
+                  : remoteMeta.waveformPeaks,
+              currentPositionSeconds: keepLocalPlayback
+                ? t.currentPositionSeconds
+                : remoteMeta.currentPositionSeconds,
+              playCount: Math.max(t.playCount, remoteMeta.playCount),
+              lastPlayedAt: keepLocalPlayback
+                ? t.lastPlayedAt
+                : remoteMeta.lastPlayedAt,
+              ...nextPatch,
+            };
+          });
         } else if (remoteMeta) {
           const { coverKey: _ck, ...cleanRemote } = remoteMeta;
           const created: AudioTrackRecord = {

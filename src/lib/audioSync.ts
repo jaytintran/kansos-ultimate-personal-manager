@@ -37,7 +37,8 @@ import {
   type ResolvedAndroidPullDestination,
 } from "./bookSync";
 import {
-  externalizeAudioCoverSync,
+  externalizeAudioCoverAsync,
+  externalizeAudioCoversBatch,
   resolveAudioCoverDataUrl,
 } from "./coverStore";
 import { computeSha256Hex, audioDb } from "./db";
@@ -1035,15 +1036,24 @@ function mergeAudioMetadataFromManifest(
       const remotePlayedTs = remote.lastPlayedAt ?? 0;
       const keepLocalPlayback = localPlayedTs > remotePlayedTs;
 
+      const localMetaTs = matchedLocal.updatedAt ?? 0;
+      const remoteMetaTs = remote.updatedAt ?? 0;
+      const keepLocalMeta = localMetaTs > remoteMetaTs;
+
       const targetId = matchedLocal.id;
       const { coverKey, ...cleanRemote } = remote;
 
       const merged: AudioTrackRecord = {
-        ...cleanRemote,
+        ...(keepLocalMeta ? matchedLocal : cleanRemote),
         id: targetId,
+        fileHash: matchedLocal.fileHash || cleanRemote.fileHash,
         storageMode: matchedLocal.storageMode,
         externalUri: matchedLocal.externalUri,
-        coverDataUrl: matchedLocal.coverDataUrl,
+        coverDataUrl: keepLocalMeta
+          ? matchedLocal.coverDataUrl
+          : !coverKey && remoteMetaTs > localMetaTs
+            ? null
+            : matchedLocal.coverDataUrl,
         waveformPeaks:
           matchedLocal.waveformPeaks && matchedLocal.waveformPeaks.length > 0
             ? matchedLocal.waveformPeaks
@@ -1058,7 +1068,7 @@ function mergeAudioMetadataFromManifest(
       };
 
       mergedTracks.push(merged);
-      if (coverKey) {
+      if (!keepLocalMeta && coverKey) {
         neededCovers.push({ trackId: targetId, coverKey });
       }
     } else {
@@ -1313,14 +1323,21 @@ export async function pullAudioFromR2(
       },
     );
 
+    const coverEntriesToPersist: Array<{
+      trackId: string;
+      coverDataUrl: string;
+    }> = [];
     for (const { trackId, coverKey } of coversToFetch) {
       const resolvedCover = coverCache.get(coverKey);
       if (resolvedCover) {
-        const storedPointer = externalizeAudioCoverSync(trackId, resolvedCover);
-        if (storedPointer) {
-          coverByTrackId.set(trackId, storedPointer);
-        }
+        coverEntriesToPersist.push({ trackId, coverDataUrl: resolvedCover });
       }
+    }
+    const persistedPointers = await externalizeAudioCoversBatch(
+      coverEntriesToPersist,
+    );
+    for (const [trackId, pointer] of persistedPointers.entries()) {
+      coverByTrackId.set(trackId, pointer);
     }
 
     const tracksWithCovers = merged.mergedTracks.map((t) =>
@@ -1558,8 +1575,20 @@ export async function downloadSingleAudioTrackFromR2(
   let directCoverKey: string | undefined;
   let directCoverUrl: string | undefined;
 
-  if (!target.coverDataUrl && remoteMeta?.coverKey) {
-    directCoverKey = remoteMeta.coverKey;
+  if (remoteMeta?.coverKey) {
+    let matchesLocalCover = false;
+    if (target.coverDataUrl) {
+      const resolvedExisting = await resolveAudioCoverDataUrl(
+        target.coverDataUrl,
+      );
+      if (resolvedExisting) {
+        const currentHash = `${AUDIO_COVER_KEY_PREFIX}${await computeStringHash(resolvedExisting)}`;
+        matchesLocalCover = currentHash === remoteMeta.coverKey;
+      }
+    }
+    if (!matchesLocalCover) {
+      directCoverKey = remoteMeta.coverKey;
+    }
   }
 
   if (workerCaps.directR2) {
@@ -1616,7 +1645,7 @@ export async function downloadSingleAudioTrackFromR2(
     ).catch(() => null);
     if (cover) {
       patch.coverDataUrl =
-        externalizeAudioCoverSync(target.id, cover) ?? cover;
+        (await externalizeAudioCoverAsync(target.id, cover)) ?? cover;
     }
   }
 

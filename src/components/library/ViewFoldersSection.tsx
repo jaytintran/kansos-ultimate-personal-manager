@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { LibraryPointerDropTarget } from "../../hooks/useLibraryBookDrag";
+import { useResolvedBookCover } from "../../lib/coverStore";
 import { COVER_PALETTES } from "../../lib/formatters";
 import type {
   BookRecord,
@@ -562,9 +563,15 @@ const FolderMiniCover: React.FC<{
   onCoverClick?: (book: BookRecord, e: React.MouseEvent) => void;
 }> = React.memo(({ book, cols, onCoverClick }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const resolvedCover = useResolvedBookCover(book.coverDataUrl);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolvedCover]);
+
   const palette =
     COVER_PALETTES[Math.abs(book.coverPaletteIndex) % COVER_PALETTES.length];
-  const showImage = Boolean(book.coverDataUrl && !imgFailed);
+  const showImage = Boolean(resolvedCover && !imgFailed);
 
   const containerStyle: React.CSSProperties = showImage
     ? { contentVisibility: "auto", containIntrinsicSize: "auto 60px" }
@@ -579,10 +586,10 @@ const FolderMiniCover: React.FC<{
     : "";
 
   const innerContent =
-    showImage && book.coverDataUrl ? (
+    showImage && resolvedCover ? (
       <>
         <img
-          src={book.coverDataUrl}
+          src={resolvedCover}
           alt={book.title}
           loading="lazy"
           decoding="async"
