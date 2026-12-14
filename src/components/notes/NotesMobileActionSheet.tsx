@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import {
   Archive,
   CheckSquare,
-  Columns2,
   Copy,
   FileText,
   FolderInput,
@@ -26,7 +25,6 @@ export interface NotesMobileActionSheetProps {
   onClose: () => void;
   onOpenNote: (note: Entry) => void;
   onOpenInNewTab: (note: Entry) => void;
-  onOpenInSplit: (note: Entry) => void;
   onTogglePin: (note: Entry) => void;
   onMoveNote: (note: Entry) => void;
   onDuplicateNote: (note: Entry) => void;
@@ -46,7 +44,6 @@ export const NotesMobileActionSheet: React.FC<NotesMobileActionSheetProps> = ({
   onClose,
   onOpenNote,
   onOpenInNewTab,
-  onOpenInSplit,
   onTogglePin,
   onMoveNote,
   onDuplicateNote,
@@ -147,22 +144,6 @@ export const NotesMobileActionSheet: React.FC<NotesMobileActionSheetProps> = ({
           <span>Open in New Tab</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            onOpenInSplit(note);
-            handleClose();
-          }}
-          className={rowCls}
-          style={{ color: "var(--text-primary)" }}
-        >
-          <Columns2
-            className="w-4 h-4 shrink-0"
-            style={{ color: "var(--text-secondary)" }}
-          />
-          <span>Open in Split View</span>
-        </button>
-
         <div
           className="my-1.5 border-t"
           style={{ borderColor: "var(--border-subtle)" }}
@@ -203,7 +184,7 @@ export const NotesMobileActionSheet: React.FC<NotesMobileActionSheetProps> = ({
                 className="w-4 h-4 shrink-0"
                 style={{ color: "var(--accent)" }}
               />
-              <span>Move to Notebook...</span>
+              <span>Move to…</span>
             </button>
 
             <button

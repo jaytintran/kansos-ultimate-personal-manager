@@ -78,7 +78,7 @@ export interface NoteListRowProps {
   isSelected: boolean;
   showCheckbox: boolean;
   isBeingDragged: boolean;
-  dropPosition: "before" | "after" | null;
+  dropPosition: "before" | "after" | "nest" | null;
   isKeyboardFocused: boolean;
   isIconPickerOpen: boolean;
   bulkIconCount: number;
@@ -268,17 +268,21 @@ export const NoteListRow = React.memo<NoteListRowProps>(
           containIntrinsicSize: visibleProps.wrapTitle ? "auto 48px" : "auto 38px",
           WebkitTouchCallout: "none",
           backgroundColor:
-            isSelected || isKeyboardFocused ? "var(--accent-soft)" : undefined,
+            dropPosition === "nest" || isSelected || isKeyboardFocused
+              ? "var(--accent-soft)"
+              : undefined,
           ...(dropPosition
             ? {
                 boxShadow:
-                  dropPosition === "before"
-                    ? "inset 0 2px 0 var(--accent)"
-                    : "inset 0 -2px 0 var(--accent)",
+                  dropPosition === "nest"
+                    ? "inset 0 0 0 1.5px var(--accent)"
+                    : dropPosition === "before"
+                      ? "inset 0 2px 0 var(--accent)"
+                      : "inset 0 -2px 0 var(--accent)",
               }
             : undefined),
         }}
-        className={`group min-h-[38px] px-3 py-1.5 flex ${
+        className={`group relative min-h-[38px] px-3 py-1.5 flex ${
           visibleProps.wrapTitle ? "items-start" : "items-center"
         } gap-3 cursor-pointer select-none lg:select-text transition-colors hover:bg-[var(--bg-surface-subtle)] ${
           !note.archived ? "cursor-grab active:cursor-grabbing" : ""
@@ -288,6 +292,19 @@ export const NoteListRow = React.memo<NoteListRowProps>(
             : ""
         }`}
       >
+        {dropPosition === "nest" && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <GitBranch className="w-3 h-3" />
+            <span>Nest inside</span>
+          </span>
+        )}
         {/* Column 1: Page Title + Context + Sub-pages */}
         <div
           className={`flex ${

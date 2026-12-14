@@ -283,6 +283,15 @@ function processRichHtml(rawHtml: string): { html: string; hasTable: boolean } {
       }
     });
 
+    doc.querySelectorAll('div[data-sub-page-block]').forEach((subPageEl) => {
+      const title = (subPageEl.getAttribute('data-note-title') || '').trim() || 'Untitled Note';
+      subPageEl.className = 'kanso-rich-subpage-block';
+      subPageEl.textContent = '';
+      const labelEl = doc.createElement('span');
+      labelEl.textContent = `📄 ${title}`;
+      subPageEl.appendChild(labelEl);
+    });
+
     doc.querySelectorAll('div[data-type="image-embed"]').forEach((imgEmbedEl) => {
       const caption = (imgEmbedEl.getAttribute('data-caption') || '').trim();
       const src = (imgEmbedEl.getAttribute('data-src') || '').trim();
@@ -353,6 +362,29 @@ export const RichContent: React.FC<RichContentProps> = React.memo(({
             const rawAttr = wikiEl.getAttribute('data-note-title') || '';
             const textTitle = (wikiEl.textContent || '').replace(/^\[\[|\]\]$/g, '').trim();
             wikiCtx.onOpenNote(noteId, rawAttr || textTitle, {
+              newTab: e.ctrlKey || e.metaKey,
+            });
+            return;
+          }
+          const mentionEl = target?.closest('span[data-page-mention]') as HTMLElement | null;
+          if (mentionEl && wikiCtx) {
+            e.preventDefault();
+            e.stopPropagation();
+            const noteId = mentionEl.getAttribute('data-note-id') || '';
+            const rawAttr = mentionEl.getAttribute('data-note-title') || '';
+            const textTitle = (mentionEl.textContent || '').replace(/^@/, '').trim();
+            wikiCtx.onOpenNote(noteId, rawAttr || textTitle, {
+              newTab: e.ctrlKey || e.metaKey,
+            });
+            return;
+          }
+          const subPageEl = target?.closest('div[data-sub-page-block]') as HTMLElement | null;
+          if (subPageEl && wikiCtx) {
+            e.preventDefault();
+            e.stopPropagation();
+            const noteId = subPageEl.getAttribute('data-note-id') || '';
+            const rawAttr = subPageEl.getAttribute('data-note-title') || 'Untitled Note';
+            wikiCtx.onOpenNote(noteId, rawAttr, {
               newTab: e.ctrlKey || e.metaKey,
             });
             return;

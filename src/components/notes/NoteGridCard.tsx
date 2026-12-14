@@ -34,7 +34,7 @@ export interface NoteGridCardProps {
   isSelected: boolean;
   showCheckbox: boolean;
   isBeingDragged: boolean;
-  dropPosition: "before" | "after" | null;
+  dropPosition: "before" | "after" | "nest" | null;
   singleCol: boolean;
   isIconPickerOpen: boolean;
   bulkIconCount: number;
@@ -238,23 +238,41 @@ export const NoteGridCard = React.memo<NoteGridCardProps>(
         } ${
           !note.archived ? "cursor-grab active:cursor-grabbing" : ""
         } ${isBeingDragged ? "opacity-45 scale-[0.98]" : ""} ${
-          isSelected
-            ? "ring-1 ring-[var(--accent)]/70 ring-offset-1 ring-offset-[var(--bg-canvas)]"
-            : ""
+          dropPosition === "nest"
+            ? "ring-2 ring-[var(--accent)]"
+            : isSelected
+              ? "ring-1 ring-[var(--accent)]/70 ring-offset-1 ring-offset-[var(--bg-canvas)]"
+              : ""
         }`}
         style={{
           contentVisibility: "auto",
           containIntrinsicSize: visibleProps.preview ? "auto 184px" : "auto 52px",
           WebkitTouchCallout: "none",
-          backgroundColor: isSelected
-            ? "var(--accent-soft)"
-            : "var(--bg-surface)",
-          borderColor: isSelected
-            ? "var(--accent)"
-            : "var(--border-subtle)",
+          backgroundColor:
+            dropPosition === "nest" || isSelected
+              ? "var(--accent-soft)"
+              : "var(--bg-surface)",
+          borderColor:
+            dropPosition === "nest" || isSelected
+              ? "var(--accent)"
+              : "var(--border-subtle)",
         }}
       >
-        {isDropTarget && dropPosition && (
+        {isDropTarget && dropPosition === "nest" && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1.5 right-1.5 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <GitBranch className="w-3 h-3" />
+            <span>Nest inside</span>
+          </div>
+        )}
+
+        {isDropTarget && (dropPosition === "before" || dropPosition === "after") && (
           <div
             aria-hidden="true"
             className={

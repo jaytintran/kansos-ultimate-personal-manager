@@ -11,17 +11,15 @@ import {
   Clock,
   Copy,
   Eye,
-  GitBranch,
+  FolderInput,
   Hash,
   Link2,
   ListChecks,
-  ListTree,
-  MoveHorizontal,
+  MoreHorizontal,
   PanelRight,
   Pin,
   Plus,
   RotateCcw,
-  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -30,14 +28,13 @@ import { useBodyDraftSync } from "../../hooks/useBodyDraftSync";
 import { useEntryContent } from "../../lib/bodyStore";
 import {
   getNoteAncestorChain,
-  getNoteDescendantIds,
   getNotebookAncestorChain,
 } from "../../lib/noteGraphUtils";
 import {
   computeCrossViewBacklinks,
   type CrossViewBacklink,
 } from "../../lib/crossViewBacklinks";
-import { computeNoteBacklinks } from "../../utils/noteMarkdown";
+import { computeNoteBacklinks, noteToMarkdown } from "../../utils/noteMarkdown";
 import type {
   BookNoteLink,
   ContactBodyRecord,
@@ -48,7 +45,6 @@ import type {
   NoteNotebook,
 } from "../../types";
 import {
-  countWordsFromHtml,
   formatCompactDayHeading,
   formatTime,
   getEntryDayKey,
@@ -72,7 +68,6 @@ import {
   DesktopFloatingToc,
   MobileStickyTocBar,
   MobileTocBottomSheet,
-  type DesktopTocMode,
   type TocHeadingItem,
 } from "./NoteFloatingToc";
 import type { ConnectionMapMode } from "./NotesConnectionMap";
@@ -98,12 +93,7 @@ import {
 import {
   ListsPropertyPicker,
   NotebookPropertyPicker,
-  ParentPagePropertyPicker,
 } from "./NoteLocationPickers";
-import {
-  SplitPanePicker,
-  type SplitPickerCandidate,
-} from "../workspace/SplitPanePicker";
 
 const PROPS_OPEN_STORAGE_KEY = "kanso_note_tab_props_open_v1";
 const FULL_WIDTH_MAP_STORAGE_KEY = "kanso_note_tab_full_width_map_v1";
@@ -188,13 +178,9 @@ interface NoteTabEditorProps {
   onToggleAiChatLink?: (chatId: string, noteId: string) => void;
   onJumpToAiChat?: (chatId: string) => void;
   onRequestMoveNote?: (note: Entry) => void;
-  isSplitView?: boolean;
-  isSecondaryPane?: boolean;
-  splitPickerOpenTabs?: SplitPickerCandidate[];
-  splitPickerWorkspaceNotes?: SplitPickerCandidate[];
-  onSelectSplitNote?: (noteId: string) => void;
-  onOpenQuickSwitcher?: () => void;
-  onCloseSplitPane?: () => void;
+  onNestSubPage?: (childNoteId: string, parentNoteId: string) => void;
+  onUnnestSubPage?: (childNoteId: string) => void;
+  onDeleteSubPage?: (subPageId: string) => void;
   onExpandDesktopSidebar?: () => void;
   onToggleDesktopConnections: () => void;
   onOpenMobileConnections: () => void;
@@ -220,7 +206,6 @@ interface NoteTabEditorProps {
   onJumpToCrossViewBacklink?: (backlink: CrossViewBacklink) => void;
   onRequestArchive: (note: Entry) => void;
   onRequestDelete: (note: Entry) => void;
-  onDuplicateNote?: (note: Entry) => void;
   onRestoreNote: (noteId: string) => void;
   onOpenGlobalDisplay?: () => void;
   searchHighlightRequest?: NoteSearchHighlightRequest | null;
@@ -262,13 +247,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onToggleAiChatLink,
   onJumpToAiChat,
   onRequestMoveNote,
-  isSplitView = false,
-  isSecondaryPane = false,
-  splitPickerOpenTabs = [],
-  splitPickerWorkspaceNotes = [],
-  onSelectSplitNote,
-  onOpenQuickSwitcher,
-  onCloseSplitPane,
+  onNestSubPage,
+  onUnnestSubPage,
+  onDeleteSubPage,
   onExpandDesktopSidebar: _onExpandDesktopSidebar,
   onToggleDesktopConnections,
   onOpenMobileConnections,
@@ -284,7 +265,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   onJumpToCrossViewBacklink,
   onRequestArchive,
   onRequestDelete,
-  onDuplicateNote,
   onRestoreNote,
   onOpenGlobalDisplay,
   searchHighlightRequest = null,
@@ -302,42 +282,14 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const [subPageIconPickerId, setSubPageIconPickerId] = useState<string | null>(
     null,
   );
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">(
-    "idle",
-  );
-  const savedBadgeTimerRef = useRef<number | null>(null);
-
-  const clearSavedBadgeTimer = useCallback(() => {
-    if (savedBadgeTimerRef.current !== null) {
-      window.clearTimeout(savedBadgeTimerRef.current);
-      savedBadgeTimerRef.current = null;
-    }
-  }, []);
-
-  const markSavedTransient = useCallback(() => {
-    clearSavedBadgeTimer();
-    setSaveState("saved");
-    savedBadgeTimerRef.current = window.setTimeout(() => {
-      savedBadgeTimerRef.current = null;
-      setSaveState((prev) => (prev === "saved" ? "idle" : prev));
-    }, 1800);
-  }, [clearSavedBadgeTimer]);
-
-  const markSaving = useCallback(() => {
-    clearSavedBadgeTimer();
-    setSaveState("saving");
-  }, [clearSavedBadgeTimer]);
-
-  useEffect(() => {
-    return () => clearSavedBadgeTimer();
-  }, [clearSavedBadgeTimer]);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
 
   const commitNoteBody = useCallback(
     (id: string, nextContent: string) => {
       updateEntry(id, { content: nextContent });
-      markSavedTransient();
     },
-    [updateEntry, markSavedTransient],
+    [updateEntry],
   );
 
   const {
@@ -348,7 +300,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     entityId: note.id,
     persistedContent: resolvedContent,
     isLoading: isBodyLoading,
-    debounceMs: 1500,
+    debounceMs: 1200,
     onCommit: commitNoteBody,
   });
 
@@ -359,10 +311,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     (nextHtml: string) => {
       if (nextHtml === bodyDraftRef.current) return;
       onCanvasInteractRef.current?.();
-      markSaving();
       setBodyDraft(nextHtml);
     },
-    [markSaving, setBodyDraft],
+    [setBodyDraft],
   );
 
   const [tags, setTags] = useState<string[]>(() => note.tags ?? []);
@@ -393,7 +344,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     if (initialMode === "expanded") return true;
     return loadPropsOpenPref();
   });
-  const tocVisibleDesktop = pageDisplayPrefs.desktopTocVisible;
   const tocModeDesktop = pageDisplayPrefs.desktopTocMode;
   const [fullWidth, setFullWidth] = useState<boolean>(() =>
     loadNoteFullWidthPref(note.id),
@@ -405,9 +355,9 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     ? pageDisplayPrefs.widthMode === "full"
     : fullWidth;
   const [tableBreakoutPx, setTableBreakoutPx] = useState<number>(0);
-  const [mobileTocOpen, setMobileTocOpen] = useState(false);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [isScrolledDown, setIsScrolledDown] = useState(false);
+  const [mobileTocOpen, setMobileTocOpen] = useState(false);
   const [subPagesCollapsed, setSubPagesCollapsed] = useState(false);
   const [backlinksCollapsed, setBacklinksCollapsed] = useState(false);
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
@@ -420,9 +370,14 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     x: number;
     y: number;
   } | null>(null);
+  const [collapsedCrumbsMenu, setCollapsedCrumbsMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
 
   const breadcrumbNavRef = useRef<HTMLElement | null>(null);
   const breadcrumbMenuRef = useRef<HTMLDivElement | null>(null);
+  const collapsedCrumbsMenuRef = useRef<HTMLDivElement | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const subPagesSectionRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
@@ -662,8 +617,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         draft.listItemLinks.length > 0 ? draft.listItemLinks : undefined,
     });
     lastSavedSnapRef.current = snap;
-    markSavedTransient();
-  }, [updateEntry, setBodyDraft, flushBodySave, markSavedTransient]);
+  }, [updateEntry, setBodyDraft, flushBodySave]);
 
   // Debounced metadata autosave (body autosave handled by useBodyDraftSync)
   useEffect(() => {
@@ -688,11 +642,10 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     }
 
     onCanvasInteractRef.current?.();
-    markSaving();
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = window.setTimeout(() => {
       if (!isComposingRef.current) flushSave();
-    }, 1500);
+    }, 800);
 
     return () => {
       if (debounceTimerRef.current) {
@@ -711,7 +664,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     bookLink,
     listItemLinks,
     flushSave,
-    markSaving,
   ]);
 
   // Flush unsaved edits cleanly on unmount, tab switch, or page hide/unload
@@ -736,10 +688,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
   const noteMap = useMemo(
     () => new Map(allActiveNotes.map((n) => [n.id, n])),
     [allActiveNotes],
-  );
-  const descendantIds = useMemo(
-    () => getNoteDescendantIds(note.id, allActiveNotes),
-    [note.id, allActiveNotes],
   );
   const ancestorChain = useMemo(() => {
     if (parentId) {
@@ -772,14 +720,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           );
         }),
     [note.id, allActiveNotes],
-  );
-
-  const availableParentNotes = useMemo(
-    () =>
-      allActiveNotes.filter(
-        (n) => n.id !== note.id && !descendantIds.has(n.id),
-      ),
-    [allActiveNotes, note.id, descendantIds],
   );
 
   const notebookMap = useMemo(() => {
@@ -853,22 +793,36 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     navEl.scrollLeft = navEl.scrollWidth;
   }, [note.id, ancestorChain.length]);
 
-  // Dismiss breadcrumb sibling popover on outside click, Escape, or window blur
+  // Dismiss breadcrumb / collapsed / actions menus on outside click, Escape, or blur
   useEffect(() => {
-    if (!breadcrumbMenu) return;
+    if (!breadcrumbMenu && !collapsedCrumbsMenu && !actionsMenuOpen) return;
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
-      if (
-        breadcrumbMenuRef.current &&
-        breadcrumbMenuRef.current.contains(e.target as Node)
-      ) {
-        return;
+      const target = e.target as Node;
+      if (breadcrumbMenu && !breadcrumbMenuRef.current?.contains(target)) {
+        setBreadcrumbMenu(null);
       }
-      setBreadcrumbMenu(null);
+      if (
+        collapsedCrumbsMenu &&
+        !collapsedCrumbsMenuRef.current?.contains(target)
+      ) {
+        setCollapsedCrumbsMenu(null);
+      }
+      if (actionsMenuOpen && !actionsMenuRef.current?.contains(target)) {
+        setActionsMenuOpen(false);
+      }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setBreadcrumbMenu(null);
+      if (e.key === "Escape") {
+        setBreadcrumbMenu(null);
+        setCollapsedCrumbsMenu(null);
+        setActionsMenuOpen(false);
+      }
     };
-    const handleBlur = () => setBreadcrumbMenu(null);
+    const handleBlur = () => {
+      setBreadcrumbMenu(null);
+      setCollapsedCrumbsMenu(null);
+      setActionsMenuOpen(false);
+    };
 
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("touchstart", handlePointerDown);
@@ -880,7 +834,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("blur", handleBlur);
     };
-  }, [breadcrumbMenu]);
+  }, [breadcrumbMenu, collapsedCrumbsMenu, actionsMenuOpen]);
 
   const linkedBook = useMemo(
     () =>
@@ -893,13 +847,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
 
   const activeLists = workspace.lists || [];
   const timeFormat = workspace.settings.timeFormat;
-  const wordCount = useMemo(
-    () =>
-      isBodyLoading && typeof note.wordCount === "number"
-        ? note.wordCount
-        : countWordsFromHtml(content),
-    [content, isBodyLoading, note.wordCount],
-  );
 
   const noteHtmlBodyMap = useMemo(() => {
     if (!entryBodyMap || entryBodyMap.size === 0) return undefined;
@@ -1083,16 +1030,12 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     };
   }, [syncScrollSpy]);
 
-  const hasDesktopTocRail =
-    tocHeadings.length >= 3 && tocVisibleDesktop && !connOpenDesktop;
-
   // Keep centered reading prose at max-w-3xl while wide (5+ col) tables smoothly break out into free side gutters
   useEffect(() => {
     const container = canvasScrollRef.current;
     if (
       !container ||
       effectiveFullWidth ||
-      hasDesktopTocRail ||
       pageDisplayPrefs.pageStyle === "paper"
     ) {
       setTableBreakoutPx(0);
@@ -1137,7 +1080,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     };
   }, [
     effectiveFullWidth,
-    hasDesktopTocRail,
     displayPrefs.pageWidth,
     pageDisplayPrefs.pageStyle,
     pageDisplayPrefs.centerNoteInViewport,
@@ -1320,6 +1262,209 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     });
   };
 
+  type BreadcrumbTrailNode =
+    | {
+        key: string;
+        kind: "notebook";
+        notebook: NoteNotebook;
+      }
+    | {
+        key: string;
+        kind: "scope";
+        notebook: NoteNotebook | null;
+      }
+    | {
+        key: string;
+        kind: "note";
+        anc: Entry;
+        nextBranchId: string;
+        childrenOfAnc: Entry[];
+      };
+
+  const precedingCrumbs: BreadcrumbTrailNode[] = [
+    ...notebookAncestorChain.map((ancNb) => ({
+      key: `nb-anc:${ancNb.id}`,
+      kind: "notebook" as const,
+      notebook: ancNb,
+    })),
+    {
+      key: `scope:${activeNotebookObj?.id ?? "all"}`,
+      kind: "scope" as const,
+      notebook: activeNotebookObj,
+    },
+    ...ancestorChain.map((anc, idx) => ({
+      key: `note-anc:${anc.id}`,
+      kind: "note" as const,
+      anc,
+      nextBranchId: ancestorChain[idx + 1]?.id ?? note.id,
+      childrenOfAnc: childrenByParentId.get(anc.id) || [],
+    })),
+  ];
+
+  const shouldCollapseMiddleCrumbs = precedingCrumbs.length > 2;
+  const leadingCrumb = precedingCrumbs[0];
+  const collapsedCrumbs = shouldCollapseMiddleCrumbs
+    ? precedingCrumbs.slice(1, -1)
+    : [];
+  const trailingCrumbs = shouldCollapseMiddleCrumbs
+    ? precedingCrumbs.slice(-1)
+    : precedingCrumbs.slice(1);
+
+  const renderCrumbNode = (
+    item: BreadcrumbTrailNode,
+    showTrailingChevron: boolean,
+  ) => {
+    if (item.kind === "notebook" || item.kind === "scope") {
+      const nb = item.notebook;
+      const label = nb ? nb.name : "All Notes";
+      const isRootScope = item.kind === "scope";
+      return (
+        <React.Fragment key={item.key}>
+          <button
+            type="button"
+            onClick={(e) => {
+              setBreadcrumbMenu(null);
+              setCollapsedCrumbsMenu(null);
+              if (debounceTimerRef.current) {
+                window.clearTimeout(debounceTimerRef.current);
+              }
+              flushSave();
+              onJumpToBrowserScope(
+                nb
+                  ? { kind: "notebook", notebookId: nb.id }
+                  : { kind: "all" },
+                { newTab: e.ctrlKey || e.metaKey },
+              );
+            }}
+            title={`Jump to ${label} · Ctrl+Click for new tab`}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap min-w-0"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <DynamicIcon
+              name={nb ? resolveNotebookIconName(nb.icon) : "BookOpen"}
+              className="w-3 h-3 shrink-0 opacity-80"
+            />
+            <span
+              className={`${
+                isRootScope ? "font-medium" : ""
+              } truncate max-w-[110px] sm:max-w-[155px]`}
+            >
+              {label}
+            </span>
+          </button>
+          {showTrailingChevron &&
+            (isRootScope ? (
+              <button
+                type="button"
+                onClick={(e) =>
+                  openBreadcrumbChevronMenu(
+                    e,
+                    "root",
+                    nb ? `Pages in ${nb.name}` : "Top-level Notes",
+                    rootBreadcrumbSiblings,
+                    ancestorChain[0]?.id ?? note.id,
+                  )
+                }
+                aria-haspopup="menu"
+                aria-expanded={breadcrumbMenu?.key === "root"}
+                aria-label={`Jump to page in ${label}`}
+                title="Jump to sibling or top-level note"
+                className={`h-6 w-5 sm:h-5 sm:w-4 inline-flex items-center justify-center rounded transition-colors shrink-0 cursor-pointer ${
+                  breadcrumbMenu?.key === "root"
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] opacity-70 hover:opacity-100"
+                }`}
+              >
+                <ChevronRight className="w-3 h-3" />
+              </button>
+            ) : (
+              <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
+            ))}
+        </React.Fragment>
+      );
+    }
+
+    const { anc, nextBranchId, childrenOfAnc } = item;
+    const ancLabel = anc.title || "Untitled Note";
+    const menuKey = `anc:${anc.id}`;
+    const isMenuOpen = breadcrumbMenu?.key === menuKey;
+
+    return (
+      <React.Fragment key={item.key}>
+        <button
+          type="button"
+          onClick={(e) => {
+            setCollapsedCrumbsMenu(null);
+            handleNavigateToNote(anc.id, undefined, {
+              newTab: e.ctrlKey || e.metaKey,
+            });
+          }}
+          title={`${ancLabel} · Ctrl+Click for new tab`}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap min-w-0"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          {anc.icon && (
+            <NotePageIcon
+              icon={anc.icon}
+              className="w-3 h-3 shrink-0 opacity-85"
+            />
+          )}
+          <span className="truncate max-w-[110px] sm:max-w-[155px]">
+            {ancLabel}
+          </span>
+        </button>
+
+        {showTrailingChevron && (
+          <button
+            type="button"
+            onClick={(e) =>
+              openBreadcrumbChevronMenu(
+                e,
+                menuKey,
+                `Pages in ${ancLabel}`,
+                childrenOfAnc,
+                nextBranchId,
+              )
+            }
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+            aria-label={`Jump to sibling note under ${ancLabel}`}
+            title="Jump to sibling note"
+            className={`h-6 w-5 sm:h-5 sm:w-4 inline-flex items-center justify-center rounded transition-colors shrink-0 cursor-pointer ${
+              isMenuOpen
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] opacity-70 hover:opacity-100"
+            }`}
+          >
+            <ChevronRight className="w-3 h-3" />
+          </button>
+        )}
+      </React.Fragment>
+    );
+  };
+
+  const handleCopyMarkdown = async () => {
+    const md = noteToMarkdown(
+      {
+        ...note,
+        title: title.trim() || "Untitled Note",
+        tags,
+        content,
+      },
+      {
+        includeFrontmatter: true,
+        notebookName: activeNotebookObj?.name,
+        contentOverride: content,
+      },
+    );
+    try {
+      await navigator.clipboard.writeText(md);
+      pushToast("Copied Markdown", "success");
+    } catch {
+      pushToast("Could not copy Markdown", "error");
+    }
+  };
+
   return (
     <div
       className="flex-1 min-h-0 flex overflow-hidden"
@@ -1337,172 +1482,74 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     >
       {/* Clean Note Action & Breadcrumb Header */}
       <header
-        className="min-h-11 py-1.5 px-3 sm:px-6 border-b flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 shrink-0"
+        className="min-h-11 py-1.5 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
         style={{
           backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
         }}
       >
-        <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto sm:flex-1">
-          {/* Navigable Ancestor Breadcrumb Trail (interactive chevrons + horizontal scroll on mobile) */}
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {/* Navigable Truncated Breadcrumb Trail */}
           <nav
             ref={breadcrumbNavRef}
             aria-label="Page breadcrumb"
             onScroll={() => {
               if (breadcrumbMenu) setBreadcrumbMenu(null);
+              if (collapsedCrumbsMenu) setCollapsedCrumbsMenu(null);
             }}
             className="flex flex-nowrap items-center gap-0.5 text-xs min-w-0 flex-1 overflow-x-auto no-scrollbar touch-pan-x whitespace-nowrap"
             style={{ color: "var(--text-muted)" }}
           >
-            {notebookAncestorChain.map((ancNb) => (
-              <React.Fragment key={ancNb.id}>
+            {leadingCrumb &&
+              renderCrumbNode(leadingCrumb, !shouldCollapseMiddleCrumbs)}
+
+            {shouldCollapseMiddleCrumbs && (
+              <>
+                <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
                 <button
                   type="button"
                   onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
                     setBreadcrumbMenu(null);
-                    if (debounceTimerRef.current) {
-                      window.clearTimeout(debounceTimerRef.current);
+                    if (collapsedCrumbsMenu) {
+                      setCollapsedCrumbsMenu(null);
+                      return;
                     }
-                    flushSave();
-                    onJumpToBrowserScope(
-                      { kind: "notebook", notebookId: ancNb.id },
-                      { newTab: e.ctrlKey || e.metaKey },
-                    );
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const menuWidth = 224;
+                    const x =
+                      typeof window !== "undefined"
+                        ? Math.min(
+                            Math.max(8, rect.left),
+                            window.innerWidth - menuWidth - 8,
+                          )
+                        : rect.left;
+                    const y = Math.max(8, rect.bottom + 6);
+                    setCollapsedCrumbsMenu({ x, y });
                   }}
-                  title={`Jump to ${ancNb.name} · Ctrl+Click for new tab`}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap"
-                  style={{ color: "var(--text-secondary)" }}
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(collapsedCrumbsMenu)}
+                  aria-label="Show collapsed breadcrumb path"
+                  title="Show full path"
+                  className={`h-5 px-1.5 inline-flex items-center justify-center rounded-md font-mono text-[11px] transition-colors shrink-0 cursor-pointer ${
+                    collapsedCrumbsMenu
+                      ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)]"
+                  }`}
                 >
-                  <DynamicIcon
-                    name={resolveNotebookIconName(ancNb.icon)}
-                    className="w-3 h-3 shrink-0 opacity-80"
-                  />
-                  <span className="whitespace-nowrap">{ancNb.name}</span>
+                  …
                 </button>
                 <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-              </React.Fragment>
-            ))}
+              </>
+            )}
 
-            <button
-              type="button"
-              onClick={(e) => {
-                setBreadcrumbMenu(null);
-                if (debounceTimerRef.current) {
-                  window.clearTimeout(debounceTimerRef.current);
-                }
-                flushSave();
-                onJumpToBrowserScope(
-                  activeNotebookObj
-                    ? { kind: "notebook", notebookId: activeNotebookObj.id }
-                    : { kind: "all" },
-                  { newTab: e.ctrlKey || e.metaKey },
-                );
-              }}
-              title={
-                activeNotebookObj
-                  ? `Jump to ${activeNotebookObj.name} · Ctrl+Click for new tab`
-                  : "Jump to All Notes · Ctrl+Click for new tab"
-              }
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <DynamicIcon
-                name={
-                  activeNotebookObj
-                    ? resolveNotebookIconName(activeNotebookObj.icon)
-                    : "BookOpen"
-                }
-                className="w-3 h-3 shrink-0 opacity-80"
-              />
-              <span className="font-medium whitespace-nowrap">
-                {activeNotebookObj ? activeNotebookObj.name : "All Notes"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={(e) =>
-                openBreadcrumbChevronMenu(
-                  e,
-                  "root",
-                  activeNotebookObj
-                    ? `Pages in ${activeNotebookObj.name}`
-                    : "Top-level Notes",
-                  rootBreadcrumbSiblings,
-                  ancestorChain[0]?.id ?? note.id,
-                )
-              }
-              aria-haspopup="menu"
-              aria-expanded={breadcrumbMenu?.key === "root"}
-              aria-label={`Jump to page in ${activeNotebookObj ? activeNotebookObj.name : "All Notes"}`}
-              title="Jump to sibling or top-level note"
-              className={`h-6 w-5 sm:h-5 sm:w-4 inline-flex items-center justify-center rounded transition-colors shrink-0 cursor-pointer ${
-                breadcrumbMenu?.key === "root"
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] opacity-70 hover:opacity-100"
-              }`}
-            >
-              <ChevronRight className="w-3 h-3" />
-            </button>
-
-            {ancestorChain.map((anc, idx) => {
-              const childrenOfAnc = childrenByParentId.get(anc.id) || [];
-              const nextBranchId = ancestorChain[idx + 1]?.id ?? note.id;
-              const menuKey = `anc:${anc.id}`;
-              const isMenuOpen = breadcrumbMenu?.key === menuKey;
-
-              return (
-                <React.Fragment key={anc.id}>
-                  <button
-                    type="button"
-                    onClick={(e) =>
-                      handleNavigateToNote(anc.id, undefined, {
-                        newTab: e.ctrlKey || e.metaKey,
-                      })
-                    }
-                    title={`${anc.title || "Untitled Note"} · Ctrl+Click for new tab`}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] cursor-pointer shrink-0 whitespace-nowrap"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {anc.icon && (
-                      <NotePageIcon
-                        icon={anc.icon}
-                        className="w-3 h-3 shrink-0 opacity-85"
-                      />
-                    )}
-                    <span className="whitespace-nowrap">{anc.title || "Untitled Note"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={(e) =>
-                      openBreadcrumbChevronMenu(
-                        e,
-                        menuKey,
-                        `Pages in ${anc.title || "Untitled Note"}`,
-                        childrenOfAnc,
-                        nextBranchId,
-                      )
-                    }
-                    aria-haspopup="menu"
-                    aria-expanded={isMenuOpen}
-                    aria-label={`Jump to sibling note under ${anc.title || "Untitled Note"}`}
-                    title="Jump to sibling note"
-                    className={`h-6 w-5 sm:h-5 sm:w-4 inline-flex items-center justify-center rounded transition-colors shrink-0 cursor-pointer ${
-                      isMenuOpen
-                        ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                        : "hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] opacity-70 hover:opacity-100"
-                    }`}
-                  >
-                    <ChevronRight className="w-3 h-3" />
-                  </button>
-                </React.Fragment>
-              );
-            })}
+            {trailingCrumbs.map((item) => renderCrumbNode(item, true))}
 
             <span
-              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 font-medium shrink-0 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 font-medium shrink-0 whitespace-nowrap min-w-0"
               style={{ color: "var(--text-primary)" }}
+              title={title.trim() || "Untitled Note"}
             >
               {icon && (
                 <NotePageIcon
@@ -1511,7 +1558,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                   style={{ color: "var(--accent)" }}
                 />
               )}
-              <span className="whitespace-nowrap">
+              <span className="truncate max-w-[125px] sm:max-w-[180px]">
                 {title.trim() || "Untitled Note"}
               </span>
             </span>
@@ -1544,185 +1591,48 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
           </nav>
         </div>
 
-        {/* Right Controls */}
-        <div className="flex items-center justify-between sm:justify-end gap-1 w-full sm:w-auto shrink-0">
-          <span
-            className="text-[11px] font-mono tabular-nums mr-1.5 sm:hidden md:inline"
-            style={{ color: "var(--text-muted)" }}
+        {/* Compact Right Controls: Inspector, Display, Actions */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleDesktopConnections}
+            aria-pressed={connOpenDesktop}
+            title={
+              connOpenDesktop
+                ? "Hide Inspector"
+                : "Show Inspector (Outline, Sub-pages & Links)"
+            }
+            className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+            style={{
+              backgroundColor: connOpenDesktop
+                ? "var(--accent-soft)"
+                : "var(--bg-surface)",
+              borderColor: connOpenDesktop
+                ? "var(--accent)"
+                : "var(--border-subtle)",
+              color: connOpenDesktop
+                ? "var(--accent)"
+                : "var(--text-secondary)",
+            }}
           >
-            {wordCount}w
-            {saveState === "saving"
-              ? " · Saving…"
-              : saveState === "saved"
-                ? " · Saved"
-                : ""}
-          </span>
-          <div className="flex items-center gap-1 shrink-0 ml-auto sm:ml-0">
+            <PanelRight className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Inspector</span>
+          </button>
 
-          {!note.archived && (
-            <button
-              type="button"
-              onClick={() => setPinned((p) => !p)}
-              className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{
-                backgroundColor: pinned ? "var(--accent-soft)" : "transparent",
-                color: pinned ? "var(--accent)" : "var(--text-muted)",
-              }}
-              title={pinned ? "Unpin note" : "Pin note"}
-              aria-label="Toggle pin"
-            >
-              <Pin className="w-3.5 h-3.5" />
-            </button>
-          )}
-
-          {/* Table of Contents Toggle (when note has at least 3 H1-H3 headings) */}
-          {tocHeadings.length >= 3 && (
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  handlePageDisplayPrefsChange({
-                    desktopTocVisible: !tocVisibleDesktop,
-                  })
-                }
-                aria-pressed={tocVisibleDesktop}
-                title={
-                  tocVisibleDesktop
-                    ? "Hide Table of Contents"
-                    : "Show Table of Contents"
-                }
-                className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{
-                  backgroundColor: tocVisibleDesktop
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface)",
-                  borderColor: tocVisibleDesktop
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: tocVisibleDesktop
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-                }}
-              >
-                <ListTree className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">TOC</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMobileTocOpen(true)}
-                aria-label="Open Table of Contents"
-                title="Table of Contents"
-                className="lg:hidden h-7 w-7 flex items-center justify-center rounded-lg border cursor-pointer"
-                style={{
-                  backgroundColor: mobileTocOpen
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface)",
-                  borderColor: mobileTocOpen
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: mobileTocOpen
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-                }}
-              >
-                <ListTree className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
-
-          {!isSecondaryPane && onOpenQuickSwitcher && (
-            <button
-              type="button"
-              onClick={onOpenQuickSwitcher}
-              title="Master Search (Ctrl+K)"
-              aria-label="Master Search"
-              className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <Search className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Master Search</span>
-            </button>
-          )}
-
-          {!isSecondaryPane && onSelectSplitNote && (
-            <SplitPanePicker
-              isSplitActive={Boolean(isSplitView)}
-              openTabCandidates={splitPickerOpenTabs}
-              workspaceCandidates={splitPickerWorkspaceNotes}
-              workspaceSectionLabel="All Notes"
-              onSelectSplitTarget={onSelectSplitNote}
-              onCloseSplitPane={onCloseSplitPane || (() => {})}
-            />
-          )}
-
-          {isSecondaryPane && onCloseSplitPane && (
-            <button
-              type="button"
-              onClick={onCloseSplitPane}
-              title="Close Split Pane"
-              aria-label="Close Split Pane"
-              className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Close Split</span>
-            </button>
-          )}
-
-          {/* Unified Reader Inspector Toggle (Outline & Connections) */}
-          {!isSecondaryPane && (
-            <>
-              <button
-                type="button"
-                onClick={onToggleDesktopConnections}
-                aria-pressed={connOpenDesktop}
-                title={
-                  connOpenDesktop
-                    ? "Hide Reader Inspector"
-                    : "Show Reader Inspector (Outline & Connections)"
-                }
-                className="hidden lg:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                style={{
-                  backgroundColor: connOpenDesktop
-                    ? "var(--accent-soft)"
-                    : "var(--bg-surface)",
-                  borderColor: connOpenDesktop
-                    ? "var(--accent)"
-                    : "var(--border-subtle)",
-                  color: connOpenDesktop
-                    ? "var(--accent)"
-                    : "var(--text-secondary)",
-                }}
-              >
-                <PanelRight className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">Inspector</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenMobileConnections}
-                aria-label="Open Reader Inspector"
-                title="Reader Inspector"
-                className="lg:hidden h-7 w-7 flex items-center justify-center rounded-lg border cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-surface)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <PanelRight className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={onOpenMobileConnections}
+            aria-label="Open Inspector"
+            title="Inspector"
+            className="lg:hidden h-7 w-7 flex items-center justify-center rounded-lg border cursor-pointer"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+          </button>
 
           <ReaderDisplayPopover
             prefs={displayPrefs}
@@ -1731,10 +1641,17 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             onReset={() =>
               handleDisplayPrefsChange({ ...DEFAULT_NOTES_DISPLAY_PREFS })
             }
-            widthOverriddenLabel={effectiveFullWidth ? "Full width" : undefined}
+            widthMode={effectiveFullWidth ? "full" : "reading"}
+            onWidthModeChange={(mode) => {
+              if (pageDisplayPrefs.unifyWidthGlobally) {
+                handlePageDisplayPrefsChange({ widthMode: mode });
+              } else {
+                setFullWidth(mode === "full");
+              }
+            }}
             buttonHeightClass="h-7"
             extraFooter={
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <button
                   type="button"
                   onClick={() =>
@@ -1758,6 +1675,28 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     {pageDisplayPrefs.centerNoteInViewport ? "On" : "Off"}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handlePageDisplayPrefsChange({
+                      showSubPages: !pageDisplayPrefs.showSubPages,
+                    })
+                  }
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] font-medium transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <span>Show bottom Sub-pages section</span>
+                  <span
+                    className="font-mono text-[10px] uppercase"
+                    style={{
+                      color: pageDisplayPrefs.showSubPages
+                        ? "var(--accent)"
+                        : "var(--text-muted)",
+                    }}
+                  >
+                    {pageDisplayPrefs.showSubPages ? "On" : "Off"}
+                  </span>
+                </button>
                 {onOpenGlobalDisplay && (
                   <button
                     type="button"
@@ -1775,90 +1714,152 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             }
           />
 
-          <button
-            type="button"
-            onClick={() => {
-              if (pageDisplayPrefs.unifyWidthGlobally) {
-                handlePageDisplayPrefsChange({
-                  widthMode: effectiveFullWidth ? "reading" : "full",
-                });
-              } else {
-                setFullWidth((w) => !w);
-              }
-            }}
-            aria-pressed={effectiveFullWidth}
-            title={
-              effectiveFullWidth
-                ? "Switch to centered reading width"
-                : "Full width page (great for wide tables)"
-            }
-            aria-label={
-              effectiveFullWidth ? "Switch to centered width" : "Full width page"
-            }
-            className="hidden md:inline-flex h-7 px-2 rounded-lg border text-xs font-medium items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-            style={{
-              backgroundColor: effectiveFullWidth
-                ? "var(--accent-soft)"
-                : "var(--bg-surface)",
-              borderColor: effectiveFullWidth
-                ? "var(--accent)"
-                : "var(--border-subtle)",
-              color: effectiveFullWidth
-                ? "var(--accent)"
-                : "var(--text-secondary)",
-            }}
-          >
-            <MoveHorizontal className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">
-              {effectiveFullWidth ? "Full width" : "Width"}
-            </span>
-          </button>
-
-          {!note.archived && onDuplicateNote && (
+          {/* Compact Actions Dropdown Menu */}
+          <div ref={actionsMenuRef} className="relative">
             <button
               type="button"
-              onClick={() => {
-                flushSave();
-                onDuplicateNote(note);
+              onClick={() => setActionsMenuOpen((v) => !v)}
+              aria-haspopup="menu"
+              aria-expanded={actionsMenuOpen}
+              aria-label="Note actions"
+              title="Note actions"
+              className="h-7 w-7 flex items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+              style={{
+                backgroundColor: actionsMenuOpen
+                  ? "var(--accent-soft)"
+                  : "var(--bg-surface)",
+                borderColor: actionsMenuOpen
+                  ? "var(--accent)"
+                  : "var(--border-subtle)",
+                color: actionsMenuOpen
+                  ? "var(--accent)"
+                  : "var(--text-secondary)",
               }}
-              title="Duplicate note"
-              aria-label="Duplicate note"
-              className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
             >
-              <Copy className="w-3.5 h-3.5" />
+              <MoreHorizontal className="w-3.5 h-3.5" />
             </button>
-          )}
 
-          {!note.archived && (
-            <button
-              type="button"
-              onClick={() => {
-                flushSave();
-                onRequestArchive(note);
-              }}
-              title="Archive note"
-              aria-label="Archive note"
-              className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
-              style={{ color: "var(--text-muted)" }}
-            >
-              <Archive className="w-3.5 h-3.5" />
-            </button>
-          )}
+            {actionsMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Page actions"
+                className="absolute right-0 top-full mt-1.5 w-48 rounded-xl border p-1.5 space-y-0.5 z-50 text-xs"
+                style={{
+                  backgroundColor: "var(--bg-elevated)",
+                  borderColor: "var(--border-strong)",
+                  boxShadow: "var(--shadow-popover)",
+                }}
+              >
+                {!note.archived && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setPinned((p) => !p);
+                      setActionsMenuOpen(false);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{
+                      color: pinned ? "var(--accent)" : "var(--text-primary)",
+                    }}
+                  >
+                    <Pin className="w-3.5 h-3.5 shrink-0" />
+                    <span>{pinned ? "Unpin" : "Pin"}</span>
+                  </button>
+                )}
 
-          <button
-            type="button"
-            onClick={() => {
-              flushSave();
-              onRequestDelete(note);
-            }}
-            title="Delete note"
-            aria-label="Delete note"
-            className="h-7 w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] hover:text-[var(--danger)] cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+                {!note.archived && onRequestMoveNote && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      flushSave();
+                      onRequestMoveNote(note);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <FolderInput
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--accent)" }}
+                    />
+                    <span>Move to…</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    void handleCopyMarkdown();
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <Copy
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  />
+                  <span>Copy Markdown</span>
+                </button>
+
+                <div
+                  className="my-1 border-t"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                />
+
+                {note.archived ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      onRestoreNote(note.id);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                    <span>Restore</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActionsMenuOpen(false);
+                      flushSave();
+                      onRequestArchive(note);
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    <Archive
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: "var(--text-secondary)" }}
+                    />
+                    <span>Archive</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActionsMenuOpen(false);
+                    flushSave();
+                    onRequestDelete(note);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--danger)" }}
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Delete</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </header>
@@ -1888,14 +1889,21 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         </div>
       )}
 
-      {/* Mobile Sticky Active-Section TOC Bar */}
+      {/* Mobile Sticky Active-Section Bar (opens floating TOC sheet when enabled, else Inspector Outline) */}
       <MobileStickyTocBar
         headings={tocHeadings}
         activeHeadingId={activeHeadingId}
-        onOpen={() => setMobileTocOpen(true)}
+        onOpen={() => {
+          if (pageDisplayPrefs.desktopTocVisible) {
+            setMobileTocOpen(true);
+          } else {
+            onInspectorTabChange?.("outline");
+            onOpenMobileConnections();
+          }
+        }}
       />
 
-      {/* Main Writing Canvas + Sticky Right Floating TOC */}
+      {/* Main Writing Canvas */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
         <div
           ref={canvasScrollRef}
@@ -1906,7 +1914,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             const target = e.target as HTMLElement | null;
             if (
               target?.closest(
-                '[data-no-preview-promote="true"], span[data-wiki-link]',
+                '[data-no-preview-promote="true"], span[data-wiki-link], span[data-page-mention], div[data-sub-page-block]',
               )
             ) {
               return;
@@ -1930,17 +1938,20 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                     "--kanso-note-col-max": effectiveFullWidth
                       ? "72rem"
                       : `${displayPrefs.pageWidth}px`,
-                    "--kanso-toc-reserve": !hasDesktopTocRail
-                      ? "0px"
-                      : connOpenDesktop || tocModeDesktop === "compact"
-                        ? "44px"
-                        : "224px",
+                    "--kanso-toc-reserve":
+                      pageDisplayPrefs.desktopTocVisible &&
+                      !connOpenDesktop &&
+                      tocHeadings.length >= 3
+                        ? tocModeDesktop === "compact"
+                          ? "44px"
+                          : "240px"
+                        : "0px",
                   } as React.CSSProperties)
                 : undefined
             }
             className={
               pageDisplayPrefs.centerNoteInViewport
-                ? `kanso-note-center-grid ${hasDesktopTocRail ? "lg:gap-6" : ""}`
+                ? "kanso-note-center-grid"
                 : "flex items-start justify-center gap-6"
             }
           >
@@ -2073,11 +2084,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                   style={{ color: "var(--text-muted)" }}
                 >
                   <span>{activeNotebookObj ? activeNotebookObj.name : "Unfiled"}</span>
-                  {parentId && noteMap.get(parentId) && (
-                    <span className="truncate max-w-[140px]">
-                      · in {noteMap.get(parentId)!.title || "Untitled Note"}
-                    </span>
-                  )}
                   {syncToTimeline && (
                     <span style={{ color: "var(--accent)" }}>· Spine</span>
                   )}
@@ -2171,31 +2177,6 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                             setParentId(null);
                           }
                         }
-                      }}
-                    />
-                  </div>
-                </PropertyRow>
-
-                {/* Parent Page */}
-                <PropertyRow
-                  icon={<GitBranch className="w-3.5 h-3.5" />}
-                  label="Parent Page"
-                  alignTop
-                >
-                  <div className="-mx-1 px-1">
-                    <ParentPagePropertyPicker
-                      candidateNotes={availableParentNotes}
-                      notebooks={workspace.noteNotebooks || []}
-                      currentNotebookId={notebookId}
-                      selectedParentId={parentId}
-                      emptyLabel="Top-level page"
-                      onSelectParent={(parentNote) => {
-                        if (!parentNote) {
-                          setParentId(null);
-                          return;
-                        }
-                        setParentId(parentNote.id);
-                        setNotebookId(parentNote.notebookId ?? null);
                       }}
                     />
                   </div>
@@ -2531,7 +2512,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 flushBodySave();
               }}
               variant="borderless"
-              placeholder="Write details, type [[ to link notes, or / for blocks..."
+              placeholder="Write details, type [[ to link, @ to mention, or / for blocks..."
               minHeight={360}
               onEditorReady={setEditorInstance}
               allNotes={allActiveNotes}
@@ -2540,8 +2521,23 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 addNotePage({
                   title: linkTitle,
                   notebookId,
+                  parentId: note.id,
+                  syncToTimeline:
+                    workspace.settings.defaultNoteTimelineSync ?? false,
                 })
               }
+              onCreateSubPage={(subTitle) =>
+                addNotePage({
+                  title: subTitle,
+                  notebookId,
+                  parentId: note.id,
+                  syncToTimeline:
+                    workspace.settings.defaultNoteTimelineSync ?? false,
+                })
+              }
+              onDeleteSubPage={(subPageId) => {
+                onDeleteSubPage?.(subPageId);
+              }}
             />
           </div>
 
@@ -2862,75 +2858,103 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
             </section>
           )}
           </div>
-
-          {pageDisplayPrefs.centerNoteInViewport ? (
-            <div className="hidden lg:flex justify-end items-start lg:sticky lg:top-4 lg:self-start z-20">
-              {tocVisibleDesktop && !connOpenDesktop && (
-                <DesktopFloatingToc
-                  headings={tocHeadings}
-                  activeHeadingId={activeHeadingId}
-                  isScrolledDown={isScrolledDown}
-                  hasSubPagesSection={
-                    !note.archived && pageDisplayPrefs.showSubPages
-                  }
-                  subPagesCount={childSubPages.length}
-                  connOpenDesktop={connOpenDesktop}
-                  preferredMode={tocModeDesktop}
-                  disableAutoMargin
-                  onTogglePreferredMode={() =>
-                    handlePageDisplayPrefsChange({
-                      desktopTocMode:
-                        tocModeDesktop === "full" ? "compact" : "full",
-                    })
-                  }
-                  onJumpToHeading={handleJumpToHeading}
-                  onJumpToTop={handleJumpToTop}
-                  onJumpToSubPages={handleJumpToSubPages}
-                />
-              )}
-            </div>
-          ) : (
-            tocVisibleDesktop &&
-            !connOpenDesktop && (
+            {pageDisplayPrefs.desktopTocVisible && !connOpenDesktop && (
               <DesktopFloatingToc
                 headings={tocHeadings}
                 activeHeadingId={activeHeadingId}
                 isScrolledDown={isScrolledDown}
-                hasSubPagesSection={
-                  !note.archived && pageDisplayPrefs.showSubPages
-                }
+                hasSubPagesSection={!note.archived && pageDisplayPrefs.showSubPages}
                 subPagesCount={childSubPages.length}
                 connOpenDesktop={connOpenDesktop}
                 preferredMode={tocModeDesktop}
+                disableAutoMargin={pageDisplayPrefs.centerNoteInViewport}
                 onTogglePreferredMode={() =>
                   handlePageDisplayPrefsChange({
-                    desktopTocMode:
-                      tocModeDesktop === "full" ? "compact" : "full",
+                    desktopTocMode: tocModeDesktop === "full" ? "compact" : "full",
                   })
                 }
                 onJumpToHeading={handleJumpToHeading}
                 onJumpToTop={handleJumpToTop}
                 onJumpToSubPages={handleJumpToSubPages}
               />
-            )
-          )}
+            )}
           </div>
         </div>
       </div>
 
-      {/* Mobile Table of Contents Bottom Sheet Drawer */}
-      <MobileTocBottomSheet
-        open={mobileTocOpen}
-        headings={tocHeadings}
-        activeHeadingId={activeHeadingId}
-        isScrolledDown={isScrolledDown}
-        hasSubPagesSection={!note.archived}
-        subPagesCount={childSubPages.length}
-        onClose={() => setMobileTocOpen(false)}
-        onJumpToHeading={handleJumpToHeading}
-        onJumpToTop={handleJumpToTop}
-        onJumpToSubPages={handleJumpToSubPages}
-      />
+      {/* Collapsed Middle Breadcrumb Path Menu */}
+      {collapsedCrumbsMenu && collapsedCrumbs.length > 0 && (
+        <div
+          ref={collapsedCrumbsMenuRef}
+          role="menu"
+          aria-label="Collapsed breadcrumb path"
+          style={{
+            left: `${collapsedCrumbsMenu.x}px`,
+            top: `${collapsedCrumbsMenu.y}px`,
+            backgroundColor: "var(--bg-elevated)",
+            borderColor: "var(--border-strong)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+          className="fixed z-50 w-56 rounded-xl border p-1.5 text-xs space-y-0.5 max-h-[240px] overflow-y-auto"
+        >
+          {collapsedCrumbs.map((item) => {
+            if (item.kind === "notebook" || item.kind === "scope") {
+              const nb = item.notebook;
+              const label = nb ? nb.name : "All Notes";
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    setCollapsedCrumbsMenu(null);
+                    if (debounceTimerRef.current) {
+                      window.clearTimeout(debounceTimerRef.current);
+                    }
+                    flushSave();
+                    onJumpToBrowserScope(
+                      nb
+                        ? { kind: "notebook", notebookId: nb.id }
+                        : { kind: "all" },
+                      { newTab: e.ctrlKey || e.metaKey },
+                    );
+                  }}
+                  className="w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <DynamicIcon
+                    name={nb ? resolveNotebookIconName(nb.icon) : "BookOpen"}
+                    className="w-3.5 h-3.5 shrink-0 opacity-80"
+                  />
+                  <span className="truncate font-medium">{label}</span>
+                </button>
+              );
+            }
+            const ancLabel = item.anc.title || "Untitled Note";
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  setCollapsedCrumbsMenu(null);
+                  handleNavigateToNote(item.anc.id, undefined, {
+                    newTab: e.ctrlKey || e.metaKey,
+                  });
+                }}
+                className="w-full px-2 py-1.5 rounded-lg text-left flex items-center gap-2 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <NotePageIcon
+                  icon={item.anc.icon}
+                  className="w-3.5 h-3.5 shrink-0 opacity-85"
+                />
+                <span className="truncate font-medium">{ancLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Interactive Breadcrumb Sibling / Sub-page Jump Menu */}
       {breadcrumbMenu && (
@@ -3019,52 +3043,86 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
         </div>
       )}
     </div>
-    {!isSecondaryPane && (
-      <NotesReaderInspector
-        isOpenDesktop={connOpenDesktop}
-        isOpenMobile={connOpenMobile}
-        activeTab={inspectorTab}
-        onTabChange={(tab) => onInspectorTabChange?.(tab)}
-        onCloseDesktop={() =>
-          onCloseDesktopConnections
-            ? onCloseDesktopConnections()
-            : onToggleDesktopConnections()
+    <NotesReaderInspector
+      isOpenDesktop={connOpenDesktop}
+      isOpenMobile={connOpenMobile}
+      activeTab={inspectorTab}
+      onTabChange={(tab) => onInspectorTabChange?.(tab)}
+      onCloseDesktop={() =>
+        onCloseDesktopConnections
+          ? onCloseDesktopConnections()
+          : onToggleDesktopConnections()
+      }
+      onCloseMobile={() => onCloseMobileConnections?.()}
+      headings={tocHeadings}
+      activeHeadingId={activeHeadingId}
+      isScrolledDown={isScrolledDown}
+      hasSubPagesSection={!note.archived && pageDisplayPrefs.showSubPages}
+      subPagesCount={childSubPages.length}
+      onJumpToHeading={handleJumpToHeading}
+      onJumpToTop={handleJumpToTop}
+      onJumpToSubPages={handleJumpToSubPages}
+      childSubPages={childSubPages}
+      onCreateSubPage={(subTitle) => {
+        addNotePage({
+          title: subTitle,
+          notebookId,
+          parentId: note.id,
+          syncToTimeline: workspace.settings.defaultNoteTimelineSync ?? false,
+        });
+        pushToast(`Created "${subTitle}"`, "success");
+      }}
+      onNestExistingSubPage={(childId) => {
+        if (onNestSubPage) {
+          onNestSubPage(childId, note.id);
+        } else {
+          updateEntry(childId, { parentId: note.id, notebookId });
         }
-        onCloseMobile={() => onCloseMobileConnections?.()}
-        headings={tocHeadings}
-        activeHeadingId={activeHeadingId}
-        isScrolledDown={isScrolledDown}
-        hasSubPagesSection={!note.archived && pageDisplayPrefs.showSubPages}
-        subPagesCount={childSubPages.length}
-        onJumpToHeading={handleJumpToHeading}
-        onJumpToTop={handleJumpToTop}
-        onJumpToSubPages={handleJumpToSubPages}
-        activeNote={note}
-        onRequestMoveNote={onRequestMoveNote}
-        allNotes={allActiveNotes}
-        notebooks={workspace.noteNotebooks || []}
-        focusedNoteId={focusedNoteId ?? note.id}
-        connMode={connMode}
-        onConnModeChange={(m) => onConnModeChange?.(m)}
-        onFocusNote={(nid) => onFocusNote?.(nid)}
-        onOpenNote={(nid, opts) => onOpenNoteTab(nid, opts)}
-        onUpdateNoteContent={(nid, nextHtml, targetTitle) => {
-          if (onUpdateNoteContentById) {
-            onUpdateNoteContentById(nid, nextHtml, targetTitle);
-          } else {
-            updateEntry(nid, { content: nextHtml });
-            pushToast(`Linked "${targetTitle}"`, "success");
-          }
-        }}
-        aiChats={aiChats}
-        onToggleAiChatLink={onToggleAiChatLink}
-        onJumpToAiChat={onJumpToAiChat}
-        entryBodyMap={entryBodyMap}
-        listItemBodyMap={listItemBodyMap}
-        contactBodyMap={contactBodyMap}
-        onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
-      />
-    )}
+      }}
+      onUnnestSubPage={(childId) => {
+        if (onUnnestSubPage) {
+          onUnnestSubPage(childId);
+        } else {
+          updateEntry(childId, { parentId: null });
+        }
+      }}
+      activeNote={note}
+      onRequestMoveNote={onRequestMoveNote}
+      allNotes={allActiveNotes}
+      notebooks={workspace.noteNotebooks || []}
+      focusedNoteId={focusedNoteId ?? note.id}
+      connMode={connMode}
+      onConnModeChange={(m) => onConnModeChange?.(m)}
+      onFocusNote={(nid) => onFocusNote?.(nid)}
+      onOpenNote={(nid, opts) => onOpenNoteTab(nid, opts)}
+      onUpdateNoteContent={(nid, nextHtml, targetTitle) => {
+        if (onUpdateNoteContentById) {
+          onUpdateNoteContentById(nid, nextHtml, targetTitle);
+        } else {
+          updateEntry(nid, { content: nextHtml });
+          pushToast(`Linked "${targetTitle}"`, "success");
+        }
+      }}
+      aiChats={aiChats}
+      onToggleAiChatLink={onToggleAiChatLink}
+      onJumpToAiChat={onJumpToAiChat}
+      entryBodyMap={entryBodyMap}
+      listItemBodyMap={listItemBodyMap}
+      contactBodyMap={contactBodyMap}
+      onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
+    />
+    <MobileTocBottomSheet
+      open={pageDisplayPrefs.desktopTocVisible && mobileTocOpen}
+      headings={tocHeadings}
+      activeHeadingId={activeHeadingId}
+      isScrolledDown={isScrolledDown}
+      hasSubPagesSection={!note.archived && pageDisplayPrefs.showSubPages}
+      subPagesCount={childSubPages.length}
+      onClose={() => setMobileTocOpen(false)}
+      onJumpToHeading={handleJumpToHeading}
+      onJumpToTop={handleJumpToTop}
+      onJumpToSubPages={handleJumpToSubPages}
+    />
     </div>
   );
 };

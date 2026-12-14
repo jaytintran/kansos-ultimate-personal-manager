@@ -34,6 +34,8 @@ import {
   isLocalNoteImageUri,
   noteImageDb,
 } from '../../lib/db';
+import type { Entry } from '../../types';
+import { NotePageIcon } from '../IconLibrary';
 
 // ============================================================================
 // 1. Callout Block (Tone + Icon Selector, Hairline Kanso Styling)
@@ -926,14 +928,12 @@ export const BookmarkNode = Node.create({
 
 const WikiLinkNodeView: React.FC<NodeViewProps> = ({ node, extension }) => {
   const noteId = (node.attrs.noteId as string) || '';
-  const title = (node.attrs.title as string) || 'Untitled';
-  const storage = extension.storage as {
-    onNavigate?: (
-      targetId: string,
-      title: string,
-      options?: { newTab?: boolean },
-    ) => void;
-  };
+  const storedTitle = (node.attrs.title as string) || 'Untitled';
+  const storage = extension.storage as WikiLinkStorage;
+  const liveNote = noteId
+    ? storage.allNotes?.find((n) => n.id === noteId)
+    : undefined;
+  const title = liveNote?.title?.trim() || storedTitle;
 
   return (
     <NodeViewWrapper as="span" className="inline align-baseline">
@@ -954,7 +954,11 @@ const WikiLinkNodeView: React.FC<NodeViewProps> = ({ node, extension }) => {
         }}
         title={`Open note: ${title} · Ctrl+Click for new tab`}
       >
-        <FileText className="w-3 h-3 shrink-0" />
+        {liveNote?.icon ? (
+          <NotePageIcon icon={liveNote.icon} className="w-3 h-3 shrink-0" />
+        ) : (
+          <FileText className="w-3 h-3 shrink-0" />
+        )}
         <span>{title}</span>
       </button>
     </NodeViewWrapper>
@@ -962,6 +966,7 @@ const WikiLinkNodeView: React.FC<NodeViewProps> = ({ node, extension }) => {
 };
 
 export interface WikiLinkStorage {
+  allNotes?: Entry[];
   onNavigate?: (
     targetId: string,
     title: string,
@@ -978,6 +983,7 @@ export const WikiLinkNode = Node.create<Record<string, never>, WikiLinkStorage>(
 
   addStorage() {
     return {
+      allNotes: undefined,
       onNavigate: undefined,
     };
   },
@@ -1267,6 +1273,268 @@ export const ColumnsNode = Node.create({
 
   addNodeView() {
     return ReactNodeViewRenderer(ColumnsNodeView);
+  },
+});
+
+// ============================================================================
+// 8. Decorative @PageMention Inline Node (Clickable, No Backlink / Graph Edge)
+// ============================================================================
+
+const PageMentionNodeView: React.FC<NodeViewProps> = ({ node, extension }) => {
+  const noteId = (node.attrs.noteId as string) || '';
+  const storedTitle = (node.attrs.title as string) || 'Untitled Note';
+  const storage = extension.storage as WikiLinkStorage;
+  const liveNote = noteId
+    ? storage.allNotes?.find((n) => n.id === noteId)
+    : undefined;
+  const title = liveNote?.title?.trim() || storedTitle;
+
+  return (
+    <NodeViewWrapper as="span" className="inline align-baseline">
+      <button
+        type="button"
+        contentEditable={false}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          storage.onNavigate?.(noteId, title, {
+            newTab: e.ctrlKey || e.metaKey,
+          });
+        }}
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md border text-[0.9em] font-medium transition-colors align-baseline hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+        style={{
+          backgroundColor: 'var(--bg-surface-subtle)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-secondary)',
+        }}
+        title={`Mention: ${title} · Click to open (no link created)`}
+      >
+        <span style={{ color: 'var(--text-muted)' }}>@</span>
+        {liveNote?.icon ? (
+          <NotePageIcon icon={liveNote.icon} className="w-3 h-3 shrink-0 opacity-85" />
+        ) : null}
+        <span>{title}</span>
+      </button>
+    </NodeViewWrapper>
+  );
+};
+
+export const PageMentionNode = Node.create<Record<string, never>, WikiLinkStorage>({
+  name: 'pageMention',
+  inline: true,
+  group: 'inline',
+  atom: true,
+  selectable: true,
+
+  addStorage() {
+    return {
+      allNotes: undefined,
+      onNavigate: undefined,
+    };
+  },
+
+  addAttributes() {
+    return {
+      noteId: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-note-id') || '',
+        renderHTML: (attrs) => ({ 'data-note-id': attrs.noteId || '' }),
+      },
+      title: {
+        default: 'Untitled Note',
+        parseHTML: (el) =>
+          el.getAttribute('data-note-title') ||
+          (el.textContent || '').replace(/^@/, '').trim() ||
+          'Untitled Note',
+        renderHTML: (attrs) => ({
+          'data-note-title': attrs.title || 'Untitled Note',
+        }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'span[data-page-mention]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    const label = HTMLAttributes['data-note-title'] || 'Untitled Note';
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, { 'data-page-mention': '' }),
+      `@${label}`,
+    ];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(PageMentionNodeView);
+  },
+});
+
+// ============================================================================
+// 9. Embedded /page Full-Width Sub-page Block
+// ============================================================================
+
+const SubPageBlockNodeView: React.FC<NodeViewProps> = ({
+  node,
+  extension,
+  editor,
+  deleteNode,
+}) => {
+  const noteId = (node.attrs.noteId as string) || '';
+  const storedTitle = (node.attrs.title as string) || 'Untitled Note';
+  const storedIcon = (node.attrs.icon as string) || '';
+  const storage = extension.storage as WikiLinkStorage;
+  const liveNote = noteId
+    ? storage.allNotes?.find((n) => n.id === noteId)
+    : undefined;
+  const title = liveNote?.title?.trim() || storedTitle;
+  const icon = liveNote?.icon ?? storedIcon;
+
+  return (
+    <NodeViewWrapper
+      data-sub-page-block=""
+      data-note-id={noteId}
+      data-note-title={title}
+      data-note-icon={icon}
+      className="my-1.5 group/subpage"
+      contentEditable={false}
+    >
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          storage.onNavigate?.(noteId, title, {
+            newTab: e.ctrlKey || e.metaKey,
+          });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            storage.onNavigate?.(noteId, title, {
+              newTab: e.ctrlKey || e.metaKey,
+            });
+          }
+        }}
+        title={`Open sub-page: ${title} · Ctrl+Click for new tab`}
+        className="w-full rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer select-none"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <span
+            className="w-7 h-7 rounded-lg border flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: 'var(--bg-surface-subtle)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--accent)',
+            }}
+          >
+            {icon ? (
+              <NotePageIcon icon={icon} className="w-3.5 h-3.5" />
+            ) : (
+              <FileText className="w-3.5 h-3.5" />
+            )}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div
+              className="text-sm font-medium truncate"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {title}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span
+            className="text-[10.5px] font-medium px-1.5 py-0.5 rounded-md hidden sm:inline-block"
+            style={{
+              backgroundColor: 'var(--bg-surface-subtle)',
+              color: 'var(--text-muted)',
+            }}
+          >
+            Sub-page
+          </span>
+          <ChevronRight
+            className="w-3.5 h-3.5 opacity-60 group-hover/subpage:opacity-100 transition-opacity"
+            style={{ color: 'var(--text-muted)' }}
+          />
+          {editor.isEditable && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                deleteNode();
+              }}
+              title="Delete sub-page block & sub-page"
+              aria-label={`Delete sub-page ${title}`}
+              className="h-7 w-7 rounded-lg flex items-center justify-center opacity-0 group-hover/subpage:opacity-100 focus:opacity-100 hover:bg-[var(--bg-surface)] transition-all cursor-pointer"
+              style={{ color: 'var(--danger)' }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </NodeViewWrapper>
+  );
+};
+
+export const SubPageBlockNode = Node.create<Record<string, never>, WikiLinkStorage>({
+  name: 'subPageBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: true,
+
+  addStorage() {
+    return {
+      allNotes: undefined,
+      onNavigate: undefined,
+    };
+  },
+
+  addAttributes() {
+    return {
+      noteId: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-note-id') || '',
+        renderHTML: (attrs) => ({ 'data-note-id': attrs.noteId || '' }),
+      },
+      title: {
+        default: 'Untitled Note',
+        parseHTML: (el) =>
+          el.getAttribute('data-note-title') || 'Untitled Note',
+        renderHTML: (attrs) => ({
+          'data-note-title': attrs.title || 'Untitled Note',
+        }),
+      },
+      icon: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-note-icon') || '',
+        renderHTML: (attrs) => ({
+          'data-note-icon': attrs.icon || '',
+        }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-sub-page-block]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-sub-page-block': '' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(SubPageBlockNodeView);
   },
 });
 

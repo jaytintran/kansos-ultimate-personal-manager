@@ -1875,6 +1875,40 @@ div[data-type="column"]:focus-within,
   text-decoration-color: var(--accent);
 }
 
+.kanso-rich-content span[data-page-mention] {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.35rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-subtle);
+  color: var(--text-secondary);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kanso-rich-content span[data-page-mention]:hover {
+  background-color: var(--bg-surface-hover);
+}
+
+.kanso-rich-content .kanso-rich-subpage-block {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.35rem 0;
+  padding: 0.45rem 0.7rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kanso-rich-content .kanso-rich-subpage-block:hover {
+  background-color: var(--bg-surface-hover);
+}
+
 .kanso-rich-content blockquote {
   margin: 0.55rem 0;
   padding: 0.55rem 0.85rem 0.55rem 0.9rem;
@@ -2572,7 +2606,7 @@ mark[data-annotation-id].kanso-mark-active {
   margin-bottom: var(--kanso-reader-para-gap, 0.65rem);
 }
 
-.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div, strong, em, u, s, td, th):not([data-wiki-link]):not(.kanso-note-link):not(.kanso-web-link):not(.kanso-search-hit):not(h1 *):not(h2 *):not(h3 *):not(h4 *):not(code):not(pre):not(code *):not(pre *) {
+.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div, strong, em, u, s, td, th):not([data-wiki-link]):not([data-page-mention]):not([data-sub-page-block]):not([data-sub-page-block] *):not(.kanso-note-link):not(.kanso-web-link):not(.kanso-search-hit):not(h1 *):not(h2 *):not(h3 *):not(h4 *):not(code):not(pre):not(code *):not(pre *) {
   font-family: inherit !important;
   line-height: inherit !important;
   letter-spacing: inherit !important;
@@ -2583,7 +2617,7 @@ mark[data-annotation-id].kanso-mark-active {
   letter-spacing: inherit !important;
 }
 
-.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div, strong, em, u, s):not([data-wiki-link]):not(.kanso-note-link):not(.kanso-web-link):not(.kanso-search-hit):not(h1 *):not(h2 *):not(h3 *):not(code):not(code *) {
+.kanso-note-editor-surface[data-unify-content="true"] .kanso-notion-editor .ProseMirror :is(p, span, li, div, strong, em, u, s):not([data-wiki-link]):not([data-page-mention]):not([data-sub-page-block]):not([data-sub-page-block] *):not(.kanso-note-link):not(.kanso-web-link):not(.kanso-search-hit):not(h1 *):not(h2 *):not(h3 *):not(code):not(code *) {
   font-size: inherit !important;
 }
 

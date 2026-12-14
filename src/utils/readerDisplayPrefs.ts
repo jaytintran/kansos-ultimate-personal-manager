@@ -388,7 +388,7 @@ export const DEFAULT_NOTES_PAGE_DISPLAY_PREFS: NotesPageDisplayPrefs = {
   showPageIcon: true,
   titleSize: "standard",
   propertiesMode: "remember",
-  showSubPages: true,
+  showSubPages: false,
   showBacklinks: true,
   desktopTocVisible: true,
   desktopTocMode: "full",

@@ -19,6 +19,10 @@ export function stripHtmlToText(html: string): string {
     .replace(
       /<div[^>]*data-type=["']image-embed["'][^>]*data-caption=["']([^"']*)["'][^>]*>/gi,
       " $1 ",
+    )
+    .replace(
+      /<div[^>]*data-sub-page-block[^>]*data-note-title=["']([^"']*)["'][^>]*>/gi,
+      " $1 ",
     );
   return withBlockAttrs
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ")
@@ -41,7 +45,7 @@ export function isEmptyRichHtml(html: string | undefined | null): boolean {
   if (
     /<(img|table|hr|pre|blockquote)\b/i.test(trimmed) ||
     /data-type=["'](image-embed|bookmark|callout|toggle|columns)["']/i.test(trimmed) ||
-    /data-wiki-link/i.test(trimmed)
+    /data-(wiki-link|page-mention|sub-page-block)/i.test(trimmed)
   ) {
     return false;
   }
@@ -54,7 +58,7 @@ export function ensureRichHtml(raw: string | undefined | null): string {
   if (!trimmed) return "";
   if (
     /<(p|div|h[1-6]|ul|ol|li|blockquote|pre|table|hr|br)\b/i.test(trimmed) ||
-    /data-(wiki-link|type)=/i.test(trimmed)
+    /data-(wiki-link|page-mention|sub-page-block|type)=/i.test(trimmed)
   ) {
     return raw;
   }
@@ -291,6 +295,18 @@ function serializeNodeToMarkdown(node: globalThis.Node): string {
       el.getAttribute("data-note-title") ||
       (el.textContent || "").replace(/^\[\[|\]\]$/g, "").trim();
     return `[[${title}]]`;
+  }
+
+  if (el.hasAttribute("data-page-mention")) {
+    const title =
+      el.getAttribute("data-note-title") ||
+      (el.textContent || "").replace(/^@/, "").trim();
+    return `@${title}`;
+  }
+
+  if (el.hasAttribute("data-sub-page-block")) {
+    const title = el.getAttribute("data-note-title") || "Untitled Note";
+    return `- 📄 ${title}\n\n`;
   }
 
   if (el.getAttribute("data-type") === "callout") {

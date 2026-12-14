@@ -86,7 +86,6 @@ import {
   type EmptyPickerQuickAction,
   type EmptyPickerRecentCard,
 } from "../components/workspace/EmptyTabsPickerPage";
-import type { SplitPickerCandidate } from "../components/workspace/SplitPanePicker";
 import {
   canTabGoBack,
   canTabGoForward,
@@ -608,7 +607,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [mobileTreeDrawerOpen, setMobileTreeDrawerOpen] = useState(false);
   const [mobileRootPickerOpen, setMobileRootPickerOpen] = useState(false);
   const [newTabHubOpen, setNewTabHubOpen] = useState(false);
-  const [splitNoteId, setSplitNoteId] = useState<string | null>(null);
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(() => {
     const initTab =
       initialTabState.tabs.find((t) => t.id === initialTabState.activeTabId) ??
@@ -849,8 +847,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
   });
   const [inspectorTab, setInspectorTab] = useState<NotesInspectorTab>(() => {
     try {
-      return localStorage.getItem(INSPECTOR_TAB_KEY) === "connections"
-        ? "connections"
+      const saved = localStorage.getItem(INSPECTOR_TAB_KEY);
+      return saved === "connections" || saved === "subpages" || saved === "outline"
+        ? saved
         : "outline";
     } catch {
       return "outline";
@@ -903,7 +902,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [draggingNoteId, setDraggingNoteId] = useState<string | null>(null);
   const [noteDropTarget, setNoteDropTarget] = useState<{
     noteId: string;
-    position: "before" | "after";
+    position: "before" | "after" | "nest";
   } | null>(null);
   const [noteFileDropTargetId, setNoteFileDropTargetId] = useState<
     string | null
@@ -1246,15 +1245,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     [activeDest, anyNoteById],
   );
 
-  useEffect(() => {
-    if (
-      splitNoteId &&
-      (!anyNoteById.has(splitNoteId) || splitNoteId === activeTabNote?.id)
-    ) {
-      setSplitNoteId(null);
-    }
-  }, [splitNoteId, anyNoteById, activeTabNote?.id]);
-
   // Keep focused note in sync with active canvas note tab (for connection map)
   useEffect(() => {
     if (activeTabNote) {
@@ -1287,14 +1277,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [tabs]);
 
   const openTabIds = useMemo(() => Array.from(openNoteIdsSet), [openNoteIdsSet]);
-
-  const splitTabNote = useMemo(
-    () =>
-      splitNoteId && activeTabNote && splitNoteId !== activeTabNote.id
-        ? anyNoteById.get(splitNoteId) ?? null
-        : null,
-    [splitNoteId, activeTabNote, anyNoteById],
-  );
 
   // Strict canvas-only active markers for left sidebar & mobile drawer
   const hasOpenTabs = tabs.length > 0;
@@ -1558,7 +1540,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const isCustomSort = sortBy === "custom";
   const hasActiveSearchOrTag = Boolean(search.trim()) || selectedTag !== "all";
   const backlinkCachesActive = Boolean(
-    activeTabNote || splitTabNote || connOpenDesktop || mobileConnOpen,
+    activeTabNote || connOpenDesktop || mobileConnOpen,
   );
   const noteBodiesMap = useNoteBodiesSearchCache(
     Boolean(search.trim()) || backlinkCachesActive,
@@ -1879,10 +1861,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
       destination: NotesDestination,
       options?: { newTab?: boolean; activate?: boolean },
     ) => {
-      if (destination.kind === "scope") {
-        setSplitNoteId((prev) => (options?.newTab && !(options?.activate ?? true) ? prev : null));
-      }
-
       const currTabs = tabsRef.current;
       const currActiveId = activeTabIdRef.current;
 
@@ -1896,7 +1874,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
           if (destination.kind === "note") {
             setFocusedNoteId(destination.noteId);
           } else {
-            setSplitNoteId(null);
             setFocusedRowIndex(-1);
           }
         }
@@ -1911,7 +1888,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
         if (destination.kind === "note") {
           setFocusedNoteId(destination.noteId);
         } else {
-          setSplitNoteId(null);
           setFocusedRowIndex(-1);
         }
         return;
@@ -1934,7 +1910,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (destination.kind === "note") {
         setFocusedNoteId(destination.noteId);
       } else {
-        setSplitNoteId(null);
         setFocusedRowIndex(-1);
       }
     },
@@ -2030,7 +2005,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
       setSearchHighlightRequest((prev) =>
         prev && prev.noteId === closingDest.noteId ? null : prev,
       );
-      setSplitNoteId((prev) => (prev === closingDest.noteId ? null : prev));
     }
     setTabs((prev) => {
       const idx = prev.findIndex((t) => t.id === tabId);
@@ -2042,22 +2016,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (activeTabIdRef.current === tabId) {
         const fallback = next[idx] ?? next[idx - 1] ?? null;
         setActiveTabId(fallback?.id ?? null);
-        if (!fallback) {
-          setSplitNoteId(null);
-        }
       }
       return next;
     });
   }, []);
 
   const handleCloseOtherTabs = useCallback((keepTabId: string) => {
-    setSplitNoteId(null);
     setTabs((prev) => prev.filter((t) => t.id === keepTabId));
     setActiveTabId(keepTabId);
   }, []);
 
   const handleCloseAllTabs = useCallback(() => {
-    setSplitNoteId(null);
     setMobileRootPickerOpen(false);
     setTabs([]);
     setActiveTabId(null);
@@ -2080,60 +2049,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
     });
   }, []);
-
-  const handleSelectSplitNote = useCallback(
-    (targetNoteId: string) => {
-      if (!anyNoteById.has(targetNoteId)) return;
-      if (activeTabNote?.id === targetNoteId) {
-        pushToast("Pick a different note for the right split pane", "neutral");
-        return;
-      }
-      setSplitNoteId(targetNoteId);
-    },
-    [anyNoteById, activeTabNote?.id, pushToast],
-  );
-
-  const handleToggleSplitTab = useCallback(
-    (tabId: string) => {
-      const targetTab = tabsRef.current.find((t) => t.id === tabId);
-      const dest = getActiveDestination(targetTab);
-      if (!dest || dest.kind !== "note") {
-        pushToast("Select a note tab to compare side by side", "neutral");
-        return;
-      }
-      if (splitNoteId === dest.noteId) {
-        setSplitNoteId(null);
-        return;
-      }
-      if (!activeTabNote) {
-        setTabs((prev) => prev);
-        setActiveTabId(tabId);
-        setSplitNoteId(null);
-        return;
-      }
-      if (dest.noteId === activeTabNote.id) {
-        setSplitNoteId(null);
-        return;
-      }
-      setSplitNoteId(dest.noteId);
-    },
-    [splitNoteId, activeTabNote, pushToast],
-  );
-
-  const handleToggleSplitNote = useCallback(
-    (noteId: string) => {
-      if (splitNoteId === noteId) {
-        setSplitNoteId(null);
-        return;
-      }
-      if (activeTabNote && activeTabNote.id !== noteId) {
-        setSplitNoteId(noteId);
-        return;
-      }
-      handleOpenNoteById(noteId, { newTab: false });
-    },
-    [splitNoteId, activeTabNote, handleOpenNoteById],
-  );
 
   const canGoBack = canTabGoBack(activeTab);
   const canGoForward = canTabGoForward(activeTab);
@@ -2587,7 +2502,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       clientY: number,
       activeNoteId: string,
     ): {
-      noteTarget: { noteId: string; position: "before" | "after" } | null;
+      noteTarget: { noteId: string; position: "before" | "after" | "nest" } | null;
       notebookTargetId: string | null;
     } => {
       for (const [tabId, el] of notebookTabRefs.current.entries()) {
@@ -2603,6 +2518,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
       }
 
       const singleCol = isSingleColumnGrid();
+      const selectedSet = selectedNoteIdsRef.current;
+      const dragIds =
+        selectedSet.has(activeNoteId) && selectedSet.size > 1
+          ? Array.from(selectedSet)
+          : [activeNoteId];
+
       for (const note of filteredNotes) {
         if (note.id === activeNoteId) continue;
         const el = noteElRefs.current.get(note.id);
@@ -2614,13 +2535,21 @@ export const NotesView: React.FC<NotesViewProps> = ({
           clientY >= rect.top &&
           clientY <= rect.bottom
         ) {
-          const position: "before" | "after" = singleCol
-            ? clientY < rect.top + rect.height / 2
-              ? "before"
-              : "after"
-            : clientX < rect.left + rect.width / 2
-              ? "before"
-              : "after";
+          const canNest =
+            !note.archived &&
+            dragIds.every(
+              (id) =>
+                id !== note.id && !wouldCreateParentCycle(id, note.id, allNotes),
+            );
+          const ratio = singleCol
+            ? (clientY - rect.top) / Math.max(rect.height, 1)
+            : (clientX - rect.left) / Math.max(rect.width, 1);
+          const position: "before" | "after" | "nest" =
+            canNest && ratio >= 0.28 && ratio <= 0.72
+              ? "nest"
+              : ratio < 0.5
+                ? "before"
+                : "after";
           return {
             noteTarget: { noteId: note.id, position },
             notebookTargetId: null,
@@ -2629,7 +2558,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       }
       return { noteTarget: null, notebookTargetId: null };
     },
-    [filteredNotes, isSingleColumnGrid],
+    [filteredNotes, isSingleColumnGrid, allNotes],
   );
 
   const activeNotebook =
@@ -3333,6 +3262,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [allNotes, archivedNotes, bookById, listItemById, listById]);
 
   // Stable refs for memoized NoteGridCard & NoteListRow callbacks
+  const allNotesRef = useRef(allNotes);
+  allNotesRef.current = allNotes;
   const anyNoteByIdRef = useRef(anyNoteById);
   anyNoteByIdRef.current = anyNoteById;
   const selectionModeRef = useRef(selectionMode);
@@ -3343,6 +3274,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   isSingleColumnGridRef.current = isSingleColumnGrid;
   const handleReorderNotesRef = useRef(handleReorderNotes);
   handleReorderNotesRef.current = handleReorderNotes;
+  const handleNestNoteUnderParentRef = useRef(handleNestNoteUnderParent);
+  handleNestNoteUnderParentRef.current = handleNestNoteUnderParent;
   const handleOpenNoteByIdRef = useRef(handleOpenNoteById);
   handleOpenNoteByIdRef.current = handleOpenNoteById;
   const handleSelectScopeRef = useRef(handleSelectScope);
@@ -3351,6 +3284,35 @@ export const NotesView: React.FC<NotesViewProps> = ({
   handleMoveNoteToNotebookRef.current = handleMoveNoteToNotebook;
   const resolveTouchDropRef = useRef(resolveTouchDrop);
   resolveTouchDropRef.current = resolveTouchDrop;
+
+  const computeDropPositionForTarget = useCallback(
+    (
+      targetNoteId: string,
+      dragIds: string[],
+      rect: DOMRect,
+      clientX: number,
+      clientY: number,
+      verticalAxis: boolean,
+    ): "before" | "after" | "nest" => {
+      const targetNote = anyNoteByIdRef.current.get(targetNoteId);
+      const canNest =
+        Boolean(targetNote && !targetNote.archived) &&
+        dragIds.length > 0 &&
+        dragIds.every(
+          (id) =>
+            id !== targetNoteId &&
+            !wouldCreateParentCycle(id, targetNoteId, allNotesRef.current),
+        );
+      const ratio = verticalAxis
+        ? (clientY - rect.top) / Math.max(rect.height, 1)
+        : (clientX - rect.left) / Math.max(rect.width, 1);
+      if (canNest && ratio >= 0.28 && ratio <= 0.72) {
+        return "nest";
+      }
+      return ratio < 0.5 ? "before" : "after";
+    },
+    [],
+  );
 
   const gripTouchDragRef = useRef<{
     noteId: string;
@@ -3400,42 +3362,59 @@ export const NotesView: React.FC<NotesViewProps> = ({
     (noteId: string, e: React.DragEvent<HTMLElement>) => {
       const draggedId = activeDragNoteIdRef.current;
       if (!draggedId || draggedId === noteId) return;
+      const dragIds =
+        activeDragNoteIdsRef.current.length > 0
+          ? activeDragNoteIdsRef.current
+          : [draggedId];
+      if (dragIds.includes(noteId)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
       const rect = e.currentTarget.getBoundingClientRect();
       const singleCol = isSingleColumnGridRef.current();
-      const position: "before" | "after" = singleCol
-        ? e.clientY < rect.top + rect.height / 2
-          ? "before"
-          : "after"
-        : e.clientX < rect.left + rect.width / 2
-          ? "before"
-          : "after";
+      const position = computeDropPositionForTarget(
+        noteId,
+        dragIds,
+        rect,
+        e.clientX,
+        e.clientY,
+        singleCol,
+      );
       setNoteDropTarget((prev) =>
         prev?.noteId === noteId && prev.position === position
           ? prev
           : { noteId, position },
       );
     },
-    [],
+    [computeDropPositionForTarget],
   );
 
   const handleListRowDragOver = useCallback(
     (noteId: string, e: React.DragEvent<HTMLDivElement>) => {
       const draggedId = activeDragNoteIdRef.current;
       if (!draggedId || draggedId === noteId) return;
+      const dragIds =
+        activeDragNoteIdsRef.current.length > 0
+          ? activeDragNoteIdsRef.current
+          : [draggedId];
+      if (dragIds.includes(noteId)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
       const rect = e.currentTarget.getBoundingClientRect();
-      const position: "before" | "after" =
-        e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+      const position = computeDropPositionForTarget(
+        noteId,
+        dragIds,
+        rect,
+        e.clientX,
+        e.clientY,
+        true,
+      );
       setNoteDropTarget((prev) =>
         prev?.noteId === noteId && prev.position === position
           ? prev
           : { noteId, position },
       );
     },
-    [],
+    [computeDropPositionForTarget],
   );
 
   const handleItemDragLeave = useCallback(
@@ -3456,19 +3435,43 @@ export const NotesView: React.FC<NotesViewProps> = ({
         clearAllDragStates();
         return;
       }
+      let dragIds = activeDragNoteIdsRef.current;
+      if (dragIds.length === 0) {
+        const rawMulti = e.dataTransfer.getData("application/x-kanso-note-ids");
+        if (rawMulti) {
+          try {
+            const parsed = JSON.parse(rawMulti);
+            if (Array.isArray(parsed)) {
+              dragIds = parsed.filter((id): id is string => typeof id === "string");
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (dragIds.length === 0) dragIds = [draggedId];
+      }
+      if (dragIds.includes(noteId)) {
+        clearAllDragStates();
+        return;
+      }
       const rect = e.currentTarget.getBoundingClientRect();
       const singleCol = isSingleColumnGridRef.current();
-      const position: "before" | "after" = singleCol
-        ? e.clientY < rect.top + rect.height / 2
-          ? "before"
-          : "after"
-        : e.clientX < rect.left + rect.width / 2
-          ? "before"
-          : "after";
-      handleReorderNotesRef.current(draggedId, noteId, position);
+      const position = computeDropPositionForTarget(
+        noteId,
+        dragIds,
+        rect,
+        e.clientX,
+        e.clientY,
+        singleCol,
+      );
+      if (position === "nest") {
+        handleNestNoteUnderParentRef.current(dragIds, noteId);
+      } else {
+        handleReorderNotesRef.current(draggedId, noteId, position);
+      }
       clearAllDragStates();
     },
-    [clearAllDragStates],
+    [clearAllDragStates, computeDropPositionForTarget],
   );
 
   const handleListRowDrop = useCallback(
@@ -3480,13 +3483,42 @@ export const NotesView: React.FC<NotesViewProps> = ({
         clearAllDragStates();
         return;
       }
+      let dragIds = activeDragNoteIdsRef.current;
+      if (dragIds.length === 0) {
+        const rawMulti = e.dataTransfer.getData("application/x-kanso-note-ids");
+        if (rawMulti) {
+          try {
+            const parsed = JSON.parse(rawMulti);
+            if (Array.isArray(parsed)) {
+              dragIds = parsed.filter((id): id is string => typeof id === "string");
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (dragIds.length === 0) dragIds = [draggedId];
+      }
+      if (dragIds.includes(noteId)) {
+        clearAllDragStates();
+        return;
+      }
       const rect = e.currentTarget.getBoundingClientRect();
-      const position: "before" | "after" =
-        e.clientY < rect.top + rect.height / 2 ? "before" : "after";
-      handleReorderNotesRef.current(draggedId, noteId, position);
+      const position = computeDropPositionForTarget(
+        noteId,
+        dragIds,
+        rect,
+        e.clientX,
+        e.clientY,
+        true,
+      );
+      if (position === "nest") {
+        handleNestNoteUnderParentRef.current(dragIds, noteId);
+      } else {
+        handleReorderNotesRef.current(draggedId, noteId, position);
+      }
       clearAllDragStates();
     },
-    [clearAllDragStates],
+    [clearAllDragStates, computeDropPositionForTarget],
   );
 
   const handleItemClick = useCallback(
@@ -3650,11 +3682,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
             { clearParent: true },
           );
         } else if (resolved.noteTarget) {
-          handleReorderNotesRef.current(
-            noteId,
-            resolved.noteTarget.noteId,
-            resolved.noteTarget.position,
-          );
+          if (resolved.noteTarget.position === "nest") {
+            const selectedSet = selectedNoteIdsRef.current;
+            const targetNotes =
+              selectedSet.has(noteId) && selectedSet.size > 1
+                ? Array.from(selectedSet)
+                : [noteId];
+            handleNestNoteUnderParentRef.current(
+              targetNotes,
+              resolved.noteTarget.noteId,
+            );
+          } else {
+            handleReorderNotesRef.current(
+              noteId,
+              resolved.noteTarget.noteId,
+              resolved.noteTarget.position,
+            );
+          }
         }
       }
       clearAllDragStates();
@@ -4057,12 +4101,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
           ) : (
             <FileText className="w-3.5 h-3.5 opacity-80" />
           ),
-          isSplitPartner: Boolean(
-            splitTabNote &&
-              n &&
-              splitTabNote.id === n.id &&
-              activeTabNote?.id !== n.id,
-          ),
           strikethrough: Boolean(n?.archived),
         };
       }
@@ -4201,61 +4239,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     notebookMap,
     noteById,
     spaceMap,
-    splitTabNote,
-    activeTabNote?.id,
     clearAllDragStates,
     handleMoveNoteToNotebook,
     handleAddItemToSpace,
   ]);
-
-  const splitPickerOpenTabs = useMemo<SplitPickerCandidate[]>(() => {
-    const candidates: SplitPickerCandidate[] = [];
-    const seen = new Set<string>();
-    for (const tab of tabs) {
-      if (tab.id === activeTab?.id) continue;
-      const dest = getActiveDestination(tab);
-      if (!dest || dest.kind !== "note") continue;
-      if (dest.noteId === activeTabNote?.id || seen.has(dest.noteId)) continue;
-      const n = anyNoteById.get(dest.noteId);
-      if (!n) continue;
-      seen.add(n.id);
-      const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
-      candidates.push({
-        id: n.id,
-        title: n.title?.trim() || "Untitled Note",
-        subtitle: nb?.name || "All Notes",
-        icon: n.icon ? (
-          <NotePageIcon icon={n.icon} className="w-3.5 h-3.5" />
-        ) : (
-          <FileText className="w-3.5 h-3.5 opacity-75" />
-        ),
-      });
-    }
-    return candidates;
-  }, [tabs, activeTab?.id, activeTabNote?.id, anyNoteById, notebookMap]);
-
-  const splitPickerWorkspaceNotes = useMemo<SplitPickerCandidate[]>(() => {
-    return allNotes
-      .filter((n) => n.id !== activeTabNote?.id)
-      .sort(
-        (a, b) =>
-          new Date(b.updatedAt || b.createdAt).getTime() -
-          new Date(a.updatedAt || a.createdAt).getTime(),
-      )
-      .map((n) => {
-        const nb = n.notebookId ? notebookMap.get(n.notebookId) : null;
-        return {
-          id: n.id,
-          title: n.title?.trim() || "Untitled Note",
-          subtitle: nb?.name || "Unfiled",
-          icon: n.icon ? (
-            <NotePageIcon icon={n.icon} className="w-3.5 h-3.5" />
-          ) : (
-            <FileText className="w-3.5 h-3.5 opacity-75" />
-          ),
-        };
-      });
-  }, [allNotes, activeTabNote?.id, notebookMap]);
 
   const newTabHubQuickActions = useMemo<NewTabHubQuickAction[]>(
     () => [
@@ -4654,8 +4641,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
             const dest = getActiveDestination(target);
             if (dest?.kind === "note") {
               setFocusedNoteId(dest.noteId);
-            } else {
-              setSplitNoteId(null);
             }
           }}
           onCloseTab={handleCloseTab}
@@ -4664,152 +4649,62 @@ export const NotesView: React.FC<NotesViewProps> = ({
           onDuplicateTab={handleDuplicateTab}
           onReorderTabs={handleReorderSingleTabs}
           onOpenNewTabHub={() => setNewTabHubOpen(true)}
-          onToggleSplitTab={handleToggleSplitTab}
           tabSheetTitle="Notes Tabs"
         />
 
         {!showEmptyPicker && activeTabNote ? (
-          splitTabNote ? (
-            <div
-              className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x overflow-hidden"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              <NoteTabEditor
-                key={activeTabNote.id}
-                note={activeTabNote}
-                allActiveNotes={allNotes}
-                entryBodyMap={noteBodiesMap}
-                listItemBodyMap={listItemBodiesMap}
-                contactBodyMap={contactBodiesMap}
-                sidebarCollapsedDesktop={sidebarCollapsedDesktop}
-                connOpenDesktop={connOpenDesktop}
-                connOpenMobile={mobileConnOpen}
-                connMode={connMode}
-                onConnModeChange={setConnMode}
-                inspectorTab={inspectorTab}
-                onInspectorTabChange={setInspectorTab}
-                focusedNoteId={focusedNoteId}
-                onFocusNote={setFocusedNoteId}
-                onUpdateNoteContentById={handleUpdateNoteContentById}
-                aiChats={workspace.aiChats || []}
-                onToggleAiChatLink={toggleAiChatNoteLink}
-                onJumpToAiChat={onJumpToAiChat}
-                onRequestMoveNote={(n) => setMoveModalNoteIds([n.id])}
-                isSplitView
-                splitPickerOpenTabs={splitPickerOpenTabs}
-                splitPickerWorkspaceNotes={splitPickerWorkspaceNotes}
-                onSelectSplitNote={handleSelectSplitNote}
-                onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-                onCloseSplitPane={() => setSplitNoteId(null)}
-                onExpandDesktopSidebar={() => setSidebarCollapsedDesktop(false)}
-                onToggleDesktopConnections={() => setConnOpenDesktop((v) => !v)}
-                onOpenMobileConnections={() => setMobileConnOpen(true)}
-                onCloseDesktopConnections={() => setConnOpenDesktop(false)}
-                onCloseMobileConnections={() => setMobileConnOpen(false)}
-                onOpenNoteTab={handleOpenNoteById}
-                onJumpToBrowserScope={handleJumpToBrowserScope}
-                onCreateNoteTab={handleCreateNoteDirect}
-                onOpenTimestamps={onOpenTimestamps}
-                onJumpToBookLocation={onJumpToBookLocation}
-                onJumpToListItem={onJumpToListItem}
-                onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
-                onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
-                onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
-                onDuplicateNote={handleDuplicateNote}
-                onRestoreNote={(noteId) => {
-                  archiveNotePage(noteId, false, "promote");
-                  pushToast("Note restored", "success");
-                }}
-                onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
-                searchHighlightRequest={searchHighlightRequest}
-                onClearSearchHighlight={handleClearSearchHighlight}
-              />
-              <NoteTabEditor
-                key={`split-${splitTabNote.id}`}
-                note={splitTabNote}
-                allActiveNotes={allNotes}
-                entryBodyMap={noteBodiesMap}
-                listItemBodyMap={listItemBodiesMap}
-                contactBodyMap={contactBodiesMap}
-                sidebarCollapsedDesktop={sidebarCollapsedDesktop}
-                connOpenDesktop={connOpenDesktop}
-                onRequestMoveNote={(n) => setMoveModalNoteIds([n.id])}
-                isSplitView
-                isSecondaryPane
-                onCloseSplitPane={() => setSplitNoteId(null)}
-                onExpandDesktopSidebar={() => setSidebarCollapsedDesktop(false)}
-                onToggleDesktopConnections={() => setConnOpenDesktop((v) => !v)}
-                onOpenMobileConnections={() => setMobileConnOpen(true)}
-                onOpenNoteTab={handleOpenNoteById}
-                onJumpToBrowserScope={handleJumpToBrowserScope}
-                onCreateNoteTab={handleCreateNoteDirect}
-                onOpenTimestamps={onOpenTimestamps}
-                onJumpToBookLocation={onJumpToBookLocation}
-                onJumpToListItem={onJumpToListItem}
-                onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
-                onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
-                onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
-                onDuplicateNote={handleDuplicateNote}
-                onRestoreNote={(noteId) => {
-                  archiveNotePage(noteId, false, "promote");
-                  pushToast("Note restored", "success");
-                }}
-                onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
-                searchHighlightRequest={searchHighlightRequest}
-                onClearSearchHighlight={handleClearSearchHighlight}
-              />
-            </div>
-          ) : (
-            <NoteTabEditor
-              key={activeTabNote.id}
-              note={activeTabNote}
-              allActiveNotes={allNotes}
-              entryBodyMap={noteBodiesMap}
-              listItemBodyMap={listItemBodiesMap}
-              contactBodyMap={contactBodiesMap}
-              sidebarCollapsedDesktop={sidebarCollapsedDesktop}
-              connOpenDesktop={connOpenDesktop}
-              connOpenMobile={mobileConnOpen}
-              connMode={connMode}
-              onConnModeChange={setConnMode}
-              inspectorTab={inspectorTab}
-              onInspectorTabChange={setInspectorTab}
-              focusedNoteId={focusedNoteId}
-              onFocusNote={setFocusedNoteId}
-              onUpdateNoteContentById={handleUpdateNoteContentById}
-              aiChats={workspace.aiChats || []}
-              onToggleAiChatLink={toggleAiChatNoteLink}
-              onJumpToAiChat={onJumpToAiChat}
-              onRequestMoveNote={(n) => setMoveModalNoteIds([n.id])}
-              splitPickerOpenTabs={splitPickerOpenTabs}
-              splitPickerWorkspaceNotes={splitPickerWorkspaceNotes}
-              onSelectSplitNote={handleSelectSplitNote}
-              onCloseSplitPane={() => setSplitNoteId(null)}
-              onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
-              onExpandDesktopSidebar={() => setSidebarCollapsedDesktop(false)}
-              onToggleDesktopConnections={() => setConnOpenDesktop((v) => !v)}
-              onOpenMobileConnections={() => setMobileConnOpen(true)}
-              onCloseDesktopConnections={() => setConnOpenDesktop(false)}
-              onCloseMobileConnections={() => setMobileConnOpen(false)}
-              onOpenNoteTab={handleOpenNoteById}
-              onJumpToBrowserScope={handleJumpToBrowserScope}
-              onCreateNoteTab={handleCreateNoteDirect}
-              onOpenTimestamps={onOpenTimestamps}
-              onJumpToBookLocation={onJumpToBookLocation}
-              onJumpToListItem={onJumpToListItem}
-              onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
-              onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
-              onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
-              onDuplicateNote={handleDuplicateNote}
-              onRestoreNote={(noteId) => {
-                archiveNotePage(noteId, false, "promote");
-                pushToast("Note restored", "success");
-              }}
-              onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
-              searchHighlightRequest={searchHighlightRequest}
-              onClearSearchHighlight={handleClearSearchHighlight}
-            />
-          )
+          <NoteTabEditor
+            key={activeTabNote.id}
+            note={activeTabNote}
+            allActiveNotes={allNotes}
+            entryBodyMap={noteBodiesMap}
+            listItemBodyMap={listItemBodiesMap}
+            contactBodyMap={contactBodiesMap}
+            sidebarCollapsedDesktop={sidebarCollapsedDesktop}
+            connOpenDesktop={connOpenDesktop}
+            connOpenMobile={mobileConnOpen}
+            connMode={connMode}
+            onConnModeChange={setConnMode}
+            inspectorTab={inspectorTab}
+            onInspectorTabChange={setInspectorTab}
+            focusedNoteId={focusedNoteId}
+            onFocusNote={setFocusedNoteId}
+            onUpdateNoteContentById={handleUpdateNoteContentById}
+            aiChats={workspace.aiChats || []}
+            onToggleAiChatLink={toggleAiChatNoteLink}
+            onJumpToAiChat={onJumpToAiChat}
+            onRequestMoveNote={(n) => setMoveModalNoteIds([n.id])}
+            onNestSubPage={(childId, parentId) =>
+              handleNestNoteUnderParent(childId, parentId)
+            }
+            onUnnestSubPage={(childId) =>
+              handleNestNoteUnderParent(childId, null)
+            }
+            onDeleteSubPage={(subPageId) => {
+              deleteNotePage(subPageId, "cascade");
+            }}
+            onExpandDesktopSidebar={() => setSidebarCollapsedDesktop(false)}
+            onToggleDesktopConnections={() => setConnOpenDesktop((v) => !v)}
+            onOpenMobileConnections={() => setMobileConnOpen(true)}
+            onCloseDesktopConnections={() => setConnOpenDesktop(false)}
+            onCloseMobileConnections={() => setMobileConnOpen(false)}
+            onOpenNoteTab={handleOpenNoteById}
+            onJumpToBrowserScope={handleJumpToBrowserScope}
+            onCreateNoteTab={handleCreateNoteDirect}
+            onOpenTimestamps={onOpenTimestamps}
+            onJumpToBookLocation={onJumpToBookLocation}
+            onJumpToListItem={onJumpToListItem}
+            onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
+            onRequestArchive={(n) => requestDeleteOrArchiveNote(n, "archive")}
+            onRequestDelete={(n) => requestDeleteOrArchiveNote(n, "delete")}
+            onRestoreNote={(noteId) => {
+              archiveNotePage(noteId, false, "promote");
+              pushToast("Note restored", "success");
+            }}
+            onOpenGlobalDisplay={() => setGlobalDisplayOpen(true)}
+            searchHighlightRequest={searchHighlightRequest}
+            onClearSearchHighlight={handleClearSearchHighlight}
+          />
         ) : showEmptyPicker ? (
           <EmptyTabsPickerPage
             title="Notes"
@@ -9187,6 +9082,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
             clearSelection();
           }
         }}
+        onMoveToParentPage={(ids, targetParentId) => {
+          handleNestNoteUnderParent(ids, targetParentId);
+          if (selectedNoteIds.size > 0 && ids.some((id) => selectedNoteIds.has(id))) {
+            clearSelection();
+          }
+        }}
         onCreateNotebook={(name, icon, parentId) =>
           addNoteNotebook(name, icon || "BookOpen", parentId ?? null)
         }
@@ -9219,7 +9120,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
               handleOpenNoteById(n.id, { newTab: true, activate: false });
               pushToast("Opened in background tab", "success");
             }}
-            onOpenInSplit={(n) => handleToggleSplitNote(n.id)}
             onTogglePin={(n) => {
               updateEntry(n.id, { pinned: !n.pinned });
               pushToast(n.pinned ? "Note unpinned" : "Note pinned", "success");

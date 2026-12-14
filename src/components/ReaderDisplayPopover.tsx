@@ -14,6 +14,8 @@ interface ReaderDisplayPopoverProps {
   onChange: (next: ReaderDisplayPrefs) => void;
   onReset: () => void;
   showTurnSpacing?: boolean;
+  widthMode?: "reading" | "full";
+  onWidthModeChange?: (mode: "reading" | "full") => void;
   widthOverriddenLabel?: string;
   extraFooter?: React.ReactNode;
   buttonHeightClass?: string;
@@ -77,6 +79,8 @@ export const ReaderDisplayPopover: React.FC<ReaderDisplayPopoverProps> = ({
   onChange,
   onReset,
   showTurnSpacing = false,
+  widthMode,
+  onWidthModeChange,
   widthOverriddenLabel,
   extraFooter,
   buttonHeightClass = "h-8",
@@ -431,18 +435,62 @@ export const ReaderDisplayPopover: React.FC<ReaderDisplayPopoverProps> = ({
                 onChange={(turnSpacing) => patch({ turnSpacing })}
               />
             )}
+            {widthMode && onWidthModeChange && (
+              <div className="space-y-1">
+                <span
+                  className="text-[11px] font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Width mode
+                </span>
+                <div
+                  className="grid grid-cols-2 gap-1 p-0.5 rounded-lg border"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {(
+                    [
+                      { id: "reading", label: "Reading" },
+                      { id: "full", label: "Full width" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = widthMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onWidthModeChange(opt.id)}
+                        className="py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: active ? "var(--accent)" : "var(--text-secondary)",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <SliderRow
               label="Page width"
               valueLabel={
-                widthOverriddenLabel
-                  ? `${widthOverriddenLabel} (${prefs.pageWidth}px)`
-                  : `${prefs.pageWidth}px`
+                widthMode === "full"
+                  ? `Full (${prefs.pageWidth}px)`
+                  : widthOverriddenLabel
+                    ? `${widthOverriddenLabel} (${prefs.pageWidth}px)`
+                    : `${prefs.pageWidth}px`
               }
               min={560}
               max={1080}
               step={20}
               value={prefs.pageWidth}
-              disabled={Boolean(widthOverriddenLabel)}
+              disabled={widthMode === "full" || Boolean(widthOverriddenLabel)}
               onChange={(pageWidth) => patch({ pageWidth })}
             />
           </div>

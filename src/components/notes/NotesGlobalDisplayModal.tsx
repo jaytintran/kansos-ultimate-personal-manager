@@ -726,61 +726,73 @@ export const NotesGlobalDisplayModal: React.FC<
               onChange={(showPageIcon) => patchPage({ showPageIcon })}
               label="Show page icon"
             />
-            <ToggleSwitch
-              checked={pagePrefs.desktopTocVisible}
-              onChange={(desktopTocVisible) =>
-                patchPage({ desktopTocVisible })
-              }
-              label="Show desktop Table of Contents"
-            />
-            {pagePrefs.desktopTocVisible && (
-              <div className="space-y-1 px-2">
-                <span
-                  className="text-[11px] font-medium"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Table of Contents Style
-                </span>
-                <div
-                  className="grid grid-cols-2 gap-1 p-1 rounded-lg border"
-                  style={{
-                    backgroundColor: "var(--bg-surface-subtle)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  {(
-                    [
-                      { id: "full", label: "Expanded Card" },
-                      { id: "compact", label: "Compact Lines" },
-                    ] as const
-                  ).map((item) => {
-                    const active = pagePrefs.desktopTocMode === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => patchPage({ desktopTocMode: item.id })}
-                        className="h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
-                        style={{
-                          backgroundColor: active
-                            ? "var(--bg-surface)"
-                            : "transparent",
-                          color: active
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
-                        }}
-                      >
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                </div>
+            <div className="space-y-1.5 px-2">
+              <span
+                className="text-[11px] font-medium"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                Floating Table of Contents
+              </span>
+              <div
+                className="grid grid-cols-3 gap-1 p-1 rounded-lg border"
+                style={{
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                {(
+                  [
+                    { id: "off", label: "Off" },
+                    { id: "compact", label: "Compact" },
+                    { id: "full", label: "Full" },
+                  ] as const
+                ).map((item) => {
+                  const active =
+                    item.id === "off"
+                      ? !pagePrefs.desktopTocVisible
+                      : pagePrefs.desktopTocVisible &&
+                        pagePrefs.desktopTocMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (item.id === "off") {
+                          patchPage({ desktopTocVisible: false });
+                        } else {
+                          patchPage({
+                            desktopTocVisible: true,
+                            desktopTocMode: item.id,
+                          });
+                        }
+                      }}
+                      className="h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--bg-surface)"
+                          : "transparent",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
               </div>
-            )}
+              <p
+                className="text-[10.5px] leading-snug"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Show floating headings on the note canvas (auto-hides while
+                Inspector is open).
+              </p>
+            </div>
             <ToggleSwitch
               checked={pagePrefs.showSubPages}
               onChange={(showSubPages) => patchPage({ showSubPages })}
-              label="Show Sub-pages section"
+              label="Show bottom Sub-pages section"
             />
             <ToggleSwitch
               checked={pagePrefs.showBacklinks}

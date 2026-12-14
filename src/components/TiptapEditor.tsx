@@ -44,6 +44,7 @@ import {
   Columns2,
   Columns3,
   Copy,
+  CornerDownRight,
   ExternalLink,
   FileText,
   Globe,
@@ -92,10 +93,13 @@ import {
   ColumnNode,
   ColumnsNode,
   ImageEmbedNode,
+  PageMentionNode,
+  SubPageBlockNode,
   ToggleNode,
   WikiLinkNode,
   markPendingToggleHeadingFocus,
 } from './notes/NoteTiptapExtensions';
+import { NotePageIcon } from './IconLibrary';
 import { SearchHighlightExtension } from './notes/searchHighlightExtension';
 import {
   KansoTable,
@@ -1374,6 +1378,8 @@ interface TiptapEditorProps {
     options?: { newTab?: boolean },
   ) => void;
   onCreateLinkedNote?: (title: string) => Entry;
+  onCreateSubPage?: (title: string) => Entry;
+  onDeleteSubPage?: (noteId: string) => void;
   onTimestampLinkClick?: (seconds: number) => void;
   onAnnotateSelection?: (info: {
     quoteText: string;
@@ -1413,6 +1419,8 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   allNotes,
   onOpenNote,
   onCreateLinkedNote,
+  onCreateSubPage,
+  onDeleteSubPage,
   onTimestampLinkClick,
   onAnnotateSelection,
 }) => {
@@ -1430,6 +1438,15 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const [wikiQuery, setWikiQuery] = useState('');
   const [wikiIndex, setWikiIndex] = useState(0);
   const [wikiCoords, setWikiCoords] = useState<{ top: number; left: number } | null>(null);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionCoords, setMentionCoords] = useState<{ top: number; left: number } | null>(null);
+  const [subPageModal, setSubPageModal] = useState<{
+    open: boolean;
+    title: string;
+    insertPos?: number;
+  }>({ open: false, title: '' });
   const [selectionBar, setSelectionBar] = useState<FloatingPos | null>(null);
   const [linkPopover, setLinkPopover] = useState<LinkPopoverState | null>(null);
   const [linkUrlDraft, setLinkUrlDraft] = useState('');
@@ -1472,6 +1489,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   const wikiOpenRef = useRef(false);
   const wikiIndexRef = useRef(0);
   const wikiCandidatesRef = useRef<WikiCandidate[]>([]);
+  const mentionRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const mentionOpenRef = useRef(false);
+  const mentionIndexRef = useRef(0);
+  const mentionCandidatesRef = useRef<Entry[]>([]);
   const linkPopoverRef = useRef<LinkPopoverState | null>(null);
   linkPopoverRef.current = linkPopover;
   const linkUrlInputRef = useRef<HTMLInputElement | null>(null);
@@ -1481,6 +1502,10 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   onOpenNoteRef.current = effectiveOnOpenNote;
   const onCreateLinkedNoteRef = useRef(effectiveOnCreateLinkedNote);
   onCreateLinkedNoteRef.current = effectiveOnCreateLinkedNote;
+  const onCreateSubPageRef = useRef(onCreateSubPage);
+  onCreateSubPageRef.current = onCreateSubPage;
+  const onDeleteSubPageRef = useRef(onDeleteSubPage);
+  onDeleteSubPageRef.current = onDeleteSubPage;
   const onTimestampLinkClickRef = useRef(onTimestampLinkClick);
   onTimestampLinkClickRef.current = onTimestampLinkClick;
   const onAnnotateSelectionRef = useRef(onAnnotateSelection);
@@ -1496,31 +1521,71 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
   onBlurRef.current = onBlur;
   const lastEmittedHtmlRef = useRef<string>(normalizeEditorContent(content));
   const prevDocIdRef = useRef<string>(docId);
+  const subPageCountsRef = useRef<Map<string, number>>(new Map());
+
+  const countSubPageBlocks = useCallback((doc: Editor['state']['doc']) => {
+    const counts = new Map<string, number>();
+    doc.descendants((node) => {
+      if (node.type.name === 'subPageBlock') {
+        const noteId = String(node.attrs.noteId || '').trim();
+        if (noteId) {
+          counts.set(noteId, (counts.get(noteId) ?? 0) + 1);
+        }
+      }
+    });
+    return counts;
+  }, []);
 
   const allSlashItems = useMemo(() => {
-    if (!effectiveAllNotes) return SLASH_ITEMS;
-    const linkItem: SlashItem = {
-      id: 'wikilink',
-      label: 'Link to Note [[',
-      description: 'Reference or create a linked note',
-      keywords: 'wikilink link note reference [[ connection',
-      icon: Link2,
-      action: (ed) => {
-        ed.chain().focus().insertContent('[[').run();
-      },
-    };
-    return [...SLASH_ITEMS, linkItem];
-  }, [effectiveAllNotes]);
+    const items: SlashItem[] = [...SLASH_ITEMS];
+    if (onCreateSubPage) {
+      items.push({
+        id: 'subpage',
+        label: 'Sub-page',
+        description: 'Create and embed a new sub-page',
+        keywords: 'page subpage child nested sub-page',
+        icon: CornerDownRight,
+        action: () => {
+          // Handled inside TiptapEditor so it opens the sub-page title prompt
+        },
+      });
+    }
+    if (effectiveAllNotes) {
+      items.push({
+        id: 'wikilink',
+        label: 'Link to Note [[',
+        description: 'Reference or create a linked note',
+        keywords: 'wikilink link note reference [[ connection',
+        icon: Link2,
+        action: (ed) => {
+          ed.chain().focus().insertContent('[[').run();
+        },
+      });
+    }
+    return items;
+  }, [effectiveAllNotes, onCreateSubPage]);
 
   const filteredSlash = useMemo(() => {
     const q = slashQuery.trim().toLowerCase();
     if (!q) return allSlashItems;
-    return allSlashItems.filter(
+    const matched = allSlashItems.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
         item.keywords.includes(q) ||
         item.description.toLowerCase().includes(q)
     );
+    return matched.sort((a, b) => {
+      const aExact =
+        a.id === q ||
+        a.label.toLowerCase().startsWith(q) ||
+        a.keywords.split(/\s+/).some((kw) => kw.startsWith(q));
+      const bExact =
+        b.id === q ||
+        b.label.toLowerCase().startsWith(q) ||
+        b.keywords.split(/\s+/).some((kw) => kw.startsWith(q));
+      if (aExact !== bExact) return aExact ? -1 : 1;
+      return 0;
+    });
   }, [slashQuery, allSlashItems]);
 
   const wikiCandidates = useMemo<WikiCandidate[]>(() => {
@@ -1544,12 +1609,24 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     return matches;
   }, [effectiveAllNotes, wikiQuery, docId, effectiveOnCreateLinkedNote]);
 
+  const mentionCandidates = useMemo<Entry[]>(() => {
+    if (!effectiveAllNotes) return [];
+    const qLower = mentionQuery.trim().toLowerCase();
+    return effectiveAllNotes
+      .filter((n) => !n.archived && n.id !== docId)
+      .filter((n) => !qLower || (n.title || 'Untitled Note').toLowerCase().includes(qLower))
+      .slice(0, 8);
+  }, [effectiveAllNotes, mentionQuery, docId]);
+
   slashOpenRef.current = slashOpen;
   slashIndexRef.current = slashIndex;
   filteredSlashRef.current = filteredSlash;
   wikiOpenRef.current = wikiOpen;
   wikiIndexRef.current = wikiIndex;
   wikiCandidatesRef.current = wikiCandidates;
+  mentionOpenRef.current = mentionOpen;
+  mentionIndexRef.current = mentionIndex;
+  mentionCandidatesRef.current = mentionCandidates;
 
   const updateSelectionToolbar = useCallback(
     (ed: Editor) => {
@@ -1649,6 +1726,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       setSelectionBar(null);
       setSlashOpen(false);
       setWikiOpen(false);
+      setMentionOpen(false);
       setLinkUrlDraft(href);
       setLinkTextDraft(text);
       setLinkError('');
@@ -1717,6 +1795,8 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       ImageEmbedNode,
       BookmarkNode,
       WikiLinkNode,
+      PageMentionNode,
+      SubPageBlockNode,
       AiAnnotationMark,
       TabIndentExtension,
       SearchHighlightExtension,
@@ -1753,6 +1833,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           setSelectionBar(null);
           setSlashOpen(false);
           setWikiOpen(false);
+          setMentionOpen(false);
           setTableMenu({
             mode: 'context',
             left: event.clientX,
@@ -1805,6 +1886,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         setSelectionBar(null);
         setSlashOpen(false);
         setWikiOpen(false);
+        setMentionOpen(false);
         setLinkUrlDraft(safeHref);
         setLinkTextDraft(linkText);
         setLinkError('');
@@ -1966,6 +2048,50 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
         return false;
       },
       handleKeyDown: (_view, event) => {
+        if (mentionOpenRef.current) {
+          const items = mentionCandidatesRef.current;
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            setMentionIndex((i) => (items.length ? (i + 1) % items.length : 0));
+            return true;
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            setMentionIndex((i) => (items.length ? (i - 1 + items.length) % items.length : 0));
+            return true;
+          }
+          if (event.key === 'Enter') {
+            const selected = items[mentionIndexRef.current];
+            const activeEd = editorRef.current;
+            if (selected && activeEd) {
+              event.preventDefault();
+              const chain = activeEd.chain().focus();
+              if (mentionRangeRef.current) chain.deleteRange(mentionRangeRef.current);
+              chain
+                .insertContent([
+                  {
+                    type: 'pageMention',
+                    attrs: {
+                      noteId: selected.id,
+                      title: selected.title || 'Untitled Note',
+                    },
+                  },
+                  { type: 'text', text: ' ' },
+                ])
+                .run();
+              setMentionOpen(false);
+              setMentionQuery('');
+              return true;
+            }
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            setMentionOpen(false);
+            setMentionQuery('');
+            return true;
+          }
+        }
         if (wikiOpenRef.current) {
           const items = wikiCandidatesRef.current;
           if (event.key === 'ArrowDown') {
@@ -2046,6 +2172,12 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
             }
             if (selected.id === 'link') {
               openLinkPopoverRef.current(activeEd, 'edit');
+            } else if (selected.id === 'subpage') {
+              setSubPageModal({
+                open: true,
+                title: '',
+                insertPos: activeEd.state.selection.from,
+              });
             } else if (selected.id === 'image') {
               setImageModal({
                 open: true,
@@ -2113,6 +2245,15 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       onBlurRef.current?.(ed);
     },
     onUpdate: ({ editor: ed }) => {
+      const nextSubPageCounts = countSubPageBlocks(ed.state.doc);
+      const prevSubPageCounts = subPageCountsRef.current;
+      for (const [subNoteId, prevCount] of prevSubPageCounts.entries()) {
+        if (prevCount > 0 && (nextSubPageCounts.get(subNoteId) ?? 0) === 0) {
+          onDeleteSubPageRef.current?.(subNoteId);
+        }
+      }
+      subPageCountsRef.current = nextSubPageCounts;
+
       const html = ed.getHTML();
       const normalized = html === '<p></p>' ? '' : html;
       lastEmittedHtmlRef.current = normalized;
@@ -2147,11 +2288,47 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           setWikiCoords(null);
         }
         setWikiOpen(true);
+        setMentionOpen(false);
         setSlashOpen(false);
         updateSelectionToolbar(ed);
         return;
       } else {
         setWikiOpen(false);
+      }
+
+      // Detect @mention token at cursor (no link created)
+      const mentionMatch = allNotesRef.current
+        ? textBefore.match(/(?:^|\s)@([^\n@]*)$/)
+        : null;
+      if (mentionMatch && !ed.isActive('codeBlock')) {
+        const query = mentionMatch[1] || '';
+        mentionRangeRef.current = { from: from - query.length - 1, to: from };
+        setMentionQuery(query);
+        setMentionIndex(0);
+        try {
+          const coords = ed.view.coordsAtPos(from);
+          const menuWidth = 264;
+          const menuHeight = 280;
+          const clampedLeft = Math.max(
+            12,
+            Math.min(window.innerWidth - menuWidth - 12, coords.left)
+          );
+          const openAbove = coords.bottom + menuHeight > window.innerHeight - 72;
+          setMentionCoords({
+            left: clampedLeft,
+            top: openAbove
+              ? Math.max(12, coords.top - menuHeight - 8)
+              : coords.bottom + 6,
+          });
+        } catch {
+          setMentionCoords(null);
+        }
+        setMentionOpen(true);
+        setSlashOpen(false);
+        updateSelectionToolbar(ed);
+        return;
+      } else {
+        setMentionOpen(false);
       }
 
       // Detect slash command token at cursor
@@ -2191,23 +2368,52 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
   useEffect(() => {
     if (!editor) return;
-    const wikiStorage = (
-      editor.storage as {
-        wikiLink?: {
-          onNavigate?: (
-            id: string,
-            title: string,
-            options?: { newTab?: boolean },
-          ) => void;
-        };
-      }
-    ).wikiLink;
-    if (wikiStorage) {
-      wikiStorage.onNavigate = (targetId, linkTitle, options) => {
-        onOpenNoteRef.current?.(targetId, linkTitle, options);
+    const edStorage = editor.storage as {
+      wikiLink?: {
+        allNotes?: Entry[];
+        onNavigate?: (
+          id: string,
+          title: string,
+          options?: { newTab?: boolean },
+        ) => void;
       };
+      pageMention?: {
+        allNotes?: Entry[];
+        onNavigate?: (
+          id: string,
+          title: string,
+          options?: { newTab?: boolean },
+        ) => void;
+      };
+      subPageBlock?: {
+        allNotes?: Entry[];
+        onNavigate?: (
+          id: string,
+          title: string,
+          options?: { newTab?: boolean },
+        ) => void;
+      };
+    };
+    const nav = (
+      targetId: string,
+      linkTitle: string,
+      options?: { newTab?: boolean },
+    ) => {
+      onOpenNoteRef.current?.(targetId, linkTitle, options);
+    };
+    if (edStorage.wikiLink) {
+      edStorage.wikiLink.allNotes = effectiveAllNotes;
+      edStorage.wikiLink.onNavigate = nav;
     }
-  }, [editor]);
+    if (edStorage.pageMention) {
+      edStorage.pageMention.allNotes = effectiveAllNotes;
+      edStorage.pageMention.onNavigate = nav;
+    }
+    if (edStorage.subPageBlock) {
+      edStorage.subPageBlock.allNotes = effectiveAllNotes;
+      edStorage.subPageBlock.onNavigate = nav;
+    }
+  }, [editor, effectiveAllNotes]);
 
   useEffect(() => {
     onEditorReady?.(editor ?? null);
@@ -2234,6 +2440,7 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       return;
     }
     if (!docChanged && normalizedNext === lastEmittedHtmlRef.current) {
+      subPageCountsRef.current = countSubPageBlocks(editor.state.doc);
       return;
     }
 
@@ -2243,7 +2450,8 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       editor.commands.setContent(normalizedNext, { emitUpdate: false });
     }
     lastEmittedHtmlRef.current = normalizedNext;
-  }, [docId, editor, content]);
+    subPageCountsRef.current = countSubPageBlocks(editor.state.doc);
+  }, [docId, editor, content, countSubPageBlocks]);
 
   // Dismiss floating selection bar / link popover on scroll so it never drifts away from text
   useEffect(() => {
@@ -2433,6 +2641,12 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     }
     if (item.id === 'link') {
       openLinkPopoverForEditor(editor, 'edit');
+    } else if (item.id === 'subpage') {
+      setSubPageModal({
+        open: true,
+        title: '',
+        insertPos: editor.state.selection.from,
+      });
     } else if (item.id === 'image') {
       setImageModal({
         open: true,
@@ -2453,6 +2667,34 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     }
     setSlashOpen(false);
     setSlashQuery('');
+  };
+
+  const submitSubPageModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    const creator = onCreateSubPageRef.current;
+    if (!creator) {
+      setSubPageModal({ open: false, title: '' });
+      return;
+    }
+    const cleanTitle = subPageModal.title.trim() || 'Untitled Note';
+    const created = creator(cleanTitle);
+    const pos = subPageModal.insertPos ?? editor.state.selection.from;
+    editor
+      .chain()
+      .focus()
+      .insertContentAt(pos, [
+        {
+          type: 'subPageBlock',
+          attrs: {
+            noteId: created.id,
+            title: created.title || cleanTitle,
+            icon: created.icon || '',
+          },
+        },
+        { type: 'paragraph' },
+      ])
+      .run();
+    setSubPageModal({ open: false, title: '' });
   };
 
   const handleImageFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2613,6 +2855,25 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     setWikiQuery('');
   };
 
+  const applyMentionCandidate = (note: Entry) => {
+    const chain = editor.chain().focus();
+    if (mentionRangeRef.current) chain.deleteRange(mentionRangeRef.current);
+    chain
+      .insertContent([
+        {
+          type: 'pageMention',
+          attrs: {
+            noteId: note.id,
+            title: note.title || 'Untitled Note',
+          },
+        },
+        { type: 'text', text: ' ' },
+      ])
+      .run();
+    setMentionOpen(false);
+    setMentionQuery('');
+  };
+
   const ToolbarBtn: React.FC<{
     active?: boolean;
     disabled?: boolean;
@@ -2696,6 +2957,156 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           </button>
         );
       })}
+    </div>
+  );
+
+  const mentionMenu = mentionOpen && mentionCandidates.length > 0 && (
+    <div
+      className={`${
+        mentionCoords ? 'fixed' : 'absolute left-2 bottom-2'
+      } z-[70] w-68 rounded-xl border p-1.5 space-y-0.5 max-h-[280px] overflow-y-auto`}
+      style={{
+        ...(mentionCoords ? { top: mentionCoords.top, left: mentionCoords.left } : {}),
+        backgroundColor: 'var(--bg-elevated)',
+        borderColor: 'var(--border-strong)',
+        boxShadow: 'var(--shadow-popover)',
+      }}
+    >
+      <div
+        className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider flex items-center justify-between"
+        style={{ color: 'var(--text-muted)' }}
+      >
+        <span>Mention Page</span>
+        <span className="text-[10px] normal-case font-normal opacity-75">
+          No link
+        </span>
+      </div>
+      {mentionCandidates.map((cand, idx) => {
+        const active = idx === mentionIndex;
+        return (
+          <button
+            key={cand.id}
+            type="button"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              applyMentionCandidate(cand);
+            }}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors"
+            style={{
+              backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+              color: active ? 'var(--accent)' : 'var(--text-primary)',
+            }}
+          >
+            {cand.icon ? (
+              <NotePageIcon icon={cand.icon} className="w-3.5 h-3.5 shrink-0 opacity-85" />
+            ) : (
+              <FileText className="w-3.5 h-3.5 shrink-0 opacity-80" />
+            )}
+            <span className="text-xs font-medium truncate">
+              {cand.title || 'Untitled Note'}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const subPageModalNode = subPageModal.open && (
+    <div
+      className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Create Sub-page"
+    >
+      <div
+        className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+        onClick={() => setSubPageModal({ open: false, title: '' })}
+      />
+      <form
+        onSubmit={submitSubPageModal}
+        className="relative z-10 w-full max-w-md rounded-t-2xl sm:rounded-2xl border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 space-y-4 max-h-[90dvh] overflow-y-auto animate-in slide-in-from-bottom-4 sm:fade-in sm:zoom-in-95 duration-200"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+          boxShadow: 'var(--shadow-popover)',
+        }}
+      >
+        <div className="sm:hidden flex justify-center -mt-2 mb-1">
+          <div
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: 'var(--border-strong)' }}
+          />
+        </div>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <CornerDownRight className="w-4 h-4" style={{ color: 'var(--accent)' }} />
+            <h3 className="font-display text-sm font-bold">New Sub-page</h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSubPageModal({ open: false, title: '' })}
+            className="h-9 w-9 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            className="block text-xs font-medium"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Sub-page Title
+          </label>
+          <input
+            type="text"
+            autoFocus
+            value={subPageModal.title}
+            onChange={(e) =>
+              setSubPageModal((prev) => ({ ...prev, title: e.target.value }))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setSubPageModal({ open: false, title: '' });
+              }
+            }}
+            placeholder="Untitled Note"
+            className="w-full h-10 sm:h-9 px-3 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-primary)',
+            }}
+          />
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setSubPageModal({ open: false, title: '' })}
+            className="h-9 px-3.5 rounded-lg border text-xs font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="h-9 px-4 rounded-lg text-xs font-semibold cursor-pointer"
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            Create Sub-page
+          </button>
+        </div>
+      </form>
     </div>
   );
 
@@ -3617,6 +4028,21 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
           insertPos: editor.state.selection.from,
         }),
     },
+    ...(onCreateSubPage
+      ? [
+          {
+            id: 'subpage',
+            label: 'Sub-page',
+            icon: CornerDownRight,
+            run: () =>
+              setSubPageModal({
+                open: true,
+                title: '',
+                insertPos: editor.state.selection.from,
+              }),
+          },
+        ]
+      : []),
     {
       id: 'divider',
       label: 'Divider',
@@ -3632,10 +4058,12 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
     !selectionBar &&
     !slashOpen &&
     !wikiOpen &&
+    !mentionOpen &&
     !linkPopover &&
     !tableMenu &&
     !imageModal.open &&
-    !bookmarkModal.open;
+    !bookmarkModal.open &&
+    !subPageModal.open;
 
   const mobileAccessoryBar = showMobileAccessory ? (
     <div
@@ -4055,9 +4483,11 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
 
         {slashMenu}
         {wikiMenu}
+        {mentionMenu}
         {linkPopoverNode}
         {tableMenuNode}
         {mobileAccessoryBar}
+        {subPageModalNode}
         {imageModal.open && (
           <div
             className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -4515,9 +4945,11 @@ export const TiptapEditor: React.FC<TiptapEditorProps> = ({
       {floatingSelectionBar}
       {slashMenu}
       {wikiMenu}
+      {mentionMenu}
       {linkPopoverNode}
       {tableMenuNode}
       {mobileAccessoryBar}
+      {subPageModalNode}
     </div>
   );
 };
