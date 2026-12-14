@@ -12,6 +12,7 @@ export interface TrackMixControlState {
   volume: number;
   muted: boolean;
   loop: boolean;
+  loopCount?: number | null;
   playbackRate: number;
   isPlaying: boolean;
 }
@@ -329,39 +330,52 @@ export const AudioSoundboardControls: React.FC<AudioSoundboardControlsProps> = (
         </span>
       )}
 
-      {/* Loop Toggle (Infinite vs Play Once) */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleLoop();
-        }}
-        title={
-          control.loop
-            ? "Infinite loop on (click for play once)"
-            : "Play once (click to loop infinitely)"
-        }
-        aria-label={
-          control.loop
-            ? `Looping ${trackTitle} continuously`
-            : `Play ${trackTitle} once`
-        }
-        aria-pressed={control.loop}
-        className={`${
-          isMobile
-            ? "h-9 px-2.5 rounded-lg text-[11px] gap-1"
-            : "h-6.5 px-1.5 rounded-md text-[10px] gap-1"
-        } border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] font-medium inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]`}
-      >
-        {control.loop ? (
-          <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
-        ) : (
-          <>
-            <Repeat className="w-3 h-3 shrink-0" />
-            <span className="font-mono tabular-nums">1×</span>
-          </>
-        )}
-      </button>
+      {/* Loop Toggle (Infinite, N×, or Play Once) */}
+      {(() => {
+        const isInfinite = control.loop && control.loopCount == null;
+        const displayCount =
+          !control.loop || control.loopCount === 1
+            ? 1
+            : control.loopCount ?? null;
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleLoop();
+            }}
+            title={
+              isInfinite
+                ? "Infinite loop on (click for play once)"
+                : displayCount === 1
+                  ? "Play once (click to loop infinitely)"
+                  : `Loop ${displayCount} times (click to toggle)`
+            }
+            aria-label={
+              isInfinite
+                ? `Looping ${trackTitle} continuously`
+                : displayCount === 1
+                  ? `Play ${trackTitle} once`
+                  : `Loop ${trackTitle} ${displayCount} times`
+            }
+            aria-pressed={control.loop}
+            className={`${
+              isMobile
+                ? "h-9 px-2.5 rounded-lg text-[11px] gap-1"
+                : "h-6.5 px-1.5 rounded-md text-[10px] gap-1"
+            } border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] font-medium inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]`}
+          >
+            {isInfinite ? (
+              <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <>
+                <Repeat className="w-3 h-3 shrink-0" />
+                <span className="font-mono tabular-nums">{displayCount}×</span>
+              </>
+            )}
+          </button>
+        );
+      })()}
     </div>
   );
 };

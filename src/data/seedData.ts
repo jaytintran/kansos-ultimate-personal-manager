@@ -42,6 +42,7 @@ export const DEFAULT_AUDIO_STATE: AudioStudioState = {
   queueSlot: null,
   clickMode: 'mix',
   masterVolume: 100,
+  globalLoopCount: null,
   eqPreset: 'flat',
   shuffle: false,
   repeatMode: 'off',

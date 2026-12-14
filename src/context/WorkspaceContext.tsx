@@ -998,6 +998,12 @@ function createDefaultAudioSlot(
     muted: Boolean(overrides?.muted),
     solo: Boolean(overrides?.solo),
     loop: Boolean(overrides?.loop),
+    loopCount:
+      typeof overrides?.loopCount === "number" &&
+      Number.isFinite(overrides.loopCount) &&
+      overrides.loopCount >= 1
+        ? Math.floor(overrides.loopCount)
+        : null,
     playbackRate:
       typeof overrides?.playbackRate === "number"
         ? Math.max(0.5, Math.min(3, overrides.playbackRate))
@@ -1021,6 +1027,7 @@ function normalizeAudioState(
             muted: sl.muted,
             solo: sl.solo,
             loop: sl.loop,
+            loopCount: sl.loopCount,
             playbackRate: sl.playbackRate,
             abLoopStart: sl.abLoopStart,
             abLoopEnd: sl.abLoopEnd,

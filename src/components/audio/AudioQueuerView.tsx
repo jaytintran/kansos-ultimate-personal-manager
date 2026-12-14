@@ -1,8 +1,10 @@
 import {
+  Activity,
   ArrowDown,
   ArrowUp,
+  AudioWaveform,
+  Clock,
   GripVertical,
-  Layers,
   ListMusic,
   Pause,
   Play,
@@ -15,14 +17,21 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
   Square,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { SlotRuntimeInfo } from "../../hooks/useAudioMixerEngine";
-import { formatAudioDuration } from "../../lib/audioFormatters";
+import {
+  AUDIO_EQ_PRESETS,
+  formatAudioDuration,
+} from "../../lib/audioFormatters";
 import type {
+  AudioEqPreset,
   AudioMixSlot,
   AudioPlaylistRecord,
   AudioRepeatMode,
@@ -30,7 +39,11 @@ import type {
   AudioTrackRecord,
 } from "../../types/audio";
 import { AudioArtwork } from "./AudioArtwork";
-import { AudioScrubber } from "./AudioScrubber";
+import {
+  AudioScrubber,
+  SCRUBBER_STYLE_OPTIONS,
+  ScrubberStylePreviewSvg,
+} from "./AudioScrubber";
 import { extractDraggedAudioIds, hasDraggedAudioPayload } from "./AudioSidebar";
 
 interface AudioQueuerViewProps {
@@ -44,7 +57,11 @@ interface AudioQueuerViewProps {
   slotRuntime: Record<string, SlotRuntimeInfo>;
   shuffle: boolean;
   repeatMode: AudioRepeatMode;
-  activeMixCount: number;
+  masterVolume: number;
+  viewMuted: boolean;
+  eqPreset: AudioEqPreset;
+  sleepRemainingSeconds: number | null;
+  visualizerMode: "spectrum" | "waveform";
   scrubberStyle: AudioScrubberStyle;
   analyserNode: AnalyserNode | null;
   useStaticWaveformOnly: boolean;
@@ -57,11 +74,27 @@ interface AudioQueuerViewProps {
   onSkipQueuer: (deltaSeconds: number) => void;
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
+  onToggleViewMute: () => void;
+  onChangeMasterVolume: (volume: number) => void;
+  onChangeVisualizerMode: (mode: "spectrum" | "waveform") => void;
+  onChangeScrubberStyle: (style: AudioScrubberStyle) => void;
+  onUpdateQueuerSlot: (patch: Partial<AudioMixSlot>) => void;
+  onSetEqPreset: (preset: AudioEqPreset) => void;
+  onStartSleepTimer: (minutes: number) => void;
+  onCancelSleepTimer: () => void;
   onReorderQueue: (fromIndex: number, toIndex: number) => void;
   onRemoveQueueIndex: (index: number) => void;
   onClearQueue: () => void;
   onAddTracksToQueue: (trackIds: string[]) => void;
-  onOpenMultiMixer: () => void;
+}
+
+const SLEEP_PRESETS = [15, 30, 45, 60, 90];
+const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+
+function formatCountdown(secs: number): string {
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
@@ -75,7 +108,11 @@ export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
   slotRuntime,
   shuffle,
   repeatMode,
-  activeMixCount,
+  masterVolume,
+  viewMuted,
+  eqPreset,
+  sleepRemainingSeconds,
+  visualizerMode,
   scrubberStyle,
   analyserNode,
   useStaticWaveformOnly,
@@ -88,17 +125,51 @@ export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
   onSkipQueuer,
   onToggleShuffle,
   onCycleRepeat,
+  onToggleViewMute,
+  onChangeMasterVolume,
+  onChangeVisualizerMode,
+  onChangeScrubberStyle,
+  onUpdateQueuerSlot,
+  onSetEqPreset,
+  onStartSleepTimer,
+  onCancelSleepTimer,
   onReorderQueue,
   onRemoveQueueIndex,
   onClearQueue,
   onAddTracksToQueue,
-  onOpenMultiMixer,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
   const [isDroppingExternal, setIsDroppingExternal] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [customSleepMins, setCustomSleepMins] = useState("25");
+
+  const toolsContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        toolsContainerRef.current &&
+        !toolsContainerRef.current.contains(e.target as Node)
+      ) {
+        setToolsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setToolsOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [toolsOpen]);
 
   const trackMap = useMemo(
     () => new Map(tracks.map((t) => [t.id, t])),
@@ -131,6 +202,16 @@ export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
     activeRt?.currentTime ?? queuerTrack?.currentPositionSeconds ?? 0;
   const duration = activeRt?.duration ?? queuerTrack?.durationSeconds ?? 0;
 
+  const queuerRate = queuerSlot?.playbackRate ?? 1;
+  const hasAbLoop =
+    queuerSlot?.abLoopStart != null || queuerSlot?.abLoopEnd != null;
+  const toolsActive =
+    eqPreset !== "flat" ||
+    Math.abs(queuerRate - 1) > 0.01 ||
+    sleepRemainingSeconds !== null ||
+    hasAbLoop;
+  const effectiveMuted = viewMuted || masterVolume === 0;
+
   const pickerResults = useMemo(() => {
     const q = pickerQuery.trim().toLowerCase();
     const list = q
@@ -152,9 +233,36 @@ export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
         ? "Repeat All"
         : "Stop at End";
 
+  const handleSetA = () => {
+    if (!queuerSlot) return;
+    onUpdateQueuerSlot({
+      abLoopStart: Math.round(currentTime * 10) / 10,
+      abLoopEnd:
+        queuerSlot.abLoopEnd != null &&
+        queuerSlot.abLoopEnd > currentTime + 0.3
+          ? queuerSlot.abLoopEnd
+          : null,
+    });
+  };
+
+  const handleSetB = () => {
+    if (!queuerSlot) return;
+    const start = queuerSlot.abLoopStart ?? 0;
+    if (currentTime <= start + 0.3) return;
+    onUpdateQueuerSlot({
+      abLoopStart: start,
+      abLoopEnd: Math.round(currentTime * 10) / 10,
+    });
+  };
+
+  const handleClearAB = () => {
+    if (!queuerSlot) return;
+    onUpdateQueuerSlot({ abLoopStart: null, abLoopEnd: null });
+  };
+
   return (
     <div className="space-y-6">
-      {/* Now Playing Queuer Deck */}
+      {/* Fused Now Playing Queuer Deck (Header Controller + Master Volume + Playback Tools) */}
       <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <div className="w-16 sm:w-20 shrink-0">
@@ -178,29 +286,13 @@ export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
           </div>
 
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[var(--text-muted)] font-mono tabular-nums">
-                {queueItems.length > 0 && queueIndex !== null
-                  ? `Track ${queueIndex + 1} of ${queueItems.length}`
-                  : queueItems.length > 0
-                    ? `${queueItems.length} tracks queued`
-                    : "Queuer idle"}
-              </span>
-
-              {activeMixCount > 0 && (
-                <button
-                  type="button"
-                  onClick={onOpenMultiMixer}
-                  className="text-xs text-[var(--accent)] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>
-                    {activeMixCount} layer{activeMixCount === 1 ? "" : "s"} in
-                    Mixer
-                  </span>
-                </button>
-              )}
-            </div>
+            <span className="block text-xs font-medium text-[var(--text-muted)] font-mono tabular-nums">
+              {queueItems.length > 0 && queueIndex !== null
+                ? `Track ${queueIndex + 1} of ${queueItems.length}`
+                : queueItems.length > 0
+                  ? `${queueItems.length} tracks queued`
+                  : "Queuer idle"}
+            </span>
 
             <h2 className="font-display text-base sm:text-lg font-semibold text-[var(--text-primary)] truncate">
               {queuerTrack
@@ -243,8 +335,9 @@ export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
           </span>
         </div>
 
-        {/* Queuer Transport Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Fused Queuer Transport, Master Volume & Playback Tools Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Left: Shuffle & Repeat */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -279,6 +372,7 @@ export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
             </button>
           </div>
 
+          {/* Center: Transport Controls */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -342,6 +436,310 @@ export const AudioQueuerView: React.FC<AudioQueuerViewProps> = ({
               >
                 <Square className="w-3.5 h-3.5" />
               </button>
+            )}
+          </div>
+
+          {/* Right: Master Volume & Mute + Compact Playback Tools Popover */}
+          <div
+            ref={toolsContainerRef}
+            className="relative w-full sm:w-auto flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]/70 sm:pt-0 sm:border-t-0"
+          >
+            <div className="flex-1 sm:flex-initial flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleViewMute}
+                title={viewMuted ? "Unmute Audio" : "Mute Audio"}
+                aria-label={viewMuted ? "Unmute" : "Mute"}
+                className={`h-9 w-9 inline-flex items-center justify-center rounded-md border cursor-pointer shrink-0 ${
+                  viewMuted
+                    ? "border-rose-500/40 bg-rose-500/10 text-rose-500"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {effectiveMuted ? (
+                  <VolumeX className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={viewMuted ? 0 : masterVolume}
+                onChange={(e) => onChangeMasterVolume(Number(e.target.value))}
+                aria-label="Master Volume"
+                className="flex-1 sm:w-20 lg:w-24 accent-[var(--accent)] cursor-pointer"
+              />
+
+              <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)] w-8 text-right shrink-0">
+                {viewMuted ? 0 : masterVolume}%
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setToolsOpen((v) => !v)}
+              aria-expanded={toolsOpen}
+              title="Playback Tools: Speed, A-B Loop, EQ, Sleep Timer & Scrubber"
+              aria-label="Playback Tools"
+              className={`h-9 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                toolsOpen || toolsActive
+                  ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">Tools</span>
+              {sleepRemainingSeconds !== null && (
+                <span className="font-mono tabular-nums text-[10px]">
+                  {formatCountdown(sleepRemainingSeconds)}
+                </span>
+              )}
+            </button>
+
+            {toolsOpen && (
+              <div
+                role="dialog"
+                aria-label="Playback Tools"
+                className="absolute right-0 top-full mt-2 w-[min(360px,calc(100vw-2rem))] max-h-[68dvh] overflow-y-auto overscroll-contain rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl p-3.5 space-y-3.5 z-50"
+              >
+                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Playback Tools
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setToolsOpen(false)}
+                    aria-label="Close Playback Tools"
+                    className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Speed & A-B Loop */}
+                <div className="space-y-2.5 border-b border-[var(--border-subtle)] pb-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] truncate">
+                      Queuer Speed &amp; A–B Loop
+                    </span>
+                    <span className="font-mono tabular-nums text-[11px] text-[var(--accent)] shrink-0">
+                      {queuerRate}x
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {SPEED_OPTIONS.map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        disabled={!queuerSlot}
+                        onClick={() =>
+                          onUpdateQueuerSlot({ playbackRate: rate })
+                        }
+                        className={`h-7 rounded text-[11px] font-mono tabular-nums border cursor-pointer disabled:opacity-40 ${
+                          Math.abs(queuerRate - rate) < 0.01
+                            ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)] font-semibold"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {rate}x
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!queuerSlot}
+                      onClick={handleSetA}
+                      className={`flex-1 h-7 px-2 rounded border text-[11px] font-mono tabular-nums cursor-pointer disabled:opacity-40 ${
+                        queuerSlot?.abLoopStart != null
+                          ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {queuerSlot?.abLoopStart != null
+                        ? `A: ${formatAudioDuration(queuerSlot.abLoopStart)}`
+                        : "Set A"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!queuerSlot}
+                      onClick={handleSetB}
+                      className={`flex-1 h-7 px-2 rounded border text-[11px] font-mono tabular-nums cursor-pointer disabled:opacity-40 ${
+                        queuerSlot?.abLoopEnd != null
+                          ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {queuerSlot?.abLoopEnd != null
+                        ? `B: ${formatAudioDuration(queuerSlot.abLoopEnd)}`
+                        : "Set B"}
+                    </button>
+                    {hasAbLoop && (
+                      <button
+                        type="button"
+                        onClick={handleClearAB}
+                        className="h-7 px-2 rounded border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] hover:text-rose-500 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Equalizer Presets */}
+                <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      EQ Preset
+                    </span>
+                    <span className="text-[11px] font-medium text-[var(--accent)]">
+                      {AUDIO_EQ_PRESETS.find((p) => p.id === eqPreset)
+                        ?.label || "Flat"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {AUDIO_EQ_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onSetEqPreset(preset.id)}
+                        className={`h-7 px-2 rounded border text-[11px] font-medium truncate cursor-pointer ${
+                          eqPreset === preset.id
+                            ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Sleep Timer */}
+                <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      <span>Sleep Timer</span>
+                    </span>
+                    {sleepRemainingSeconds !== null && (
+                      <button
+                        type="button"
+                        onClick={onCancelSleepTimer}
+                        className="text-[11px] font-medium text-rose-500 hover:underline cursor-pointer"
+                      >
+                        Off ({formatCountdown(sleepRemainingSeconds)})
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {SLEEP_PRESETS.map((mins) => (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => onStartSleepTimer(mins)}
+                        className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-mono tabular-nums text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {mins}m
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const mins = Number(customSleepMins);
+                      if (Number.isFinite(mins) && mins > 0) {
+                        onStartSleepTimer(mins);
+                      }
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="number"
+                      min={1}
+                      max={480}
+                      value={customSleepMins}
+                      onChange={(e) => setCustomSleepMins(e.target.value)}
+                      aria-label="Custom sleep timer minutes"
+                      className="w-20 h-7 px-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-mono tabular-nums text-[var(--text-primary)]"
+                    />
+                    <button
+                      type="submit"
+                      className="flex-1 h-7 rounded bg-[var(--accent)] text-[var(--accent-contrast)] text-[11px] font-medium cursor-pointer"
+                    >
+                      Start Custom Timer
+                    </button>
+                  </form>
+                </div>
+
+                {/* Scrubber & Visualizer Style */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Queuer Scrubber Style
+                    </span>
+                    <div className="hidden lg:inline-flex items-center p-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                      <button
+                        type="button"
+                        onClick={() => onChangeVisualizerMode("waveform")}
+                        title="Waveform"
+                        className={`h-6 px-1.5 rounded text-[10px] inline-flex items-center gap-1 cursor-pointer ${
+                          visualizerMode === "waveform"
+                            ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
+                            : "text-[var(--text-muted)]"
+                        }`}
+                      >
+                        <AudioWaveform className="w-3 h-3" />
+                        <span>Wave</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeVisualizerMode("spectrum")}
+                        title="Live spectrum"
+                        className={`h-6 px-1.5 rounded text-[10px] inline-flex items-center gap-1 cursor-pointer ${
+                          visualizerMode === "spectrum"
+                            ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
+                            : "text-[var(--text-muted)]"
+                        }`}
+                      >
+                        <Activity className="w-3 h-3" />
+                        <span>Live</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {SCRUBBER_STYLE_OPTIONS.map((opt) => {
+                      const active = scrubberStyle === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeScrubberStyle(opt.id)}
+                          className={`flex items-center gap-2 px-2 py-1.5 rounded border text-left cursor-pointer ${
+                            active
+                              ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          <ScrubberStylePreviewSvg
+                            styleId={opt.id}
+                            active={active}
+                          />
+                          <span className="text-[11px] font-medium truncate">
+                            {opt.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         </div>

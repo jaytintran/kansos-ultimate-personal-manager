@@ -123,6 +123,9 @@ export function useAudioMixerEngine({
   const sleepDeadlineMsRef = useRef<number | null>(null);
   const pausedSlotIdsRef = useRef<Set<string>>(new Set());
   const shuffledPlayedQueueIndicesRef = useRef<Set<number>>(new Set());
+  const finiteLoopRemainingRef = useRef<
+    Map<string, { configKey: string; remaining: number }>
+  >(new Map());
 
   const setAllPausedSync = useCallback((paused: boolean) => {
     isAllPausedRef.current = paused;
@@ -296,9 +299,25 @@ export function useAudioMixerEngine({
         entry.audio.volume = slotLinear * masterLinear;
       }
 
-      const targetLoop = isQueuer ? false : Boolean(slot.loop);
+      const targetLoop = isQueuer
+        ? false
+        : Boolean(slot.loop && slot.loopCount == null);
       if (entry.audio.loop !== targetLoop) {
         entry.audio.loop = targetLoop;
+      }
+      if (!isQueuer) {
+        if (!slot.loop || !slot.loopCount || slot.loopCount < 2) {
+          finiteLoopRemainingRef.current.delete(slot.slotId);
+        } else {
+          const configKey = `${slot.trackId}:${slot.loopCount}`;
+          const prev = finiteLoopRemainingRef.current.get(slot.slotId);
+          if (prev && prev.configKey !== configKey) {
+            finiteLoopRemainingRef.current.set(slot.slotId, {
+              configKey,
+              remaining: slot.loopCount - 1,
+            });
+          }
+        }
       }
       const targetRate = Math.max(0.5, Math.min(3, slot.playbackRate || 1));
       if (Math.abs(entry.audio.playbackRate - targetRate) > 0.01) {
@@ -728,7 +747,7 @@ export function useAudioMixerEngine({
 
         const audio = new Audio();
         audio.preload = "auto";
-        audio.loop = Boolean(slot.loop);
+        audio.loop = Boolean(slot.loop && slot.loopCount == null);
         audio.playbackRate = Math.max(0.5, Math.min(3, slot.playbackRate || 1));
 
         const node: InternalSlotNode = {
@@ -844,8 +863,45 @@ export function useAudioMixerEngine({
           const state = audioStateRef.current;
 
           if (slot.slotId !== "__queuer__") {
+            const liveSlot = state.activeSlots.find(
+              (s) => s.slotId === slot.slotId,
+            );
+            const targetCount =
+              liveSlot &&
+              liveSlot.loop &&
+              typeof liveSlot.loopCount === "number" &&
+              liveSlot.loopCount >= 2
+                ? Math.floor(liveSlot.loopCount)
+                : null;
+            if (liveSlot && targetCount !== null) {
+              const configKey = `${liveSlot.trackId}:${targetCount}`;
+              const existingCounter = finiteLoopRemainingRef.current.get(
+                slot.slotId,
+              );
+              const remainingBeforeThisEnd =
+                existingCounter && existingCounter.configKey === configKey
+                  ? existingCounter.remaining
+                  : targetCount - 1;
+              if (remainingBeforeThisEnd > 0) {
+                finiteLoopRemainingRef.current.set(slot.slotId, {
+                  configKey,
+                  remaining: remainingBeforeThisEnd - 1,
+                });
+                pausedSlotIdsRef.current.delete(slot.slotId);
+                try {
+                  audio.currentTime = 0;
+                } catch {
+                  // Ignore seek error
+                }
+                void audio.play().catch(() => undefined);
+                syncNodeRuntime(node);
+                return;
+              }
+              finiteLoopRemainingRef.current.delete(slot.slotId);
+            }
             pausedSlotIdsRef.current.add(slot.slotId);
             syncNodeRuntime(node);
+            suspendWebAudioIfIdle();
             return;
           }
 
@@ -1295,6 +1351,7 @@ export function useAudioMixerEngine({
     setAllPausedSync(true);
     pausedSlotIdsRef.current.clear();
     shuffledPlayedQueueIndicesRef.current.clear();
+    finiteLoopRemainingRef.current.clear();
     sleepDeadlineMsRef.current = null;
     setSleepRemainingSeconds(null);
     sleepFadeRef.current = 1;

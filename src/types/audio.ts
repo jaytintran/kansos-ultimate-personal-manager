@@ -140,6 +140,7 @@ export interface AudioMixSlot {
   muted: boolean;
   solo?: boolean;
   loop: boolean;
+  loopCount?: number | null;
   playbackRate: number; // 0.5..3.0
   abLoopStart?: number | null;
   abLoopEnd?: number | null;
@@ -163,6 +164,7 @@ export interface AudioStudioState {
   queueSlot?: AudioMixSlot | null;
   clickMode?: AudioClickMode;
   masterVolume: number;
+  globalLoopCount?: number | null;
   eqPreset: AudioEqPreset;
   shuffle: boolean;
   repeatMode: AudioRepeatMode;
