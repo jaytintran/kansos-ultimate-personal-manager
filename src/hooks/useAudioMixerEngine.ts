@@ -121,6 +121,8 @@ export function useAudioMixerEngine({
   needsWebAudioGraphRef.current = needsWebAudioGraph;
   const lastRuntimeSyncAtRef = useRef<Record<string, number>>({});
   const sleepDeadlineMsRef = useRef<number | null>(null);
+  const pausedSlotIdsRef = useRef<Set<string>>(new Set());
+  const shuffledPlayedQueueIndicesRef = useRef<Set<number>>(new Set());
 
   const setAllPausedSync = useCallback((paused: boolean) => {
     isAllPausedRef.current = paused;
@@ -271,12 +273,18 @@ export function useAudioMixerEngine({
       masterGainRef.current.gain.value = masterLinear;
     }
 
-    const anySolo = state.activeSlots.some((sl) => Boolean(sl.solo));
+    const playbackSlots: AudioMixSlot[] = [
+      ...state.activeSlots,
+      ...(state.queueSlot ? [state.queueSlot] : []),
+    ];
+    const anyMixerSolo = state.activeSlots.some((sl) => Boolean(sl.solo));
 
-    for (const slot of state.activeSlots) {
+    for (const slot of playbackSlots) {
       const entry = slotsRef.current.get(slot.slotId);
       if (!entry) continue;
-      const audible = !slot.muted && (!anySolo || Boolean(slot.solo));
+      const isQueuer = slot.slotId === "__queuer__";
+      const audible =
+        !slot.muted && (isQueuer || !anyMixerSolo || Boolean(slot.solo));
       const slotLinear = audible
         ? Math.max(0, Math.min(1, (slot.volume ?? 100) / 100))
         : 0;
@@ -288,8 +296,9 @@ export function useAudioMixerEngine({
         entry.audio.volume = slotLinear * masterLinear;
       }
 
-      if (entry.audio.loop !== Boolean(slot.loop)) {
-        entry.audio.loop = Boolean(slot.loop);
+      const targetLoop = isQueuer ? false : Boolean(slot.loop);
+      if (entry.audio.loop !== targetLoop) {
+        entry.audio.loop = targetLoop;
       }
       const targetRate = Math.max(0.5, Math.min(3, slot.playbackRate || 1));
       if (Math.abs(entry.audio.playbackRate - targetRate) > 0.01) {
@@ -323,97 +332,103 @@ export function useAudioMixerEngine({
     [],
   );
 
-  const getNextTrackId = useCallback(
-    (currentTrackId: string | null, forceWrap = false): string | null => {
+  const resolveCurrentQueueIndex = useCallback((): number => {
+    const state = audioStateRef.current;
+    const queue = state.queueTrackIds;
+    if (queue.length === 0) return -1;
+    if (
+      typeof state.queueIndex === "number" &&
+      state.queueIndex >= 0 &&
+      state.queueIndex < queue.length
+    ) {
+      return state.queueIndex;
+    }
+    if (state.queueSlot) {
+      const idx = queue.indexOf(state.queueSlot.trackId);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  }, []);
+
+  const resolveNextQueueIndex = useCallback(
+    (forceWrap = false): number | null => {
       const state = audioStateRef.current;
-      const allTracks = tracksRef.current;
-      if (allTracks.length === 0) return null;
+      const queue = state.queueTrackIds;
+      if (queue.length === 0) return null;
 
-      // 1. Check explicit queue first
-      if (state.queueTrackIds.length > 0) {
-        const nextQueued = state.queueTrackIds.find((id) =>
-          trackMapRef.current.has(id),
-        );
-        if (nextQueued) {
-          onUpdateAudioStateRef.current((prev) => ({
-            ...prev,
-            queueTrackIds: prev.queueTrackIds.filter((id) => id !== nextQueued),
-          }));
-          return nextQueued;
+      const currentIdx = resolveCurrentQueueIndex();
+      const validIndices = queue
+        .map((id, idx) => (trackMapRef.current.has(id) ? idx : -1))
+        .filter((idx) => idx >= 0);
+      if (validIndices.length === 0) return null;
+
+      if (state.shuffle && validIndices.length > 1) {
+        if (currentIdx >= 0) {
+          shuffledPlayedQueueIndicesRef.current.add(currentIdx);
         }
+        const unplayed = validIndices.filter(
+          (idx) => !shuffledPlayedQueueIndicesRef.current.has(idx),
+        );
+        if (unplayed.length > 0) {
+          return unplayed[Math.floor(Math.random() * unplayed.length)];
+        }
+        if (state.repeatMode === "all" || forceWrap) {
+          shuffledPlayedQueueIndicesRef.current.clear();
+          const pool = validIndices.filter((idx) => idx !== currentIdx);
+          const pick = pool[Math.floor(Math.random() * pool.length)] ?? validIndices[0];
+          return pick;
+        }
+        return null;
       }
 
-      if (state.shuffle && allTracks.length > 1) {
-        const candidates = allTracks.filter((t) => t.id !== currentTrackId);
-        const pick = candidates[Math.floor(Math.random() * candidates.length)];
-        return pick?.id ?? null;
-      }
+      const startAfter = currentIdx >= 0 ? currentIdx + 1 : 0;
+      const forward = validIndices.find((idx) => idx >= startAfter);
+      if (forward !== undefined) return forward;
 
-      if (!currentTrackId) return allTracks[0]?.id ?? null;
-      const idx = allTracks.findIndex((t) => t.id === currentTrackId);
-      if (idx === -1) return allTracks[0]?.id ?? null;
-      if (idx + 1 < allTracks.length) {
-        return allTracks[idx + 1].id;
-      }
       if (state.repeatMode === "all" || forceWrap) {
-        return allTracks[0].id;
+        return validIndices[0];
       }
       return null;
     },
-    [],
+    [resolveCurrentQueueIndex],
   );
 
-  const switchPrimaryTrack = useCallback(
-    (nextTrackId: string) => {
+  const playQueueIndex = useCallback(
+    (targetIndex: number, autoplay = true) => {
       const state = audioStateRef.current;
-      const currentPrimaryId =
-        state.primaryTrackId ?? state.activeSlots[0]?.trackId ?? null;
-      const targetSlot =
-        state.activeSlots.find((sl) => sl.trackId === currentPrimaryId) ??
-        state.activeSlots[0];
+      const queue = state.queueTrackIds;
+      if (targetIndex < 0 || targetIndex >= queue.length) return;
+      const nextTrackId = queue[targetIndex];
+      if (!trackMapRef.current.has(nextTrackId)) return;
 
-      if (targetSlot) {
-        const existingNode = slotsRef.current.get(targetSlot.slotId);
-        if (existingNode) {
-          persistSlotPosition(existingNode);
-        }
-        onRecordPlayRef.current(nextTrackId);
-        setAllPausedSync(false);
-        onUpdateAudioStateRef.current((prev) => ({
-          ...prev,
-          primaryTrackId: nextTrackId,
-          activeSlots: prev.activeSlots.map((sl) =>
-            sl.slotId === targetSlot.slotId
-              ? {
-                  ...sl,
-                  trackId: nextTrackId,
-                  abLoopStart: null,
-                  abLoopEnd: null,
-                }
-              : sl,
-          ),
-        }));
-      } else {
-        onRecordPlayRef.current(nextTrackId);
-        setAllPausedSync(false);
-        onUpdateAudioStateRef.current((prev) => ({
-          ...prev,
-          primaryTrackId: nextTrackId,
-          activeSlots: [
-            {
-              slotId: `aslot_${Date.now().toString(36)}`,
-              trackId: nextTrackId,
-              volume: 90,
-              muted: false,
-              solo: false,
-              loop: false,
-              playbackRate: 1,
-              abLoopStart: null,
-              abLoopEnd: null,
-            },
-          ],
-        }));
+      const existingQueuerNode = slotsRef.current.get("__queuer__");
+      if (existingQueuerNode) {
+        persistSlotPosition(existingQueuerNode);
       }
+
+      if (autoplay) {
+        pausedSlotIdsRef.current.delete("__queuer__");
+        setAllPausedSync(false);
+        onRecordPlayRef.current(nextTrackId);
+      } else {
+        pausedSlotIdsRef.current.add("__queuer__");
+      }
+
+      onUpdateAudioStateRef.current((prev) => ({
+        ...prev,
+        queueIndex: targetIndex,
+        queueSlot: {
+          slotId: "__queuer__",
+          trackId: nextTrackId,
+          volume: prev.queueSlot?.volume ?? 100,
+          muted: prev.queueSlot?.muted ?? false,
+          solo: false,
+          loop: false,
+          playbackRate: prev.queueSlot?.playbackRate ?? 1,
+          abLoopStart: null,
+          abLoopEnd: null,
+        },
+      }));
     },
     [persistSlotPosition, setAllPausedSync],
   );
@@ -421,45 +436,71 @@ export function useAudioMixerEngine({
   const playNext = useCallback(
     (forceWrap = true) => {
       const state = audioStateRef.current;
-      const currentId =
-        state.primaryTrackId ?? state.activeSlots[0]?.trackId ?? null;
-      const nextId = getNextTrackId(currentId, forceWrap);
-      if (nextId) {
-        switchPrimaryTrack(nextId);
+      if (state.queueTrackIds.length > 0) {
+        if (!state.queueSlot) {
+          const startIdx = state.queueIndex ?? 0;
+          playQueueIndex(
+            Math.max(0, Math.min(state.queueTrackIds.length - 1, startIdx)),
+            true,
+          );
+          return;
+        }
+        const nextIdx = resolveNextQueueIndex(forceWrap);
+        if (nextIdx !== null) {
+          playQueueIndex(nextIdx, true);
+        }
+        return;
+      }
+
+      if (state.activeSlots.length > 1) {
+        const idx = state.activeSlots.findIndex(
+          (sl) => sl.trackId === state.primaryTrackId,
+        );
+        const nextSlot =
+          state.activeSlots[(idx + 1) % state.activeSlots.length] ??
+          state.activeSlots[0];
+        if (nextSlot) {
+          onUpdateAudioStateRef.current({ primaryTrackId: nextSlot.trackId });
+        }
       }
     },
-    [getNextTrackId, switchPrimaryTrack],
+    [playQueueIndex, resolveNextQueueIndex],
   );
 
   const playPrev = useCallback(() => {
     const state = audioStateRef.current;
-    const allTracks = tracksRef.current;
-    if (allTracks.length === 0) return;
-
-    const currentId =
-      state.primaryTrackId ?? state.activeSlots[0]?.trackId ?? null;
-    const primarySlot =
-      state.activeSlots.find((sl) => sl.trackId === currentId) ??
-      state.activeSlots[0];
-    if (primarySlot) {
-      const node = slotsRef.current.get(primarySlot.slotId);
-      if (node && node.audio.currentTime > 3) {
-        node.audio.currentTime = 0;
+    if (state.queueTrackIds.length > 0) {
+      const queuerNode = slotsRef.current.get("__queuer__");
+      if (queuerNode && queuerNode.audio.currentTime > 3) {
+        queuerNode.audio.currentTime = 0;
         return;
       }
-    }
-
-    if (!currentId) {
-      switchPrimaryTrack(allTracks[0].id);
+      const currentIdx = resolveCurrentQueueIndex();
+      if (currentIdx <= 0) {
+        if (state.repeatMode === "all" && state.queueTrackIds.length > 1) {
+          playQueueIndex(state.queueTrackIds.length - 1, true);
+        } else if (queuerNode) {
+          queuerNode.audio.currentTime = 0;
+        } else {
+          playQueueIndex(0, true);
+        }
+        return;
+      }
+      playQueueIndex(currentIdx - 1, true);
       return;
     }
-    const idx = allTracks.findIndex((t) => t.id === currentId);
-    const prevIdx = idx <= 0 ? allTracks.length - 1 : idx - 1;
-    const prevTrack = allTracks[prevIdx];
-    if (prevTrack) {
-      switchPrimaryTrack(prevTrack.id);
+
+    if (state.activeSlots.length > 1) {
+      const idx = state.activeSlots.findIndex(
+        (sl) => sl.trackId === state.primaryTrackId,
+      );
+      const prevIdx = idx <= 0 ? state.activeSlots.length - 1 : idx - 1;
+      const prevSlot = state.activeSlots[prevIdx];
+      if (prevSlot) {
+        onUpdateAudioStateRef.current({ primaryTrackId: prevSlot.trackId });
+      }
     }
-  }, [switchPrimaryTrack]);
+  }, [playQueueIndex, resolveCurrentQueueIndex]);
 
   const syncNodeRuntime = useCallback((node: InternalSlotNode) => {
     const track = trackMapRef.current.get(node.trackId);
@@ -531,7 +572,10 @@ export function useAudioMixerEngine({
           node.audio.src = url;
           node.audio.load();
           syncAudioGains();
-          if (!isAllPausedRef.current) {
+          if (
+            !isAllPausedRef.current &&
+            !pausedSlotIdsRef.current.has(node.slotId)
+          ) {
             if (
               (node.sourceNode !== null || needsWebAudioGraphRef.current) &&
               audioCtxRef.current?.state === "suspended"
@@ -613,9 +657,12 @@ export function useAudioMixerEngine({
     [attachWebAudioToNode, loadSlotSource, syncNodeRuntime],
   );
 
-  // Synchronize HTMLAudioElements with audioState.activeSlots
+  // Synchronize HTMLAudioElements with audioState.activeSlots + audioState.queueSlot
   useEffect(() => {
-    const activeSlots = audioState.activeSlots;
+    const activeSlots = [
+      ...audioState.activeSlots,
+      ...(audioState.queueSlot ? [audioState.queueSlot] : []),
+    ];
     const activeSlotIds = new Set(activeSlots.map((sl) => sl.slotId));
 
     // Remove stale slots
@@ -637,6 +684,7 @@ export function useAudioMixerEngine({
           // Ignore disconnect errors
         }
         slotsRef.current.delete(slotId);
+        pausedSlotIdsRef.current.delete(slotId);
         setSlotRuntime((prev) => {
           const next = { ...prev };
           delete next[slotId];
@@ -742,9 +790,12 @@ export function useAudioMixerEngine({
 
         audio.addEventListener("timeupdate", () => {
           if (slotsRef.current.get(slot.slotId) !== node) return;
-          const liveSlot = audioStateRef.current.activeSlots.find(
-            (s) => s.slotId === slot.slotId,
-          );
+          const liveSlot =
+            slot.slotId === "__queuer__"
+              ? audioStateRef.current.queueSlot
+              : audioStateRef.current.activeSlots.find(
+                  (s) => s.slotId === slot.slotId,
+                );
           if (
             liveSlot &&
             liveSlot.abLoopStart != null &&
@@ -774,6 +825,7 @@ export function useAudioMixerEngine({
 
         audio.addEventListener("play", () => {
           if (slotsRef.current.get(slot.slotId) !== node) return;
+          pausedSlotIdsRef.current.delete(slot.slotId);
           if (node.sourceNode && audioCtxRef.current?.state === "suspended") {
             void audioCtxRef.current.resume().catch(() => undefined);
           }
@@ -790,10 +842,9 @@ export function useAudioMixerEngine({
           if (slotsRef.current.get(slot.slotId) !== node) return;
           persistSlotPosition(node, true);
           const state = audioStateRef.current;
-          const isPrimary =
-            state.primaryTrackId === slot.trackId ||
-            state.activeSlots.length === 1;
-          if (!isPrimary) {
+
+          if (slot.slotId !== "__queuer__") {
+            pausedSlotIdsRef.current.add(slot.slotId);
             syncNodeRuntime(node);
             return;
           }
@@ -805,11 +856,24 @@ export function useAudioMixerEngine({
             return;
           }
 
-          const nextId = getNextTrackId(slot.trackId, false);
-          if (nextId) {
-            switchPrimaryTrack(nextId);
+          const nextIdx = resolveNextQueueIndex(false);
+          if (nextIdx !== null) {
+            playQueueIndex(nextIdx, true);
           } else {
-            setAllPausedSync(true);
+            // Finished the Queuer sequence: stop Queuer cleanly while keeping queue & Mixer intact
+            pausedSlotIdsRef.current.add("__queuer__");
+            try {
+              audio.currentTime = 0;
+            } catch {
+              // Ignore seek reset error
+            }
+            const anyMixerPlaying = Array.from(slotsRef.current.entries()).some(
+              ([id, n]) =>
+                id !== "__queuer__" && !n.audio.paused && !n.audio.ended,
+            );
+            if (!anyMixerPlaying) {
+              setAllPausedSync(true);
+            }
             syncNodeRuntime(node);
           }
         });
@@ -823,7 +887,7 @@ export function useAudioMixerEngine({
           syncNodeRuntime(node);
         });
 
-      loadSlotSource(node, track);
+        loadSlotSource(node, track);
       }
     }
 
@@ -831,13 +895,14 @@ export function useAudioMixerEngine({
     suspendWebAudioIfIdle();
   }, [
     audioState.activeSlots,
+    audioState.queueSlot,
     attachWebAudioToNode,
-    getNextTrackId,
     loadSlotSource,
     persistSlotPosition,
+    playQueueIndex,
+    resolveNextQueueIndex,
     setAllPausedSync,
     suspendWebAudioIfIdle,
-    switchPrimaryTrack,
     syncAudioGains,
     syncNodeRuntime,
   ]);
@@ -871,11 +936,12 @@ export function useAudioMixerEngine({
     syncAudioGains,
   ]);
 
-  // Keep gain & EQ settings synced whenever mix sliders or EQ change
+  // Keep gain & EQ settings synced whenever mix sliders, queuer slot, or EQ change
   useEffect(() => {
     syncAudioGains();
   }, [
     audioState.activeSlots,
+    audioState.queueSlot,
     audioState.masterVolume,
     audioState.eqPreset,
     viewMuted,
@@ -925,8 +991,16 @@ export function useAudioMixerEngine({
   }, [persistSlotPosition]);
 
   const togglePlayPauseAll = useCallback(() => {
-    const slots = audioStateRef.current.activeSlots;
-    if (slots.length === 0) return;
+    const state = audioStateRef.current;
+    const hasAnySlot =
+      state.activeSlots.length > 0 || Boolean(state.queueSlot);
+
+    if (!hasAnySlot) {
+      if (state.queueTrackIds.length > 0) {
+        playQueueIndex(state.queueIndex ?? 0, true);
+      }
+      return;
+    }
 
     const anyPlaying = Array.from(slotsRef.current.values()).some(
       (n) => !n.audio.paused && !n.audio.ended,
@@ -935,22 +1009,49 @@ export function useAudioMixerEngine({
     if (anyPlaying && !isAllPausedRef.current) {
       setAllPausedSync(true);
       for (const node of slotsRef.current.values()) {
-        node.audio.pause();
-        persistSlotPosition(node);
+        if (node.audio.paused) {
+          pausedSlotIdsRef.current.add(node.slotId);
+        } else {
+          node.audio.pause();
+          persistSlotPosition(node);
+        }
       }
       suspendWebAudioIfIdle();
     } else {
       setAllPausedSync(false);
+      // Resume all non-explicitly-paused slots; if every slot was marked paused, resume all loaded
+      const allMarkedPaused = Array.from(slotsRef.current.keys()).every((id) =>
+        pausedSlotIdsRef.current.has(id),
+      );
+      if (allMarkedPaused) {
+        pausedSlotIdsRef.current.clear();
+      }
       for (const node of slotsRef.current.values()) {
-        playNodeAudio(node, true);
+        if (!pausedSlotIdsRef.current.has(node.slotId)) {
+          playNodeAudio(node, true);
+        }
       }
     }
-  }, [persistSlotPosition, playNodeAudio, setAllPausedSync, suspendWebAudioIfIdle]);
+  }, [
+    persistSlotPosition,
+    playNodeAudio,
+    playQueueIndex,
+    setAllPausedSync,
+    suspendWebAudioIfIdle,
+  ]);
 
   const ensurePlaying = useCallback(
-    (options?: { rewindIfEndedTrackId?: string }) => {
+    (options?: {
+      scope?: "all" | "mixer" | "queuer";
+      rewindIfEndedTrackId?: string;
+    }) => {
+      const scope = options?.scope ?? "all";
       setAllPausedSync(false);
       for (const node of slotsRef.current.values()) {
+        const isQueuer = node.slotId === "__queuer__";
+        if (scope === "mixer" && isQueuer) continue;
+        if (scope === "queuer" && !isQueuer) continue;
+        pausedSlotIdsRef.current.delete(node.slotId);
         const shouldRewindTrack =
           !options?.rewindIfEndedTrackId ||
           node.trackId === options.rewindIfEndedTrackId;
@@ -973,16 +1074,139 @@ export function useAudioMixerEngine({
       const node = slotsRef.current.get(slotId);
       if (!node) return;
       if (node.audio.paused || node.audio.ended || node.error || !node.blobUrl) {
+        pausedSlotIdsRef.current.delete(slotId);
         setAllPausedSync(false);
         playNodeAudio(node, true);
       } else {
+        pausedSlotIdsRef.current.add(slotId);
         node.audio.pause();
         persistSlotPosition(node);
+        syncNodeRuntime(node);
         suspendWebAudioIfIdle();
       }
     },
-    [persistSlotPosition, playNodeAudio, setAllPausedSync, suspendWebAudioIfIdle],
+    [
+      persistSlotPosition,
+      playNodeAudio,
+      setAllPausedSync,
+      suspendWebAudioIfIdle,
+      syncNodeRuntime,
+    ],
   );
+
+  const togglePlayQueuer = useCallback(() => {
+    const state = audioStateRef.current;
+    if (!state.queueSlot) {
+      if (state.queueTrackIds.length > 0) {
+        const idx = state.queueIndex ?? 0;
+        playQueueIndex(
+          Math.max(0, Math.min(state.queueTrackIds.length - 1, idx)),
+          true,
+        );
+      }
+      return;
+    }
+    togglePlaySlot("__queuer__");
+  }, [playQueueIndex, togglePlaySlot]);
+
+  const playTrackInQueuer = useCallback(
+    (trackId: string) => {
+      if (!trackMapRef.current.has(trackId)) return;
+      const existingQueuerNode = slotsRef.current.get("__queuer__");
+      if (existingQueuerNode && existingQueuerNode.trackId !== trackId) {
+        persistSlotPosition(existingQueuerNode);
+      }
+      pausedSlotIdsRef.current.delete("__queuer__");
+      setAllPausedSync(false);
+      onRecordPlayRef.current(trackId);
+
+      onUpdateAudioStateRef.current((prev) => {
+        const existingIdx = prev.queueTrackIds.indexOf(trackId);
+        const nextQueue =
+          existingIdx >= 0 ? prev.queueTrackIds : [...prev.queueTrackIds, trackId];
+        const targetIdx =
+          existingIdx >= 0 ? existingIdx : prev.queueTrackIds.length;
+        return {
+          ...prev,
+          queueTrackIds: nextQueue,
+          queueIndex: targetIdx,
+          queueSlot: {
+            slotId: "__queuer__",
+            trackId,
+            volume: prev.queueSlot?.volume ?? 100,
+            muted: prev.queueSlot?.muted ?? false,
+            solo: false,
+            loop: false,
+            playbackRate: prev.queueSlot?.playbackRate ?? 1,
+            abLoopStart: null,
+            abLoopEnd: null,
+          },
+        };
+      });
+
+      if (existingQueuerNode && existingQueuerNode.trackId === trackId) {
+        playNodeAudio(existingQueuerNode, true);
+      }
+    },
+    [persistSlotPosition, playNodeAudio, setAllPausedSync],
+  );
+
+  const togglePlayAllMix = useCallback(() => {
+    const mixerNodes = Array.from(slotsRef.current.entries())
+      .filter(([slotId]) => slotId !== "__queuer__")
+      .map(([, node]) => node);
+
+    if (mixerNodes.length === 0) return;
+
+    const anyMixerPlaying = mixerNodes.some(
+      (n) => !n.audio.paused && !n.audio.ended,
+    );
+    if (anyMixerPlaying) {
+      for (const node of mixerNodes) {
+        pausedSlotIdsRef.current.add(node.slotId);
+        if (!node.audio.paused) {
+          node.audio.pause();
+          persistSlotPosition(node);
+          syncNodeRuntime(node);
+        }
+      }
+      const queuerNode = slotsRef.current.get("__queuer__");
+      const queuerStillPlaying =
+        Boolean(queuerNode) && !queuerNode!.audio.paused && !queuerNode!.audio.ended;
+      if (!queuerStillPlaying) {
+        setAllPausedSync(true);
+      }
+      suspendWebAudioIfIdle();
+    } else {
+      ensurePlaying({ scope: "mixer" });
+    }
+  }, [
+    ensurePlaying,
+    persistSlotPosition,
+    setAllPausedSync,
+    suspendWebAudioIfIdle,
+    syncNodeRuntime,
+  ]);
+
+  const stopQueuer = useCallback(() => {
+    const node = slotsRef.current.get("__queuer__");
+    if (node) {
+      try {
+        node.audio.pause();
+        node.audio.currentTime = 0;
+        onUpdateTrackRef.current(node.trackId, { currentPositionSeconds: 0 });
+      } catch {
+        // Ignore
+      }
+      pausedSlotIdsRef.current.add("__queuer__");
+      syncNodeRuntime(node);
+    }
+    onUpdateAudioStateRef.current({
+      queueSlot: null,
+      queueIndex: null,
+    });
+    suspendWebAudioIfIdle();
+  }, [suspendWebAudioIfIdle, syncNodeRuntime]);
 
   const seekSlot = useCallback(
     (slotId: string, seconds: number) => {
@@ -1019,13 +1243,21 @@ export function useAudioMixerEngine({
   const skipPrimary = useCallback(
     (deltaSeconds: number) => {
       const state = audioStateRef.current;
-      const targetSlot =
-        state.activeSlots.find((sl) => sl.trackId === state.primaryTrackId) ??
-        state.activeSlots[0];
-      if (!targetSlot) return;
-      const node = slotsRef.current.get(targetSlot.slotId);
+      const queuerNode = slotsRef.current.get("__queuer__");
+      const queuerActive =
+        Boolean(state.queueSlot) &&
+        Boolean(queuerNode) &&
+        (!queuerNode!.audio.paused || state.activeSlots.length === 0);
+      const targetSlotId = queuerActive
+        ? "__queuer__"
+        : (
+            state.activeSlots.find((sl) => sl.trackId === state.primaryTrackId) ??
+            state.activeSlots[0]
+          )?.slotId;
+      if (!targetSlotId) return;
+      const node = slotsRef.current.get(targetSlotId);
       if (!node) return;
-      seekSlot(targetSlot.slotId, (node.audio.currentTime || 0) + deltaSeconds);
+      seekSlot(targetSlotId, (node.audio.currentTime || 0) + deltaSeconds);
     },
     [seekSlot],
   );
@@ -1039,6 +1271,8 @@ export function useAudioMixerEngine({
 
   const stopAll = useCallback(() => {
     setAllPausedSync(true);
+    pausedSlotIdsRef.current.clear();
+    shuffledPlayedQueueIndicesRef.current.clear();
     sleepDeadlineMsRef.current = null;
     setSleepRemainingSeconds(null);
     sleepFadeRef.current = 1;
@@ -1057,6 +1291,8 @@ export function useAudioMixerEngine({
     onUpdateAudioStateRef.current({
       activeSlots: [],
       primaryTrackId: null,
+      queueSlot: null,
+      queueIndex: null,
     });
     suspendWebAudioIfIdle();
     if (isAndroidCapacitor()) {
@@ -1202,50 +1438,73 @@ export function useAudioMixerEngine({
     ? trackMap.get(primarySlot.trackId) ?? null
     : null;
 
+  const queuerSlot: AudioMixSlot | null = audioState.queueSlot ?? null;
+  const queuerTrack = queuerSlot
+    ? trackMap.get(queuerSlot.trackId) ?? null
+    : null;
+  const queuerPlaying = Boolean(queuerSlot && slotRuntime["__queuer__"]?.playing);
+
+  const focusedSlot: AudioMixSlot | null = useMemo(() => {
+    if (queuerSlot && (queuerPlaying || audioState.activeSlots.length === 0)) {
+      return queuerSlot;
+    }
+    return primarySlot ?? queuerSlot;
+  }, [audioState.activeSlots.length, primarySlot, queuerPlaying, queuerSlot]);
+
+  const focusedTrack = focusedSlot
+    ? trackMap.get(focusedSlot.trackId) ?? null
+    : null;
+
+  const activePlaybackCount =
+    audioState.activeSlots.length + (queuerSlot ? 1 : 0);
+
   const playingCount = useMemo(() => {
     let count = 0;
     for (const slot of audioState.activeSlots) {
       if (slotRuntime[slot.slotId]?.playing) count++;
     }
+    if (queuerSlot && slotRuntime["__queuer__"]?.playing) {
+      count++;
+    }
     return count;
-  }, [audioState.activeSlots, slotRuntime]);
+  }, [audioState.activeSlots, queuerSlot, slotRuntime]);
 
   const isPlaying =
-    audioState.activeSlots.length > 0 && !isAllPaused && playingCount > 0;
+    activePlaybackCount > 0 && !isAllPaused && playingCount > 0;
 
-  const primaryRt = primarySlot ? slotRuntime[primarySlot.slotId] : undefined;
+  const focusedRt = focusedSlot ? slotRuntime[focusedSlot.slotId] : undefined;
 
   const summaryCurrentTime = Math.floor(
-    primaryRt?.currentTime ?? primaryTrack?.currentPositionSeconds ?? 0,
+    focusedRt?.currentTime ?? focusedTrack?.currentPositionSeconds ?? 0,
   );
   const summaryDuration = Math.floor(
-    primaryRt?.duration ?? primaryTrack?.durationSeconds ?? 0,
+    focusedRt?.duration ?? focusedTrack?.durationSeconds ?? 0,
   );
 
   const summary: AudioPlaybackSummary = useMemo(
     () => ({
-      activeCount: audioState.activeSlots.length,
+      activeCount: activePlaybackCount,
       playingCount,
       isPlaying,
       isViewMuted: viewMuted,
-      isAllPaused: isAllPaused && audioState.activeSlots.length > 0,
-      primaryTrackId: primaryTrack?.id ?? null,
-      primaryTitle: primaryTrack?.title ?? null,
-      primaryArtist: primaryTrack?.artist ?? null,
-      primaryCoverDataUrl: primaryTrack?.coverDataUrl ?? null,
+      isAllPaused: isAllPaused && activePlaybackCount > 0,
+      primaryTrackId: focusedTrack?.id ?? null,
+      primaryTitle: focusedTrack?.title ?? null,
+      primaryArtist: focusedTrack?.artist ?? null,
+      primaryCoverDataUrl: focusedTrack?.coverDataUrl ?? null,
       currentTime: summaryCurrentTime,
       duration: summaryDuration,
     }),
     [
-      audioState.activeSlots.length,
+      activePlaybackCount,
       playingCount,
       isPlaying,
       viewMuted,
       isAllPaused,
-      primaryTrack?.id,
-      primaryTrack?.title,
-      primaryTrack?.artist,
-      primaryTrack?.coverDataUrl,
+      focusedTrack?.id,
+      focusedTrack?.title,
+      focusedTrack?.artist,
+      focusedTrack?.coverDataUrl,
       summaryCurrentTime,
       summaryDuration,
     ],
@@ -1281,23 +1540,28 @@ export function useAudioMixerEngine({
       return;
     }
     const ms = navigator.mediaSession;
-    if (!primaryTrack || audioState.activeSlots.length === 0) {
+    if (!focusedTrack || activePlaybackCount === 0) {
       ms.playbackState = "none";
       return;
     }
 
     let cancelled = false;
+    const extraMixCount =
+      focusedSlot?.slotId === "__queuer__"
+        ? audioState.activeSlots.length
+        : Math.max(0, audioState.activeSlots.length - 1);
+
     const applyMetadata = (resolvedArtwork: string | null) => {
       if (cancelled) return;
       try {
         if (typeof MediaMetadata !== "undefined") {
           ms.metadata = new MediaMetadata({
             title:
-              audioState.activeSlots.length > 1
-                ? `${primaryTrack.title} (+${audioState.activeSlots.length - 1} mix)`
-                : primaryTrack.title,
-            artist: primaryTrack.artist || "Unknown Artist",
-            album: primaryTrack.album || "Kanso Audio",
+              extraMixCount > 0
+                ? `${focusedTrack.title} (+${extraMixCount} mix)`
+                : focusedTrack.title,
+            artist: focusedTrack.artist || "Unknown Artist",
+            album: focusedTrack.album || "Kanso Audio",
             artwork: resolvedArtwork ? [{ src: resolvedArtwork }] : undefined,
           });
         }
@@ -1318,13 +1582,13 @@ export function useAudioMixerEngine({
       }
     };
 
-    if (!primaryTrack.coverDataUrl) {
+    if (!focusedTrack.coverDataUrl) {
       applyMetadata(null);
-    } else if (!primaryTrack.coverDataUrl.startsWith("kanso-idb-cover://")) {
-      applyMetadata(primaryTrack.coverDataUrl);
+    } else if (!focusedTrack.coverDataUrl.startsWith("kanso-idb-cover://")) {
+      applyMetadata(focusedTrack.coverDataUrl);
     } else {
       applyMetadata(null);
-      void resolveAudioCoverDataUrl(primaryTrack.coverDataUrl).then(
+      void resolveAudioCoverDataUrl(focusedTrack.coverDataUrl).then(
         (resolved) => {
           if (resolved) applyMetadata(resolved);
         },
@@ -1335,7 +1599,9 @@ export function useAudioMixerEngine({
       cancelled = true;
     };
   }, [
-    primaryTrack,
+    focusedTrack,
+    focusedSlot?.slotId,
+    activePlaybackCount,
     audioState.activeSlots.length,
     isPlaying,
     togglePlayPauseAll,
@@ -1348,7 +1614,7 @@ export function useAudioMixerEngine({
   // Native Android Foreground Media Service sync & notification transport buttons
   useEffect(() => {
     if (!isAndroidCapacitor()) return;
-    if (audioState.activeSlots.length === 0) {
+    if (activePlaybackCount === 0) {
       bannerDismissedRef.current = false;
       if (hasSyncedAndroidRef.current) {
         hasSyncedAndroidRef.current = false;
@@ -1368,12 +1634,16 @@ export function useAudioMixerEngine({
     }
 
     if (isPlaying || (hasSyncedAndroidRef.current && !bannerDismissedRef.current)) {
+      const extraMixCount =
+        focusedSlot?.slotId === "__queuer__"
+          ? audioState.activeSlots.length
+          : Math.max(0, audioState.activeSlots.length - 1);
       const title =
-        audioState.activeSlots.length > 1 && primaryTrack
-          ? `${primaryTrack.title} (+${audioState.activeSlots.length - 1} mix)`
-          : primaryTrack?.title || "Kanso Audio";
+        extraMixCount > 0 && focusedTrack
+          ? `${focusedTrack.title} (+${extraMixCount} mix)`
+          : focusedTrack?.title || "Kanso Audio";
       const subtitle = isPlaying
-        ? primaryTrack?.artist || "Offline Audio Studio"
+        ? focusedTrack?.artist || "Offline Audio Studio"
         : "Paused";
 
       void syncAndroidBackgroundAudio({
@@ -1385,13 +1655,20 @@ export function useAudioMixerEngine({
         showTrackControls: true,
       });
     }
-  }, [audioState.activeSlots.length, isPlaying, primaryTrack]);
+  }, [
+    activePlaybackCount,
+    audioState.activeSlots.length,
+    focusedSlot?.slotId,
+    focusedTrack,
+    isPlaying,
+  ]);
 
   useEffect(() => {
     if (!isAndroidCapacitor()) return;
     return subscribeAndroidMediaControls((action, source) => {
       if (source && source !== "audio") return;
-      if (audioStateRef.current.activeSlots.length === 0) return;
+      const s = audioStateRef.current;
+      if (s.activeSlots.length === 0 && !s.queueSlot) return;
       if (action === "play") {
         bannerDismissedRef.current = false;
         ensurePlaying();
@@ -1429,9 +1706,19 @@ export function useAudioMixerEngine({
     summary,
     primarySlot,
     primaryTrack,
+    queuerSlot,
+    queuerTrack,
+    queuerPlaying,
+    focusedSlot,
+    focusedTrack,
     ensurePlaying,
     togglePlayPauseAll,
     togglePlaySlot,
+    togglePlayQueuer,
+    togglePlayAllMix,
+    playTrackInQueuer,
+    playQueueIndex,
+    stopQueuer,
     toggleViewMute,
     seekSlot,
     skipPrimary,

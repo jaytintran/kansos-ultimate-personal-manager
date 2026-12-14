@@ -1034,11 +1034,38 @@ function normalizeAudioState(
   const queueTrackIds = Array.isArray(merged.queueTrackIds)
     ? merged.queueTrackIds.filter((id) => validTrackIds.has(id))
     : [];
+  const rawQueueIndex =
+    typeof merged.queueIndex === "number" && Number.isFinite(merged.queueIndex)
+      ? Math.floor(merged.queueIndex)
+      : null;
+  const queueIndex =
+    queueTrackIds.length === 0 || rawQueueIndex === null
+      ? null
+      : Math.max(0, Math.min(queueTrackIds.length - 1, rawQueueIndex));
+  const rawQueueSlot = merged.queueSlot;
+  const queueSlot =
+    rawQueueSlot && validTrackIds.has(rawQueueSlot.trackId)
+      ? {
+          ...createDefaultAudioSlot(rawQueueSlot.trackId, {
+            volume: rawQueueSlot.volume,
+            muted: rawQueueSlot.muted,
+            solo: false,
+            loop: false,
+            playbackRate: rawQueueSlot.playbackRate,
+            abLoopStart: rawQueueSlot.abLoopStart,
+            abLoopEnd: rawQueueSlot.abLoopEnd,
+          }),
+          slotId: "__queuer__",
+        }
+      : null;
   return {
     ...merged,
     activeSlots: slots,
     primaryTrackId,
     queueTrackIds,
+    queueIndex,
+    queueSlot,
+    clickMode: merged.clickMode === "queue" ? "queue" : "mix",
     masterVolume:
       typeof merged.masterVolume === "number"
         ? Math.max(0, Math.min(100, Math.round(merged.masterVolume)))
@@ -9726,6 +9753,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         const nextQueue = currentState.queueTrackIds.filter(
           (tid) => !deleteSet.has(tid),
         );
+        const nextQueueIndex =
+          nextQueue.length === 0 || currentState.queueIndex == null
+            ? null
+            : Math.min(currentState.queueIndex, nextQueue.length - 1);
+        const nextQueueSlot =
+          currentState.queueSlot && !deleteSet.has(currentState.queueSlot.trackId)
+            ? currentState.queueSlot
+            : nextQueueIndex !== null && nextQueue[nextQueueIndex]
+              ? {
+                  ...createDefaultAudioSlot(nextQueue[nextQueueIndex], {
+                    loop: false,
+                  }),
+                  slotId: "__queuer__",
+                }
+              : null;
         const nextPrimary =
           currentState.primaryTrackId && !deleteSet.has(currentState.primaryTrackId)
             ? currentState.primaryTrackId
@@ -9752,6 +9794,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             ...currentState,
             activeSlots: nextSlots,
             queueTrackIds: nextQueue,
+            queueIndex: nextQueueIndex,
+            queueSlot: nextQueueSlot,
             primaryTrackId: nextPrimary,
           },
         };
@@ -10078,6 +10122,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (slotId: string, patch: Partial<AudioMixSlot>) => {
       mutateWorkspace((prev) => {
         const current = prev.audioState ?? { ...DEFAULT_AUDIO_STATE };
+        if (slotId === "__queuer__" && current.queueSlot) {
+          return {
+            ...prev,
+            audioState: {
+              ...current,
+              queueSlot: { ...current.queueSlot, ...patch, slotId: "__queuer__", loop: false },
+            },
+          };
+        }
         return {
           ...prev,
           audioState: {
@@ -10226,7 +10279,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           masterVolume: preset.masterVolume ?? 100,
           eqPreset: preset.eqPreset || "flat",
           activePresetId: preset.id,
-          mixerExpanded: restoredSlots.length > 1,
+          mixerExpanded: false,
         },
       }));
       pushToast(`Loaded mix "${preset.name}"`, "success");

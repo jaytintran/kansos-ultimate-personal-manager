@@ -8,8 +8,10 @@ import {
   FolderOpen,
   GripVertical,
   Headphones,
+  Layers,
   LayoutGrid,
   List,
+  ListMusic,
   Loader2,
   PanelLeftOpen,
   PanelRight,
@@ -50,8 +52,10 @@ import { AudioInspector } from "../components/audio/AudioInspector";
 import { AudioMetadataDrawer } from "../components/audio/AudioMetadataDrawer";
 import { AudioMobileActionSheet } from "../components/audio/AudioMobileActionSheet";
 import { AudioMobileFilterSheet } from "../components/audio/AudioMobileFilterSheet";
+import { AudioMultiMixerDeck } from "../components/audio/AudioMultiMixerDeck";
 import { AudioOptionsPopover } from "../components/audio/AudioOptionsPopover";
 import { AudioPlayerDeck } from "../components/audio/AudioPlayerDeck";
+import { AudioQueuerView } from "../components/audio/AudioQueuerView";
 import {
   AudioSidebar,
   type ActiveAudioFilter,
@@ -96,6 +100,7 @@ import { getFolderDescendantIds } from "../lib/formatters";
 import { stripHtmlToText } from "../utils/noteMarkdown";
 import { DEFAULT_AUDIO_STATE } from "../data/seedData";
 import type {
+  AudioClickMode,
   AudioFormat,
   AudioImportMetadataResult,
   AudioSortField,
@@ -175,7 +180,6 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       reorderPlaylistTracks,
       reorderAudioTracks,
       updateAudioState,
-      playAudioTrack,
       addAudioMixSlot,
       updateAudioMixSlot,
       removeAudioMixSlot,
@@ -434,14 +438,22 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       [audioState.activeSlots],
     );
 
+    const queuedTrackIds = useMemo(
+      () => new Set(audioState.queueTrackIds),
+      [audioState.queueTrackIds],
+    );
+
     const playingTrackIds = useMemo(() => {
       const playing = new Set<string>();
       for (const slot of audioState.activeSlots) {
         const info = mixer.slotRuntime[slot.slotId];
         if (info?.playing) playing.add(slot.trackId);
       }
+      if (audioState.queueSlot && mixer.slotRuntime["__queuer__"]?.playing) {
+        playing.add(audioState.queueSlot.trackId);
+      }
       return playing;
-    }, [audioState.activeSlots, mixer.slotRuntime]);
+    }, [audioState.activeSlots, audioState.queueSlot, mixer.slotRuntime]);
 
     const activePlaylist = useMemo(
       () =>
@@ -465,9 +477,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
 
       // 1. Active view filter
       if (activeFilter.kind === "smart") {
-        if (activeFilter.id === "mixing") {
-          list = list.filter((t) => activeSlotTrackIds.has(t.id));
-        } else if (activeFilter.id === "favorites") {
+        if (activeFilter.id === "favorites") {
           list = list.filter((t) => Boolean(t.isFavorite));
         } else if (activeFilter.id === "recent") {
           list = list.filter((t) => Boolean(t.lastPlayedAt));
@@ -574,7 +584,6 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       activeFilter,
       folders,
       activePlaylist,
-      activeSlotTrackIds,
       formatFilter,
       selectedTags,
       searchQuery,
@@ -675,7 +684,11 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           }
         }
         if (e.code === "Space" && !isTyping) {
-          if (audioState.activeSlots.length > 0) {
+          if (
+            audioState.activeSlots.length > 0 ||
+            audioState.queueSlot ||
+            audioState.queueTrackIds.length > 0
+          ) {
             e.preventDefault();
             mixer.togglePlayPauseAll();
           }
@@ -689,6 +702,8 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       contextMenu,
       selectedIds.size,
       audioState.activeSlots.length,
+      audioState.queueSlot,
+      audioState.queueTrackIds.length,
       mixer,
     ]);
 
@@ -1328,28 +1343,77 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       [tracks, importAudioTracksToStreamer],
     );
 
-    // Play / Layer Mix / Queue Handlers (coexists cleanly with Streamer & Library TTS)
-    const handlePlayTrack = useCallback(
-      (track: AudioTrackRecord) => {
-        if (missingTrackIds.has(track.id)) {
-          if (canDownloadCloudAudio) {
-            handleDownloadAudioTrack(track);
-          } else {
-            void handleRelinkTrack(track);
-          }
-          return;
+    // Play in Queuer / Toggle or Layer in Multi Mixer / Queue Management
+    const ensureTrackAvailable = useCallback(
+      (track: AudioTrackRecord): boolean => {
+        if (!missingTrackIds.has(track.id)) return true;
+        if (canDownloadCloudAudio) {
+          handleDownloadAudioTrack(track);
+        } else {
+          void handleRelinkTrack(track);
         }
-        playAudioTrack(track.id, { replaceMix: true });
-        mixer.ensurePlaying({ rewindIfEndedTrackId: track.id });
+        return false;
       },
       [
         missingTrackIds,
         canDownloadCloudAudio,
         handleDownloadAudioTrack,
         handleRelinkTrack,
-        playAudioTrack,
+      ],
+    );
+
+    const handlePlayInQueuer = useCallback(
+      (track: AudioTrackRecord) => {
+        if (!ensureTrackAvailable(track)) return;
+        mixer.playTrackInQueuer(track.id);
+      },
+      [ensureTrackAvailable, mixer],
+    );
+
+    const handleToggleMixTrack = useCallback(
+      (track: AudioTrackRecord) => {
+        if (activeSlotTrackIds.has(track.id)) {
+          updateAudioState((prev) => {
+            const nextSlots = prev.activeSlots.filter(
+              (sl) => sl.trackId !== track.id,
+            );
+            const nextPrimary =
+              prev.primaryTrackId === track.id
+                ? (nextSlots[0]?.trackId ?? null)
+                : prev.primaryTrackId;
+            return {
+              ...prev,
+              activeSlots: nextSlots,
+              primaryTrackId: nextPrimary,
+              activePresetId: null,
+            };
+          });
+          return;
+        }
+        if (!ensureTrackAvailable(track)) return;
+        addAudioMixSlot(track.id, { loop: true, volume: 75 });
+        mixer.ensurePlaying({ scope: "mixer" });
+      },
+      [
+        activeSlotTrackIds,
+        updateAudioState,
+        ensureTrackAvailable,
+        addAudioMixSlot,
         mixer,
       ],
+    );
+
+    const clickMode: AudioClickMode = audioState.clickMode ?? "mix";
+
+    const handlePrimaryTrackClick = useCallback(
+      (track: AudioTrackRecord) => {
+        if (clickMode === "queue") {
+          handlePlayInQueuer(track);
+        } else {
+          handleToggleMixTrack(track);
+        }
+      },
+      [clickMode, handlePlayInQueuer, handleToggleMixTrack],
     );
 
     const handleLayerInMix = useCallback(
@@ -1364,12 +1428,11 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           }
         }
         if (added > 0) {
-          updateAudioState({ mixerExpanded: true });
-          mixer.ensurePlaying();
+          mixer.ensurePlaying({ scope: "mixer" });
           pushToast(
             added === 1
-              ? "Layered track into active mix"
-              : `Layered ${added} tracks into mix`,
+              ? "Layered track into Multi Mixer"
+              : `Layered ${added} tracks into Multi Mixer`,
             "success",
           );
         }
@@ -1378,7 +1441,6 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
         missingTrackIds,
         audioState.activeSlots,
         addAudioMixSlot,
-        updateAudioState,
         mixer,
         pushToast,
       ],
@@ -1394,13 +1456,82 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
         }));
         pushToast(
           valid.length === 1
-            ? "Added track to Play Queue"
-            : `Added ${valid.length} tracks to Play Queue`,
+            ? "Added track to Queuer"
+            : `Added ${valid.length} tracks to Queuer`,
           "success",
         );
       },
       [missingTrackIds, updateAudioState, pushToast],
     );
+
+    const handleReorderQueue = useCallback(
+      (fromIndex: number, toIndex: number) => {
+        updateAudioState((prev) => {
+          const list = [...prev.queueTrackIds];
+          if (
+            fromIndex < 0 ||
+            fromIndex >= list.length ||
+            toIndex < 0 ||
+            toIndex >= list.length ||
+            fromIndex === toIndex
+          ) {
+            return prev;
+          }
+          const [moved] = list.splice(fromIndex, 1);
+          list.splice(toIndex, 0, moved);
+
+          let nextIdx = prev.queueIndex ?? null;
+          if (nextIdx !== null) {
+            if (nextIdx === fromIndex) nextIdx = toIndex;
+            else if (fromIndex < nextIdx && toIndex >= nextIdx) nextIdx -= 1;
+            else if (fromIndex > nextIdx && toIndex <= nextIdx) nextIdx += 1;
+          }
+          return {
+            ...prev,
+            queueTrackIds: list,
+            queueIndex: nextIdx,
+          };
+        });
+      },
+      [updateAudioState],
+    );
+
+    const handleRemoveQueueIndex = useCallback(
+      (index: number) => {
+        updateAudioState((prev) => {
+          if (index < 0 || index >= prev.queueTrackIds.length) return prev;
+          const nextQueue = prev.queueTrackIds.filter((_, i) => i !== index);
+          const curIdx = prev.queueIndex ?? null;
+          let nextIdx = curIdx;
+          let nextSlot = prev.queueSlot ?? null;
+
+          if (curIdx === index) {
+            nextIdx = null;
+            nextSlot = null;
+          } else if (curIdx !== null && index < curIdx) {
+            nextIdx = curIdx - 1;
+          }
+
+          return {
+            ...prev,
+            queueTrackIds: nextQueue,
+            queueIndex: nextIdx,
+            queueSlot: nextSlot,
+          };
+        });
+      },
+      [updateAudioState],
+    );
+
+    const handleClearQueue = useCallback(() => {
+      mixer.stopQueuer();
+      updateAudioState((prev) => ({
+        ...prev,
+        queueTrackIds: [],
+        queueIndex: null,
+        queueSlot: null,
+      }));
+    }, [mixer, updateAudioState]);
 
     // Selection
     const handleToggleSelect = useCallback(
@@ -1835,13 +1966,30 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       [editingTrackId, tracks],
     );
 
+    const isQueuerView =
+      activeFilter.kind === "smart" && activeFilter.id === "queuer";
+    const isMultiMixerView =
+      activeFilter.kind === "smart" && activeFilter.id === "all";
+
+    const activePresetName = useMemo(
+      () =>
+        mixPresets.find((p) => p.id === audioState.activePresetId)?.name ??
+        null,
+      [mixPresets, audioState.activePresetId],
+    );
+
+    const useStaticWaveformOnly =
+      isAndroidApp || isMobileViewport || prefs.visualizerMode === "waveform";
+
     const viewHeading = useMemo(() => {
       if (activeFilter.kind === "folder") return activeFolder?.name || "Folder";
       if (activeFilter.kind === "playlist")
         return activePlaylist?.name || "Playlist";
       switch (activeFilter.id) {
-        case "mixing":
-          return "Now Mixing";
+        case "all":
+          return "Multi Mixer";
+        case "queuer":
+          return "Queuer";
         case "favorites":
           return "Favorites";
         case "recent":
@@ -1849,7 +1997,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
         case "unplayed":
           return "Unplayed";
         default:
-          return "Audio Studio";
+          return "Multi Mixer";
       }
     }, [activeFilter, activeFolder, activePlaylist]);
 
@@ -1963,6 +2111,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           playlists={playlists}
           mixPresets={mixPresets}
           activeSlotTrackIds={activeSlotTrackIds}
+          queueCount={audioState.queueTrackIds.length}
           activePresetId={audioState.activePresetId}
           allTags={allTags}
           activeFilter={activeFilter}
@@ -2007,13 +2156,14 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           }}
           onLoadMixPreset={(presetId) => {
             loadAudioMixPreset(presetId);
-            mixer.ensurePlaying();
+            mixer.ensurePlaying({ scope: "mixer" });
           }}
           onDeleteMixPreset={deleteAudioMixPreset}
           onDropTracksToFolder={handleDropTracksToFolder}
           onDropTracksToPlaylist={handleDropTracksToPlaylist}
           onDropTracksToTag={handleDropTracksToTag}
           onDropTracksToFavorites={handleDropTracksToFavorites}
+          onDropTracksToQueue={handleAddToQueue}
           onExportBackup={() => void handleExportBackup()}
           onSelectImportBackupFile={(file) =>
             void handleSelectImportBackupFile(file)
@@ -2063,10 +2213,13 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                       {viewHeading}
                     </h1>
                     <span className="font-mono tabular-nums text-xs text-[var(--text-muted)] shrink-0">
-                      {filteredTracks.length}
-                      {filteredTracks.length !== tracks.length
-                        ? ` / ${tracks.length}`
-                        : ""}
+                      {isQueuerView
+                        ? audioState.queueTrackIds.length
+                        : `${filteredTracks.length}${
+                            filteredTracks.length !== tracks.length
+                              ? ` / ${tracks.length}`
+                              : ""
+                          }`}
                     </span>
                   </div>
                 </div>
@@ -2151,9 +2304,10 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
               </div>
             </div>
 
-            {/* Search, Sort, View Mode & Options Toolbar */}
+            {/* Search, Contextual Tap Mode, Sort, View Mode & Options Toolbar */}
+            {!isQueuerView && (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[180px]">
+              <div className="relative flex-1 min-w-[160px]">
                 <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
@@ -2172,6 +2326,40 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                     <X className="w-3.5 h-3.5" />
                   </button>
                 )}
+              </div>
+
+              {/* Contextual Tap / Click Mode Switch */}
+              <div
+                role="group"
+                aria-label="Track tap action"
+                className="inline-flex items-center p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0"
+              >
+                <button
+                  type="button"
+                  onClick={() => updateAudioState({ clickMode: "mix" })}
+                  title="Tapping a track toggles it in Multi Mixer"
+                  className={`h-8 px-2.5 rounded text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    clickMode === "mix"
+                      ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>Mix</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateAudioState({ clickMode: "queue" })}
+                  title="Tapping a track plays it in Queuer"
+                  className={`h-8 px-2.5 rounded text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                    clickMode === "queue"
+                      ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <ListMusic className="w-3.5 h-3.5 shrink-0" />
+                  <span>Queue</span>
+                </button>
               </div>
 
               {/* Mobile Filter/Sort Button */}
@@ -2387,8 +2575,10 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                 <PanelRight className="w-4 h-4" />
               </button>
             </div>
+            )}
 
-            {prefs.sortField === "custom" &&
+            {!isQueuerView &&
+              prefs.sortField === "custom" &&
               prefs.groupBy !== "none" &&
               filteredTracks.length > 1 && (
                 <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
@@ -2418,230 +2608,331 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
               />
 
               <div className="px-4 sm:px-5 lg:px-8 py-5 sm:py-6 pb-10">
-                {filteredTracks.length === 0 ? (
-                  <div className="max-w-lg mx-auto my-8 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-center space-y-4">
-                    <div className="w-12 h-12 rounded-xl bg-[var(--bg-accent-subtle)] text-[var(--accent)] flex items-center justify-center mx-auto">
-                      <Headphones className="w-6 h-6" />
-                    </div>
-                    {tracks.length === 0 ? (
-                      <>
-                        <div className="space-y-1">
-                          <h2 className="font-display text-base font-semibold">
-                            Your Local Audio Studio is Empty
-                          </h2>
-                          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                            Import MP3, M4A, FLAC, WAV, OGG, OPUS, or AAC files
-                            for offline playback, ambient multi-track mixing, EQ
-                            presets, and per-track timestamp memory.
-                          </p>
+                {isQueuerView ? (
+                  <AudioQueuerView
+                    tracks={tracks}
+                    playlists={playlists}
+                    queueTrackIds={audioState.queueTrackIds}
+                    queueIndex={audioState.queueIndex ?? null}
+                    queuerSlot={mixer.queuerSlot}
+                    queuerTrack={mixer.queuerTrack}
+                    queuerPlaying={mixer.queuerPlaying}
+                    slotRuntime={mixer.slotRuntime}
+                    shuffle={audioState.shuffle}
+                    repeatMode={audioState.repeatMode}
+                    activeMixCount={audioState.activeSlots.length}
+                    scrubberStyle={prefs.scrubberStyle}
+                    analyserNode={mixer.analyserNode}
+                    useStaticWaveformOnly={useStaticWaveformOnly}
+                    onTogglePlayQueuer={mixer.togglePlayQueuer}
+                    onStopQueuer={mixer.stopQueuer}
+                    onPlayQueueIndex={(idx) => mixer.playQueueIndex(idx, true)}
+                    onNext={() => mixer.playNext(true)}
+                    onPrev={mixer.playPrev}
+                    onSeekQueuer={(secs) => mixer.seekSlot("__queuer__", secs)}
+                    onSkipQueuer={(delta) => {
+                      const rt = mixer.slotRuntime["__queuer__"];
+                      const cur =
+                        rt?.currentTime ??
+                        mixer.queuerTrack?.currentPositionSeconds ??
+                        0;
+                      mixer.seekSlot("__queuer__", cur + delta);
+                    }}
+                    onToggleShuffle={() =>
+                      updateAudioState({ shuffle: !audioState.shuffle })
+                    }
+                    onCycleRepeat={() => {
+                      const order: Array<"off" | "all" | "one"> = [
+                        "off",
+                        "all",
+                        "one",
+                      ];
+                      const next =
+                        order[
+                          (order.indexOf(audioState.repeatMode) + 1) %
+                            order.length
+                        ];
+                      updateAudioState({ repeatMode: next });
+                    }}
+                    onReorderQueue={handleReorderQueue}
+                    onRemoveQueueIndex={handleRemoveQueueIndex}
+                    onClearQueue={handleClearQueue}
+                    onAddTracksToQueue={handleAddToQueue}
+                    onOpenMultiMixer={() =>
+                      setActiveFilter({ kind: "smart", id: "all" })
+                    }
+                  />
+                ) : (
+                  <>
+                    {isMultiMixerView && tracks.length > 0 && (
+                      <AudioMultiMixerDeck
+                        tracks={tracks}
+                        activeSlots={audioState.activeSlots}
+                        primaryTrackId={audioState.primaryTrackId}
+                        activePresetName={activePresetName}
+                        slotRuntime={mixer.slotRuntime}
+                        masterVolume={audioState.masterVolume}
+                        viewMuted={mixer.viewMuted}
+                        onTogglePlaySlot={mixer.togglePlaySlot}
+                        onTogglePlayAllMix={mixer.togglePlayAllMix}
+                        onSeekSlot={mixer.seekSlot}
+                        onUpdateSlot={updateAudioMixSlot}
+                        onRemoveSlot={removeAudioMixSlot}
+                        onReorderSlots={reorderAudioMixSlots}
+                        onClearSlots={clearAudioMixSlots}
+                        onFocusSlot={(trackId) =>
+                          updateAudioState({ primaryTrackId: trackId })
+                        }
+                        onSaveMixPreset={(name) => saveAudioMixPreset(name)}
+                        onDropTracksToMix={handleLayerInMix}
+                      />
+                    )}
+
+                    {filteredTracks.length === 0 ? (
+                      <div className="max-w-lg mx-auto my-8 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-center space-y-4">
+                        <div className="w-12 h-12 rounded-xl bg-[var(--bg-accent-subtle)] text-[var(--accent)] flex items-center justify-center mx-auto">
+                          <Headphones className="w-6 h-6" />
                         </div>
-                        <div className="flex flex-wrap items-center justify-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleTriggerImport()}
-                            className="h-9 px-4 rounded-md bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>Import Audio Files</span>
-                          </button>
-                          {isAndroidApp && (
+                        {tracks.length === 0 ? (
+                          <>
+                            <div className="space-y-1">
+                              <h2 className="font-display text-base font-semibold">
+                                Your Local Audio Studio is Empty
+                              </h2>
+                              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                                Import MP3, M4A, FLAC, WAV, OGG, OPUS, or AAC
+                                files for offline playback, multi-track mixing,
+                                sequential queuing, and EQ presets.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleTriggerImport()}
+                                className="h-9 px-4 rounded-md bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>Import Audio Files</span>
+                              </button>
+                              {isAndroidApp && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setAndroidFolderManagerOpen(true)
+                                  }
+                                  className="h-9 px-3.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
+                                  <span>Link Device Folder</span>
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="space-y-1">
+                              <h2 className="font-display text-base font-semibold">
+                                No Matching Audio Tracks
+                              </h2>
+                              <p className="text-xs text-[var(--text-secondary)]">
+                                Try clearing your search query, format chip, or
+                                selected tags.
+                              </p>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => setAndroidFolderManagerOpen(true)}
-                              className="h-9 px-3.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                              onClick={() => {
+                                setActiveFilter({ kind: "smart", id: "all" });
+                                setFormatFilter("all");
+                                setSelectedTags([]);
+                                setSearchQuery("");
+                              }}
+                              className="h-8 px-3 rounded-md border border-[var(--border-strong)] text-xs font-medium cursor-pointer"
                             >
-                              <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
-                              <span>Link Device Folder</span>
+                              Reset All Filters
                             </button>
-                          )}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="space-y-1">
-                          <h2 className="font-display text-base font-semibold">
-                            No Matching Audio Tracks
-                          </h2>
-                          <p className="text-xs text-[var(--text-secondary)]">
-                            Try clearing your search query, format chip, or
-                            selected tags.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveFilter({ kind: "smart", id: "all" });
-                            setFormatFilter("all");
-                            setSelectedTags([]);
-                            setSearchQuery("");
-                          }}
-                          className="h-8 px-3 rounded-md border border-[var(--border-strong)] text-xs font-medium cursor-pointer"
-                        >
-                          Reset All Filters
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-8">
-                    {groupedTracks.map((group) => (
-                      <section key={group.key} className="space-y-3">
-                        {group.label && (
-                          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
-                            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                              {group.label}
-                            </h2>
-                            <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
-                              {group.tracks.length}
-                            </span>
-                          </div>
+                          </>
                         )}
+                      </div>
+                    ) : (
+                      <div className="space-y-8">
+                        {groupedTracks.map((group) => (
+                          <section key={group.key} className="space-y-3">
+                            {group.label && (
+                              <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
+                                <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                                  {group.label}
+                                </h2>
+                                <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">
+                                  {group.tracks.length}
+                                </span>
+                              </div>
+                            )}
 
-                        {/* Mobile View List */}
-                        <div className="lg:hidden">
-                          <MobileAudioList
-                            tracks={group.tracks}
-                            cardDetails={prefs.cardDetails}
-                            selectedIds={selectedIds}
-                            isSelectionMode={selectedIds.size > 0}
-                            activeSlotTrackIds={activeSlotTrackIds}
-                            playingTrackIds={playingTrackIds}
-                            isCustomSort={isCustomSortActive}
-                            onReorderTracks={handleReorderTracks}
-                            onPlayTrack={handlePlayTrack}
-                            onQuickAction={(tr) => setMobileActionTrack(tr)}
-                            onToggleSelect={handleToggleSelect}
-                            missingTrackIds={missingTrackIds}
-                            canDownloadCloudAudio={canDownloadCloudAudio}
-                            downloadingTrackIds={downloadingTrackIds}
-                            onDownloadTrack={handleDownloadAudioTrack}
-                            onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
-                          />
-                        </div>
+                            {/* Mobile View List */}
+                            <div className="lg:hidden">
+                              <MobileAudioList
+                                tracks={group.tracks}
+                                cardDetails={prefs.cardDetails}
+                                selectedIds={selectedIds}
+                                isSelectionMode={selectedIds.size > 0}
+                                activeSlotTrackIds={activeSlotTrackIds}
+                                playingTrackIds={playingTrackIds}
+                                queuedTrackIds={queuedTrackIds}
+                                isCustomSort={isCustomSortActive}
+                                onReorderTracks={handleReorderTracks}
+                                onPlayTrack={handlePrimaryTrackClick}
+                                onAddToMix={handleToggleMixTrack}
+                                onAddToQueue={(tr) => handleAddToQueue([tr.id])}
+                                onQuickAction={(tr) => setMobileActionTrack(tr)}
+                                onToggleSelect={handleToggleSelect}
+                                missingTrackIds={missingTrackIds}
+                                canDownloadCloudAudio={canDownloadCloudAudio}
+                                downloadingTrackIds={downloadingTrackIds}
+                                onDownloadTrack={handleDownloadAudioTrack}
+                                onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
+                              />
+                            </div>
 
-                        {/* Desktop Grid or Table */}
-                        <div className="hidden lg:block">
-                          {prefs.viewMode === "table" ? (
-                            <AudioTable
-                              tracks={group.tracks}
-                              folders={folders}
-                              selectedIds={selectedIds}
-                              allSelected={
-                                filteredTracks.length > 0 &&
-                                filteredTracks.every((t) =>
-                                  selectedIds.has(t.id),
-                                )
-                              }
-                              inspectorOpen={inspectorOpen}
-                              inspectedTrackId={inspectedTrackId}
-                              activeSlotTrackIds={activeSlotTrackIds}
-                              playingTrackIds={playingTrackIds}
-                              sortField={prefs.sortField}
-                              sortDirection={prefs.sortDirection}
-                              isCustomSort={isCustomSortActive}
-                              missingTrackIds={missingTrackIds}
-                              canDownloadCloudAudio={canDownloadCloudAudio}
-                              downloadingTrackIds={downloadingTrackIds}
-                              onDownloadTrack={handleDownloadAudioTrack}
-                              onReorderTracks={handleReorderTracks}
-                              onSortChange={(field) => {
-                                if (field === prefs.sortField) {
-                                  updateUiPrefs({
-                                    sortDirection:
-                                      prefs.sortDirection === "asc"
-                                        ? "desc"
-                                        : "asc",
-                                  });
-                                } else {
-                                  updateUiPrefs({
-                                    sortField: field,
-                                    sortDirection:
-                                      field === "title" || field === "artist"
-                                        ? "asc"
-                                        : "desc",
-                                  });
-                                }
-                              }}
-                              onToggleSelect={handleToggleSelect}
-                              onToggleSelectAll={handleToggleSelectAll}
-                              onPlayTrack={handlePlayTrack}
-                              onAddToMix={(tr) => handleLayerInMix([tr.id])}
-                              onAddToQueue={(tr) => handleAddToQueue([tr.id])}
-                              onInspectTrack={(tr) => {
-                                setInspectedTrackId(tr.id);
-                                setInspectorOpen(true);
-                              }}
-                              onEditTrack={(tr) => setEditingTrackId(tr.id)}
-                              onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
-                              onToggleFavorite={(tr) =>
-                                updateAudioTrack(tr.id, {
-                                  isFavorite: !tr.isFavorite,
-                                })
-                              }
-                              onContextMenuTrack={(tr, e) => {
-                                e.preventDefault();
-                                const targets = selectedIds.has(tr.id)
-                                  ? Array.from(selectedIds)
-                                  : [tr.id];
-                                setContextMenu({
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  targetTrackIds: targets,
-                                  primaryTrackId: tr.id,
-                                });
-                              }}
-                            />
-                          ) : (
-                            <AudioGrid
-                              tracks={group.tracks}
-                              selectedIds={selectedIds}
-                              isSelectionMode={selectedIds.size > 0}
-                              coverSize={prefs.coverSize}
-                              coverAspect={prefs.coverAspect}
-                              cardDetails={prefs.cardDetails}
-                              inspectorOpen={inspectorOpen}
-                              inspectedTrackId={inspectedTrackId}
-                              activeSlotTrackIds={activeSlotTrackIds}
-                              playingTrackIds={playingTrackIds}
-                              isCustomSort={isCustomSortActive}
-                              onReorderTracks={handleReorderTracks}
-                              onPlayTrack={handlePlayTrack}
-                              onAddToMix={(tr) => handleLayerInMix([tr.id])}
-                              onInspectTrack={(tr) => {
-                                setInspectedTrackId(tr.id);
-                                setInspectorOpen(true);
-                              }}
-                              onEditTrack={(tr) => setEditingTrackId(tr.id)}
-                              onToggleFavorite={(tr) =>
-                                updateAudioTrack(tr.id, {
-                                  isFavorite: !tr.isFavorite,
-                                })
-                              }
-                              onToggleSelect={handleToggleSelect}
-                              onQuickAction={(tr) => setMobileActionTrack(tr)}
-                              onContextMenuTrack={(tr, e) => {
-                                e.preventDefault();
-                                const targets = selectedIds.has(tr.id)
-                                  ? Array.from(selectedIds)
-                                  : [tr.id];
-                                setContextMenu({
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  targetTrackIds: targets,
-                                  primaryTrackId: tr.id,
-                                });
-                              }}
-                              missingTrackIds={missingTrackIds}
-                              canDownloadCloudAudio={canDownloadCloudAudio}
-                              downloadingTrackIds={downloadingTrackIds}
-                              onDownloadTrack={handleDownloadAudioTrack}
-                              onRelinkTrack={(tr) => void handleRelinkTrack(tr)}
-                            />
-                          )}
-                        </div>
-                      </section>
-                    ))}
-                  </div>
+                            {/* Desktop Grid or Table */}
+                            <div className="hidden lg:block">
+                              {prefs.viewMode === "table" ? (
+                                <AudioTable
+                                  tracks={group.tracks}
+                                  folders={folders}
+                                  selectedIds={selectedIds}
+                                  allSelected={
+                                    filteredTracks.length > 0 &&
+                                    filteredTracks.every((t) =>
+                                      selectedIds.has(t.id),
+                                    )
+                                  }
+                                  inspectorOpen={inspectorOpen}
+                                  inspectedTrackId={inspectedTrackId}
+                                  activeSlotTrackIds={activeSlotTrackIds}
+                                  playingTrackIds={playingTrackIds}
+                                  queuedTrackIds={queuedTrackIds}
+                                  sortField={prefs.sortField}
+                                  sortDirection={prefs.sortDirection}
+                                  isCustomSort={isCustomSortActive}
+                                  missingTrackIds={missingTrackIds}
+                                  canDownloadCloudAudio={canDownloadCloudAudio}
+                                  downloadingTrackIds={downloadingTrackIds}
+                                  onDownloadTrack={handleDownloadAudioTrack}
+                                  onReorderTracks={handleReorderTracks}
+                                  onSortChange={(field) => {
+                                    if (field === prefs.sortField) {
+                                      updateUiPrefs({
+                                        sortDirection:
+                                          prefs.sortDirection === "asc"
+                                            ? "desc"
+                                            : "asc",
+                                      });
+                                    } else {
+                                      updateUiPrefs({
+                                        sortField: field,
+                                        sortDirection:
+                                          field === "title" ||
+                                          field === "artist"
+                                            ? "asc"
+                                            : "desc",
+                                      });
+                                    }
+                                  }}
+                                  onToggleSelect={handleToggleSelect}
+                                  onToggleSelectAll={handleToggleSelectAll}
+                                  onPlayTrack={handlePrimaryTrackClick}
+                                  onAddToMix={handleToggleMixTrack}
+                                  onAddToQueue={(tr) =>
+                                    handleAddToQueue([tr.id])
+                                  }
+                                  onInspectTrack={(tr) => {
+                                    setInspectedTrackId(tr.id);
+                                    setInspectorOpen(true);
+                                  }}
+                                  onEditTrack={(tr) => setEditingTrackId(tr.id)}
+                                  onRelinkTrack={(tr) =>
+                                    void handleRelinkTrack(tr)
+                                  }
+                                  onToggleFavorite={(tr) =>
+                                    updateAudioTrack(tr.id, {
+                                      isFavorite: !tr.isFavorite,
+                                    })
+                                  }
+                                  onContextMenuTrack={(tr, e) => {
+                                    e.preventDefault();
+                                    const targets = selectedIds.has(tr.id)
+                                      ? Array.from(selectedIds)
+                                      : [tr.id];
+                                    setContextMenu({
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      targetTrackIds: targets,
+                                      primaryTrackId: tr.id,
+                                    });
+                                  }}
+                                />
+                              ) : (
+                                <AudioGrid
+                                  tracks={group.tracks}
+                                  selectedIds={selectedIds}
+                                  isSelectionMode={selectedIds.size > 0}
+                                  coverSize={prefs.coverSize}
+                                  coverAspect={prefs.coverAspect}
+                                  cardDetails={prefs.cardDetails}
+                                  inspectorOpen={inspectorOpen}
+                                  inspectedTrackId={inspectedTrackId}
+                                  activeSlotTrackIds={activeSlotTrackIds}
+                                  playingTrackIds={playingTrackIds}
+                                  queuedTrackIds={queuedTrackIds}
+                                  isCustomSort={isCustomSortActive}
+                                  onReorderTracks={handleReorderTracks}
+                                  onPlayTrack={handlePrimaryTrackClick}
+                                  onAddToMix={handleToggleMixTrack}
+                                  onAddToQueue={(tr) =>
+                                    handleAddToQueue([tr.id])
+                                  }
+                                  onInspectTrack={(tr) => {
+                                    setInspectedTrackId(tr.id);
+                                    setInspectorOpen(true);
+                                  }}
+                                  onEditTrack={(tr) => setEditingTrackId(tr.id)}
+                                  onToggleFavorite={(tr) =>
+                                    updateAudioTrack(tr.id, {
+                                      isFavorite: !tr.isFavorite,
+                                    })
+                                  }
+                                  onToggleSelect={handleToggleSelect}
+                                  onQuickAction={(tr) =>
+                                    setMobileActionTrack(tr)
+                                  }
+                                  onContextMenuTrack={(tr, e) => {
+                                    e.preventDefault();
+                                    const targets = selectedIds.has(tr.id)
+                                      ? Array.from(selectedIds)
+                                      : [tr.id];
+                                    setContextMenu({
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      targetTrackIds: targets,
+                                      primaryTrackId: tr.id,
+                                    });
+                                  }}
+                                  missingTrackIds={missingTrackIds}
+                                  canDownloadCloudAudio={canDownloadCloudAudio}
+                                  downloadingTrackIds={downloadingTrackIds}
+                                  onDownloadTrack={handleDownloadAudioTrack}
+                                  onRelinkTrack={(tr) =>
+                                    void handleRelinkTrack(tr)
+                                  }
+                                />
+                              )}
+                            </div>
+                          </section>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -2662,8 +2953,8 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
               folders={folders}
               playlists={playlists}
               onClose={() => setInspectorOpen(false)}
-              onPlayTrack={handlePlayTrack}
-              onAddToMix={(tr) => handleLayerInMix([tr.id])}
+              onPlayTrack={handlePlayInQueuer}
+              onAddToMix={handleToggleMixTrack}
               onAddToQueue={(tr) => handleAddToQueue([tr.id])}
               onSendToStreamer={(tr) => handleSendToStreamer([tr.id])}
               onUpdateTrack={(updated) => updateAudioTrack(updated.id, updated)}
@@ -2677,18 +2968,16 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
             />
           </div>
 
-          {/* Persistent Multi-Track Mixer & Playback Deck */}
+          {/* Ultra-Slim Persistent Playback Bar */}
           <AudioPlayerDeck
-            tracks={tracks}
             audioState={audioState}
-            primarySlot={mixer.primarySlot}
-            primaryTrack={mixer.primaryTrack}
+            focusedSlot={mixer.focusedSlot}
+            focusedTrack={mixer.focusedTrack}
+            queuerPlaying={mixer.queuerPlaying}
             slotRuntime={mixer.slotRuntime}
             isPlaying={mixer.isPlaying}
-            isAllPaused={mixer.isAllPaused}
             viewMuted={mixer.viewMuted}
             sleepRemainingSeconds={mixer.sleepRemainingSeconds}
-            analyserNode={mixer.analyserNode}
             visualizerMode={prefs.visualizerMode}
             onChangeVisualizerMode={(mode) =>
               updateUiPrefs({ visualizerMode: mode })
@@ -2699,7 +2988,6 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
             }
             onTogglePlayPauseAll={mixer.togglePlayPauseAll}
             onStopAll={mixer.stopAll}
-            onTogglePlaySlot={mixer.togglePlaySlot}
             onToggleViewMute={mixer.toggleViewMute}
             onSeekSlot={mixer.seekSlot}
             onSkipPrimary={mixer.skipPrimary}
@@ -2707,21 +2995,17 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
             onPrev={mixer.playPrev}
             onUpdateAudioState={updateAudioState}
             onUpdateSlot={updateAudioMixSlot}
-            onRemoveSlot={removeAudioMixSlot}
-            onReorderSlots={reorderAudioMixSlots}
-            onClearSlots={clearAudioMixSlots}
             onSetEqPreset={setAudioEqPreset}
             onStartSleepTimer={mixer.startSleepTimer}
             onCancelSleepTimer={mixer.cancelSleepTimer}
-            onSaveMixPreset={(name, cat) => {
-              saveAudioMixPreset(name, cat);
-            }}
             onDropTracksToMix={handleLayerInMix}
             onDropTracksToQueue={handleAddToQueue}
-            onSelectTrackToPlay={(trackId) => {
-              const tr = tracks.find((t) => t.id === trackId);
-              if (tr) handlePlayTrack(tr);
-            }}
+            onOpenMultiMixer={() =>
+              setActiveFilter({ kind: "smart", id: "all" })
+            }
+            onOpenQueuer={() =>
+              setActiveFilter({ kind: "smart", id: "queuer" })
+            }
           />
         </div>
 
@@ -2773,7 +3057,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           selectedIds={selectedIds}
           isMissingTrack={(tr) => missingTrackIds.has(tr.id)}
           onClose={() => setContextMenu(null)}
-          onPlayTrack={handlePlayTrack}
+          onPlayTrack={handlePlayInQueuer}
           onLayerInMix={handleLayerInMix}
           onAddToQueue={handleAddToQueue}
           onInspectTrack={(tr) => {
@@ -2842,8 +3126,8 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
               : null
           }
           onClose={() => setMobileActionTrack(null)}
-          onPlayTrack={handlePlayTrack}
-          onLayerInMix={(tr) => handleLayerInMix([tr.id])}
+          onPlayTrack={handlePlayInQueuer}
+          onLayerInMix={handleToggleMixTrack}
           onAddToQueue={(tr) => handleAddToQueue([tr.id])}
           onSendToStreamer={(tr) => handleSendToStreamer([tr.id])}
           onDownloadTrack={handleDownloadAudioTrack}

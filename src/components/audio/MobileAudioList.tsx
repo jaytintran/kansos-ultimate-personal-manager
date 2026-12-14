@@ -3,7 +3,9 @@ import {
   Check,
   CloudDownload,
   GripVertical,
+  Layers,
   Link2,
+  ListPlus,
   Loader2,
   MoreHorizontal,
   Star,
@@ -20,6 +22,7 @@ interface MobileAudioListProps {
   isSelectionMode: boolean;
   activeSlotTrackIds: Set<string>;
   playingTrackIds: Set<string>;
+  queuedTrackIds?: Set<string>;
   isCustomSort?: boolean;
   onReorderTracks?: (
     draggedIds: string[],
@@ -27,6 +30,8 @@ interface MobileAudioListProps {
     position: "before" | "after",
   ) => void;
   onPlayTrack: (track: AudioTrackRecord) => void;
+  onAddToMix: (track: AudioTrackRecord) => void;
+  onAddToQueue: (track: AudioTrackRecord) => void;
   onQuickAction: (track: AudioTrackRecord) => void;
   onToggleSelect: (trackId: string, shiftKey: boolean) => void;
   missingTrackIds?: Set<string>;
@@ -43,9 +48,12 @@ export const MobileAudioList: React.FC<MobileAudioListProps> = ({
   isSelectionMode,
   activeSlotTrackIds,
   playingTrackIds,
+  queuedTrackIds,
   isCustomSort = false,
   onReorderTracks,
   onPlayTrack,
+  onAddToMix,
+  onAddToQueue,
   onQuickAction,
   onToggleSelect,
   missingTrackIds,
@@ -93,6 +101,7 @@ export const MobileAudioList: React.FC<MobileAudioListProps> = ({
         const isDropTarget = dropTarget?.trackId === track.id;
         const isPlayingTrack = playingTrackIds.has(track.id);
         const isInMix = activeSlotTrackIds.has(track.id);
+        const isQueued = Boolean(queuedTrackIds?.has(track.id));
         const resumePct =
           track.durationSeconds > 0 && track.currentPositionSeconds > 1
             ? Math.min(
@@ -241,7 +250,15 @@ export const MobileAudioList: React.FC<MobileAudioListProps> = ({
                   <>
                     <span aria-hidden="true">·</span>
                     <span className="font-medium text-[var(--accent)] shrink-0">
-                      {isPlayingTrack ? "Playing" : "In Mix"}
+                      {isPlayingTrack ? "Mixing" : "In Mix"}
+                    </span>
+                  </>
+                )}
+                {isQueued && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-[var(--text-primary)] shrink-0">
+                      Queued
                     </span>
                   </>
                 )}
@@ -302,17 +319,53 @@ export const MobileAudioList: React.FC<MobileAudioListProps> = ({
             </div>
 
             {!isSelectionMode && (
-              <button
-                type="button"
-                aria-label={`Actions for ${track.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onQuickAction(track);
-                }}
-                className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-lg text-[var(--text-secondary)] active:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-              >
-                <MoreHorizontal className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-0.5 -mr-2 shrink-0">
+                <button
+                  type="button"
+                  aria-label={
+                    isInMix
+                      ? `Remove ${track.title} from Mix`
+                      : `Add ${track.title} to Mix`
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAddToMix(track);
+                  }}
+                  className={`min-w-[40px] min-h-[44px] flex items-center justify-center rounded-lg cursor-pointer ${
+                    isInMix
+                      ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "text-[var(--text-secondary)] active:bg-[var(--bg-surface-hover)]"
+                  }`}
+                >
+                  <Layers className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Add ${track.title} to Queuer`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAddToQueue(track);
+                  }}
+                  className={`min-w-[40px] min-h-[44px] flex items-center justify-center rounded-lg cursor-pointer ${
+                    isQueued
+                      ? "text-[var(--accent)]"
+                      : "text-[var(--text-secondary)] active:bg-[var(--bg-surface-hover)]"
+                  }`}
+                >
+                  <ListPlus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Actions for ${track.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickAction(track);
+                  }}
+                  className="min-w-[40px] min-h-[44px] flex items-center justify-center rounded-lg text-[var(--text-secondary)] active:bg-[var(--bg-surface-hover)] cursor-pointer"
+                >
+                  <MoreHorizontal className="w-5 h-5" />
+                </button>
+              </div>
             )}
           </div>
         );

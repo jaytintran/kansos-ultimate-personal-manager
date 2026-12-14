@@ -259,7 +259,7 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
                   className="w-full px-3 py-1.5 flex items-center gap-2.5 text-left rounded text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer font-medium"
                 >
                   <Play className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                  <span>Play Track</span>
+                  <span>Play in Queuer</span>
                 </button>
               )}
             </>
@@ -274,7 +274,7 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
             className="w-full px-3 py-1.5 flex items-center gap-2.5 text-left rounded text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
             <Layers className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-            <span>{isMulti ? "Layer All in Mixer" : "Layer in Mixer"}</span>
+            <span>{isMulti ? "Layer All in Multi Mixer" : "Toggle in Multi Mixer"}</span>
           </button>
 
           <button
@@ -286,7 +286,7 @@ export const AudioContextMenu: React.FC<AudioContextMenuProps> = ({
             className="w-full px-3 py-1.5 flex items-center gap-2.5 text-left rounded text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] cursor-pointer"
           >
             <ListMusic className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
-            <span>Add to Queue</span>
+            <span>Add to Queuer</span>
           </button>
 
           {onSendToStreamer && (

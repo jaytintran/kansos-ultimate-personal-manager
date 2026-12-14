@@ -35,10 +35,12 @@ export type AudioCoverAspect = "16:9" | "square";
 
 export type AudioSmartView =
   | "all"
-  | "mixing"
+  | "queuer"
   | "favorites"
   | "recent"
   | "unplayed";
+
+export type AudioClickMode = "mix" | "queue";
 
 export type AudioSidebarSectionKey =
   | "views"
@@ -157,6 +159,9 @@ export interface AudioStudioState {
   activeSlots: AudioMixSlot[];
   primaryTrackId: string | null;
   queueTrackIds: string[];
+  queueIndex?: number | null;
+  queueSlot?: AudioMixSlot | null;
+  clickMode?: AudioClickMode;
   masterVolume: number;
   eqPreset: AudioEqPreset;
   shuffle: boolean;

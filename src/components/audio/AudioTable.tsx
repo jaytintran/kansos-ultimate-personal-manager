@@ -35,6 +35,7 @@ interface AudioTableProps {
   inspectedTrackId: string | null;
   activeSlotTrackIds: Set<string>;
   playingTrackIds: Set<string>;
+  queuedTrackIds?: Set<string>;
   sortField: AudioSortField;
   sortDirection: AudioSortDirection;
   isCustomSort?: boolean;
@@ -69,6 +70,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
   inspectedTrackId,
   activeSlotTrackIds,
   playingTrackIds,
+  queuedTrackIds,
   sortField,
   sortDirection,
   isCustomSort = false,
@@ -201,6 +203,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
             const isInspected = inspectorOpen && inspectedTrackId === track.id;
             const isPlayingTrack = playingTrackIds.has(track.id);
             const isInMix = activeSlotTrackIds.has(track.id);
+            const isQueued = Boolean(queuedTrackIds?.has(track.id));
             const folderNames = getAudioFolderIds(track)
               .map((id) => folderById.get(id))
               .filter((name): name is string => Boolean(name));
@@ -423,16 +426,34 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                     <button
                       type="button"
                       onClick={() => onAddToMix(track)}
-                      title="Layer in Mixer"
-                      className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)] cursor-pointer"
+                      title={
+                        isInMix
+                          ? "Remove from Multi Mixer"
+                          : "Toggle in Multi Mixer"
+                      }
+                      aria-label={
+                        isInMix
+                          ? `Remove ${track.title} from Mix`
+                          : `Add ${track.title} to Mix`
+                      }
+                      className={`p-1.5 rounded cursor-pointer ${
+                        isInMix
+                          ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)]"
+                      }`}
                     >
                       <Layers className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => onAddToQueue(track)}
-                      title="Add to Queue"
-                      className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)] cursor-pointer"
+                      title="Add to Queuer"
+                      aria-label={`Add ${track.title} to Queuer`}
+                      className={`p-1.5 rounded cursor-pointer ${
+                        isQueued
+                          ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
+                      }`}
                     >
                       <ListPlus className="w-3.5 h-3.5" />
                     </button>

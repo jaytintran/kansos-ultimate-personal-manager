@@ -6,6 +6,7 @@ import {
   Info,
   Layers,
   Link2,
+  ListPlus,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -34,6 +35,7 @@ interface AudioGridProps {
   inspectedTrackId: string | null;
   activeSlotTrackIds: Set<string>;
   playingTrackIds: Set<string>;
+  queuedTrackIds?: Set<string>;
   isCustomSort?: boolean;
   onReorderTracks?: (
     draggedIds: string[],
@@ -42,6 +44,7 @@ interface AudioGridProps {
   ) => void;
   onPlayTrack: (track: AudioTrackRecord) => void;
   onAddToMix: (track: AudioTrackRecord) => void;
+  onAddToQueue: (track: AudioTrackRecord) => void;
   onInspectTrack: (track: AudioTrackRecord) => void;
   onEditTrack: (track: AudioTrackRecord) => void;
   onToggleFavorite: (track: AudioTrackRecord) => void;
@@ -84,10 +87,12 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
   inspectedTrackId,
   activeSlotTrackIds,
   playingTrackIds,
+  queuedTrackIds,
   isCustomSort = false,
   onReorderTracks,
   onPlayTrack,
   onAddToMix,
+  onAddToQueue,
   onInspectTrack,
   onEditTrack,
   onToggleFavorite,
@@ -145,6 +150,7 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
         const isInspected = inspectorOpen && inspectedTrackId === track.id;
         const isPlayingTrack = playingTrackIds.has(track.id);
         const isInMix = activeSlotTrackIds.has(track.id);
+        const isQueued = Boolean(queuedTrackIds?.has(track.id));
         const resumePct =
           track.durationSeconds > 0 && track.currentPositionSeconds > 1
             ? Math.min(
@@ -184,7 +190,17 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
               key="mix"
               className="font-medium text-[var(--accent)] shrink-0"
             >
-              {isPlayingTrack ? "Playing" : "In Mix"}
+              {isPlayingTrack ? "Mixing" : "In Mix"}
+            </span>,
+          );
+        }
+        if (isQueued) {
+          metaParts.push(
+            <span
+              key="queue"
+              className="font-medium text-[var(--text-primary)] shrink-0"
+            >
+              Queued
             </span>,
           );
         }
@@ -333,7 +349,7 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
               {/* Desktop Hover Quick Actions (top-right) */}
               <div
                 className={`hidden lg:flex absolute top-2 right-2 items-center gap-1 transition-opacity ${
-                  track.isFavorite
+                  track.isFavorite || isInMix
                     ? "opacity-100"
                     : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
                 }`}
@@ -359,14 +375,35 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                 </button>
                 <button
                   type="button"
-                  title="Add track layer to active mixer"
+                  title={isInMix ? "Remove from Multi Mixer" : "Toggle in Multi Mixer"}
+                  aria-label={isInMix ? `Remove ${track.title} from Mix` : `Add ${track.title} to Mix`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onAddToMix(track);
                   }}
-                  className="w-7 h-7 rounded flex items-center justify-center bg-[var(--bg-elevated)]/95 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                  className={`w-7 h-7 rounded flex items-center justify-center border cursor-pointer transition-opacity ${
+                    isInMix
+                      ? "opacity-100 bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-contrast)]"
+                      : "opacity-0 group-hover:opacity-100 focus:opacity-100 bg-[var(--bg-elevated)]/95 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                  }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="Add to Queuer"
+                  aria-label={`Add ${track.title} to Queuer`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAddToQueue(track);
+                  }}
+                  className={`w-7 h-7 rounded flex items-center justify-center border cursor-pointer transition-opacity opacity-0 group-hover:opacity-100 focus:opacity-100 ${
+                    isQueued
+                      ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]"
+                      : "bg-[var(--bg-elevated)]/95 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)]"
+                  }`}
+                >
+                  <ListPlus className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
@@ -392,10 +429,10 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                 </button>
               </div>
 
-              {/* Desktop Hover Play Button (bottom-right) */}
+              {/* Desktop Quick Action Bottom-Right (Play in Queuer or Active Mix Toggle) */}
               <button
                 type="button"
-                title="Play track"
+                title="Play in Queuer"
                 aria-label={`Play ${track.title}`}
                 onClick={(e) => {
                   e.stopPropagation();

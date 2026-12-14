@@ -208,20 +208,18 @@ export const NotesReaderInspector: React.FC<NotesReaderInspectorProps> = ({
       className="h-full flex flex-col"
       style={{ backgroundColor: "var(--bg-canvas)" }}
     >
-      {/* Unified Inspector Header & 3 Tabs */}
+      {/* Unified Inspector Header & 3 Tabs (matches NoteTabEditor header height & surface) */}
       <div
-        className="h-12 px-2.5 flex items-center justify-between gap-1.5 border-b shrink-0"
+        className="h-11 py-1.5 px-2.5 flex items-center justify-between gap-1.5 border-b shrink-0"
         style={{
-          backgroundColor: "var(--bg-surface)",
+          backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
         }}
       >
         <div
-          className="inline-flex items-center p-0.5 rounded-lg border min-w-0"
-          style={{
-            backgroundColor: "var(--bg-surface-subtle)",
-            borderColor: "var(--border-subtle)",
-          }}
+          role="tablist"
+          aria-label="Inspector sections"
+          className="flex items-center gap-1 min-w-0"
         >
           {(
             [
@@ -255,17 +253,24 @@ export const NotesReaderInspector: React.FC<NotesReaderInspectorProps> = ({
               <button
                 key={id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => onTabChange(id)}
-                className="px-2 py-1 rounded-md text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                className="h-7 px-1.5 xl:px-2 rounded-lg border text-[11px] xl:text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--bg-surface-subtle)]"
                 style={{
-                  backgroundColor: active ? "var(--bg-surface)" : "transparent",
-                  color: active ? "var(--accent)" : "var(--text-muted)",
+                  backgroundColor: active
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: active
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: active ? "var(--accent)" : "var(--text-secondary)",
                 }}
               >
                 <Icon className="w-3 h-3 shrink-0" />
                 <span>{label}</span>
                 {typeof count === "number" && (
-                  <span className="font-mono tabular-nums text-[10px] opacity-75">
+                  <span className="font-mono tabular-nums text-[10px] opacity-80">
                     {count}
                   </span>
                 )}
@@ -278,10 +283,14 @@ export const NotesReaderInspector: React.FC<NotesReaderInspectorProps> = ({
           type="button"
           onClick={isMobile ? onCloseMobile : onCloseDesktop}
           aria-label="Close inspector"
-          className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-          style={{ color: "var(--text-muted)" }}
+          className="h-7 w-7 flex items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-secondary)",
+          }}
         >
-          <X className="w-4 h-4" />
+          <X className="w-3.5 h-3.5" />
         </button>
       </div>
 

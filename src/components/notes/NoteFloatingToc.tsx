@@ -256,8 +256,8 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
   if (effectiveMode === "compact") {
     return (
       <div
-        className={`hidden lg:block sticky top-4 z-20 self-start ${
-          disableAutoMargin ? "" : "ml-auto"
+        className={`hidden lg:block sticky top-0 z-20 self-start ${
+          disableAutoMargin ? "" : "ml-auto justify-self-end"
         } shrink-0 select-none`}
         onMouseEnter={openHoverCard}
         onMouseLeave={scheduleCloseHoverCard}
@@ -306,7 +306,7 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
         {hoverCardOpen && (
           <aside
             aria-label="Table of Contents"
-            className="absolute top-0 right-0 w-[236px] max-h-[min(82vh,calc(100vh-7.5rem))] flex flex-col rounded-xl border shadow-xl backdrop-blur-md overflow-hidden"
+            className="absolute top-0 right-0 w-[264px] xl:w-[280px] max-h-[min(82vh,calc(100dvh-8.5rem))] flex flex-col rounded-xl border shadow-xl backdrop-blur-md overflow-hidden"
             style={{
               backgroundColor:
                 "color-mix(in srgb, var(--bg-elevated) 95%, transparent)",
@@ -378,9 +378,9 @@ export const DesktopFloatingToc: React.FC<DesktopFloatingTocProps> = ({
   return (
     <aside
       aria-label="Table of Contents"
-      className={`hidden lg:flex flex-col sticky top-4 z-10 self-start ${
-        disableAutoMargin ? "" : "ml-auto"
-      } shrink-0 w-[204px] xl:w-[224px] max-h-[min(82vh,calc(100dvh-10rem))] rounded-xl border backdrop-blur-md shadow-sm overflow-hidden`}
+      className={`hidden lg:flex flex-col sticky top-0 z-10 self-start ${
+        disableAutoMargin ? "" : "ml-auto justify-self-end"
+      } shrink-0 w-[264px] xl:w-[280px] max-h-[min(82vh,calc(100dvh-8.5rem))] rounded-xl border backdrop-blur-md shadow-sm overflow-hidden`}
       style={{
         backgroundColor:
           "color-mix(in srgb, var(--bg-surface) 92%, transparent)",

@@ -2646,6 +2646,15 @@ mark[data-annotation-id].kanso-mark-active {
   }
 }
 
+@media (min-width: 1280px) {
+  .kanso-note-center-grid {
+    grid-template-columns:
+      minmax(0, 1fr)
+      minmax(0, min(100%, var(--kanso-note-col-max, 768px)))
+      minmax(var(--kanso-toc-reserve-xl, var(--kanso-toc-reserve, 0px)), 1fr);
+  }
+}
+
 /* Pause non-essential CSS animations & transitions while Android app is backgrounded/locked */
 html.kanso-android-backgrounded *,
 html.kanso-android-backgrounded *::before,

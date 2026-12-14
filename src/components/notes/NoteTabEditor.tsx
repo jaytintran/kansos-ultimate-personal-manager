@@ -1482,7 +1482,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
     >
       {/* Clean Note Action & Breadcrumb Header */}
       <header
-        className="min-h-11 py-1.5 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
+        className="min-h-11 lg:h-11 py-1.5 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
         style={{
           backgroundColor: "var(--bg-canvas)",
           borderColor: "var(--border-subtle)",
@@ -1943,8 +1943,16 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                       !connOpenDesktop &&
                       tocHeadings.length >= 3
                         ? tocModeDesktop === "compact"
-                          ? "44px"
-                          : "240px"
+                          ? "48px"
+                          : "288px"
+                        : "0px",
+                    "--kanso-toc-reserve-xl":
+                      pageDisplayPrefs.desktopTocVisible &&
+                      !connOpenDesktop &&
+                      tocHeadings.length >= 3
+                        ? tocModeDesktop === "compact"
+                          ? "48px"
+                          : "304px"
                         : "0px",
                   } as React.CSSProperties)
                 : undefined
@@ -2867,7 +2875,7 @@ export const NoteTabEditor: React.FC<NoteTabEditorProps> = ({
                 subPagesCount={childSubPages.length}
                 connOpenDesktop={connOpenDesktop}
                 preferredMode={tocModeDesktop}
-                disableAutoMargin={pageDisplayPrefs.centerNoteInViewport}
+                disableAutoMargin={!pageDisplayPrefs.centerNoteInViewport}
                 onTogglePreferredMode={() =>
                   handlePageDisplayPrefsChange({
                     desktopTocMode: tocModeDesktop === "full" ? "compact" : "full",

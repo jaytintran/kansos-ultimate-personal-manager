@@ -10,12 +10,12 @@ import {
   FolderPlus,
   HardDrive,
   Headphones,
+  Layers,
   ListMusic,
   Loader2,
   PanelLeftClose,
   Pencil,
   Plus,
-  Radio,
   SlidersHorizontal,
   Star,
   Tag,
@@ -56,6 +56,7 @@ interface AudioSidebarProps {
   playlists: AudioPlaylistRecord[];
   mixPresets: AudioMixPreset[];
   activeSlotTrackIds: Set<string>;
+  queueCount: number;
   activePresetId: string | null;
   allTags: Array<{ name: string; count: number }>;
   activeFilter: ActiveAudioFilter;
@@ -88,6 +89,7 @@ interface AudioSidebarProps {
   onDropTracksToPlaylist: (trackIds: string[], playlistId: string) => void;
   onDropTracksToTag: (trackIds: string[], tagName: string) => void;
   onDropTracksToFavorites: (trackIds: string[]) => void;
+  onDropTracksToQueue?: (trackIds: string[]) => void;
   onExportBackup: () => void;
   onSelectImportBackupFile: (file: File) => void;
   onOpenStorageManager: () => void;
@@ -134,6 +136,7 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
   playlists,
   mixPresets,
   activeSlotTrackIds,
+  queueCount,
   activePresetId,
   allTags,
   activeFilter,
@@ -159,6 +162,7 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
   onDropTracksToPlaylist,
   onDropTracksToTag,
   onDropTracksToFavorites,
+  onDropTracksToQueue,
   onExportBackup,
   onSelectImportBackupFile,
   onOpenStorageManager,
@@ -199,9 +203,12 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
 
   const totalBytes = tracks.reduce((sum, t) => sum + (t.fileSize || 0), 0);
 
-  const smartCounts: Record<AudioSmartView, number> = {
-    all: tracks.length,
-    mixing: tracks.filter((t) => activeSlotTrackIds.has(t.id)).length,
+  const smartCounts: Record<AudioSmartView, string | number> = {
+    all:
+      activeSlotTrackIds.size > 0
+        ? `${activeSlotTrackIds.size}/${tracks.length}`
+        : tracks.length,
+    queuer: queueCount,
     favorites: tracks.filter((t) => t.isFavorite).length,
     recent: tracks.filter((t) => Boolean(t.lastPlayedAt)).length,
     unplayed: tracks.filter((t) => (t.playCount ?? 0) === 0).length,
@@ -211,23 +218,24 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
     id: AudioSmartView;
     label: string;
     icon: React.ReactNode;
-    acceptsDrop?: boolean;
+    acceptsDrop?: "favorites" | "queuer";
   }> = [
     {
       id: "all",
-      label: "All Tracks",
-      icon: <Headphones className="w-3.5 h-3.5 shrink-0" />,
+      label: "Multi Mixer",
+      icon: <Layers className="w-3.5 h-3.5 shrink-0" />,
     },
     {
-      id: "mixing",
-      label: "Now Mixing",
-      icon: <Radio className="w-3.5 h-3.5 shrink-0" />,
+      id: "queuer",
+      label: "Queuer",
+      icon: <ListMusic className="w-3.5 h-3.5 shrink-0" />,
+      acceptsDrop: "queuer",
     },
     {
       id: "favorites",
       label: "Favorites",
       icon: <Star className="w-3.5 h-3.5 shrink-0" />,
-      acceptsDrop: true,
+      acceptsDrop: "favorites",
     },
     {
       id: "recent",
@@ -697,7 +705,11 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
                       const ids = extractDraggedAudioIds(e.dataTransfer);
                       if (ids.length > 0) {
                         e.preventDefault();
-                        onDropTracksToFavorites(ids);
+                        if (item.acceptsDrop === "queuer") {
+                          onDropTracksToQueue?.(ids);
+                        } else {
+                          onDropTracksToFavorites(ids);
+                        }
                       }
                       setDragOverKey(null);
                     }}
