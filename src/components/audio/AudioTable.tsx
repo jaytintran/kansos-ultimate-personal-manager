@@ -6,12 +6,10 @@ import {
   CloudDownload,
   GripVertical,
   Info,
-  Layers,
   Link2,
   ListPlus,
   Loader2,
   Pencil,
-  Play,
   Star,
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
@@ -25,6 +23,10 @@ import type {
 } from "../../types/audio";
 import { AudioArtwork } from "./AudioArtwork";
 import { extractDraggedAudioIds, hasDraggedAudioPayload } from "./AudioSidebar";
+import {
+  AudioSoundboardControls,
+  type TrackMixControlState,
+} from "./AudioSoundboardControls";
 
 interface AudioTableProps {
   tracks: AudioTrackRecord[];
@@ -33,9 +35,7 @@ interface AudioTableProps {
   allSelected: boolean;
   inspectorOpen: boolean;
   inspectedTrackId: string | null;
-  activeSlotTrackIds: Set<string>;
-  playingTrackIds: Set<string>;
-  queuedTrackIds?: Set<string>;
+  getTrackMixControl: (track: AudioTrackRecord) => TrackMixControlState;
   sortField: AudioSortField;
   sortDirection: AudioSortDirection;
   isCustomSort?: boolean;
@@ -49,7 +49,10 @@ interface AudioTableProps {
   onToggleSelect: (trackId: string, shiftKey: boolean) => void;
   onToggleSelectAll: () => void;
   onPlayTrack: (track: AudioTrackRecord) => void;
-  onAddToMix: (track: AudioTrackRecord) => void;
+  onTogglePlayMixTrack: (track: AudioTrackRecord) => void;
+  onToggleMuteMixTrack: (track: AudioTrackRecord) => void;
+  onChangeVolumeMixTrack: (track: AudioTrackRecord, volume: number) => void;
+  onToggleLoopMixTrack: (track: AudioTrackRecord) => void;
   onAddToQueue: (track: AudioTrackRecord) => void;
   onInspectTrack: (track: AudioTrackRecord) => void;
   onEditTrack: (track: AudioTrackRecord) => void;
@@ -68,9 +71,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
   allSelected,
   inspectorOpen,
   inspectedTrackId,
-  activeSlotTrackIds,
-  playingTrackIds,
-  queuedTrackIds,
+  getTrackMixControl,
   sortField,
   sortDirection,
   isCustomSort = false,
@@ -80,7 +81,10 @@ export const AudioTable: React.FC<AudioTableProps> = ({
   onToggleSelect,
   onToggleSelectAll,
   onPlayTrack,
-  onAddToMix,
+  onTogglePlayMixTrack,
+  onToggleMuteMixTrack,
+  onChangeVolumeMixTrack,
+  onToggleLoopMixTrack,
   onAddToQueue,
   onInspectTrack,
   onEditTrack,
@@ -165,7 +169,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                 Artist {renderSortIcon("artist")}
               </button>
             </th>
-            <th className="px-3 py-2.5 w-20">
+            <th className="px-3 py-2.5 w-20 hidden xl:table-cell">
               <button
                 type="button"
                 onClick={() => onSortChange("format")}
@@ -174,9 +178,8 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                 Format {renderSortIcon("format")}
               </button>
             </th>
-            <th className="px-3 py-2.5 hidden lg:table-cell">Folder</th>
-            <th className="px-3 py-2.5 hidden xl:table-cell">Tags</th>
-            <th className="px-3 py-2.5 text-right w-24">
+            <th className="px-3 py-2.5 hidden 2xl:table-cell">Folder</th>
+            <th className="px-3 py-2.5 text-right w-20">
               <button
                 type="button"
                 onClick={() => onSortChange("duration")}
@@ -185,7 +188,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                 Duration {renderSortIcon("duration")}
               </button>
             </th>
-            <th className="px-3 py-2.5 text-right hidden sm:table-cell w-24">
+            <th className="px-3 py-2.5 text-right hidden 2xl:table-cell w-24">
               <button
                 type="button"
                 onClick={() => onSortChange("addedAt")}
@@ -194,16 +197,16 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                 Added {renderSortIcon("addedAt")}
               </button>
             </th>
-            <th className="px-3 py-2.5 text-right w-36">Actions</th>
+            <th className="px-3 py-2.5 w-[220px]">Mixer</th>
+            <th className="px-3 py-2.5 text-right w-32">Actions</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
           {tracks.map((track) => {
             const isSelected = selectedIds.has(track.id);
             const isInspected = inspectorOpen && inspectedTrackId === track.id;
-            const isPlayingTrack = playingTrackIds.has(track.id);
-            const isInMix = activeSlotTrackIds.has(track.id);
-            const isQueued = Boolean(queuedTrackIds?.has(track.id));
+            const isMissing = Boolean(missingTrackIds?.has(track.id));
+            const mixControl = getTrackMixControl(track);
             const folderNames = getAudioFolderIds(track)
               .map((id) => folderById.get(id))
               .filter((name): name is string => Boolean(name));
@@ -323,7 +326,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                   </div>
                 </td>
 
-                <td className="px-3 py-2 max-w-[280px]">
+                <td className="px-3 py-2 max-w-[260px]">
                   <div className="flex items-center gap-3 min-w-0">
                     <AudioArtwork
                       title={track.title}
@@ -333,7 +336,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                       paletteIndex={track.coverPaletteIndex}
                       coverStyle={track.coverStyle}
                       size="sm"
-                      isPlaying={isPlayingTrack}
+                      isPlaying={false}
                       className="w-7 shrink-0"
                     />
                     <div className="min-w-0 flex-1">
@@ -344,11 +347,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                           if (inspectorOpen) onInspectTrack(track);
                           else onPlayTrack(track);
                         }}
-                        className={`block w-full font-sans text-sm font-medium truncate text-left cursor-pointer ${
-                          isInMix
-                            ? "text-[var(--accent)]"
-                            : "text-[var(--text-primary)] hover:text-[var(--accent)]"
-                        }`}
+                        className="block w-full font-sans text-sm font-medium truncate text-left cursor-pointer text-[var(--text-primary)] hover:text-[var(--accent)]"
                       >
                         {track.title}
                       </button>
@@ -357,7 +356,7 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                           {track.album}
                         </p>
                       )}
-                      {missingTrackIds?.has(track.id) && (
+                      {isMissing && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -374,34 +373,44 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                   </div>
                 </td>
 
-                <td className="px-3 py-2 text-[var(--text-secondary)] max-w-[160px] truncate">
+                <td className="px-3 py-2 text-[var(--text-secondary)] max-w-[150px] truncate">
                   {track.artist}
                 </td>
 
-                <td className="px-3 py-2 font-mono tabular-nums uppercase text-[11px] text-[var(--text-secondary)]">
+                <td className="px-3 py-2 hidden xl:table-cell font-mono tabular-nums uppercase text-[11px] text-[var(--text-secondary)]">
                   {track.format}
                 </td>
 
                 <td
-                  className="px-3 py-2 hidden lg:table-cell text-[var(--text-secondary)] max-w-[150px] truncate"
+                  className="px-3 py-2 hidden 2xl:table-cell text-[var(--text-secondary)] max-w-[140px] truncate"
                   title={folder}
                 >
                   {folder}
-                </td>
-
-                <td
-                  className="px-3 py-2 hidden xl:table-cell text-[var(--text-muted)] max-w-[160px] truncate"
-                  title={track.tags.join(", ")}
-                >
-                  {track.tags.length > 0 ? track.tags.join(" · ") : "—"}
                 </td>
 
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-[var(--text-primary)] whitespace-nowrap">
                   {formatAudioDuration(track.durationSeconds)}
                 </td>
 
-                <td className="px-3 py-2 text-right hidden sm:table-cell font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap">
+                <td className="px-3 py-2 text-right hidden 2xl:table-cell font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap">
                   {formatShortDate(track.addedAt)}
+                </td>
+
+                {/* Inline StreamSlotCard-style Soundboard Controls */}
+                <td
+                  className="px-3 py-2 whitespace-nowrap"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <AudioSoundboardControls
+                    trackTitle={track.title}
+                    control={mixControl}
+                    isMissing={isMissing}
+                    variant="table"
+                    onTogglePlay={() => onTogglePlayMixTrack(track)}
+                    onToggleMute={() => onToggleMuteMixTrack(track)}
+                    onChangeVolume={(vol) => onChangeVolumeMixTrack(track, vol)}
+                    onToggleLoop={() => onToggleLoopMixTrack(track)}
+                  />
                 </td>
 
                 <td
@@ -425,35 +434,10 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onAddToMix(track)}
-                      title={
-                        isInMix
-                          ? "Remove from Multi Mixer"
-                          : "Toggle in Multi Mixer"
-                      }
-                      aria-label={
-                        isInMix
-                          ? `Remove ${track.title} from Mix`
-                          : `Add ${track.title} to Mix`
-                      }
-                      className={`p-1.5 rounded cursor-pointer ${
-                        isInMix
-                          ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                          : "text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)]"
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => onAddToQueue(track)}
                       title="Add to Queuer"
                       aria-label={`Add ${track.title} to Queuer`}
-                      className={`p-1.5 rounded cursor-pointer ${
-                        isQueued
-                          ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
-                      }`}
+                      className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)] cursor-pointer"
                     >
                       <ListPlus className="w-3.5 h-3.5" />
                     </button>
@@ -473,24 +457,22 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
-                    {missingTrackIds?.has(track.id) &&
-                      canDownloadCloudAudio &&
-                      onDownloadTrack && (
-                        <button
-                          type="button"
-                          disabled={Boolean(downloadingTrackIds?.has(track.id))}
-                          onClick={() => onDownloadTrack(track)}
-                          title="Pull audio file from Cloudflare R2"
-                          className="p-1.5 rounded text-[var(--accent)] hover:bg-[var(--bg-canvas)] disabled:opacity-55 cursor-pointer"
-                        >
-                          {downloadingTrackIds?.has(track.id) ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <CloudDownload className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      )}
-                    {missingTrackIds?.has(track.id) && onRelinkTrack && (
+                    {isMissing && canDownloadCloudAudio && onDownloadTrack && (
+                      <button
+                        type="button"
+                        disabled={Boolean(downloadingTrackIds?.has(track.id))}
+                        onClick={() => onDownloadTrack(track)}
+                        title="Pull audio file from Cloudflare R2"
+                        className="p-1.5 rounded text-[var(--accent)] hover:bg-[var(--bg-canvas)] disabled:opacity-55 cursor-pointer"
+                      >
+                        {downloadingTrackIds?.has(track.id) ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CloudDownload className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
+                    {isMissing && onRelinkTrack && (
                       <button
                         type="button"
                         onClick={() => onRelinkTrack(track)}
@@ -500,14 +482,6 @@ export const AudioTable: React.FC<AudioTableProps> = ({
                         <Link2 className="w-3.5 h-3.5" />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => onPlayTrack(track)}
-                      title="Play track"
-                      className="p-1.5 rounded text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-canvas)] cursor-pointer"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                    </button>
                   </div>
                 </td>
               </tr>

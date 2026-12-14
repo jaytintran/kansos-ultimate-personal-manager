@@ -4,13 +4,11 @@ import {
   CloudDownload,
   GripVertical,
   Info,
-  Layers,
   Link2,
   ListPlus,
   Loader2,
   MoreHorizontal,
   Pencil,
-  Play,
   Star,
 } from "lucide-react";
 import React, { useRef, useState } from "react";
@@ -23,6 +21,10 @@ import type {
 } from "../../types/audio";
 import { AudioArtwork } from "./AudioArtwork";
 import { extractDraggedAudioIds, hasDraggedAudioPayload } from "./AudioSidebar";
+import {
+  AudioSoundboardControls,
+  type TrackMixControlState,
+} from "./AudioSoundboardControls";
 
 interface AudioGridProps {
   tracks: AudioTrackRecord[];
@@ -33,9 +35,7 @@ interface AudioGridProps {
   cardDetails: AudioCardDetailOptions;
   inspectorOpen: boolean;
   inspectedTrackId: string | null;
-  activeSlotTrackIds: Set<string>;
-  playingTrackIds: Set<string>;
-  queuedTrackIds?: Set<string>;
+  getTrackMixControl: (track: AudioTrackRecord) => TrackMixControlState;
   isCustomSort?: boolean;
   onReorderTracks?: (
     draggedIds: string[],
@@ -43,7 +43,10 @@ interface AudioGridProps {
     position: "before" | "after",
   ) => void;
   onPlayTrack: (track: AudioTrackRecord) => void;
-  onAddToMix: (track: AudioTrackRecord) => void;
+  onTogglePlayMixTrack: (track: AudioTrackRecord) => void;
+  onToggleMuteMixTrack: (track: AudioTrackRecord) => void;
+  onChangeVolumeMixTrack: (track: AudioTrackRecord, volume: number) => void;
+  onToggleLoopMixTrack: (track: AudioTrackRecord) => void;
   onAddToQueue: (track: AudioTrackRecord) => void;
   onInspectTrack: (track: AudioTrackRecord) => void;
   onEditTrack: (track: AudioTrackRecord) => void;
@@ -60,20 +63,20 @@ interface AudioGridProps {
 
 const SQUARE_GRID_COLUMNS_BY_SIZE: Record<AudioCoverSize, string> = {
   compact:
-    "grid-cols-2 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-x-4 gap-y-6 sm:gap-y-7",
+    "grid-cols-2 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-8 gap-x-4 gap-y-5",
   standard:
-    "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-4 sm:gap-x-6 gap-y-6 sm:gap-y-8",
+    "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-4 sm:gap-x-5 gap-y-5 sm:gap-y-6",
   large:
-    "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-5 sm:gap-x-7 gap-y-7 sm:gap-y-9",
+    "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-5 sm:gap-x-6 gap-y-6 sm:gap-y-7",
 };
 
 const LANDSCAPE_GRID_COLUMNS_BY_SIZE: Record<AudioCoverSize, string> = {
   compact:
-    "grid-cols-1 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-4 gap-y-5 sm:gap-y-6",
+    "grid-cols-1 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-x-4 gap-y-4 sm:gap-y-5",
   standard:
-    "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 sm:gap-x-6 gap-y-6 sm:gap-y-7",
+    "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 sm:gap-x-5 gap-y-5 sm:gap-y-6",
   large:
-    "grid-cols-1 sm:grid-cols-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-x-5 sm:gap-x-7 gap-y-7 sm:gap-y-8",
+    "grid-cols-1 sm:grid-cols-2 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-x-5 sm:gap-x-6 gap-y-6 sm:gap-y-7",
 };
 
 export const AudioGrid: React.FC<AudioGridProps> = ({
@@ -85,13 +88,14 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
   cardDetails,
   inspectorOpen,
   inspectedTrackId,
-  activeSlotTrackIds,
-  playingTrackIds,
-  queuedTrackIds,
+  getTrackMixControl,
   isCustomSort = false,
   onReorderTracks,
   onPlayTrack,
-  onAddToMix,
+  onTogglePlayMixTrack,
+  onToggleMuteMixTrack,
+  onChangeVolumeMixTrack,
+  onToggleLoopMixTrack,
   onAddToQueue,
   onInspectTrack,
   onEditTrack,
@@ -148,9 +152,8 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
       {tracks.map((track) => {
         const isSelected = selectedIds.has(track.id);
         const isInspected = inspectorOpen && inspectedTrackId === track.id;
-        const isPlayingTrack = playingTrackIds.has(track.id);
-        const isInMix = activeSlotTrackIds.has(track.id);
-        const isQueued = Boolean(queuedTrackIds?.has(track.id));
+        const isMissing = Boolean(missingTrackIds?.has(track.id));
+        const mixControl = getTrackMixControl(track);
         const resumePct =
           track.durationSeconds > 0 && track.currentPositionSeconds > 1
             ? Math.min(
@@ -181,26 +184,6 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
           metaParts.push(
             <span key="plays" className="font-mono tabular-nums shrink-0">
               {track.playCount} plays
-            </span>,
-          );
-        }
-        if (isInMix) {
-          metaParts.push(
-            <span
-              key="mix"
-              className="font-medium text-[var(--accent)] shrink-0"
-            >
-              {isPlayingTrack ? "Mixing" : "In Mix"}
-            </span>,
-          );
-        }
-        if (isQueued) {
-          metaParts.push(
-            <span
-              key="queue"
-              className="font-medium text-[var(--text-primary)] shrink-0"
-            >
-              Queued
             </span>,
           );
         }
@@ -269,34 +252,34 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
               e.preventDefault();
               onContextMenuTrack(track, e);
             }}
-            className={`group relative flex flex-col min-w-0 transition-all duration-150 ${
-              isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-            } ${isBeingDragged ? "opacity-45 scale-[0.98]" : ""}`}
+            className={`group relative flex flex-col min-w-0 rounded-xl border bg-[var(--bg-surface)] overflow-hidden transition-colors duration-150 ${
+              isSelected
+                ? "border-[var(--accent)] ring-1 ring-[var(--accent)]"
+                : isDropTarget
+                  ? "border-[var(--accent)]"
+                  : isInspected
+                    ? "border-[var(--text-primary)]/45"
+                    : "border-[var(--border-subtle)]"
+            } ${isCustomSort ? "cursor-grab active:cursor-grabbing" : ""} ${
+              isBeingDragged ? "opacity-45 scale-[0.98]" : ""
+            }`}
           >
             {isDropTarget && (
               <div
                 aria-hidden="true"
-                className={`pointer-events-none absolute top-0 bottom-10 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
+                className={`pointer-events-none absolute top-0 bottom-0 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
                   dropTarget.position === "before"
-                    ? "-left-2 sm:-left-3"
-                    : "-right-2 sm:-right-3"
+                    ? "left-0"
+                    : "right-0"
                 }`}
               />
             )}
 
-            {/* Square Cover Artwork */}
+            {/* Cover Artwork (clean; hover-only quick actions, zero active marking) */}
             <div
               onClick={(e) => handleCardPrimaryClick(track, e)}
               onDoubleClick={() => onPlayTrack(track)}
-              className={`relative cursor-pointer rounded-[6px] transition-transform duration-150 ease-out group-hover:-translate-y-0.5 ${
-                isSelected
-                  ? "ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-canvas)]"
-                  : isDropTarget
-                    ? "ring-1 ring-[var(--accent)]/60 ring-offset-2 ring-offset-[var(--bg-canvas)]"
-                    : isInspected
-                      ? "ring-2 ring-[var(--text-primary)]/45 ring-offset-2 ring-offset-[var(--bg-canvas)]"
-                      : ""
-              }`}
+              className="relative cursor-pointer"
             >
               <AudioArtwork
                 title={track.title}
@@ -307,14 +290,15 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                 coverStyle={track.coverStyle}
                 size={coverSize === "large" ? "lg" : "md"}
                 aspect={coverAspect === "16:9" ? "video" : "square"}
-                isPlaying={isPlayingTrack}
+                isPlaying={false}
+                className="!rounded-none !border-0"
               />
 
               {/* Subtle bottom resume bar */}
               {cardDetails.resumeBar && resumePct > 0 && (
                 <div
                   aria-label="Saved playback position"
-                  className="absolute inset-x-0 bottom-0 h-1 bg-black/35 overflow-hidden rounded-b-[6px]"
+                  className="absolute inset-x-0 bottom-0 h-1 bg-black/35 overflow-hidden"
                 >
                   <div
                     className="h-full bg-[var(--accent)] transition-all"
@@ -323,7 +307,7 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                 </div>
               )}
 
-              {/* Selection Checkbox (top-left) */}
+              {/* Selection Checkbox (top-left, hover/focus or selection mode) */}
               <button
                 type="button"
                 aria-label={
@@ -346,14 +330,8 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                 <Check className="w-3.5 h-3.5 stroke-[2.5]" />
               </button>
 
-              {/* Desktop Hover Quick Actions (top-right) */}
-              <div
-                className={`hidden lg:flex absolute top-2 right-2 items-center gap-1 transition-opacity ${
-                  track.isFavorite || isInMix
-                    ? "opacity-100"
-                    : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-                }`}
-              >
+              {/* Desktop Hover Quick Actions (top-right, strictly hover/focus only) */}
+              <div className="hidden lg:flex absolute top-2 right-2 items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                 <button
                   type="button"
                   title={
@@ -375,33 +353,13 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                 </button>
                 <button
                   type="button"
-                  title={isInMix ? "Remove from Multi Mixer" : "Toggle in Multi Mixer"}
-                  aria-label={isInMix ? `Remove ${track.title} from Mix` : `Add ${track.title} to Mix`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onAddToMix(track);
-                  }}
-                  className={`w-7 h-7 rounded flex items-center justify-center border cursor-pointer transition-opacity ${
-                    isInMix
-                      ? "opacity-100 bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-contrast)]"
-                      : "opacity-0 group-hover:opacity-100 focus:opacity-100 bg-[var(--bg-elevated)]/95 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)]"
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
                   title="Add to Queuer"
                   aria-label={`Add ${track.title} to Queuer`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onAddToQueue(track);
                   }}
-                  className={`w-7 h-7 rounded flex items-center justify-center border cursor-pointer transition-opacity opacity-0 group-hover:opacity-100 focus:opacity-100 ${
-                    isQueued
-                      ? "bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]"
-                      : "bg-[var(--bg-elevated)]/95 border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)]"
-                  }`}
+                  className="w-7 h-7 rounded flex items-center justify-center bg-[var(--bg-elevated)]/95 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
                 >
                   <ListPlus className="w-3.5 h-3.5" />
                 </button>
@@ -412,7 +370,7 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                     e.stopPropagation();
                     onInspectTrack(track);
                   }}
-                  className="w-7 h-7 rounded flex items-center justify-center bg-[var(--bg-elevated)]/95 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                  className="w-7 h-7 rounded flex items-center justify-center bg-[var(--bg-elevated)]/95 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <Info className="w-3.5 h-3.5" />
                 </button>
@@ -423,29 +381,11 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                     e.stopPropagation();
                     onEditTrack(track);
                   }}
-                  className="w-7 h-7 rounded flex items-center justify-center bg-[var(--bg-elevated)]/95 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                  className="w-7 h-7 rounded flex items-center justify-center bg-[var(--bg-elevated)]/95 border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
               </div>
-
-              {/* Desktop Quick Action Bottom-Right (Play in Queuer or Active Mix Toggle) */}
-              <button
-                type="button"
-                title="Play in Queuer"
-                aria-label={`Play ${track.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onPlayTrack(track);
-                }}
-                className={`hidden lg:flex absolute bottom-2 right-2 w-8 h-8 rounded-full items-center justify-center bg-[var(--accent)] text-[var(--accent-contrast)] shadow-md transition-opacity cursor-pointer ${
-                  isPlayingTrack
-                    ? "opacity-100"
-                    : "opacity-0 group-hover:opacity-100 focus:opacity-100"
-                }`}
-              >
-                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-              </button>
 
               {/* Mobile Quick Action Button (<lg) */}
               {onQuickAction && !isSelectionMode && (
@@ -472,24 +412,16 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                   <GripVertical className="w-3.5 h-3.5" />
                 </span>
               )}
-
-              {track.isFavorite && !isSelectionMode && (
-                <span
-                  aria-hidden="true"
-                  className="lg:hidden absolute top-1.5 left-1.5 w-6 h-6 rounded-md flex items-center justify-center bg-[var(--bg-elevated)]/90 border border-[var(--border-subtle)]"
-                >
-                  <Star className="w-3 h-3 fill-[var(--accent)] text-[var(--accent)]" />
-                </span>
-              )}
             </div>
 
-            {/* Clean Unboxed Zero-Pill Metadata */}
-            <div className="mt-2 min-w-0">
+            {/* Clean Unboxed Card Header Metadata */}
+            <div className="px-3 pt-2.5 pb-2 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={(e) => handleCardPrimaryClick(track, e)}
                 onDoubleClick={() => onPlayTrack(track)}
-                className="text-left w-full font-sans text-sm font-medium leading-snug text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors line-clamp-2 cursor-pointer"
+                className="text-left w-full font-sans text-[13px] font-medium leading-snug text-[var(--text-primary)] hover:text-[var(--accent)] transition-colors line-clamp-1 cursor-pointer"
+                title={track.title}
               >
                 {track.title}
               </button>
@@ -526,8 +458,8 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                 </p>
               )}
 
-              {missingTrackIds?.has(track.id) && (
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-medium">
+              {isMissing && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-medium">
                   <span className="inline-flex items-center gap-1 text-[var(--warning)]">
                     <AlertTriangle className="w-3 h-3 shrink-0" />
                     <span>Missing</span>
@@ -571,6 +503,20 @@ export const AudioGrid: React.FC<AudioGridProps> = ({
                   )}
                 </div>
               )}
+            </div>
+
+            {/* Streamer-Style Inline Soundboard Control Strip */}
+            <div className="px-2.5 py-1.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+              <AudioSoundboardControls
+                trackTitle={track.title}
+                control={mixControl}
+                isMissing={isMissing}
+                variant="card"
+                onTogglePlay={() => onTogglePlayMixTrack(track)}
+                onToggleMute={() => onToggleMuteMixTrack(track)}
+                onChangeVolume={(vol) => onChangeVolumeMixTrack(track, vol)}
+                onToggleLoop={() => onToggleLoopMixTrack(track)}
+              />
             </div>
           </article>
         );

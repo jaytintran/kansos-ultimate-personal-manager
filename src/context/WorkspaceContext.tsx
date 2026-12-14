@@ -2110,7 +2110,11 @@ interface WorkspaceContextValue {
   removeAudioMixSlot: (slotId: string) => void;
   clearAudioMixSlots: () => void;
   reorderAudioMixSlots: (fromIndex: number, toIndex: number) => void;
-  saveAudioMixPreset: (name: string, category?: string) => AudioMixPreset;
+  saveAudioMixPreset: (
+    name: string,
+    category?: string,
+    slotsOverride?: AudioMixSlot[],
+  ) => AudioMixPreset;
   loadAudioMixPreset: (presetId: string) => void;
   deleteAudioMixPreset: (presetId: string) => void;
   recordAudioPlay: (trackId: string) => void;
@@ -10233,16 +10237,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const saveAudioMixPreset = useCallback(
-    (name: string, category = "General"): AudioMixPreset => {
+    (
+      name: string,
+      category = "General",
+      slotsOverride?: AudioMixSlot[],
+    ): AudioMixPreset => {
       const current = latestWorkspaceRef.current.audioState ?? DEFAULT_AUDIO_STATE;
       const trimmed = name.trim() || "Untitled Mix";
+      const sourceSlots = slotsOverride ?? current.activeSlots;
       const created: AudioMixPreset = {
         id: uid("amix"),
         name: trimmed,
         category: category.trim() || "General",
         masterVolume: current.masterVolume,
         eqPreset: current.eqPreset,
-        slots: current.activeSlots.map((sl) => ({ ...sl })),
+        slots: sourceSlots.map((sl) => ({ ...sl })),
         createdAt: Date.now(),
       };
       mutateWorkspace((prev) => ({

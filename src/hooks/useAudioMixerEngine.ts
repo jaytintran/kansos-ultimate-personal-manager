@@ -1188,6 +1188,28 @@ export function useAudioMixerEngine({
     syncNodeRuntime,
   ]);
 
+  const pauseAll = useCallback(() => {
+    setAllPausedSync(true);
+    for (const node of slotsRef.current.values()) {
+      pausedSlotIdsRef.current.add(node.slotId);
+      if (!node.audio.paused) {
+        node.audio.pause();
+        persistSlotPosition(node);
+        syncNodeRuntime(node);
+      }
+    }
+    suspendWebAudioIfIdle();
+  }, [
+    persistSlotPosition,
+    setAllPausedSync,
+    suspendWebAudioIfIdle,
+    syncNodeRuntime,
+  ]);
+
+  const prepareForSingleSlotStart = useCallback(() => {
+    setAllPausedSync(false);
+  }, [setAllPausedSync]);
+
   const stopQueuer = useCallback(() => {
     const node = slotsRef.current.get("__queuer__");
     if (node) {
@@ -1712,7 +1734,9 @@ export function useAudioMixerEngine({
     focusedSlot,
     focusedTrack,
     ensurePlaying,
+    prepareForSingleSlotStart,
     togglePlayPauseAll,
+    pauseAll,
     togglePlaySlot,
     togglePlayQueuer,
     togglePlayAllMix,

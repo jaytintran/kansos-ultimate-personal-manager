@@ -1,6 +1,7 @@
 import {
   Activity,
   AudioWaveform,
+  BookmarkPlus,
   Clock,
   Layers,
   ListMusic,
@@ -42,9 +43,10 @@ import { extractDraggedAudioIds, hasDraggedAudioPayload } from "./AudioSidebar";
 
 interface AudioPlayerDeckProps {
   audioState: AudioStudioState;
-  focusedSlot: AudioMixSlot | null;
-  focusedTrack: AudioTrackRecord | null;
+  queuerSlot: AudioMixSlot | null;
+  queuerTrack: AudioTrackRecord | null;
   queuerPlaying: boolean;
+  playingMixCount: number;
   slotRuntime: Record<string, SlotRuntimeInfo>;
   isPlaying: boolean;
   viewMuted: boolean;
@@ -53,8 +55,10 @@ interface AudioPlayerDeckProps {
   onChangeVisualizerMode: (mode: "spectrum" | "waveform") => void;
   scrubberStyle: AudioScrubberStyle;
   onChangeScrubberStyle: (style: AudioScrubberStyle) => void;
-  onTogglePlayPauseAll: () => void;
+  onTogglePlayQueuer: () => void;
+  onPauseAll: () => void;
   onStopAll: () => void;
+  onSaveCurrentPlayingMix: (name: string) => void;
   onToggleViewMute: () => void;
   onSeekSlot: (slotId: string, seconds: number) => void;
   onSkipPrimary: (deltaSeconds: number) => void;
@@ -86,9 +90,10 @@ function formatCountdown(secs: number): string {
 
 export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
   audioState,
-  focusedSlot,
-  focusedTrack,
+  queuerSlot,
+  queuerTrack,
   queuerPlaying,
+  playingMixCount,
   slotRuntime,
   isPlaying,
   viewMuted,
@@ -97,8 +102,10 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
   onChangeVisualizerMode,
   scrubberStyle,
   onChangeScrubberStyle,
-  onTogglePlayPauseAll,
+  onTogglePlayQueuer,
+  onPauseAll,
   onStopAll,
+  onSaveCurrentPlayingMix,
   onToggleViewMute,
   onSeekSlot,
   onSkipPrimary,
@@ -115,6 +122,8 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
   onOpenQueuer,
 }) => {
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [presetName, setPresetName] = useState("");
   const [customSleepMins, setCustomSleepMins] = useState("25");
   const [dropZoneOver, setDropZoneOver] = useState<"mix" | "queue" | null>(
     null,
@@ -126,39 +135,46 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const progressRailRef = useRef<HTMLDivElement | null>(null);
 
-  const focusedRt = focusedSlot ? slotRuntime[focusedSlot.slotId] : undefined;
+  const isQueuerActive = Boolean(queuerSlot && queuerTrack);
+  const showQueuerContext = Boolean(
+    isQueuerActive && (queuerPlaying || playingMixCount === 0),
+  );
+
+  const queuerRt = queuerSlot ? slotRuntime[queuerSlot.slotId] : undefined;
   const currentTime =
-    focusedRt?.currentTime ?? focusedTrack?.currentPositionSeconds ?? 0;
-  const duration = focusedRt?.duration ?? focusedTrack?.durationSeconds ?? 0;
+    queuerRt?.currentTime ?? queuerTrack?.currentPositionSeconds ?? 0;
+  const duration = queuerRt?.duration ?? queuerTrack?.durationSeconds ?? 0;
   const displayTime = scrubSeconds !== null ? scrubSeconds : currentTime;
   const progressPct =
     duration > 0 ? Math.max(0, Math.min(100, (displayTime / duration) * 100)) : 0;
 
-  const focusedRate = focusedSlot?.playbackRate ?? 1;
+  const queuerRate = queuerSlot?.playbackRate ?? 1;
   const hasAbLoop =
-    focusedSlot?.abLoopStart != null || focusedSlot?.abLoopEnd != null;
-  const isFocusedQueuer = focusedSlot?.slotId === "__queuer__";
+    queuerSlot?.abLoopStart != null || queuerSlot?.abLoopEnd != null;
 
   const mixCount = audioState.activeSlots.length;
   const queueCount = audioState.queueTrackIds.length;
-  const hasAnyActiveAudio = mixCount > 0 || Boolean(audioState.queueSlot);
-  const canTogglePlay = hasAnyActiveAudio || queueCount > 0;
+  const hasAnyActiveAudio = mixCount > 0 || Boolean(queuerSlot);
 
   const toolsActive =
     audioState.eqPreset !== "flat" ||
-    Math.abs(focusedRate - 1) > 0.01 ||
+    Math.abs(queuerRate - 1) > 0.01 ||
     sleepRemainingSeconds !== null ||
     hasAbLoop;
 
   useEffect(() => {
-    if (!toolsOpen) return;
+    if (!toolsOpen && !saveOpen) return;
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setToolsOpen(false);
+        setSaveOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setToolsOpen(false);
+      if (e.key === "Escape") {
+        setToolsOpen(false);
+        setSaveOpen(false);
+      }
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -166,7 +182,7 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [toolsOpen]);
+  }, [toolsOpen, saveOpen]);
 
   const computeTimeFromClientX = useCallback(
     (clientX: number): { pct: number; seconds: number } | null => {
@@ -181,7 +197,7 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
   );
 
   const handleRailPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!focusedSlot || duration <= 0) return;
+    if (!queuerSlot || !showQueuerContext || duration <= 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     const res = computeTimeFromClientX(e.clientX);
@@ -206,8 +222,8 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
     const finalSeconds = res ? res.seconds : scrubSeconds;
     setIsScrubbing(false);
     setScrubSeconds(null);
-    if (focusedSlot && finalSeconds !== null) {
-      onSeekSlot(focusedSlot.slotId, finalSeconds);
+    if (queuerSlot && finalSeconds !== null) {
+      onSeekSlot(queuerSlot.slotId, finalSeconds);
     }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -230,46 +246,47 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
   };
 
   const handleSetA = () => {
-    if (!focusedSlot) return;
-    onUpdateSlot(focusedSlot.slotId, {
+    if (!queuerSlot) return;
+    onUpdateSlot(queuerSlot.slotId, {
       abLoopStart: Math.round(currentTime * 10) / 10,
       abLoopEnd:
-        focusedSlot.abLoopEnd != null &&
-        focusedSlot.abLoopEnd > currentTime + 0.3
-          ? focusedSlot.abLoopEnd
+        queuerSlot.abLoopEnd != null &&
+        queuerSlot.abLoopEnd > currentTime + 0.3
+          ? queuerSlot.abLoopEnd
           : null,
     });
   };
 
   const handleSetB = () => {
-    if (!focusedSlot) return;
-    const start = focusedSlot.abLoopStart ?? 0;
+    if (!queuerSlot) return;
+    const start = queuerSlot.abLoopStart ?? 0;
     if (currentTime <= start + 0.3) return;
-    onUpdateSlot(focusedSlot.slotId, {
+    onUpdateSlot(queuerSlot.slotId, {
       abLoopStart: start,
       abLoopEnd: Math.round(currentTime * 10) / 10,
     });
   };
 
   const handleClearAB = () => {
-    if (!focusedSlot) return;
-    onUpdateSlot(focusedSlot.slotId, { abLoopStart: null, abLoopEnd: null });
+    if (!queuerSlot) return;
+    onUpdateSlot(queuerSlot.slotId, { abLoopStart: null, abLoopEnd: null });
   };
 
   const abStartPct =
-    duration > 0 && focusedSlot?.abLoopStart != null
-      ? Math.max(0, Math.min(100, (focusedSlot.abLoopStart / duration) * 100))
+    duration > 0 && queuerSlot?.abLoopStart != null
+      ? Math.max(0, Math.min(100, (queuerSlot.abLoopStart / duration) * 100))
       : null;
   const abEndPct =
-    duration > 0 && focusedSlot?.abLoopEnd != null
-      ? Math.max(0, Math.min(100, (focusedSlot.abLoopEnd / duration) * 100))
+    duration > 0 && queuerSlot?.abLoopEnd != null
+      ? Math.max(0, Math.min(100, (queuerSlot.abLoopEnd / duration) * 100))
       : null;
 
-  const statusLine = focusedTrack
-    ? `${isFocusedQueuer ? "Queuer" : "Mix"} · ${formatAudioDuration(displayTime)} / ${formatAudioDuration(duration)}`
-    : mixCount > 0 || queueCount > 0
-      ? `${mixCount} in Mix · ${queueCount} in Queuer`
-      : "Tap a track to mix or queue";
+  const mixStatusText =
+    playingMixCount > 0
+      ? `${playingMixCount} playing`
+      : mixCount > 0
+        ? `${mixCount} paused`
+        : "Master";
 
   return (
     <div
@@ -301,73 +318,66 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
           : "border-[var(--border-subtle)]"
       }`}
     >
-      {/* Interactive Thin Top-Edge Progress Bar */}
-      <div
-        ref={progressRailRef}
-        role="slider"
-        tabIndex={focusedSlot && duration > 0 ? 0 : -1}
-        aria-label="Playback position"
-        aria-valuemin={0}
-        aria-valuemax={Math.max(0, Math.round(duration))}
-        aria-valuenow={Math.round(displayTime)}
-        onPointerDown={handleRailPointerDown}
-        onPointerMove={handleRailPointerMove}
-        onPointerUp={handleRailPointerUp}
-        onPointerCancel={handleRailPointerUp}
-        onPointerLeave={() => {
-          if (!isScrubbing) setHoverPercent(null);
-        }}
-        onKeyDown={(e) => {
-          if (!focusedSlot || duration <= 0) return;
-          if (e.key === "ArrowRight") {
-            e.preventDefault();
-            onSeekSlot(focusedSlot.slotId, Math.min(duration, currentTime + 5));
-          } else if (e.key === "ArrowLeft") {
-            e.preventDefault();
-            onSeekSlot(focusedSlot.slotId, Math.max(0, currentTime - 5));
-          }
-        }}
-        className={`group absolute -top-[5px] left-0 right-0 h-[10px] z-20 flex items-center ${
-          focusedSlot && duration > 0 ? "cursor-pointer" : "pointer-events-none"
-        }`}
-      >
+      {/* Interactive Thin Top-Edge Progress Bar (ONLY shown when Queuer is active) */}
+      {showQueuerContext && queuerSlot && (
         <div
-          className={`relative w-full bg-[var(--border-subtle)]/75 transition-all ${
-            isScrubbing
-              ? "h-[4px]"
-              : "h-[2px] group-hover:h-[4px]"
+          ref={progressRailRef}
+          role="slider"
+          tabIndex={duration > 0 ? 0 : -1}
+          aria-label="Queuer playback position"
+          aria-valuemin={0}
+          aria-valuemax={Math.max(0, Math.round(duration))}
+          aria-valuenow={Math.round(displayTime)}
+          onPointerDown={handleRailPointerDown}
+          onPointerMove={handleRailPointerMove}
+          onPointerUp={handleRailPointerUp}
+          onPointerCancel={handleRailPointerUp}
+          onPointerLeave={() => {
+            if (!isScrubbing) setHoverPercent(null);
+          }}
+          onKeyDown={(e) => {
+            if (duration <= 0) return;
+            if (e.key === "ArrowRight") {
+              e.preventDefault();
+              onSeekSlot(queuerSlot.slotId, Math.min(duration, currentTime + 5));
+            } else if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              onSeekSlot(queuerSlot.slotId, Math.max(0, currentTime - 5));
+            }
+          }}
+          className={`group absolute -top-[5px] left-0 right-0 h-[10px] z-20 flex items-center ${
+            duration > 0 ? "cursor-pointer" : "pointer-events-none"
           }`}
         >
-          {/* A-B loop range indicator */}
-          {abStartPct !== null && abEndPct !== null && abEndPct > abStartPct && (
-            <div
-              className="absolute inset-y-0 bg-amber-400/75"
-              style={{
-                left: `${abStartPct}%`,
-                width: `${abEndPct - abStartPct}%`,
-              }}
-            />
-          )}
-
-          {/* Active progress fill */}
           <div
-            className="absolute inset-y-0 left-0 bg-[var(--accent)]"
-            style={{ width: `${progressPct}%` }}
-          />
+            className={`relative w-full bg-[var(--border-subtle)]/75 transition-all ${
+              isScrubbing ? "h-[4px]" : "h-[2px] group-hover:h-[4px]"
+            }`}
+          >
+            {abStartPct !== null && abEndPct !== null && abEndPct > abStartPct && (
+              <div
+                className="absolute inset-y-0 bg-amber-400/75"
+                style={{
+                  left: `${abStartPct}%`,
+                  width: `${abEndPct - abStartPct}%`,
+                }}
+              />
+            )}
 
-          {/* Subtle hover / drag thumb dot */}
-          {focusedSlot && duration > 0 && (isScrubbing || hoverPercent !== null) && (
             <div
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-elevated)] shadow-sm pointer-events-none"
-              style={{ left: `${progressPct}%` }}
+              className="absolute inset-y-0 left-0 bg-[var(--accent)]"
+              style={{ width: `${progressPct}%` }}
             />
-          )}
-        </div>
 
-        {/* Hover / Scrub timestamp tooltip */}
-        {focusedSlot &&
-          duration > 0 &&
-          (isScrubbing || hoverPercent !== null) && (
+            {duration > 0 && (isScrubbing || hoverPercent !== null) && (
+              <div
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-elevated)] shadow-sm pointer-events-none"
+                style={{ left: `${progressPct}%` }}
+              />
+            )}
+          </div>
+
+          {duration > 0 && (isScrubbing || hoverPercent !== null) && (
             <div
               className="absolute bottom-3 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-mono tabular-nums text-[var(--text-primary)] shadow-md pointer-events-none"
               style={{
@@ -381,136 +391,202 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
               )}
             </div>
           )}
-      </div>
+        </div>
+      )}
 
-      {/* Ultra-Slim Single-Row Bar */}
+      {/* Ultra-Slim Single-Row Master Control Bar */}
       <div className="h-[54px] sm:h-[58px] px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
-        {/* Left: Track Identity (click jumps to Queuer or Multi Mixer) */}
-        <button
-          type="button"
-          onClick={() => {
-            if (isFocusedQueuer) onOpenQueuer();
-            else onOpenMultiMixer();
-          }}
-          title={
-            isFocusedQueuer ? "Open Queuer view" : "Open Multi Mixer view"
-          }
-          className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
-        >
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-md overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 flex items-center justify-center">
-            {focusedTrack ? (
+        {/* Left: Queuer Track Identity ONLY when Queuer is active/playing; otherwise neutral Multi Mixer Master label */}
+        {showQueuerContext && queuerTrack ? (
+          <button
+            type="button"
+            onClick={onOpenQueuer}
+            title="Open Queuer view"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
+          >
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-md overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
               <AudioArtwork
-                title={focusedTrack.title}
-                artist={focusedTrack.artist}
-                format={focusedTrack.format}
-                coverDataUrl={focusedTrack.coverDataUrl}
-                paletteIndex={focusedTrack.coverPaletteIndex}
-                coverStyle={focusedTrack.coverStyle}
+                title={queuerTrack.title}
+                artist={queuerTrack.artist}
+                format={queuerTrack.format}
+                coverDataUrl={queuerTrack.coverDataUrl}
+                paletteIndex={queuerTrack.coverPaletteIndex}
+                coverStyle={queuerTrack.coverStyle}
                 size="sm"
-                isPlaying={isPlaying}
+                isPlaying={false}
               />
-            ) : (
-              <Layers className="w-4 h-4 text-[var(--text-muted)]" />
-            )}
-          </div>
-
-          <div className="min-w-0">
-            <div className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] truncate transition-colors">
-              {focusedTrack ? focusedTrack.title : "Audio Studio"}
             </div>
-            <div className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] truncate">
-              {statusLine}
-            </div>
-          </div>
-        </button>
 
-        {/* Center: Compact Single-Line Transport */}
-        <div className="flex items-center gap-1 shrink-0">
+            <div className="min-w-0">
+              <div className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent)] truncate transition-colors">
+                {queuerTrack.title}
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] truncate">
+                Queuer · {formatAudioDuration(displayTime)} /{" "}
+                {formatAudioDuration(duration)}
+              </div>
+            </div>
+          </button>
+        ) : (
           <button
             type="button"
-            disabled={!canTogglePlay}
-            onClick={onPrev}
-            title="Previous track"
-            aria-label="Previous track"
-            className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] disabled:opacity-35 cursor-pointer"
+            onClick={onOpenMultiMixer}
+            title="Open Multi Mixer view"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group"
           >
-            <SkipBack className="w-3.5 h-3.5" />
+            <div className="w-8 h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 flex items-center justify-center text-[var(--text-secondary)] group-hover:text-[var(--accent)]">
+              <Layers className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] truncate">
+                Multi Mixer
+              </div>
+              <div className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] truncate">
+                {mixStatusText}
+                {viewMuted ? " · Muted" : ""}
+              </div>
+            </div>
           </button>
+        )}
 
+        {/* Center: Compact Master Controls (Pause All + Stop + Save Current Playing Items; plus Queuer transport when Queuer is active) */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {showQueuerContext && (
+            <>
+              <button
+                type="button"
+                onClick={onPrev}
+                title="Previous track in Queuer"
+                aria-label="Previous track"
+                className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+              >
+                <SkipBack className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePlayQueuer}
+                title={queuerPlaying ? "Pause Queuer" : "Play Queuer"}
+                aria-label={queuerPlaying ? "Pause Queuer" : "Play Queuer"}
+                className="h-8 w-8 inline-flex items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-95 cursor-pointer shrink-0"
+              >
+                {queuerPlaying ? (
+                  <Pause className="w-3.5 h-3.5 fill-current" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onNext}
+                title="Next track in Queuer"
+                aria-label="Next track"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+
+          {/* Pause All (no Play All) */}
           <button
             type="button"
-            disabled={!canTogglePlay}
-            onClick={onTogglePlayPauseAll}
-            title={isPlaying ? "Pause all playback" : "Play / resume"}
-            aria-label={isPlaying ? "Pause all" : "Play"}
-            className="h-9 w-9 inline-flex items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-95 disabled:opacity-35 cursor-pointer shrink-0"
+            disabled={!isPlaying}
+            onClick={onPauseAll}
+            title="Pause all playing tracks"
+            aria-label="Pause All"
+            className="h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
-            {isPlaying ? (
-              <Pause className="w-4 h-4 fill-current" />
-            ) : (
-              <Play className="w-4 h-4 fill-current ml-0.5" />
-            )}
+            <Pause className="w-3.5 h-3.5 fill-current shrink-0" />
+            <span className="hidden sm:inline">Pause All</span>
           </button>
 
+          {/* Stop (stops all playing cards/rows and clears stack) */}
           <button
             type="button"
             disabled={!hasAnyActiveAudio}
             onClick={onStopAll}
-            title="Stop all playback"
+            title="Stop all playing tracks and clear active mix"
             aria-label="Stop all"
-            className="hidden md:inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--text-secondary)] hover:text-rose-500 hover:bg-[var(--bg-surface)] disabled:opacity-35 cursor-pointer"
+            className="h-8 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-secondary)] hover:text-rose-500 hover:border-rose-500/40 disabled:opacity-35 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Square className="w-3.5 h-3.5 fill-current" />
+            <Square className="w-3 h-3 fill-current shrink-0" />
+            <span className="hidden sm:inline">Stop</span>
           </button>
 
-          <button
-            type="button"
-            disabled={!canTogglePlay}
-            onClick={onNext}
-            title="Next track"
-            aria-label="Next track"
-            className="h-8 w-8 inline-flex items-center justify-center rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] disabled:opacity-35 cursor-pointer"
-          >
-            <SkipForward className="w-3.5 h-3.5" />
-          </button>
+          {/* Save Current Playing Items */}
+          <div className="relative">
+            <button
+              type="button"
+              disabled={playingMixCount === 0}
+              onClick={() => {
+                setToolsOpen(false);
+                setSaveOpen((v) => !v);
+              }}
+              title="Save Current Playing Items as Mix Preset"
+              aria-label="Save Current Playing Items"
+              aria-expanded={saveOpen}
+              className={`h-8 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-35 disabled:cursor-not-allowed ${
+                saveOpen
+                  ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)]"
+              }`}
+            >
+              <BookmarkPlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span className="hidden lg:inline">Save Playing</span>
+            </button>
+
+            {saveOpen && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!presetName.trim() || playingMixCount === 0) return;
+                  onSaveCurrentPlayingMix(presetName.trim());
+                  setPresetName("");
+                  setSaveOpen(false);
+                }}
+                className="absolute right-0 bottom-full mb-2 w-64 p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl space-y-2.5 z-50"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-primary)]">
+                    Save Current Playing Items
+                  </span>
+                  <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
+                    {playingMixCount} playing
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  autoFocus
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  placeholder="Preset name (e.g. Rain + Lofi)..."
+                  className="w-full h-8 px-2.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSaveOpen(false)}
+                    className="h-7 px-2.5 rounded text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!presetName.trim()}
+                    className="h-7 px-3 rounded-md text-xs font-medium bg-[var(--accent)] text-[var(--accent-contrast)] disabled:opacity-45 cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
 
-        {/* Right: Quick Mix/Queue Jumpers, Master Volume (md+), & Compact Tools */}
+        {/* Right: Queue Jump/Drop Zone, Desktop Master Volume, & Compact Tools */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Mix Jump + Drop Zone */}
-          <button
-            type="button"
-            onClick={onOpenMultiMixer}
-            onDragOver={(e) => {
-              if (hasDraggedAudioPayload(e.dataTransfer)) {
-                e.preventDefault();
-                e.stopPropagation();
-                setDropZoneOver("mix");
-              }
-            }}
-            onDrop={(e) => {
-              const ids = extractDraggedAudioIds(e.dataTransfer);
-              setDropZoneOver(null);
-              if (ids.length > 0) {
-                e.preventDefault();
-                e.stopPropagation();
-                onDropTracksToMix(ids);
-              }
-            }}
-            title="Open Multi Mixer (or drop tracks to layer)"
-            className={`h-8 px-2 rounded-md border text-xs font-mono tabular-nums inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-              dropZoneOver === "mix"
-                ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-contrast)]"
-                : mixCount > 0
-                  ? "border-[var(--accent)]/50 bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 shrink-0" />
-            <span>{mixCount}</span>
-          </button>
-
-          {/* Queue Jump + Drop Zone */}
           <button
             type="button"
             onClick={onOpenQueuer}
@@ -532,11 +608,12 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
               }
             }}
             title="Open Queuer (or drop tracks to add)"
+            aria-label={`Open Queuer (${queueCount} tracks)`}
             className={`h-8 px-2 rounded-md border text-xs font-mono tabular-nums inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
               dropZoneOver === "queue"
                 ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-contrast)]"
                 : queuerPlaying || queueCount > 0
-                  ? "border-[var(--accent)]/50 bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                  ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)]"
                   : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -583,9 +660,12 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
           {/* Compact Tools Popover Button */}
           <button
             type="button"
-            onClick={() => setToolsOpen((v) => !v)}
+            onClick={() => {
+              setSaveOpen(false);
+              setToolsOpen((v) => !v);
+            }}
             aria-expanded={toolsOpen}
-            title="Playback tools: EQ, Speed, Sleep Timer & A-B Loop"
+            title="Playback tools: EQ, Sleep Timer & Queuer Controls"
             aria-label="Audio playback tools"
             className={`h-8 px-2 rounded-md border text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
               toolsOpen || toolsActive
@@ -624,7 +704,7 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
             </button>
           </div>
 
-          {/* Mobile Master Volume + Stop */}
+          {/* Mobile Master Volume */}
           <div className="md:hidden space-y-2 border-b border-[var(--border-subtle)] pb-3">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -662,29 +742,18 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
                 aria-label="Master Volume"
                 className="flex-1 accent-[var(--accent)] cursor-pointer"
               />
-              <button
-                type="button"
-                disabled={!hasAnyActiveAudio}
-                onClick={() => {
-                  onStopAll();
-                  setToolsOpen(false);
-                }}
-                className="h-8 px-2.5 rounded-md border border-rose-500/35 text-[11px] font-medium text-rose-500 disabled:opacity-35 cursor-pointer shrink-0"
-              >
-                Stop All
-              </button>
             </div>
           </div>
 
-          {/* Quick Skip & Queuer Mode */}
+          {/* Queuer Skip, Shuffle, Repeat, Speed & A-B Loop (when Queuer is active) */}
           <div className="space-y-2 border-b border-[var(--border-subtle)] pb-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Transport &amp; Skip
+              Queuer Controls
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               <button
                 type="button"
-                disabled={!focusedSlot}
+                disabled={!queuerSlot}
                 onClick={() => onSkipPrimary(-15)}
                 className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium inline-flex items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
               >
@@ -693,7 +762,7 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
               </button>
               <button
                 type="button"
-                disabled={!focusedSlot}
+                disabled={!queuerSlot}
                 onClick={() => onSkipPrimary(30)}
                 className="h-8 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[11px] font-medium inline-flex items-center justify-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
               >
@@ -737,15 +806,13 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
             </div>
           </div>
 
-          {/* Speed & A-B Section Loop */}
           <div className="space-y-2.5 border-b border-[var(--border-subtle)] pb-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] truncate">
-                Speed &amp; A–B Loop
-                {focusedTrack ? ` · ${focusedTrack.title}` : ""}
+                Queuer Speed &amp; A–B Loop
               </span>
               <span className="font-mono tabular-nums text-[11px] text-[var(--accent)] shrink-0">
-                {focusedRate}x
+                {queuerRate}x
               </span>
             </div>
 
@@ -754,13 +821,13 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
                 <button
                   key={rate}
                   type="button"
-                  disabled={!focusedSlot}
+                  disabled={!queuerSlot}
                   onClick={() =>
-                    focusedSlot &&
-                    onUpdateSlot(focusedSlot.slotId, { playbackRate: rate })
+                    queuerSlot &&
+                    onUpdateSlot(queuerSlot.slotId, { playbackRate: rate })
                   }
                   className={`h-7 rounded text-[11px] font-mono tabular-nums border cursor-pointer disabled:opacity-40 ${
-                    Math.abs(focusedRate - rate) < 0.01
+                    Math.abs(queuerRate - rate) < 0.01
                       ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)] font-semibold"
                       : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
@@ -773,30 +840,30 @@ export const AudioPlayerDeck: React.FC<AudioPlayerDeckProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={!focusedSlot}
+                disabled={!queuerSlot}
                 onClick={handleSetA}
                 className={`flex-1 h-7 px-2 rounded border text-[11px] font-mono tabular-nums cursor-pointer disabled:opacity-40 ${
-                  focusedSlot?.abLoopStart != null
+                  queuerSlot?.abLoopStart != null
                     ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
                     : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                 }`}
               >
-                {focusedSlot?.abLoopStart != null
-                  ? `A: ${formatAudioDuration(focusedSlot.abLoopStart)}`
+                {queuerSlot?.abLoopStart != null
+                  ? `A: ${formatAudioDuration(queuerSlot.abLoopStart)}`
                   : "Set A"}
               </button>
               <button
                 type="button"
-                disabled={!focusedSlot}
+                disabled={!queuerSlot}
                 onClick={handleSetB}
                 className={`flex-1 h-7 px-2 rounded border text-[11px] font-mono tabular-nums cursor-pointer disabled:opacity-40 ${
-                  focusedSlot?.abLoopEnd != null
+                  queuerSlot?.abLoopEnd != null
                     ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
                     : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                 }`}
               >
-                {focusedSlot?.abLoopEnd != null
-                  ? `B: ${formatAudioDuration(focusedSlot.abLoopEnd)}`
+                {queuerSlot?.abLoopEnd != null
+                  ? `B: ${formatAudioDuration(queuerSlot.abLoopEnd)}`
                   : "Set B"}
               </button>
               {hasAbLoop && (

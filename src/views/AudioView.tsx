@@ -52,7 +52,6 @@ import { AudioInspector } from "../components/audio/AudioInspector";
 import { AudioMetadataDrawer } from "../components/audio/AudioMetadataDrawer";
 import { AudioMobileActionSheet } from "../components/audio/AudioMobileActionSheet";
 import { AudioMobileFilterSheet } from "../components/audio/AudioMobileFilterSheet";
-import { AudioMultiMixerDeck } from "../components/audio/AudioMultiMixerDeck";
 import { AudioOptionsPopover } from "../components/audio/AudioOptionsPopover";
 import { AudioPlayerDeck } from "../components/audio/AudioPlayerDeck";
 import { AudioQueuerView } from "../components/audio/AudioQueuerView";
@@ -60,6 +59,7 @@ import {
   AudioSidebar,
   type ActiveAudioFilter,
 } from "../components/audio/AudioSidebar";
+import type { TrackMixControlState } from "../components/audio/AudioSoundboardControls";
 import { AudioStorageManagerModal } from "../components/audio/AudioStorageManagerModal";
 import { AudioSyncProgressBanner } from "../components/audio/AudioSyncProgressBanner";
 import { AudioTable } from "../components/audio/AudioTable";
@@ -103,6 +103,7 @@ import type {
   AudioClickMode,
   AudioFormat,
   AudioImportMetadataResult,
+  AudioMixSlot,
   AudioSortField,
   AudioTrackRecord,
 } from "../types/audio";
@@ -182,9 +183,6 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       updateAudioState,
       addAudioMixSlot,
       updateAudioMixSlot,
-      removeAudioMixSlot,
-      clearAudioMixSlots,
-      reorderAudioMixSlots,
       saveAudioMixPreset,
       loadAudioMixPreset,
       deleteAudioMixPreset,
@@ -438,22 +436,28 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       [audioState.activeSlots],
     );
 
-    const queuedTrackIds = useMemo(
-      () => new Set(audioState.queueTrackIds),
-      [audioState.queueTrackIds],
+    const activeSlotByTrackId = useMemo(() => {
+      const map = new Map<string, AudioMixSlot>();
+      for (const slot of audioState.activeSlots) {
+        if (!map.has(slot.trackId)) map.set(slot.trackId, slot);
+      }
+      return map;
+    }, [audioState.activeSlots]);
+
+    const playingMixSlots = useMemo(
+      () =>
+        audioState.activeSlots.filter((sl) =>
+          Boolean(mixer.slotRuntime[sl.slotId]?.playing),
+        ),
+      [audioState.activeSlots, mixer.slotRuntime],
     );
 
-    const playingTrackIds = useMemo(() => {
-      const playing = new Set<string>();
-      for (const slot of audioState.activeSlots) {
-        const info = mixer.slotRuntime[slot.slotId];
-        if (info?.playing) playing.add(slot.trackId);
-      }
-      if (audioState.queueSlot && mixer.slotRuntime["__queuer__"]?.playing) {
-        playing.add(audioState.queueSlot.trackId);
-      }
-      return playing;
-    }, [audioState.activeSlots, audioState.queueSlot, mixer.slotRuntime]);
+    const [mixPrefsByTrackId, setMixPrefsByTrackId] = useState<
+      Record<
+        string,
+        { volume: number; muted: boolean; loop: boolean; playbackRate: number }
+      >
+    >({});
 
     const activePlaylist = useMemo(
       () =>
@@ -1370,37 +1374,119 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       [ensureTrackAvailable, mixer],
     );
 
-    const handleToggleMixTrack = useCallback(
+    const getTrackMixControl = useCallback(
+      (track: AudioTrackRecord): TrackMixControlState => {
+        const slot = activeSlotByTrackId.get(track.id);
+        const pref = mixPrefsByTrackId[track.id];
+        return {
+          volume: slot ? slot.volume : pref?.volume ?? 75,
+          muted: slot ? slot.muted : pref?.muted ?? false,
+          loop: slot ? slot.loop : pref?.loop ?? true,
+          playbackRate: slot ? slot.playbackRate : pref?.playbackRate ?? 1,
+          isPlaying: Boolean(slot && mixer.slotRuntime[slot.slotId]?.playing),
+        };
+      },
+      [activeSlotByTrackId, mixPrefsByTrackId, mixer.slotRuntime],
+    );
+
+    const handleTogglePlayMixTrack = useCallback(
       (track: AudioTrackRecord) => {
-        if (activeSlotTrackIds.has(track.id)) {
-          updateAudioState((prev) => {
-            const nextSlots = prev.activeSlots.filter(
-              (sl) => sl.trackId !== track.id,
-            );
-            const nextPrimary =
-              prev.primaryTrackId === track.id
-                ? (nextSlots[0]?.trackId ?? null)
-                : prev.primaryTrackId;
-            return {
-              ...prev,
-              activeSlots: nextSlots,
-              primaryTrackId: nextPrimary,
-              activePresetId: null,
-            };
-          });
+        const existingSlot = activeSlotByTrackId.get(track.id);
+        if (existingSlot) {
+          mixer.togglePlaySlot(existingSlot.slotId);
           return;
         }
         if (!ensureTrackAvailable(track)) return;
-        addAudioMixSlot(track.id, { loop: true, volume: 75 });
-        mixer.ensurePlaying({ scope: "mixer" });
+        const pref = mixPrefsByTrackId[track.id];
+        mixer.prepareForSingleSlotStart();
+        addAudioMixSlot(track.id, {
+          volume: pref?.volume ?? 75,
+          muted: pref?.muted ?? false,
+          loop: pref?.loop ?? true,
+          playbackRate: pref?.playbackRate ?? 1,
+        });
       },
       [
-        activeSlotTrackIds,
-        updateAudioState,
-        ensureTrackAvailable,
-        addAudioMixSlot,
+        activeSlotByTrackId,
         mixer,
+        ensureTrackAvailable,
+        mixPrefsByTrackId,
+        addAudioMixSlot,
       ],
+    );
+
+    const handleToggleMuteMixTrack = useCallback(
+      (track: AudioTrackRecord) => {
+        const existingSlot = activeSlotByTrackId.get(track.id);
+        const current = getTrackMixControl(track);
+        const nextMuted = !current.muted;
+        setMixPrefsByTrackId((prev) => ({
+          ...prev,
+          [track.id]: {
+            volume: prev[track.id]?.volume ?? current.volume,
+            loop: prev[track.id]?.loop ?? current.loop,
+            playbackRate: prev[track.id]?.playbackRate ?? current.playbackRate,
+            muted: nextMuted,
+          },
+        }));
+        if (existingSlot) {
+          updateAudioMixSlot(existingSlot.slotId, { muted: nextMuted });
+        }
+      },
+      [activeSlotByTrackId, getTrackMixControl, updateAudioMixSlot],
+    );
+
+    const handleChangeVolumeMixTrack = useCallback(
+      (track: AudioTrackRecord, volume: number) => {
+        const clamped = Math.max(0, Math.min(100, Math.round(volume)));
+        const existingSlot = activeSlotByTrackId.get(track.id);
+        const current = getTrackMixControl(track);
+        const nextMuted = clamped > 0 && current.muted ? false : current.muted;
+        setMixPrefsByTrackId((prev) => ({
+          ...prev,
+          [track.id]: {
+            volume: clamped,
+            muted: nextMuted,
+            loop: prev[track.id]?.loop ?? current.loop,
+            playbackRate: prev[track.id]?.playbackRate ?? current.playbackRate,
+          },
+        }));
+        if (existingSlot) {
+          updateAudioMixSlot(existingSlot.slotId, {
+            volume: clamped,
+            ...(nextMuted !== existingSlot.muted ? { muted: nextMuted } : {}),
+          });
+        }
+      },
+      [activeSlotByTrackId, getTrackMixControl, updateAudioMixSlot],
+    );
+
+    const handleToggleLoopMixTrack = useCallback(
+      (track: AudioTrackRecord) => {
+        const existingSlot = activeSlotByTrackId.get(track.id);
+        const current = getTrackMixControl(track);
+        const nextLoop = !current.loop;
+        setMixPrefsByTrackId((prev) => ({
+          ...prev,
+          [track.id]: {
+            volume: prev[track.id]?.volume ?? current.volume,
+            muted: prev[track.id]?.muted ?? current.muted,
+            playbackRate: prev[track.id]?.playbackRate ?? current.playbackRate,
+            loop: nextLoop,
+          },
+        }));
+        if (existingSlot) {
+          updateAudioMixSlot(existingSlot.slotId, { loop: nextLoop });
+        }
+      },
+      [activeSlotByTrackId, getTrackMixControl, updateAudioMixSlot],
+    );
+
+    const handleToggleMixTrack = useCallback(
+      (track: AudioTrackRecord) => {
+        handleTogglePlayMixTrack(track);
+      },
+      [handleTogglePlayMixTrack],
     );
 
     const clickMode: AudioClickMode = audioState.clickMode ?? "mix";
@@ -1410,36 +1496,46 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
         if (clickMode === "queue") {
           handlePlayInQueuer(track);
         } else {
-          handleToggleMixTrack(track);
+          handleTogglePlayMixTrack(track);
         }
       },
-      [clickMode, handlePlayInQueuer, handleToggleMixTrack],
+      [clickMode, handlePlayInQueuer, handleTogglePlayMixTrack],
     );
 
     const handleLayerInMix = useCallback(
       (trackIds: string[]) => {
-        let added = 0;
+        let started = 0;
         for (const id of trackIds) {
           if (missingTrackIds.has(id)) continue;
-          const already = audioState.activeSlots.some((s) => s.trackId === id);
-          if (!already) {
-            addAudioMixSlot(id, { loop: true, volume: 75 });
-            added++;
+          const existing = activeSlotByTrackId.get(id);
+          if (!existing) {
+            const pref = mixPrefsByTrackId[id];
+            mixer.prepareForSingleSlotStart();
+            addAudioMixSlot(id, {
+              volume: pref?.volume ?? 75,
+              muted: pref?.muted ?? false,
+              loop: pref?.loop ?? true,
+              playbackRate: pref?.playbackRate ?? 1,
+            });
+            started++;
+          } else if (!mixer.slotRuntime[existing.slotId]?.playing) {
+            mixer.togglePlaySlot(existing.slotId);
+            started++;
           }
         }
-        if (added > 0) {
-          mixer.ensurePlaying({ scope: "mixer" });
+        if (started > 0) {
           pushToast(
-            added === 1
-              ? "Layered track into Multi Mixer"
-              : `Layered ${added} tracks into Multi Mixer`,
+            started === 1
+              ? "Started track in Multi Mixer"
+              : `Started ${started} tracks in Multi Mixer`,
             "success",
           );
         }
       },
       [
         missingTrackIds,
-        audioState.activeSlots,
+        activeSlotByTrackId,
+        mixPrefsByTrackId,
         addAudioMixSlot,
         mixer,
         pushToast,
@@ -1968,15 +2064,6 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
 
     const isQueuerView =
       activeFilter.kind === "smart" && activeFilter.id === "queuer";
-    const isMultiMixerView =
-      activeFilter.kind === "smart" && activeFilter.id === "all";
-
-    const activePresetName = useMemo(
-      () =>
-        mixPresets.find((p) => p.id === audioState.activePresetId)?.name ??
-        null,
-      [mixPresets, audioState.activePresetId],
-    );
 
     const useStaticWaveformOnly =
       isAndroidApp || isMobileViewport || prefs.visualizerMode === "waveform";
@@ -2664,30 +2751,6 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                   />
                 ) : (
                   <>
-                    {isMultiMixerView && tracks.length > 0 && (
-                      <AudioMultiMixerDeck
-                        tracks={tracks}
-                        activeSlots={audioState.activeSlots}
-                        primaryTrackId={audioState.primaryTrackId}
-                        activePresetName={activePresetName}
-                        slotRuntime={mixer.slotRuntime}
-                        masterVolume={audioState.masterVolume}
-                        viewMuted={mixer.viewMuted}
-                        onTogglePlaySlot={mixer.togglePlaySlot}
-                        onTogglePlayAllMix={mixer.togglePlayAllMix}
-                        onSeekSlot={mixer.seekSlot}
-                        onUpdateSlot={updateAudioMixSlot}
-                        onRemoveSlot={removeAudioMixSlot}
-                        onReorderSlots={reorderAudioMixSlots}
-                        onClearSlots={clearAudioMixSlots}
-                        onFocusSlot={(trackId) =>
-                          updateAudioState({ primaryTrackId: trackId })
-                        }
-                        onSaveMixPreset={(name) => saveAudioMixPreset(name)}
-                        onDropTracksToMix={handleLayerInMix}
-                      />
-                    )}
-
                     {filteredTracks.length === 0 ? (
                       <div className="max-w-lg mx-auto my-8 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] p-8 text-center space-y-4">
                         <div className="w-12 h-12 rounded-xl bg-[var(--bg-accent-subtle)] text-[var(--accent)] flex items-center justify-center mx-auto">
@@ -2776,13 +2839,16 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                                 cardDetails={prefs.cardDetails}
                                 selectedIds={selectedIds}
                                 isSelectionMode={selectedIds.size > 0}
-                                activeSlotTrackIds={activeSlotTrackIds}
-                                playingTrackIds={playingTrackIds}
-                                queuedTrackIds={queuedTrackIds}
+                                getTrackMixControl={getTrackMixControl}
                                 isCustomSort={isCustomSortActive}
                                 onReorderTracks={handleReorderTracks}
                                 onPlayTrack={handlePrimaryTrackClick}
-                                onAddToMix={handleToggleMixTrack}
+                                onTogglePlayMixTrack={handleTogglePlayMixTrack}
+                                onToggleMuteMixTrack={handleToggleMuteMixTrack}
+                                onChangeVolumeMixTrack={
+                                  handleChangeVolumeMixTrack
+                                }
+                                onToggleLoopMixTrack={handleToggleLoopMixTrack}
                                 onAddToQueue={(tr) => handleAddToQueue([tr.id])}
                                 onQuickAction={(tr) => setMobileActionTrack(tr)}
                                 onToggleSelect={handleToggleSelect}
@@ -2809,9 +2875,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                                   }
                                   inspectorOpen={inspectorOpen}
                                   inspectedTrackId={inspectedTrackId}
-                                  activeSlotTrackIds={activeSlotTrackIds}
-                                  playingTrackIds={playingTrackIds}
-                                  queuedTrackIds={queuedTrackIds}
+                                  getTrackMixControl={getTrackMixControl}
                                   sortField={prefs.sortField}
                                   sortDirection={prefs.sortDirection}
                                   isCustomSort={isCustomSortActive}
@@ -2842,7 +2906,18 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                                   onToggleSelect={handleToggleSelect}
                                   onToggleSelectAll={handleToggleSelectAll}
                                   onPlayTrack={handlePrimaryTrackClick}
-                                  onAddToMix={handleToggleMixTrack}
+                                  onTogglePlayMixTrack={
+                                    handleTogglePlayMixTrack
+                                  }
+                                  onToggleMuteMixTrack={
+                                    handleToggleMuteMixTrack
+                                  }
+                                  onChangeVolumeMixTrack={
+                                    handleChangeVolumeMixTrack
+                                  }
+                                  onToggleLoopMixTrack={
+                                    handleToggleLoopMixTrack
+                                  }
                                   onAddToQueue={(tr) =>
                                     handleAddToQueue([tr.id])
                                   }
@@ -2882,13 +2957,22 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                                   cardDetails={prefs.cardDetails}
                                   inspectorOpen={inspectorOpen}
                                   inspectedTrackId={inspectedTrackId}
-                                  activeSlotTrackIds={activeSlotTrackIds}
-                                  playingTrackIds={playingTrackIds}
-                                  queuedTrackIds={queuedTrackIds}
+                                  getTrackMixControl={getTrackMixControl}
                                   isCustomSort={isCustomSortActive}
                                   onReorderTracks={handleReorderTracks}
                                   onPlayTrack={handlePrimaryTrackClick}
-                                  onAddToMix={handleToggleMixTrack}
+                                  onTogglePlayMixTrack={
+                                    handleTogglePlayMixTrack
+                                  }
+                                  onToggleMuteMixTrack={
+                                    handleToggleMuteMixTrack
+                                  }
+                                  onChangeVolumeMixTrack={
+                                    handleChangeVolumeMixTrack
+                                  }
+                                  onToggleLoopMixTrack={
+                                    handleToggleLoopMixTrack
+                                  }
                                   onAddToQueue={(tr) =>
                                     handleAddToQueue([tr.id])
                                   }
@@ -2971,9 +3055,10 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
           {/* Ultra-Slim Persistent Playback Bar */}
           <AudioPlayerDeck
             audioState={audioState}
-            focusedSlot={mixer.focusedSlot}
-            focusedTrack={mixer.focusedTrack}
+            queuerSlot={mixer.queuerSlot}
+            queuerTrack={mixer.queuerTrack}
             queuerPlaying={mixer.queuerPlaying}
+            playingMixCount={playingMixSlots.length}
             slotRuntime={mixer.slotRuntime}
             isPlaying={mixer.isPlaying}
             viewMuted={mixer.viewMuted}
@@ -2986,8 +3071,12 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
             onChangeScrubberStyle={(scrubberStyle) =>
               updateUiPrefs({ scrubberStyle })
             }
-            onTogglePlayPauseAll={mixer.togglePlayPauseAll}
+            onTogglePlayQueuer={mixer.togglePlayQueuer}
+            onPauseAll={mixer.pauseAll}
             onStopAll={mixer.stopAll}
+            onSaveCurrentPlayingMix={(name) =>
+              saveAudioMixPreset(name, "General", playingMixSlots)
+            }
             onToggleViewMute={mixer.toggleViewMute}
             onSeekSlot={mixer.seekSlot}
             onSkipPrimary={mixer.skipPrimary}
