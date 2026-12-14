@@ -1291,7 +1291,7 @@ export const AiVaultReader: React.FC<AiVaultReaderProps> = ({
                 workspaceSectionLabel="All AI Chats"
                 onSelectSplitTarget={onSelectSplitChat}
                 onCloseSplitPane={() => onCloseSplitPane?.()}
-                buttonClassName="h-8"
+                buttonHeightClass="h-8"
               />
             )}
             {/* T Display Popover */}

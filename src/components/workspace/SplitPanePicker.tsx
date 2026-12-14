@@ -16,6 +16,7 @@ interface SplitPanePickerProps {
   onSelectSplitTarget: (targetId: string) => void;
   onCloseSplitPane: () => void;
   disabled?: boolean;
+  buttonHeightClass?: string;
   buttonClassName?: string;
 }
 
@@ -27,6 +28,7 @@ export const SplitPanePicker: React.FC<SplitPanePickerProps> = ({
   onSelectSplitTarget,
   onCloseSplitPane,
   disabled = false,
+  buttonHeightClass = "h-7",
   buttonClassName,
 }) => {
   const [open, setOpen] = useState(false);
@@ -95,9 +97,9 @@ export const SplitPanePicker: React.FC<SplitPanePickerProps> = ({
         aria-expanded={open}
         className={
           buttonClassName ||
-          `h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:pointer-events-none ${
-            isSplitActive
-              ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40"
+          `${buttonHeightClass} px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:pointer-events-none ${
+            isSplitActive || open
+              ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]"
               : "bg-transparent text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)]"
           }`
         }
