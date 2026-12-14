@@ -2352,14 +2352,14 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
         {/* Center Main Column + Bottom Player Deck */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           {/* Top Shelf Header */}
-          <header className="relative z-20 shrink-0 px-4 sm:px-5 lg:px-8 pt-3.5 pb-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2.5">
-            <div className="flex items-center justify-between gap-2.5">
+          <header className="relative z-20 shrink-0 px-3 sm:px-5 lg:px-8 pt-2.5 sm:pt-3.5 pb-2.5 sm:pb-3 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)] space-y-2 sm:space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileSidebarOpen(true)}
                   aria-label="Open audio sidebar"
-                  className="lg:hidden h-9 w-9 inline-flex items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+                  className="lg:hidden h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
                 >
                   <PanelLeftOpen className="w-4 h-4" />
                 </button>
@@ -2378,10 +2378,10 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight truncate">
+                    <h1 className="font-display text-base sm:text-xl font-bold tracking-tight truncate">
                       {viewHeading}
                     </h1>
-                    <span className="font-mono tabular-nums text-xs text-[var(--text-muted)] shrink-0">
+                    <span className="font-mono tabular-nums text-[11px] sm:text-xs px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)]/70 text-[var(--text-muted)] shrink-0">
                       {isQueuerView
                         ? audioState.queueTrackIds.length
                         : `${filteredTracks.length}${
@@ -2454,9 +2454,11 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                   <button
                     type="button"
                     onClick={() => setAndroidFolderManagerOpen(true)}
-                    className="h-9 px-2.5 sm:px-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    aria-label="Device Folders"
+                    title="Device Folders"
+                    className="h-8 w-8 sm:h-9 sm:w-auto sm:px-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
-                    <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <FolderOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
                     <span className="hidden sm:inline">Device Folders</span>
                   </button>
                 )}
@@ -2465,324 +2467,356 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                   type="button"
                   disabled={isImporting}
                   onClick={() => void handleTriggerImport()}
-                  className="h-9 px-3 sm:px-3.5 rounded-md bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-medium hover:opacity-95 disabled:opacity-55 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="h-8 sm:h-9 px-2.5 sm:px-3.5 rounded-lg bg-[var(--accent)] text-[var(--accent-contrast)] text-xs font-medium hover:opacity-95 disabled:opacity-55 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isImporting ? "Importing…" : "Import Audio"}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Search, Contextual Tap Mode, Sort, View Mode & Options Toolbar */}
-            {!isQueuerView && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[160px]">
-                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search title, artist, album, tag..."
-                  className="w-full h-9 pl-8 pr-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    aria-label="Clear search"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Contextual Tap / Click Mode Switch */}
-              <div
-                role="group"
-                aria-label="Track tap action"
-                className="inline-flex items-center p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0"
-              >
-                <button
-                  type="button"
-                  onClick={() => updateAudioState({ clickMode: "mix" })}
-                  title="Tapping a track toggles it in Multi Mixer"
-                  className={`h-8 px-2.5 rounded text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                    clickMode === "mix"
-                      ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5 shrink-0" />
-                  <span>Mix</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => updateAudioState({ clickMode: "queue" })}
-                  title="Tapping a track plays it in Queuer"
-                  className={`h-8 px-2.5 rounded text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                    clickMode === "queue"
-                      ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <ListMusic className="w-3.5 h-3.5 shrink-0" />
-                  <span>Queue</span>
-                </button>
-              </div>
-
-              {/* Mobile Filter/Sort Button */}
-              <button
-                type="button"
-                onClick={() => setMobileFilterSheetOpen(true)}
-                className={`lg:hidden h-9 px-3 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                  hasActiveFilters
-                    ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Filter &amp; Sort</span>
-              </button>
-
-              {/* Desktop Sort Controls */}
-              <div className="hidden lg:flex items-center gap-1">
-                <div className="relative">
-                  <select
-                    value={prefs.sortField}
-                    onChange={(e) =>
-                      updateUiPrefs({
-                        sortField: e.target.value as AudioSortField,
-                      })
-                    }
-                    aria-label="Sort tracks by"
-                    className="h-9 pl-2.5 pr-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] appearance-none cursor-pointer focus:outline-none focus:border-[var(--accent)]"
-                  >
-                    {SORT_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        Sort: {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-
-                {prefs.sortField !== "custom" && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateUiPrefs({
-                        sortDirection:
-                          prefs.sortDirection === "asc" ? "desc" : "asc",
-                      })
-                    }
-                    title={
-                      prefs.sortDirection === "asc"
-                        ? "Ascending order"
-                        : "Descending order"
-                    }
-                    aria-label="Toggle sort direction"
-                    className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    {prefs.sortDirection === "asc" ? (
-                      <ArrowUpNarrowWide className="w-3.5 h-3.5" />
-                    ) : (
-                      <ArrowDownWideNarrow className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                )}
-              </div>
-
-              {/* Layout Switcher (Desktop Grid vs Table) */}
-              <div className="hidden lg:inline-flex items-center p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                <button
-                  type="button"
-                  onClick={() => updateUiPrefs({ viewMode: "grid" })}
-                  title="Grid view"
-                  aria-label="Grid view"
-                  className={`h-8 w-8 inline-flex items-center justify-center rounded cursor-pointer ${
-                    prefs.viewMode === "grid"
-                      ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => updateUiPrefs({ viewMode: "table" })}
-                  title="Table view"
-                  aria-label="Table view"
-                  className={`h-8 w-8 inline-flex items-center justify-center rounded cursor-pointer ${
-                    prefs.viewMode === "table"
-                      ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <List className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {/* Select Mode Toggle */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (selectedIds.size > 0) setSelectedIds(new Set());
-                  else if (filteredTracks.length > 0)
-                    setSelectedIds(new Set([filteredTracks[0].id]));
-                }}
-                title={
-                  selectedIds.size > 0
-                    ? "Clear selection"
-                    : "Select multiple tracks"
-                }
-                aria-label="Toggle track selection mode"
-                className={`h-9 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                  selectedIds.size > 0
-                    ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">
-                  {selectedIds.size > 0 ? `${selectedIds.size}` : "Select"}
-                </span>
-              </button>
-
-              {/* Desktop Display Options Popover */}
-              <div className="relative hidden lg:block">
-                <button
-                  type="button"
-                  onClick={() => setDisplayPopoverOpen((v) => !v)}
-                  aria-expanded={displayPopoverOpen}
-                  className={`h-9 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                    displayPopoverOpen || hasActiveFilters
-                      ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                      : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>Options</span>
-                  <ChevronDown className="w-3 h-3 opacity-70" />
-                </button>
-
-                {displayPopoverOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-30"
-                      onClick={() => setDisplayPopoverOpen(false)}
-                    />
-                    <div className="absolute right-0 top-10 z-40">
-                      <AudioOptionsPopover
-                        formatFilter={formatFilter}
-                        groupBy={prefs.groupBy}
-                        coverSize={prefs.coverSize}
-                        coverAspect={prefs.coverAspect}
-                        cardDetails={prefs.cardDetails}
-                        allTags={allTags}
-                        selectedTags={selectedTags}
-                        playlists={playlists}
-                        activeFilter={activeFilter}
-                        totalBytes={totalBytes}
-                        isExportingBackup={isExportingBackup}
-                        isParsingBackup={isParsingBackup}
-                        onFormatFilterChange={setFormatFilter}
-                        onGroupByChange={(groupBy) => updateUiPrefs({ groupBy })}
-                        onCoverSizeChange={(coverSize) =>
-                          updateUiPrefs({ coverSize })
-                        }
-                        onCoverAspectChange={(coverAspect) =>
-                          updateUiPrefs({ coverAspect })
-                        }
-                        onCardDetailsChange={updateCardDetails}
-                        onToggleTag={(tag) =>
-                          setSelectedTags((prev) =>
-                            prev.includes(tag)
-                              ? prev.filter((t) => t !== tag)
-                              : [...prev, tag],
-                          )
-                        }
-                        onClearTags={() => setSelectedTags([])}
-                        onSelectPlaylist={(id) =>
-                          setActiveFilter({ kind: "playlist", id })
-                        }
-                        onCreatePlaylist={(name) => {
-                          addAudioPlaylist(name);
-                        }}
-                        onDeletePlaylist={deleteAudioPlaylist}
-                        onExportBackup={() => void handleExportBackup()}
-                        onSelectImportBackupFile={(file) =>
-                          void handleSelectImportBackupFile(file)
-                        }
-                        onOpenStorageManager={() => setStorageManagerOpen(true)}
-                        onClose={() => setDisplayPopoverOpen(false)}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {/* Inspector Toggle */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!inspectorOpen && !inspectedTrackId && filteredTracks[0]) {
-                    setInspectedTrackId(
-                      audioState.primaryTrackId || filteredTracks[0].id,
-                    );
-                  }
-                  setInspectorOpen((v) => !v);
-                }}
-                title="Toggle track inspector"
-                aria-label="Toggle track inspector"
-                className={`h-9 w-9 inline-flex items-center justify-center rounded-md border cursor-pointer ${
-                  inspectorOpen
-                    ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <PanelRight className="w-4 h-4" />
-              </button>
-            </div>
-            )}
-
-            {!isQueuerView &&
-              prefs.sortField === "custom" &&
-              prefs.groupBy !== "none" &&
-              filteredTracks.length > 1 && (
-                <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                  <GripVertical className="w-3 h-3 shrink-0" />
-                  <span>
-                    Set Group By to None to drag &amp; drop Custom Order cards.
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">
+                    {isImporting ? "Importing…" : "Import"}
                   </span>
-                </div>
-              )}
+                  <span className="hidden sm:inline">
+                    {isImporting ? "Importing…" : "Import Audio"}
+                  </span>
+                </button>
+              </div>
+            </div>
 
+            {/* Unified Control Deck (Mobile rounded card / Desktop flat toolbars) */}
             {!isQueuerView && (
-              <AudioMixerMasterBar
-                isPlaying={mixer.isPlaying}
-                hasAnyActiveAudio={
-                  audioState.activeSlots.length > 0 ||
-                  Boolean(mixer.queuerSlot)
-                }
-                playingMixCount={playingMixSlots.length}
-                masterVolume={audioState.masterVolume}
-                viewMuted={mixer.viewMuted}
-                globalLoopCount={globalLoopCount}
-                eqPreset={audioState.eqPreset}
-                sleepRemainingSeconds={mixer.sleepRemainingSeconds}
-                onPauseAll={mixer.pauseAll}
-                onStopAll={mixer.stopAll}
-                onSaveCurrentPlayingMix={(name) =>
-                  saveAudioMixPreset(name, "General", playingMixSlots)
-                }
-                onToggleViewMute={mixer.toggleViewMute}
-                onChangeMasterVolume={handleChangeMasterVolume}
-                onChangeGlobalLoop={handleChangeGlobalLoop}
-                onSetEqPreset={setAudioEqPreset}
-                onStartSleepTimer={mixer.startSleepTimer}
-                onCancelSleepTimer={mixer.cancelSleepTimer}
-              />
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 p-2 space-y-2 shadow-xs lg:rounded-none lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:space-y-2.5">
+                {/* Search, Contextual Tap Mode, Sort, View Mode & Options Toolbar */}
+                <div className="flex flex-col lg:flex-row lg:items-center gap-1.5 lg:gap-2">
+                  <div className="relative w-full lg:flex-1 lg:min-w-[160px]">
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search title, artist, album, tag..."
+                      className="w-full h-9 pl-8 pr-7 rounded-lg lg:rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 lg:bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Clear search"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Single Action Row (Mobile: Mix/Queue left, Filter/Select/Inspector right) */}
+                  <div className="flex items-center justify-between lg:justify-start gap-1.5 lg:gap-2 shrink-0">
+                    {/* Contextual Tap / Click Mode Switch */}
+                    <div
+                      role="group"
+                      aria-label="Track tap action"
+                      className="inline-flex items-center p-0.5 rounded-lg lg:rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 lg:bg-[var(--bg-surface)] shrink-0"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => updateAudioState({ clickMode: "mix" })}
+                        title="Tapping a track toggles it in Multi Mixer"
+                        className={`h-7 lg:h-8 px-2.5 rounded-md lg:rounded text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                          clickMode === "mix"
+                            ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                        <span>Mix</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateAudioState({ clickMode: "queue" })}
+                        title="Tapping a track plays it in Queuer"
+                        className={`h-7 lg:h-8 px-2.5 rounded-md lg:rounded text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                          clickMode === "queue"
+                            ? "bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <ListMusic className="w-3.5 h-3.5 shrink-0" />
+                        <span>Queue</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1 lg:gap-2">
+                      {/* Mobile Filter/Sort Button */}
+                      <button
+                        type="button"
+                        onClick={() => setMobileFilterSheetOpen(true)}
+                        aria-label="Filter and Sort"
+                        className={`lg:hidden h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                          hasActiveFilters
+                            ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                        <span>Filter</span>
+                        {hasActiveFilters && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0" />
+                        )}
+                      </button>
+
+                      {/* Desktop Sort Controls */}
+                      <div className="hidden lg:flex items-center gap-1">
+                        <div className="relative">
+                          <select
+                            value={prefs.sortField}
+                            onChange={(e) =>
+                              updateUiPrefs({
+                                sortField: e.target.value as AudioSortField,
+                              })
+                            }
+                            aria-label="Sort tracks by"
+                            className="h-9 pl-2.5 pr-7 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] appearance-none cursor-pointer focus:outline-none focus:border-[var(--accent)]"
+                          >
+                            {SORT_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                Sort: {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+
+                        {prefs.sortField !== "custom" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateUiPrefs({
+                                sortDirection:
+                                  prefs.sortDirection === "asc"
+                                    ? "desc"
+                                    : "asc",
+                              })
+                            }
+                            title={
+                              prefs.sortDirection === "asc"
+                                ? "Ascending order"
+                                : "Descending order"
+                            }
+                            aria-label="Toggle sort direction"
+                            className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            {prefs.sortDirection === "asc" ? (
+                              <ArrowUpNarrowWide className="w-3.5 h-3.5" />
+                            ) : (
+                              <ArrowDownWideNarrow className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Layout Switcher (Desktop Grid vs Table) */}
+                      <div className="hidden lg:inline-flex items-center p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                        <button
+                          type="button"
+                          onClick={() => updateUiPrefs({ viewMode: "grid" })}
+                          title="Grid view"
+                          aria-label="Grid view"
+                          className={`h-8 w-8 inline-flex items-center justify-center rounded cursor-pointer ${
+                            prefs.viewMode === "grid"
+                              ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateUiPrefs({ viewMode: "table" })}
+                          title="Table view"
+                          aria-label="Table view"
+                          className={`h-8 w-8 inline-flex items-center justify-center rounded cursor-pointer ${
+                            prefs.viewMode === "table"
+                              ? "bg-[var(--bg-surface-hover)] text-[var(--text-primary)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          <List className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {/* Select Mode Toggle */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedIds.size > 0) setSelectedIds(new Set());
+                          else if (filteredTracks.length > 0)
+                            setSelectedIds(new Set([filteredTracks[0].id]));
+                        }}
+                        title={
+                          selectedIds.size > 0
+                            ? "Clear selection"
+                            : "Select multiple tracks"
+                        }
+                        aria-label="Toggle track selection mode"
+                        className={`h-8 min-w-8 px-2 lg:h-9 lg:px-2.5 rounded-lg lg:rounded-md border text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                          selectedIds.size > 0
+                            ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 lg:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                        {selectedIds.size > 0 && (
+                          <span className="font-mono tabular-nums text-[11px] xl:hidden">
+                            {selectedIds.size}
+                          </span>
+                        )}
+                        <span className="hidden xl:inline">
+                          {selectedIds.size > 0
+                            ? `${selectedIds.size}`
+                            : "Select"}
+                        </span>
+                      </button>
+
+                      {/* Desktop Display Options Popover */}
+                      <div className="relative hidden lg:block">
+                        <button
+                          type="button"
+                          onClick={() => setDisplayPopoverOpen((v) => !v)}
+                          aria-expanded={displayPopoverOpen}
+                          className={`h-9 px-2.5 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                            displayPopoverOpen || hasActiveFilters
+                              ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>Options</span>
+                          <ChevronDown className="w-3 h-3 opacity-70" />
+                        </button>
+
+                        {displayPopoverOpen && (
+                          <>
+                            <div
+                              className="fixed inset-0 z-30"
+                              onClick={() => setDisplayPopoverOpen(false)}
+                            />
+                            <div className="absolute right-0 top-10 z-40">
+                              <AudioOptionsPopover
+                                formatFilter={formatFilter}
+                                groupBy={prefs.groupBy}
+                                coverSize={prefs.coverSize}
+                                coverAspect={prefs.coverAspect}
+                                cardDetails={prefs.cardDetails}
+                                allTags={allTags}
+                                selectedTags={selectedTags}
+                                playlists={playlists}
+                                activeFilter={activeFilter}
+                                totalBytes={totalBytes}
+                                isExportingBackup={isExportingBackup}
+                                isParsingBackup={isParsingBackup}
+                                onFormatFilterChange={setFormatFilter}
+                                onGroupByChange={(groupBy) =>
+                                  updateUiPrefs({ groupBy })
+                                }
+                                onCoverSizeChange={(coverSize) =>
+                                  updateUiPrefs({ coverSize })
+                                }
+                                onCoverAspectChange={(coverAspect) =>
+                                  updateUiPrefs({ coverAspect })
+                                }
+                                onCardDetailsChange={updateCardDetails}
+                                onToggleTag={(tag) =>
+                                  setSelectedTags((prev) =>
+                                    prev.includes(tag)
+                                      ? prev.filter((t) => t !== tag)
+                                      : [...prev, tag],
+                                  )
+                                }
+                                onClearTags={() => setSelectedTags([])}
+                                onSelectPlaylist={(id) =>
+                                  setActiveFilter({ kind: "playlist", id })
+                                }
+                                onCreatePlaylist={(name) => {
+                                  addAudioPlaylist(name);
+                                }}
+                                onDeletePlaylist={deleteAudioPlaylist}
+                                onExportBackup={() => void handleExportBackup()}
+                                onSelectImportBackupFile={(file) =>
+                                  void handleSelectImportBackupFile(file)
+                                }
+                                onOpenStorageManager={() =>
+                                  setStorageManagerOpen(true)
+                                }
+                                onClose={() => setDisplayPopoverOpen(false)}
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Inspector Toggle */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (
+                            !inspectorOpen &&
+                            !inspectedTrackId &&
+                            filteredTracks[0]
+                          ) {
+                            setInspectedTrackId(
+                              audioState.primaryTrackId || filteredTracks[0].id,
+                            );
+                          }
+                          setInspectorOpen((v) => !v);
+                        }}
+                        title="Toggle track inspector"
+                        aria-label="Toggle track inspector"
+                        className={`h-8 w-8 lg:h-9 lg:w-9 inline-flex items-center justify-center rounded-lg lg:rounded-md border cursor-pointer shrink-0 transition-colors ${
+                          inspectorOpen
+                            ? "border-[var(--accent)] bg-[var(--bg-accent-subtle)] text-[var(--accent)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 lg:bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        <PanelRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {prefs.sortField === "custom" &&
+                  prefs.groupBy !== "none" &&
+                  filteredTracks.length > 1 && (
+                    <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      <GripVertical className="w-3 h-3 shrink-0" />
+                      <span>
+                        Set Group By to None to drag &amp; drop Custom Order
+                        cards.
+                      </span>
+                    </div>
+                  )}
+
+                <AudioMixerMasterBar
+                  isPlaying={mixer.isPlaying}
+                  hasAnyActiveAudio={
+                    audioState.activeSlots.length > 0 ||
+                    Boolean(mixer.queuerSlot)
+                  }
+                  playingMixCount={playingMixSlots.length}
+                  masterVolume={audioState.masterVolume}
+                  viewMuted={mixer.viewMuted}
+                  globalLoopCount={globalLoopCount}
+                  eqPreset={audioState.eqPreset}
+                  sleepRemainingSeconds={mixer.sleepRemainingSeconds}
+                  onPauseAll={mixer.pauseAll}
+                  onStopAll={mixer.stopAll}
+                  onSaveCurrentPlayingMix={(name) =>
+                    saveAudioMixPreset(name, "General", playingMixSlots)
+                  }
+                  onToggleViewMute={mixer.toggleViewMute}
+                  onChangeMasterVolume={handleChangeMasterVolume}
+                  onChangeGlobalLoop={handleChangeGlobalLoop}
+                  onSetEqPreset={setAudioEqPreset}
+                  onStartSleepTimer={mixer.startSleepTimer}
+                  onCancelSleepTimer={mixer.cancelSleepTimer}
+                />
+              </div>
             )}
           </header>
 
