@@ -2520,7 +2520,11 @@ const KansoShell: React.FC = () => {
               />
             )}
             {activeView === "dossier" && <DossierView />}
-            {activeView === "contacts" && <ContactsView />}
+            {activeView === "contacts" && (
+              <ContactsView
+                onJumpToCrossViewBacklink={handleJumpToCrossViewBacklink}
+              />
+            )}
             {activeView === "finance" && <FinanceView />}
             {activeView === "languages" && <LanguagesView />}
           </Suspense>

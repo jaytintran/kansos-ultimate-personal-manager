@@ -89,7 +89,14 @@ import {
   WorkspaceSyncProvider,
 } from "../types";
 import { pruneBookVoicePreferences, pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
-import { getContactDisplayName, getDeterministicAvatarColor, getNextOccurrenceInfo } from "../lib/contactUtils";
+import {
+  findDuplicateContact,
+  getContactDisplayName,
+  getDeterministicAvatarColor,
+  getNextOccurrenceInfo,
+  inferInverseRelation,
+  mergeContactMissingFields,
+} from "../lib/contactUtils";
 import { normalizeTimelineDisplayMode } from "../lib/timelineDisplayModes";
 import { normalizeIdentityKey } from "../utils/achievementEvidence";
 import {
@@ -2160,7 +2167,17 @@ interface WorkspaceContextValue {
   addContact: (draft?: Partial<ContactRecord>) => ContactRecord;
   updateContact: (id: string, patch: Partial<ContactRecord>) => void;
   deleteContact: (id: string) => void;
-  importContacts: (incoming: Partial<ContactRecord>[]) => number;
+  bulkUpdateContacts: (
+    ids: string[],
+    updater:
+      | Partial<ContactRecord>
+      | ((contact: ContactRecord) => Partial<ContactRecord>),
+  ) => void;
+  bulkDeleteContacts: (ids: string[]) => void;
+  importContacts: (
+    incoming: Partial<ContactRecord>[],
+    options?: { duplicateStrategy?: "skip" | "merge" },
+  ) => { added: number; merged: number; skipped: number };
   addContactCircle: (name: string, color: string, description?: string) => ContactCircle;
   updateContactCircle: (id: string, patch: Partial<ContactCircle>) => void;
   deleteContactCircle: (id: string) => void;
@@ -10458,7 +10475,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   ): Entry[] => {
     const linkedId = `bday-${contact.id}`;
     const filtered = entries.filter((e) => e.id !== linkedId);
-    if (!contact.syncBirthdayToTimeline || !contact.birthday) {
+    if (contact.archived || !contact.syncBirthdayToTimeline || !contact.birthday) {
       return filtered;
     }
     const info = getNextOccurrenceInfo(contact.birthday);
@@ -10489,6 +10506,116 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     return [syncedEntry, ...filtered];
   };
 
+  const applyReciprocalLinksForContact = (
+    contacts: ContactRecord[],
+    prevContact: ContactRecord | null,
+    nextContact: ContactRecord,
+    relationshipsChanged: boolean,
+    nameChanged: boolean,
+    nowIso: string,
+  ): ContactRecord[] => {
+    const nextDisplayName = getContactDisplayName(nextContact);
+    const desiredPeerLinkMap = new Map<
+      string,
+      { relation: string; inverseRelation: string }
+    >();
+    for (const rel of nextContact.relationships) {
+      if (!rel.targetContactId || rel.targetContactId === nextContact.id) continue;
+      desiredPeerLinkMap.set(rel.targetContactId, {
+        relation: rel.inverseRelation?.trim() || inferInverseRelation(rel.relation),
+        inverseRelation: rel.relation,
+      });
+    }
+
+    const removedPeerIds = new Set<string>();
+    if (relationshipsChanged && prevContact) {
+      for (const oldRel of prevContact.relationships) {
+        if (
+          oldRel.targetContactId &&
+          !desiredPeerLinkMap.has(oldRel.targetContactId)
+        ) {
+          removedPeerIds.add(oldRel.targetContactId);
+        }
+      }
+    }
+
+    return contacts.map((peer) => {
+      if (peer.id === nextContact.id) return peer;
+
+      const desired = desiredPeerLinkMap.get(peer.id);
+      const hasExistingReciprocal = peer.relationships.some(
+        (r) => r.targetContactId === nextContact.id,
+      );
+
+      // Remove broken reciprocal link when source contact removed the link
+      if (removedPeerIds.has(peer.id) && hasExistingReciprocal) {
+        return {
+          ...peer,
+          relationships: peer.relationships.filter(
+            (r) => r.targetContactId !== nextContact.id,
+          ),
+          updatedAt: nowIso,
+        };
+      }
+
+      if (relationshipsChanged && desired) {
+        if (hasExistingReciprocal) {
+          let peerMutated = false;
+          const nextRels = peer.relationships.map((r) => {
+            if (r.targetContactId !== nextContact.id) return r;
+            if (
+              r.relation === desired.relation &&
+              r.inverseRelation === desired.inverseRelation &&
+              r.targetName === nextDisplayName
+            ) {
+              return r;
+            }
+            peerMutated = true;
+            return {
+              ...r,
+              targetName: nextDisplayName,
+              relation: desired.relation,
+              inverseRelation: desired.inverseRelation,
+            };
+          });
+          return peerMutated
+            ? { ...peer, relationships: nextRels, updatedAt: nowIso }
+            : peer;
+        }
+        return {
+          ...peer,
+          relationships: [
+            ...peer.relationships,
+            {
+              id: uid("rel"),
+              targetContactId: nextContact.id,
+              targetName: nextDisplayName,
+              relation: desired.relation,
+              inverseRelation: desired.inverseRelation,
+            },
+          ],
+          updatedAt: nowIso,
+        };
+      }
+
+      // Sync targetName on linked peers when this contact's display name changed
+      if (nameChanged && hasExistingReciprocal) {
+        let peerMutated = false;
+        const nextRels = peer.relationships.map((r) => {
+          if (r.targetContactId !== nextContact.id) return r;
+          if (r.targetName === nextDisplayName) return r;
+          peerMutated = true;
+          return { ...r, targetName: nextDisplayName };
+        });
+        return peerMutated
+          ? { ...peer, relationships: nextRels, updatedAt: nowIso }
+          : peer;
+      }
+
+      return peer;
+    });
+  };
+
   const addContact = useCallback(
     (draft: Partial<ContactRecord> = {}): ContactRecord => {
       const id = draft.id || uid("cnt");
@@ -10513,6 +10640,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         jobTitle: draft.jobTitle,
         circleIds: Array.isArray(draft.circleIds) ? draft.circleIds : [],
         closeness: draft.closeness ?? "regular",
+        customCadenceDays: draft.customCadenceDays ?? null,
+        cadencePaused: Boolean(draft.cadencePaused),
+        archived: Boolean(draft.archived),
+        timeZone: draft.timeZone,
         tags: Array.isArray(draft.tags) ? draft.tags : [],
         favorite: Boolean(draft.favorite),
         phones: Array.isArray(draft.phones) ? draft.phones : [],
@@ -10535,11 +10666,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         createdAt: draft.createdAt || nowIso,
         updatedAt: nowIso,
       };
-      mutateWorkspace((prev) => ({
-        ...prev,
-        contacts: [created, ...(prev.contacts ?? [])],
-        entries: applyBirthdayEntrySync(prev.entries, created),
-      }));
+      mutateWorkspace((prev) => {
+        const withNew = [created, ...(prev.contacts ?? [])];
+        const nextContacts =
+          created.relationships.length > 0
+            ? applyReciprocalLinksForContact(
+                withNew,
+                null,
+                created,
+                true,
+                false,
+                nowIso,
+              )
+            : withNew;
+        return {
+          ...prev,
+          contacts: nextContacts,
+          entries: applyBirthdayEntrySync(prev.entries, created),
+        };
+      });
       return created;
     },
     [mutateWorkspace],
@@ -10549,9 +10694,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (id: string, patch: Partial<ContactRecord>) => {
       const nowIso = new Date().toISOString();
       mutateWorkspace((prev) => {
+        let prevRecord: ContactRecord | null = null;
         let updatedRecord: ContactRecord | null = null;
-        const nextContacts = (prev.contacts ?? []).map((c) => {
+        const mappedContacts = (prev.contacts ?? []).map((c) => {
           if (c.id !== id) return c;
+          prevRecord = c;
           if (patch.bioHtml === undefined) {
             updatedRecord = {
               ...c,
@@ -10590,6 +10737,25 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           };
           return updatedRecord;
         });
+
+        const nameChanged =
+          prevRecord !== null &&
+          updatedRecord !== null &&
+          getContactDisplayName(prevRecord) !== getContactDisplayName(updatedRecord);
+        const relationshipsChanged = patch.relationships !== undefined;
+
+        const nextContacts =
+          updatedRecord && (relationshipsChanged || nameChanged)
+            ? applyReciprocalLinksForContact(
+                mappedContacts,
+                prevRecord,
+                updatedRecord,
+                relationshipsChanged,
+                nameChanged,
+                nowIso,
+              )
+            : mappedContacts;
+
         const nextEntries = updatedRecord
           ? applyBirthdayEntrySync(prev.entries, updatedRecord)
           : prev.entries;
@@ -10623,26 +10789,138 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace, pushToast],
   );
 
-  const importContacts = useCallback(
-    (incoming: Partial<ContactRecord>[]): number => {
-      if (incoming.length === 0) return 0;
+  const bulkUpdateContacts = useCallback(
+    (
+      ids: string[],
+      updater:
+        | Partial<ContactRecord>
+        | ((contact: ContactRecord) => Partial<ContactRecord>),
+    ) => {
+      if (ids.length === 0) return;
+      const targetSet = new Set(ids);
       const nowIso = new Date().toISOString();
-      let addedCount = 0;
       mutateWorkspace((prev) => {
-        const existing = prev.contacts ?? [];
-        const existingKeys = new Set(
-          existing.map((c) =>
-            `${getContactDisplayName(c).toLowerCase()}|${c.emails[0]?.value?.toLowerCase() || ""}|${c.phones[0]?.value || ""}`,
-          ),
-        );
+        const updatedContacts: ContactRecord[] = [];
+        const nextContacts = (prev.contacts ?? []).map((c) => {
+          if (!targetSet.has(c.id)) return c;
+          const patch = typeof updater === "function" ? updater(c) : updater;
+          const next = { ...c, ...patch, updatedAt: nowIso };
+          updatedContacts.push(next);
+          return next;
+        });
+        let nextEntries = prev.entries;
+        for (const c of updatedContacts) {
+          nextEntries = applyBirthdayEntrySync(nextEntries, c);
+        }
+        return {
+          ...prev,
+          contacts: nextContacts,
+          entries: nextEntries,
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const bulkDeleteContacts = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      for (const id of ids) {
+        void contactPhotoDb.deletePhoto(id);
+        deleteCachedContactBody(id);
+      }
+      void contactBodiesDb.deleteBodies(ids);
+      mutateWorkspace((prev) => ({
+        ...prev,
+        contacts: (prev.contacts ?? [])
+          .filter((c) => !idSet.has(c.id))
+          .map((c) => ({
+            ...c,
+            relationships: c.relationships.filter(
+              (r) => !r.targetContactId || !idSet.has(r.targetContactId),
+            ),
+          })),
+        entries: prev.entries.filter((e) => {
+          if (!e.id.startsWith("bday-")) return true;
+          const cid = e.id.slice("bday-".length);
+          return !idSet.has(cid);
+        }),
+      }));
+      pushToast(
+        ids.length === 1
+          ? "Contact deleted"
+          : `Deleted ${ids.length} contacts`,
+      );
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const importContacts = useCallback(
+    (
+      incoming: Partial<ContactRecord>[],
+      options?: { duplicateStrategy?: "skip" | "merge" },
+    ): { added: number; merged: number; skipped: number } => {
+      if (incoming.length === 0) return { added: 0, merged: 0, skipped: 0 };
+      const strategy = options?.duplicateStrategy ?? "skip";
+      const nowIso = new Date().toISOString();
+      let added = 0;
+      let merged = 0;
+      let skipped = 0;
+
+      mutateWorkspace((prev) => {
+        const working = [...(prev.contacts ?? [])];
         const additions: ContactRecord[] = [];
+
         for (const item of incoming) {
+          const dup = findDuplicateContact(item, working);
+          if (dup) {
+            if (strategy === "skip") {
+              skipped += 1;
+              continue;
+            }
+            const patch = mergeContactMissingFields(dup.match, item);
+            if (!patch) {
+              skipped += 1;
+              continue;
+            }
+            const idx = working.findIndex((c) => c.id === dup.match.id);
+            if (idx >= 0) {
+              let nextRec: ContactRecord = {
+                ...working[idx],
+                ...patch,
+                updatedAt: nowIso,
+              };
+              if (patch.bioHtml !== undefined) {
+                const rawBio = patch.bioHtml;
+                const externalize = shouldExternalizeContactBio(rawBio);
+                if (externalize) {
+                  const derived = computeContactBioDerivedFields(rawBio);
+                  void saveContactBody(dup.match.id, rawBio, nowIso, false);
+                  nextRec = {
+                    ...nextRec,
+                    bioHtml: "",
+                    bodyExternalized: true,
+                    bioPreview: derived.bioPreview,
+                    bioWordCount: derived.bioWordCount,
+                  };
+                }
+              }
+              working[idx] = nextRec;
+              merged += 1;
+            }
+            continue;
+          }
+
           const id = uid("cnt");
           const rawBio = item.bioHtml ?? "";
           const externalize = shouldExternalizeContactBio(rawBio);
           const derivedBio = externalize
             ? computeContactBioDerivedFields(rawBio)
             : null;
+          if (externalize) {
+            void saveContactBody(id, rawBio, nowIso, false);
+          }
           const candidate: ContactRecord = {
             id,
             firstName: item.firstName ?? "",
@@ -10652,6 +10930,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             jobTitle: item.jobTitle,
             circleIds: Array.isArray(item.circleIds) ? item.circleIds : [],
             closeness: item.closeness ?? "regular",
+            customCadenceDays: item.customCadenceDays ?? null,
+            cadencePaused: Boolean(item.cadencePaused),
+            archived: Boolean(item.archived),
+            timeZone: item.timeZone,
             tags: Array.isArray(item.tags) ? item.tags : [],
             favorite: Boolean(item.favorite),
             phones: Array.isArray(item.phones) ? item.phones : [],
@@ -10677,22 +10959,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
             createdAt: nowIso,
             updatedAt: nowIso,
           };
-          const dedupKey = `${getContactDisplayName(candidate).toLowerCase()}|${candidate.emails[0]?.value?.toLowerCase() || ""}|${candidate.phones[0]?.value || ""}`;
-          if (!existingKeys.has(dedupKey)) {
-            existingKeys.add(dedupKey);
-            if (externalize) {
-              void saveContactBody(id, rawBio, nowIso, false);
-            }
-            additions.push(candidate);
-          }
+          additions.push(candidate);
+          working.unshift(candidate);
+          added += 1;
         }
-        addedCount = additions.length;
+
         return {
           ...prev,
-          contacts: [...additions, ...existing],
+          contacts: working,
         };
       });
-      return addedCount;
+      return { added, merged, skipped };
     },
     [mutateWorkspace],
   );
@@ -13087,6 +13364,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           noteBodiesDb.clearAllBodies(),
           listItemBodiesDb.clearAllBodies(),
           contactBodiesDb.clearAllBodies(),
+          contactPhotoDb.clearAllPhotos(),
           noteImageDb.replaceAllImages([]),
           aiVaultDb.replaceAllBodies([]),
         ]);
@@ -13333,6 +13611,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addContact,
       updateContact,
       deleteContact,
+      bulkUpdateContacts,
+      bulkDeleteContacts,
       importContacts,
       addContactCircle,
       updateContactCircle,
@@ -13570,6 +13850,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addContact,
       updateContact,
       deleteContact,
+      bulkUpdateContacts,
+      bulkDeleteContacts,
       importContacts,
       addContactCircle,
       updateContactCircle,

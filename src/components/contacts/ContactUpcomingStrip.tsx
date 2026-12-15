@@ -44,6 +44,7 @@ export const ContactUpcomingStrip: React.FC<ContactUpcomingStripProps> = ({
   const upcoming = useMemo(() => {
     const items: UpcomingMilestoneItem[] = [];
     for (const c of contacts) {
+      if (c.archived) continue;
       if (c.birthday) {
         const info = getNextOccurrenceInfo(c.birthday, todayKey);
         if (info && info.daysUntil <= 45) {

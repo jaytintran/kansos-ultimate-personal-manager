@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import {
+  Archive,
   Clock,
   Gift,
   Hash,
   PanelLeftClose,
   Plus,
-  Search,
   SlidersHorizontal,
   Star,
   Users,
@@ -19,6 +19,7 @@ export type ContactsScope =
   | { kind: "favorites" }
   | { kind: "catchup" }
   | { kind: "milestones" }
+  | { kind: "archived" }
   | { kind: "circle"; circleId: string }
   | { kind: "tier"; tier: ContactClosenessTier }
   | { kind: "tag"; tag: string };
@@ -39,6 +40,7 @@ interface ContactsLeftSidebarProps {
   favoritesCount: number;
   catchUpCount: number;
   milestonesCount: number;
+  archivedCount: number;
   tierCounts: Record<ContactClosenessTier, number>;
   circles: ContactCircle[];
   circleCounts: Map<string, number>;
@@ -65,6 +67,7 @@ export const ContactsLeftSidebar: React.FC<ContactsLeftSidebarProps> = ({
   favoritesCount,
   catchUpCount,
   milestonesCount,
+  archivedCount,
   tierCounts,
   circles,
   circleCounts,
@@ -76,28 +79,11 @@ export const ContactsLeftSidebar: React.FC<ContactsLeftSidebarProps> = ({
   onCreateCircle,
   onOpenManageCircles,
 }) => {
-  const [filterText, setFilterText] = useState("");
   const [addingCircle, setAddingCircle] = useState(false);
   const [newCircleName, setNewCircleName] = useState("");
   const [newCircleColor, setNewCircleColor] = useState(
     QUICK_CIRCLE_SWATCHES[0],
   );
-
-  const normalizedFilter = filterText.trim().toLowerCase();
-
-  const visibleCircles = useMemo(() => {
-    if (!normalizedFilter) return circles;
-    return circles.filter((c) =>
-      c.name.toLowerCase().includes(normalizedFilter),
-    );
-  }, [circles, normalizedFilter]);
-
-  const visibleTags = useMemo(() => {
-    if (!normalizedFilter) return tags;
-    return tags.filter((t) =>
-      t.name.toLowerCase().includes(normalizedFilter),
-    );
-  }, [tags, normalizedFilter]);
 
   const selectAndClose = (next: ContactsScope) => {
     onSelectScope(next);
@@ -191,7 +177,9 @@ export const ContactsLeftSidebar: React.FC<ContactsLeftSidebarProps> = ({
             onClick={isOpenMobile ? onCloseMobile : onCollapseDesktop}
             className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
-            aria-label={isOpenMobile ? "Close directory menu" : "Collapse sidebar"}
+            aria-label={
+              isOpenMobile ? "Close directory menu" : "Collapse sidebar"
+            }
           >
             {isOpenMobile ? (
               <X className="w-4 h-4" />
@@ -202,83 +190,57 @@ export const ContactsLeftSidebar: React.FC<ContactsLeftSidebarProps> = ({
         </div>
       </div>
 
-      {/* Rail Quick Filter */}
-      <div className="px-3 pt-2.5 pb-1.5 shrink-0">
-        <div className="relative">
-          <Search
-            className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            style={{ color: "var(--text-muted)" }}
-          />
-          <input
-            type="text"
-            value={filterText}
-            onChange={(e) => setFilterText(e.target.value)}
-            placeholder="Filter circles or tags..."
-            className="w-full h-8 pl-8 pr-7 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-            }}
-          />
-          {filterText && (
-            <button
-              type="button"
-              onClick={() => setFilterText("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded"
-              style={{ color: "var(--text-muted)" }}
-              aria-label="Clear sidebar filter"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Scrollable Rail Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2 space-y-5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-3 space-y-5">
         {/* Smart Views */}
-        {!normalizedFilter && (
-          <section className="space-y-0.5">
-            <div
-              className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Views
-            </div>
-            {renderNavRow(
-              "all",
-              isScopeActive({ kind: "all" }),
-              () => selectAndClose({ kind: "all" }),
-              <Users className="w-3.5 h-3.5" />,
-              "All Contacts",
-              totalCount,
-            )}
-            {renderNavRow(
-              "favorites",
-              isScopeActive({ kind: "favorites" }),
-              () => selectAndClose({ kind: "favorites" }),
-              <Star className="w-3.5 h-3.5" />,
-              "Favorites",
-              favoritesCount,
-            )}
-            {renderNavRow(
-              "catchup",
-              isScopeActive({ kind: "catchup" }),
-              () => selectAndClose({ kind: "catchup" }),
-              <Clock className="w-3.5 h-3.5" />,
-              "Needs Catch-Up",
-              catchUpCount,
-            )}
-            {renderNavRow(
-              "milestones",
-              isScopeActive({ kind: "milestones" }),
-              () => selectAndClose({ kind: "milestones" }),
-              <Gift className="w-3.5 h-3.5" />,
-              "Upcoming Milestones",
-              milestonesCount,
-            )}
-          </section>
-        )}
+        <section className="space-y-0.5">
+          <div
+            className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Views
+          </div>
+          {renderNavRow(
+            "all",
+            isScopeActive({ kind: "all" }),
+            () => selectAndClose({ kind: "all" }),
+            <Users className="w-3.5 h-3.5" />,
+            "All Contacts",
+            totalCount,
+          )}
+          {renderNavRow(
+            "favorites",
+            isScopeActive({ kind: "favorites" }),
+            () => selectAndClose({ kind: "favorites" }),
+            <Star className="w-3.5 h-3.5" />,
+            "Favorites",
+            favoritesCount,
+          )}
+          {renderNavRow(
+            "catchup",
+            isScopeActive({ kind: "catchup" }),
+            () => selectAndClose({ kind: "catchup" }),
+            <Clock className="w-3.5 h-3.5" />,
+            "Needs Catch-Up",
+            catchUpCount,
+          )}
+          {renderNavRow(
+            "milestones",
+            isScopeActive({ kind: "milestones" }),
+            () => selectAndClose({ kind: "milestones" }),
+            <Gift className="w-3.5 h-3.5" />,
+            "Upcoming Milestones",
+            milestonesCount,
+          )}
+          {renderNavRow(
+            "archived",
+            isScopeActive({ kind: "archived" }),
+            () => selectAndClose({ kind: "archived" }),
+            <Archive className="w-3.5 h-3.5" />,
+            "Archived",
+            archivedCount,
+          )}
+        </section>
 
         {/* Circles */}
         <section className="space-y-1">
@@ -357,16 +319,16 @@ export const ContactsLeftSidebar: React.FC<ContactsLeftSidebarProps> = ({
             </form>
           )}
 
-          {visibleCircles.length === 0 ? (
+          {circles.length === 0 ? (
             <div
               className="px-2 py-1.5 text-xs"
               style={{ color: "var(--text-muted)" }}
             >
-              No circles found
+              No circles yet
             </div>
           ) : (
             <div className="space-y-0.5">
-              {visibleCircles.map((cir) =>
+              {circles.map((cir) =>
                 renderNavRow(
                   cir.id,
                   isScopeActive({ kind: "circle", circleId: cir.id }),
@@ -384,33 +346,31 @@ export const ContactsLeftSidebar: React.FC<ContactsLeftSidebarProps> = ({
         </section>
 
         {/* Closeness Tiers */}
-        {!normalizedFilter && (
-          <section className="space-y-0.5">
-            <div
-              className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Closeness
-            </div>
-            {TIER_ORDER.map((tier) => {
-              const meta = CLOSENESS_TIER_META[tier];
-              return renderNavRow(
-                tier,
-                isScopeActive({ kind: "tier", tier }),
-                () => selectAndClose({ kind: "tier", tier }),
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: meta.color }}
-                />,
-                meta.label,
-                tierCounts[tier] ?? 0,
-              );
-            })}
-          </section>
-        )}
+        <section className="space-y-0.5">
+          <div
+            className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Closeness
+          </div>
+          {TIER_ORDER.map((tier) => {
+            const meta = CLOSENESS_TIER_META[tier];
+            return renderNavRow(
+              tier,
+              isScopeActive({ kind: "tier", tier }),
+              () => selectAndClose({ kind: "tier", tier }),
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: meta.color }}
+              />,
+              meta.label,
+              tierCounts[tier] ?? 0,
+            );
+          })}
+        </section>
 
         {/* Tags */}
-        {visibleTags.length > 0 && (
+        {tags.length > 0 && (
           <section className="space-y-0.5">
             <div
               className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider"
@@ -418,7 +378,7 @@ export const ContactsLeftSidebar: React.FC<ContactsLeftSidebarProps> = ({
             >
               Tags
             </div>
-            {visibleTags.map((tag) =>
+            {tags.map((tag) =>
               renderNavRow(
                 tag.name,
                 isScopeActive({ kind: "tag", tag: tag.name }),
@@ -439,7 +399,7 @@ export const ContactsLeftSidebar: React.FC<ContactsLeftSidebarProps> = ({
       {/* Desktop Rail */}
       {!isCollapsedDesktop && (
         <aside
-          className="hidden lg:flex lg:flex-col w-[248px] shrink-0 border-r h-full min-h-0 overflow-hidden"
+          className="hidden lg:flex lg:flex-col w-[240px] shrink-0 border-r h-full min-h-0 overflow-hidden"
           style={{ borderColor: "var(--border-subtle)" }}
           aria-label="Contacts directory sidebar"
         >

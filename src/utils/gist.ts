@@ -1,7 +1,9 @@
 import {
   aiVaultDb,
   computeSha256Hex,
+  CONTACT_PHOTO_WIRE_PREFIX,
   contactBodiesDb,
+  contactPhotoDb,
   extractNoteImageId,
   isLocalNoteImageUri,
   listItemBodiesDb,
@@ -980,16 +982,30 @@ export async function buildGistPayloadBundle(
   let aiChatBodies: AiChatBodyRecord[] = [];
 
   if (syncNoteBodies) {
-    const [noteBodies, listBodies, contactBodies, allImages] = await Promise.all([
-      noteBodiesDb.getAllBodies(),
-      listItemBodiesDb.getAllBodies(),
-      contactBodiesDb.getAllBodies(),
-      noteImageDb.listAllImages(),
-    ]);
+    const [noteBodies, listBodies, contactBodies, allImages, allContactPhotos] =
+      await Promise.all([
+        noteBodiesDb.getAllBodies(),
+        listItemBodiesDb.getAllBodies(),
+        contactBodiesDb.getAllBodies(),
+        noteImageDb.listAllImages(),
+        contactPhotoDb.listAllRecords(),
+      ]);
     for (const r of noteBodies) existingNoteBodiesMap.set(r.noteId, r);
     for (const r of listBodies) existingListBodiesMap.set(r.itemId, r);
     for (const r of contactBodies) existingContactBodiesMap.set(r.contactId, r);
     for (const img of allImages) existingImagesMap.set(img.id, img);
+    for (const photo of allContactPhotos) {
+      const wireId = `${CONTACT_PHOTO_WIRE_PREFIX}${photo.contactId}`;
+      existingImagesMap.set(wireId, {
+        id: wireId,
+        dataUrl: photo.dataUrl,
+        mimeType: photo.dataUrl.startsWith("data:image/webp")
+          ? "image/webp"
+          : "image/jpeg",
+        byteLength: photo.dataUrl.length,
+        createdAt: photo.updatedAt || Date.now(),
+      });
+    }
   }
 
   if (syncAiChats) {
@@ -1136,8 +1152,17 @@ export async function buildGistPayloadBundle(
           data: { kind: "contact", record: rec },
         });
       }
+      if (syncNoteBodies) {
+        const photoWireId = `${CONTACT_PHOTO_WIRE_PREFIX}${contact.id}`;
+        if (existingImagesMap.has(photoWireId)) {
+          referencedImageIds.add(photoWireId);
+        }
+      }
       return {
         ...contact,
+        hasLocalPhoto:
+          contact.hasLocalPhoto ||
+          existingImagesMap.has(`${CONTACT_PHOTO_WIRE_PREFIX}${contact.id}`),
         bioHtml: "",
         bodyExternalized: true,
         bioPreview: contact.bioPreview ?? derived.bioPreview,
@@ -1145,7 +1170,13 @@ export async function buildGistPayloadBundle(
       };
     }
 
-    return contact;
+    const photoWireId = `${CONTACT_PHOTO_WIRE_PREFIX}${contact.id}`;
+    if (syncNoteBodies && existingImagesMap.has(photoWireId)) {
+      referencedImageIds.add(photoWireId);
+    }
+    return existingImagesMap.has(photoWireId) && !contact.hasLocalPhoto
+      ? { ...contact, hasLocalPhoto: true }
+      : contact;
   });
 
   // Image items referenced by synced notes / list items
@@ -1850,14 +1881,21 @@ async function resolveChangedShardsOnly(params: {
   const hasImagesShards = shardEntries.some((s) => s.kind === "images");
   const hasAiShards = shardEntries.some((s) => s.kind === "ai");
 
-  const [localNotes, localListItems, localContacts, localImages, localAi] =
-    await Promise.all([
-      hasNotesShards ? noteBodiesDb.getAllBodies() : Promise.resolve([]),
-      hasNotesShards ? listItemBodiesDb.getAllBodies() : Promise.resolve([]),
-      hasNotesShards ? contactBodiesDb.getAllBodies() : Promise.resolve([]),
-      hasImagesShards ? noteImageDb.listAllImages() : Promise.resolve([]),
-      hasAiShards ? aiVaultDb.getAllBodies() : Promise.resolve([]),
-    ]);
+  const [
+    localNotes,
+    localListItems,
+    localContacts,
+    localImages,
+    localContactPhotos,
+    localAi,
+  ] = await Promise.all([
+    hasNotesShards ? noteBodiesDb.getAllBodies() : Promise.resolve([]),
+    hasNotesShards ? listItemBodiesDb.getAllBodies() : Promise.resolve([]),
+    hasNotesShards ? contactBodiesDb.getAllBodies() : Promise.resolve([]),
+    hasImagesShards ? noteImageDb.listAllImages() : Promise.resolve([]),
+    hasImagesShards ? contactPhotoDb.listAllRecords() : Promise.resolve([]),
+    hasAiShards ? aiVaultDb.getAllBodies() : Promise.resolve([]),
+  ]);
 
   const localNoteMap = new Map<string, NoteBodyRecord>();
   for (const r of localNotes) localNoteMap.set(r.noteId, r);
@@ -1867,6 +1905,18 @@ async function resolveChangedShardsOnly(params: {
   for (const r of localContacts) localContactMap.set(r.contactId, r);
   const localImgMap = new Map<string, StoredNoteImage>();
   for (const img of localImages) localImgMap.set(img.id, img);
+  for (const photo of localContactPhotos) {
+    const wireId = `${CONTACT_PHOTO_WIRE_PREFIX}${photo.contactId}`;
+    localImgMap.set(wireId, {
+      id: wireId,
+      dataUrl: photo.dataUrl,
+      mimeType: photo.dataUrl.startsWith("data:image/webp")
+        ? "image/webp"
+        : "image/jpeg",
+      byteLength: photo.dataUrl.length,
+      createdAt: photo.updatedAt || 0,
+    });
+  }
   const localAiMap = new Map<string, AiChatBodyRecord>();
   for (const c of localAi) localAiMap.set(c.chatId, c);
 
@@ -2714,7 +2764,8 @@ export async function downloadWorkspaceJson(
     noteBodies,
     listItemBodies,
     contactBodies,
-    noteImages,
+    rawNoteImages,
+    contactPhotos,
     aiBodies,
   ] = await Promise.all([
     hydrateWorkspaceForPortableExport(workspace),
@@ -2722,8 +2773,22 @@ export async function downloadWorkspaceJson(
     listItemBodiesDb.getAllBodies(),
     contactBodiesDb.getAllBodies(),
     noteImageDb.listAllImages(),
+    contactPhotoDb.listAllRecords(),
     aiVaultDb.getAllBodies(),
   ]);
+
+  const noteImages: StoredNoteImage[] = [
+    ...rawNoteImages,
+    ...contactPhotos.map((photo) => ({
+      id: `${CONTACT_PHOTO_WIRE_PREFIX}${photo.contactId}`,
+      dataUrl: photo.dataUrl,
+      mimeType: photo.dataUrl.startsWith("data:image/webp")
+        ? "image/webp"
+        : "image/jpeg",
+      byteLength: photo.dataUrl.length,
+      createdAt: photo.updatedAt || Date.now(),
+    })),
+  ];
 
   const payload = {
     ...hydratedWorkspace,

@@ -1,25 +1,34 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowUpDown,
   Check,
   CheckCircle2,
+  CheckSquare,
   Copy,
+  Download,
   FileUp,
+  Layers,
   Mail,
   Menu,
+  MessageCircle,
   MoreHorizontal,
   MoreVertical,
   PanelLeftOpen,
   Phone,
   Plus,
   Search,
+  Square,
   Star,
+  Tag,
   Trash2,
   User,
   Users,
   X,
 } from "lucide-react";
 import { ContactAvatar } from "../components/contacts/ContactAvatar";
+import { ContactCreateModal } from "../components/contacts/ContactCreateModal";
 import { ContactImportExportModal } from "../components/contacts/ContactImportExportModal";
 import { ContactInspector } from "../components/contacts/ContactInspector";
 import {
@@ -33,8 +42,10 @@ import {
   buildMailtoHref,
   buildTelHref,
   CLOSENESS_TIER_META,
+  exportContactsToVCard,
   getContactDisplayName,
   getContactFreshness,
+  getContactMessagingTargets,
   getContactPrimaryCopyTarget,
   getNextOccurrenceInfo,
   getPrimaryLabeledValue,
@@ -47,6 +58,7 @@ import type {
 import { useContactBodiesSearchCache } from "../lib/bodyStore";
 import {
   consumePendingDomainJump,
+  type CrossViewBacklink,
   DOMAIN_JUMP_EVENT,
   type DomainJumpPayload,
 } from "../lib/crossViewBacklinks";
@@ -80,6 +92,29 @@ const CIRCLE_SWATCHES = [
   "#475569",
 ];
 
+const TIER_ORDER: ContactClosenessTier[] = [
+  "inner",
+  "close",
+  "regular",
+  "acquaintance",
+];
+
+const FRESHNESS_GROUP_ORDER = [
+  "overdue",
+  "due-soon",
+  "fresh",
+  "paused",
+  "never",
+] as const;
+
+const FRESHNESS_GROUP_LABELS: Record<string, string> = {
+  overdue: "Overdue",
+  "due-soon": "Due Soon",
+  fresh: "On Track",
+  paused: "Paused",
+  never: "No Check-In Logged",
+};
+
 function loadContactsPrefs(): ContactsPrefs {
   try {
     const raw = localStorage.getItem(CONTACTS_PREFS_KEY);
@@ -104,12 +139,20 @@ function loadContactsPrefs(): ContactsPrefs {
   };
 }
 
-export const ContactsView: React.FC = () => {
+interface ContactsViewProps {
+  onJumpToCrossViewBacklink?: (backlink: CrossViewBacklink) => void;
+}
+
+export const ContactsView: React.FC<ContactsViewProps> = ({
+  onJumpToCrossViewBacklink,
+}) => {
   const {
     workspace,
     addContact,
     updateContact,
     deleteContact,
+    bulkUpdateContacts,
+    bulkDeleteContacts,
     importContacts,
     addContactCircle,
     updateContactCircle,
@@ -124,21 +167,31 @@ export const ContactsView: React.FC = () => {
   const [scope, setScope] = useState<ContactsScope>({ kind: "all" });
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedContactId, setSelectedContactId] = useState<string | null>(
-    () => contacts[0]?.id ?? null,
+    () => contacts.find((c) => !c.archived)?.id ?? contacts[0]?.id ?? null,
   );
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileHeaderMenuOpen, setMobileHeaderMenuOpen] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
   const [importExportOpen, setImportExportOpen] = useState(false);
   const [circlesModalOpen, setCirclesModalOpen] = useState(false);
   const [newCircleName, setNewCircleName] = useState("");
   const [newCircleColor, setNewCircleColor] = useState(CIRCLE_SWATCHES[0]);
-  const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
+  const [rowMessageMenuId, setRowMessageMenuId] = useState<string | null>(null);
   const [actionSheetContactId, setActionSheetContactId] = useState<
     string | null
   >(null);
   const [confirmDeleteSheetContactId, setConfirmDeleteSheetContactId] =
     useState<string | null>(null);
+
+  // Bulk Multi-Select State (Q18)
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkPopover, setBulkPopover] = useState<
+    "circles" | "tags" | "closeness" | "delete" | null
+  >(null);
+  const [bulkTagInput, setBulkTagInput] = useState("");
+
   const rowLongPressTimerRef = useRef<number | null>(null);
   const rowLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const rowLongPressTriggeredIdRef = useRef<string | null>(null);
@@ -151,14 +204,29 @@ export const ContactsView: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (!rowMessageMenuId) return;
+    const onDown = () => setRowMessageMenuId(null);
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [rowMessageMenuId]);
+
   useBackHandler(mobileHeaderMenuOpen, BACK_PRIORITY.POPOVER, () => {
     setMobileHeaderMenuOpen(false);
+  });
+  useBackHandler(createModalOpen, BACK_PRIORITY.MODAL, () => {
+    setCreateModalOpen(false);
   });
   useBackHandler(importExportOpen, BACK_PRIORITY.MODAL, () => {
     setImportExportOpen(false);
   });
   useBackHandler(circlesModalOpen, BACK_PRIORITY.MODAL, () => {
     setCirclesModalOpen(false);
+  });
+  useBackHandler(bulkMode, BACK_PRIORITY.POPOVER, () => {
+    setBulkMode(false);
+    setSelectedIds(new Set());
+    setBulkPopover(null);
   });
   useBackHandler(Boolean(actionSheetContactId), BACK_PRIORITY.SHEET, () => {
     setActionSheetContactId(null);
@@ -189,8 +257,12 @@ export const ContactsView: React.FC = () => {
   useEffect(() => {
     const applyJump = (payload: DomainJumpPayload | null) => {
       if (!payload || payload.viewId !== "contacts") return;
-      if (contacts.some((c) => c.id === payload.sourceId)) {
-        setSelectedContactId(payload.sourceId);
+      const target = contacts.find((c) => c.id === payload.sourceId);
+      if (target) {
+        if (target.archived) {
+          setScope({ kind: "archived" });
+        }
+        setSelectedContactId(target.id);
         setMobileInspectorOpen(true);
       }
     };
@@ -211,7 +283,9 @@ export const ContactsView: React.FC = () => {
       selectedContactId &&
       !contacts.some((c) => c.id === selectedContactId)
     ) {
-      setSelectedContactId(contacts[0]?.id ?? null);
+      setSelectedContactId(
+        contacts.find((c) => !c.archived)?.id ?? contacts[0]?.id ?? null,
+      );
       setMobileInspectorOpen(false);
     }
   }, [contacts, selectedContactId]);
@@ -227,11 +301,13 @@ export const ContactsView: React.FC = () => {
     [circles],
   );
 
-  // Sidebar live counts
+  // Sidebar live counts (Archived contacts excluded from active smart views)
   const sidebarMetrics = useMemo(() => {
+    let activeCount = 0;
     let favoritesCount = 0;
     let catchUpCount = 0;
     let milestonesCount = 0;
+    let archivedCount = 0;
     const tierCounts: Record<ContactClosenessTier, number> = {
       inner: 0,
       close: 0,
@@ -242,6 +318,11 @@ export const ContactsView: React.FC = () => {
     const tagMap = new Map<string, number>();
 
     for (const c of contacts) {
+      if (c.archived) {
+        archivedCount++;
+        continue;
+      }
+      activeCount++;
       if (c.favorite) favoritesCount++;
       const fresh = getContactFreshness(c, todayKey);
       if (fresh.status === "overdue" || fresh.status === "due-soon") {
@@ -269,9 +350,11 @@ export const ContactsView: React.FC = () => {
       .sort((a, b) => a.name.localeCompare(b.name));
 
     return {
+      activeCount,
       favoritesCount,
       catchUpCount,
       milestonesCount,
+      archivedCount,
       tierCounts,
       circleCounts,
       tags,
@@ -282,6 +365,13 @@ export const ContactsView: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
 
     const list = contacts.filter((c) => {
+      // Q6: Archived contacts live in Archived smart view only
+      if (scope.kind === "archived") {
+        if (!c.archived) return false;
+      } else {
+        if (c.archived) return false;
+      }
+
       if (scope.kind === "favorites" && !c.favorite) return false;
       if (scope.kind === "catchup") {
         const fresh = getContactFreshness(c, todayKey);
@@ -299,10 +389,7 @@ export const ContactsView: React.FC = () => {
           return false;
         }
       }
-      if (
-        scope.kind === "circle" &&
-        !c.circleIds.includes(scope.circleId)
-      ) {
+      if (scope.kind === "circle" && !c.circleIds.includes(scope.circleId)) {
         return false;
       }
       if (scope.kind === "tier" && c.closeness !== scope.tier) {
@@ -343,6 +430,11 @@ export const ContactsView: React.FC = () => {
           CLOSENESS_TIER_META[a.closeness].rank;
         if (diff !== 0) return diff;
       } else if (prefs.sortBy === "lastContacted") {
+        const fa = getContactFreshness(a, todayKey);
+        const fb = getContactFreshness(b, todayKey);
+        const rankA = FRESHNESS_GROUP_ORDER.indexOf(fa.status);
+        const rankB = FRESHNESS_GROUP_ORDER.indexOf(fb.status);
+        if (rankA !== rankB) return rankA - rankB;
         const da = a.lastContactedAt || "";
         const db = b.lastContactedAt || "";
         if (da !== db) return db.localeCompare(da);
@@ -360,11 +452,75 @@ export const ContactsView: React.FC = () => {
     return sorted;
   }, [contacts, scope, searchQuery, prefs.sortBy, todayKey, contactBodiesCache]);
 
+  // Directory Grouping by A-Z, Closeness, or Freshness (Q16)
+  const groupedSections = useMemo(() => {
+    const sections: { key: string; label: string; items: ContactRecord[] }[] =
+      [];
+    const sectionMap = new Map<
+      string,
+      { key: string; label: string; items: ContactRecord[] }
+    >();
+
+    const pushToGroup = (key: string, label: string, item: ContactRecord) => {
+      let bucket = sectionMap.get(key);
+      if (!bucket) {
+        bucket = { key, label, items: [] };
+        sectionMap.set(key, bucket);
+        sections.push(bucket);
+      }
+      bucket.items.push(item);
+    };
+
+    for (const c of filteredContacts) {
+      if (prefs.sortBy === "name") {
+        const firstChar = getContactDisplayName(c).trim().charAt(0).toUpperCase();
+        const letter = /^[A-Z]$/.test(firstChar) ? firstChar : "#";
+        pushToGroup(letter, letter, c);
+      } else if (prefs.sortBy === "closeness") {
+        pushToGroup(c.closeness, CLOSENESS_TIER_META[c.closeness].label, c);
+      } else if (prefs.sortBy === "lastContacted") {
+        const fresh = getContactFreshness(c, todayKey);
+        pushToGroup(
+          fresh.status,
+          FRESHNESS_GROUP_LABELS[fresh.status] || "Contacts",
+          c,
+        );
+      } else if (prefs.sortBy === "birthday") {
+        const info = getNextOccurrenceInfo(c.birthday, todayKey);
+        if (!info) {
+          pushToGroup("none", "No Birthday", c);
+        } else if (info.daysUntil <= 7) {
+          pushToGroup("week", "This Week", c);
+        } else if (info.daysUntil <= 30) {
+          pushToGroup("month", "Next 30 Days", c);
+        } else {
+          pushToGroup("later", "Later This Year", c);
+        }
+      } else {
+        const ageDays = Math.floor(
+          (Date.now() - new Date(c.createdAt).getTime()) / 86400000,
+        );
+        if (ageDays <= 1) {
+          pushToGroup("today", "Added Recently", c);
+        } else if (ageDays <= 7) {
+          pushToGroup("week", "Past 7 Days", c);
+        } else if (ageDays <= 30) {
+          pushToGroup("month", "Past 30 Days", c);
+        } else {
+          pushToGroup("earlier", "Earlier", c);
+        }
+      }
+    }
+
+    return sections;
+  }, [filteredContacts, prefs.sortBy, todayKey]);
+
   const activeScopeTitle = useMemo(() => {
     if (scope.kind === "all") return "All Contacts";
     if (scope.kind === "favorites") return "Favorites";
     if (scope.kind === "catchup") return "Needs Catch-Up";
     if (scope.kind === "milestones") return "Upcoming Milestones";
+    if (scope.kind === "archived") return "Archived";
     if (scope.kind === "circle") {
       return circleMap.get(scope.circleId)?.name ?? "Circle";
     }
@@ -374,9 +530,27 @@ export const ContactsView: React.FC = () => {
     return `#${scope.tag}`;
   }, [scope, circleMap]);
 
+  const activeFilterChipLabel = useMemo(() => {
+    if (scope.kind === "circle") {
+      return `Circle: ${circleMap.get(scope.circleId)?.name ?? "Circle"}`;
+    }
+    if (scope.kind === "tier") {
+      return `Tier: ${CLOSENESS_TIER_META[scope.tier].label}`;
+    }
+    if (scope.kind === "tag") {
+      return `#${scope.tag}`;
+    }
+    return null;
+  }, [scope, circleMap]);
+
   const selectedContact: ContactRecord | null = useMemo(
     () => contacts.find((c) => c.id === selectedContactId) ?? null,
     [contacts, selectedContactId],
+  );
+
+  const selectedList = useMemo(
+    () => filteredContacts.filter((c) => selectedIds.has(c.id)),
+    [filteredContacts, selectedIds],
   );
 
   const handleSelectContact = (id: string) => {
@@ -384,18 +558,13 @@ export const ContactsView: React.FC = () => {
     setMobileInspectorOpen(true);
   };
 
-  const handleNewContact = () => {
-    const created = addContact({
-      firstName: "",
-      lastName: "",
-      favorite: scope.kind === "favorites",
-      circleIds: scope.kind === "circle" ? [scope.circleId] : [],
-      closeness: scope.kind === "tier" ? scope.tier : "regular",
-      tags: scope.kind === "tag" ? [scope.tag] : [],
+  const toggleBulkRow = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
-    setSelectedContactId(created.id);
-    setMobileInspectorOpen(true);
-    pushToast("Created new contact profile", "success");
   };
 
   const handleCreateCircleInModal = (e: React.FormEvent) => {
@@ -419,17 +588,13 @@ export const ContactsView: React.FC = () => {
     }
     try {
       await navigator.clipboard.writeText(target.value);
-      setCopiedRowId(contact.id);
       pushToast(`Copied ${target.label}: ${target.value}`, "success");
-      window.setTimeout(
-        () => setCopiedRowId((prev) => (prev === contact.id ? null : prev)),
-        1500,
-      );
     } catch {
       pushToast("Copy failed", "error");
     }
   };
 
+  // Instant Call Check-In with NO prompt (Q15)
   const handleRowCheckIn = (e: React.MouseEvent, contact: ContactRecord) => {
     e.stopPropagation();
     const logEntry: ContactCheckInLog = {
@@ -450,16 +615,101 @@ export const ContactsView: React.FC = () => {
     pushToast(`Checked in with ${getContactDisplayName(contact)}`, "success");
   };
 
+  const handleBulkExportVcf = () => {
+    if (selectedList.length === 0) return;
+    const vcf = exportContactsToVCard(selectedList);
+    const blob = new Blob([vcf], { type: "text/vcard;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `kanso-contacts-selected-${todayKey}.vcf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    pushToast(`Exported ${selectedList.length} selected contacts`, "success");
+  };
+
+  const handleBulkApplyCircle = (circleId: string, mode: "add" | "remove") => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    bulkUpdateContacts(ids, (c) => ({
+      circleIds:
+        mode === "add"
+          ? Array.from(new Set([...c.circleIds, circleId]))
+          : c.circleIds.filter((id) => id !== circleId),
+    }));
+    const cirName = circleMap.get(circleId)?.name ?? "Circle";
+    pushToast(
+      mode === "add"
+        ? `Added ${ids.length} contacts to ${cirName}`
+        : `Removed ${ids.length} contacts from ${cirName}`,
+      "success",
+    );
+    setBulkPopover(null);
+  };
+
+  const handleBulkAddTag = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = bulkTagInput.trim().toLowerCase().replace(/^#/, "");
+    const ids = Array.from(selectedIds);
+    if (!clean || ids.length === 0) return;
+    bulkUpdateContacts(ids, (c) => ({
+      tags: Array.from(new Set([...c.tags, clean])),
+    }));
+    setBulkTagInput("");
+    setBulkPopover(null);
+    pushToast(`Added #${clean} to ${ids.length} contacts`, "success");
+  };
+
+  const handleBulkAssignCloseness = (tier: ContactClosenessTier) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    bulkUpdateContacts(ids, { closeness: tier });
+    setBulkPopover(null);
+    pushToast(
+      `Set ${ids.length} contacts to ${CLOSENESS_TIER_META[tier].label}`,
+      "success",
+    );
+  };
+
+  const scopePillItems: {
+    id: "all" | "favorites" | "catchup" | "milestones" | "archived";
+    label: string;
+    count: number;
+  }[] = [
+    { id: "all", label: "All", count: sidebarMetrics.activeCount },
+    { id: "favorites", label: "Favorites", count: sidebarMetrics.favoritesCount },
+    { id: "catchup", label: "Catch-Up", count: sidebarMetrics.catchUpCount },
+    {
+      id: "milestones",
+      label: "Milestones",
+      count: sidebarMetrics.milestonesCount,
+    },
+    ...(sidebarMetrics.archivedCount > 0 || scope.kind === "archived"
+      ? [
+          {
+            id: "archived" as const,
+            label: "Archived",
+            count: sidebarMetrics.archivedCount,
+          },
+        ]
+      : []),
+  ];
+
+  const isArchivedScope = scope.kind === "archived";
+
   return (
     <div className="h-full flex-1 min-h-0 lg:h-dvh flex overflow-hidden overscroll-none">
       {/* Pane 1: Left Circles & Smart Views Rail */}
       <ContactsLeftSidebar
         scope={scope}
         onSelectScope={setScope}
-        totalCount={contacts.length}
+        totalCount={sidebarMetrics.activeCount}
         favoritesCount={sidebarMetrics.favoritesCount}
         catchUpCount={sidebarMetrics.catchUpCount}
         milestonesCount={sidebarMetrics.milestonesCount}
+        archivedCount={sidebarMetrics.archivedCount}
         tierCounts={sidebarMetrics.tierCounts}
         circles={circles}
         circleCounts={sidebarMetrics.circleCounts}
@@ -475,8 +725,8 @@ export const ContactsView: React.FC = () => {
       />
 
       {/* Pane 2: Center Directory Column */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-        {/* Sticky Top Directory Header + Search */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
+        {/* Sticky Top Directory Header */}
         <div
           className="px-4 sm:px-5 pt-3.5 pb-3 border-b space-y-2.5 shrink-0"
           style={{
@@ -501,7 +751,7 @@ export const ContactsView: React.FC = () => {
                 <Menu className="w-4 h-4" />
               </button>
 
-              {/* Desktop Sidebar Expand Button (when collapsed) */}
+              {/* Desktop Sidebar Expand Button */}
               {prefs.sidebarCollapsed && (
                 <button
                   type="button"
@@ -531,9 +781,6 @@ export const ContactsView: React.FC = () => {
                     style={{ color: "var(--text-muted)" }}
                   >
                     {filteredContacts.length}
-                    {filteredContacts.length !== contacts.length
-                      ? ` / ${contacts.length}`
-                      : ""}
                   </span>
                 </div>
               </div>
@@ -543,7 +790,7 @@ export const ContactsView: React.FC = () => {
             <div className="flex sm:hidden items-center gap-1.5 relative shrink-0">
               <button
                 type="button"
-                onClick={handleNewContact}
+                onClick={() => setCreateModalOpen(true)}
                 className="h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                 style={{
                   backgroundColor: "var(--accent)",
@@ -588,9 +835,22 @@ export const ContactsView: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setMobileHeaderMenuOpen(false);
+                        setBulkMode((v) => !v);
+                        setSelectedIds(new Set());
+                        setBulkPopover(null);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5" />
+                      <span>{bulkMode ? "Exit Select Mode" : "Select Multiple"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileHeaderMenuOpen(false);
                         setCirclesModalOpen(true);
                       }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] text-left"
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
                     >
                       <Users className="w-3.5 h-3.5" />
                       <span>Manage Circles</span>
@@ -601,7 +861,7 @@ export const ContactsView: React.FC = () => {
                         setMobileHeaderMenuOpen(false);
                         setImportExportOpen(true);
                       }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] text-left"
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer"
                     >
                       <FileUp className="w-3.5 h-3.5" />
                       <span>Import / Export</span>
@@ -613,6 +873,28 @@ export const ContactsView: React.FC = () => {
 
             {/* Desktop Header Actions */}
             <div className="hidden sm:flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkMode((v) => !v);
+                  setSelectedIds(new Set());
+                  setBulkPopover(null);
+                }}
+                className="h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] whitespace-nowrap cursor-pointer"
+                style={{
+                  backgroundColor: bulkMode
+                    ? "var(--accent-soft)"
+                    : "var(--bg-surface)",
+                  borderColor: bulkMode
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  color: bulkMode ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+                <span>{bulkMode ? "Done" : "Select"}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setImportExportOpen(true)}
@@ -629,7 +911,7 @@ export const ContactsView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={handleNewContact}
+                onClick={() => setCreateModalOpen(true)}
                 className="h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 style={{
                   backgroundColor: "var(--accent)",
@@ -697,30 +979,82 @@ export const ContactsView: React.FC = () => {
               >
                 <option value="name">Name (A–Z)</option>
                 <option value="closeness">Closeness</option>
-                <option value="lastContacted">Last Contacted</option>
+                <option value="lastContacted">Freshness</option>
                 <option value="birthday">Upcoming Birthday</option>
                 <option value="recent">Recently Added</option>
               </select>
             </div>
           </div>
 
-          {/* Collapsible Subtle Upcoming Milestones Banner */}
-          <ContactUpcomingStrip
-            contacts={contacts}
-            selectedId={selectedContactId}
-            collapsed={prefs.milestonesCollapsed}
-            onToggleCollapsed={() =>
-              setPrefs((p) => ({
-                ...p,
-                milestonesCollapsed: !p.milestonesCollapsed,
-              }))
-            }
-            onSelectContact={handleSelectContact}
-          />
+          {/* Compact Scope Bar + Active Filter Chip (Q17) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {scopePillItems.map((item) => {
+              const active = scope.kind === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setScope({ kind: item.id })}
+                  className="h-7 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: active
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: active
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                    color: active ? "var(--accent)" : "var(--text-secondary)",
+                  }}
+                >
+                  <span>{item.label}</span>
+                  <span className="text-[11px] font-mono tabular-nums opacity-75">
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+
+            {activeFilterChipLabel && (
+              <button
+                type="button"
+                onClick={() => setScope({ kind: "all" })}
+                className="h-7 pl-2.5 pr-1.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                style={{
+                  backgroundColor: "var(--accent-soft)",
+                  borderColor: "var(--accent)",
+                  color: "var(--accent)",
+                }}
+                title="Clear filter"
+              >
+                <span>{activeFilterChipLabel}</span>
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {/* Collapsible Subtle Upcoming Milestones Banner (hidden in Archived scope) */}
+          {!isArchivedScope && (
+            <ContactUpcomingStrip
+              contacts={contacts}
+              selectedId={selectedContactId}
+              collapsed={prefs.milestonesCollapsed}
+              onToggleCollapsed={() =>
+                setPrefs((p) => ({
+                  ...p,
+                  milestonesCollapsed: !p.milestonesCollapsed,
+                }))
+              }
+              onSelectContact={handleSelectContact}
+            />
+          )}
         </div>
 
-        {/* Scrollable Compact Directory List */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-3 pb-10">
+        {/* Scrollable Grouped Directory List */}
+        <div
+          className={`flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-3 ${
+            bulkMode ? "pb-28" : "pb-10"
+          }`}
+        >
           {filteredContacts.length === 0 ? (
             <div
               className="mt-4 p-8 rounded-2xl border text-center space-y-3"
@@ -737,7 +1071,9 @@ export const ContactsView: React.FC = () => {
                 <p className="font-display text-sm font-semibold">
                   {contacts.length === 0
                     ? "Your personal CRM is ready"
-                    : "No contacts match this view"}
+                    : scope.kind === "archived"
+                      ? "No archived contacts"
+                      : "No contacts match this view"}
                 </p>
                 <p
                   className="text-xs mt-1"
@@ -745,7 +1081,9 @@ export const ContactsView: React.FC = () => {
                 >
                   {contacts.length === 0
                     ? "Add people manually or import a vCard (.vcf) / CSV file."
-                    : "Try clearing search or switching back to All Contacts."}
+                    : scope.kind === "archived"
+                      ? "Archived people appear here and stay out of active catch-up reminders."
+                      : "Try clearing search or switching back to All Contacts."}
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 pt-1">
@@ -753,7 +1091,7 @@ export const ContactsView: React.FC = () => {
                   <>
                     <button
                       type="button"
-                      onClick={handleNewContact}
+                      onClick={() => setCreateModalOpen(true)}
                       className="h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
                       style={{
                         backgroundColor: "var(--accent)",
@@ -793,286 +1131,728 @@ export const ContactsView: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div
-              className="rounded-xl border overflow-hidden divide-y"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              {filteredContacts.map((c) => {
-                const isSelected = c.id === selectedContactId;
-                const displayName = getContactDisplayName(c);
-                const roleCompany = [c.jobTitle, c.company]
-                  .filter(Boolean)
-                  .join(" · ");
-                const primaryPhone = getPrimaryLabeledValue(c.phones);
-                const primaryEmail = getPrimaryLabeledValue(c.emails);
-                const primaryCopy = getContactPrimaryCopyTarget(c);
-                const freshness = getContactFreshness(c, todayKey);
-                const contactCircles = c.circleIds
-                  .map((id) => circleMap.get(id))
-                  .filter(Boolean);
-
-                return (
+            <div className="space-y-4">
+              {groupedSections.map((group) => (
+                <section
+                  key={group.key}
+                  className="rounded-xl border overflow-hidden"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                >
+                  {/* Group Header */}
                   <div
-                    key={c.id}
-                    role="button"
-                    tabIndex={0}
-                    onTouchStart={(e) => {
-                      if (e.touches.length !== 1) return;
-                      const target = e.target as HTMLElement | null;
-                      if (target?.closest("button, a")) return;
-                      const t = e.touches[0];
-                      rowLongPressStartRef.current = { x: t.clientX, y: t.clientY };
-                      rowLongPressTriggeredIdRef.current = null;
-                      if (rowLongPressTimerRef.current !== null) {
-                        window.clearTimeout(rowLongPressTimerRef.current);
-                      }
-                      rowLongPressTimerRef.current = window.setTimeout(() => {
-                        rowLongPressTimerRef.current = null;
-                        rowLongPressTriggeredIdRef.current = c.id;
-                        setConfirmDeleteSheetContactId(null);
-                        setActionSheetContactId(c.id);
-                      }, 480);
-                    }}
-                    onTouchMove={(e) => {
-                      if (
-                        !rowLongPressStartRef.current ||
-                        rowLongPressTimerRef.current === null ||
-                        e.touches.length !== 1
-                      ) {
-                        return;
-                      }
-                      const t = e.touches[0];
-                      if (
-                        Math.hypot(
-                          t.clientX - rowLongPressStartRef.current.x,
-                          t.clientY - rowLongPressStartRef.current.y,
-                        ) > 10
-                      ) {
-                        window.clearTimeout(rowLongPressTimerRef.current);
-                        rowLongPressTimerRef.current = null;
-                      }
-                    }}
-                    onTouchEnd={() => {
-                      if (rowLongPressTimerRef.current !== null) {
-                        window.clearTimeout(rowLongPressTimerRef.current);
-                        rowLongPressTimerRef.current = null;
-                      }
-                      rowLongPressStartRef.current = null;
-                    }}
-                    onTouchCancel={() => {
-                      if (rowLongPressTimerRef.current !== null) {
-                        window.clearTimeout(rowLongPressTimerRef.current);
-                        rowLongPressTimerRef.current = null;
-                      }
-                      rowLongPressStartRef.current = null;
-                    }}
-                    onClick={() => {
-                      if (rowLongPressTriggeredIdRef.current === c.id) {
-                        rowLongPressTriggeredIdRef.current = null;
-                        return;
-                      }
-                      handleSelectContact(c.id);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      setConfirmDeleteSheetContactId(null);
-                      setActionSheetContactId(c.id);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        handleSelectContact(c.id);
-                      }
-                    }}
-                    className="group relative min-h-[56px] px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-hover)] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--accent)] cursor-pointer"
+                    className="px-3.5 py-1.5 border-b flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider"
                     style={{
-                      backgroundColor: isSelected
-                        ? "var(--accent-soft)"
-                        : undefined,
+                      backgroundColor: "var(--bg-surface-subtle)",
                       borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
                     }}
                   >
-                    {/* Left: Avatar + Identity */}
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <ContactAvatar contact={c} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-display font-semibold text-sm truncate">
-                            {displayName}
-                          </span>
-                          {c.favorite && (
-                            <Star
-                              className="w-3.5 h-3.5 shrink-0 fill-current"
-                              style={{ color: "var(--warning)" }}
-                            />
-                          )}
-                        </div>
-                        <div
-                          className="text-xs truncate mt-0.5 flex items-center gap-1.5"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          {roleCompany ? (
-                            <span className="truncate">{roleCompany}</span>
-                          ) : primaryPhone || primaryEmail ? (
-                            <span className="font-mono truncate">
-                              {primaryPhone?.value || primaryEmail?.value}
-                            </span>
-                          ) : (
-                            <span style={{ color: "var(--text-muted)" }}>
-                              {CLOSENESS_TIER_META[c.closeness].label}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Middle: Secondary Reach & Circle Metadata (Desktop/Tablet) */}
-                    <div className="hidden md:flex flex-col items-end justify-center min-w-0 max-w-[200px] text-right shrink-0">
-                      {(primaryPhone || primaryEmail) && (
-                        <span
-                          className="text-xs font-mono truncate max-w-full"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          {primaryPhone?.value || primaryEmail?.value}
-                        </span>
-                      )}
-                      <div
-                        className="text-[11px] truncate max-w-full flex items-center justify-end gap-1.5"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {contactCircles.slice(0, 2).map((cir, idx) => (
-                          <React.Fragment key={cir!.id}>
-                            {idx > 0 && <span aria-hidden="true">·</span>}
-                            <span className="inline-flex items-center gap-1 truncate">
-                              <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{ backgroundColor: cir!.color }}
-                              />
-                              <span className="truncate">{cir!.name}</span>
-                            </span>
-                          </React.Fragment>
-                        ))}
-                        {contactCircles.length === 0 && (
-                          <span>{CLOSENESS_TIER_META[c.closeness].label}</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Right: Freshness Indicator + Desktop Hover Quick Actions */}
-                    <div className="flex items-center gap-2 shrink-0">
-                      {/* Hover Quick Actions (Desktop) */}
-                      <div
-                        className="hidden sm:flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {primaryPhone && (
-                          <a
-                            href={buildTelHref(primaryPhone.value)}
-                            onClick={(e) => e.stopPropagation()}
-                            className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)]"
-                            style={{
-                              backgroundColor: "var(--bg-elevated)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--accent)",
-                            }}
-                            title={`Call ${primaryPhone.value}`}
-                            aria-label={`Call ${displayName}`}
-                          >
-                            <Phone className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-                        {primaryEmail && (
-                          <a
-                            href={buildMailtoHref(primaryEmail.value)}
-                            onClick={(e) => e.stopPropagation()}
-                            className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)]"
-                            style={{
-                              backgroundColor: "var(--bg-elevated)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--accent)",
-                            }}
-                            title={`Email ${primaryEmail.value}`}
-                            aria-label={`Email ${displayName}`}
-                          >
-                            <Mail className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-                        {primaryCopy && (
-                          <button
-                            type="button"
-                            onClick={(e) => void handleCopyPrimaryFromRow(e, c)}
-                            className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
-                            style={{
-                              backgroundColor: "var(--bg-elevated)",
-                              borderColor: "var(--border-subtle)",
-                              color: "var(--text-secondary)",
-                            }}
-                            title={`Copy ${primaryCopy.value}`}
-                            aria-label={`Copy primary contact for ${displayName}`}
-                          >
-                            {copiedRowId === c.id ? (
-                              <Check
-                                className="w-3.5 h-3.5"
-                                style={{ color: "var(--success)" }}
-                              />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={(e) => handleRowCheckIn(e, c)}
-                          className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
-                          style={{
-                            backgroundColor: "var(--bg-elevated)",
-                            borderColor: "var(--border-subtle)",
-                            color: "var(--text-secondary)",
-                          }}
-                          title="Log check-in today"
-                          aria-label={`Log check-in for ${displayName}`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      {/* Mobile Consolidated Row Actions Button */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setConfirmDeleteSheetContactId(null);
-                          setActionSheetContactId(c.id);
-                        }}
-                        aria-label={`Actions for ${displayName}`}
-                        className="sm:hidden h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] shrink-0 cursor-pointer"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        <MoreHorizontal className="w-4 h-4" />
-                      </button>
-
-                      {/* Freshness Status (Dot + Explicit Text) */}
-                      <div
-                        className="inline-flex items-center gap-1.5 min-w-[54px] justify-end text-[11px] font-mono tabular-nums"
-                        style={{ color: "var(--text-muted)" }}
-                        title={freshness.label}
-                      >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: freshness.dotColor }}
-                        />
-                        <span>{freshness.shortLabel}</span>
-                      </div>
-                    </div>
+                    <span>{group.label}</span>
+                    <span className="font-mono tabular-nums">
+                      {group.items.length}
+                    </span>
                   </div>
-                );
-              })}
+
+                  <div
+                    className="divide-y"
+                    style={{
+                      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                      ["--tw-divide-color" as any]: "var(--border-subtle)",
+                    }}
+                  >
+                    {group.items.map((c) => {
+                      const isSelected = c.id === selectedContactId;
+                      const isChecked = selectedIds.has(c.id);
+                      const displayName = getContactDisplayName(c);
+                      const roleCompany = [c.jobTitle, c.company]
+                        .filter(Boolean)
+                        .join(" · ");
+                      const primaryPhone = getPrimaryLabeledValue(c.phones);
+                      const primaryEmail = getPrimaryLabeledValue(c.emails);
+                      const messagingTargets = getContactMessagingTargets(c);
+                      const freshness = getContactFreshness(c, todayKey);
+                      const contactCircles = c.circleIds
+                        .map((id) => circleMap.get(id))
+                        .filter(Boolean);
+
+                      return (
+                        <div
+                          key={c.id}
+                          role="button"
+                          tabIndex={0}
+                          onTouchStart={(e) => {
+                            if (bulkMode || e.touches.length !== 1) return;
+                            const target = e.target as HTMLElement | null;
+                            if (target?.closest("button, a")) return;
+                            const t = e.touches[0];
+                            rowLongPressStartRef.current = {
+                              x: t.clientX,
+                              y: t.clientY,
+                            };
+                            rowLongPressTriggeredIdRef.current = null;
+                            if (rowLongPressTimerRef.current !== null) {
+                              window.clearTimeout(rowLongPressTimerRef.current);
+                            }
+                            rowLongPressTimerRef.current = window.setTimeout(
+                              () => {
+                                rowLongPressTimerRef.current = null;
+                                rowLongPressTriggeredIdRef.current = c.id;
+                                setConfirmDeleteSheetContactId(null);
+                                setActionSheetContactId(c.id);
+                              },
+                              480,
+                            );
+                          }}
+                          onTouchMove={(e) => {
+                            if (
+                              !rowLongPressStartRef.current ||
+                              rowLongPressTimerRef.current === null ||
+                              e.touches.length !== 1
+                            ) {
+                              return;
+                            }
+                            const t = e.touches[0];
+                            if (
+                              Math.hypot(
+                                t.clientX - rowLongPressStartRef.current.x,
+                                t.clientY - rowLongPressStartRef.current.y,
+                              ) > 10
+                            ) {
+                              window.clearTimeout(rowLongPressTimerRef.current);
+                              rowLongPressTimerRef.current = null;
+                            }
+                          }}
+                          onTouchEnd={() => {
+                            if (rowLongPressTimerRef.current !== null) {
+                              window.clearTimeout(rowLongPressTimerRef.current);
+                              rowLongPressTimerRef.current = null;
+                            }
+                            rowLongPressStartRef.current = null;
+                          }}
+                          onTouchCancel={() => {
+                            if (rowLongPressTimerRef.current !== null) {
+                              window.clearTimeout(rowLongPressTimerRef.current);
+                              rowLongPressTimerRef.current = null;
+                            }
+                            rowLongPressStartRef.current = null;
+                          }}
+                          onClick={() => {
+                            if (rowLongPressTriggeredIdRef.current === c.id) {
+                              rowLongPressTriggeredIdRef.current = null;
+                              return;
+                            }
+                            if (bulkMode) {
+                              toggleBulkRow(c.id);
+                            } else {
+                              handleSelectContact(c.id);
+                            }
+                          }}
+                          onContextMenu={(e) => {
+                            if (bulkMode) return;
+                            e.preventDefault();
+                            setConfirmDeleteSheetContactId(null);
+                            setActionSheetContactId(c.id);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              if (bulkMode) toggleBulkRow(c.id);
+                              else handleSelectContact(c.id);
+                            }
+                          }}
+                          className="group relative min-h-[56px] px-3.5 py-2.5 flex items-center justify-between gap-3 transition-colors hover:bg-[var(--bg-surface-hover)] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[var(--accent)] cursor-pointer"
+                          style={{
+                            backgroundColor:
+                              (bulkMode && isChecked) ||
+                              (!bulkMode && isSelected)
+                                ? "var(--accent-soft)"
+                                : undefined,
+                          }}
+                        >
+                          {/* Left: Bulk Checkbox + Avatar + Identity */}
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            {bulkMode && (
+                              <span
+                                className="shrink-0 flex items-center justify-center"
+                                style={{
+                                  color: isChecked
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                                }}
+                              >
+                                {isChecked ? (
+                                  <CheckSquare className="w-4 h-4" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </span>
+                            )}
+                            <ContactAvatar contact={c} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-display font-semibold text-sm truncate">
+                                  {displayName}
+                                </span>
+                                {c.favorite && (
+                                  <Star
+                                    className="w-3.5 h-3.5 shrink-0 fill-current"
+                                    style={{ color: "var(--warning)" }}
+                                  />
+                                )}
+                              </div>
+                              <div
+                                className="text-xs truncate mt-0.5 flex items-center gap-1.5"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                {roleCompany ? (
+                                  <span className="truncate">{roleCompany}</span>
+                                ) : primaryPhone || primaryEmail ? (
+                                  <span className="font-mono truncate">
+                                    {primaryPhone?.value || primaryEmail?.value}
+                                  </span>
+                                ) : (
+                                  <span style={{ color: "var(--text-muted)" }}>
+                                    {CLOSENESS_TIER_META[c.closeness].label}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Middle: Reach & Circle Metadata (Desktop/Tablet) */}
+                          <div className="hidden md:flex flex-col items-end justify-center min-w-0 max-w-[200px] text-right shrink-0">
+                            {(primaryPhone || primaryEmail) && (
+                              <span
+                                className="text-xs font-mono truncate max-w-full"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                {primaryPhone?.value || primaryEmail?.value}
+                              </span>
+                            )}
+                            <div
+                              className="text-[11px] truncate max-w-full flex items-center justify-end gap-1.5"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {contactCircles.slice(0, 2).map((cir, idx) => (
+                                <React.Fragment key={cir!.id}>
+                                  {idx > 0 && <span aria-hidden="true">·</span>}
+                                  <span className="inline-flex items-center gap-1 truncate">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: cir!.color }}
+                                    />
+                                    <span className="truncate">{cir!.name}</span>
+                                  </span>
+                                </React.Fragment>
+                              ))}
+                              {contactCircles.length === 0 && (
+                                <span>
+                                  {CLOSENESS_TIER_META[c.closeness].label}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Right: Desktop Hover Quick Actions (Call, Email, SMS/WA/TG, Check-In) + Freshness */}
+                          {!bulkMode && (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div
+                                className={`hidden sm:flex items-center gap-1 transition-opacity ${
+                                  rowMessageMenuId === c.id
+                                    ? "opacity-100"
+                                    : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                                }`}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {primaryPhone && (
+                                  <a
+                                    href={buildTelHref(primaryPhone.value)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)]"
+                                    style={{
+                                      backgroundColor: "var(--bg-elevated)",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--accent)",
+                                    }}
+                                    title={`Call ${primaryPhone.value}`}
+                                    aria-label={`Call ${displayName}`}
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+
+                                {messagingTargets.length === 1 && (
+                                  <a
+                                    href={messagingTargets[0].href}
+                                    target={
+                                      messagingTargets[0].channel === "sms"
+                                        ? undefined
+                                        : "_blank"
+                                    }
+                                    rel={
+                                      messagingTargets[0].channel === "sms"
+                                        ? undefined
+                                        : "noopener noreferrer"
+                                    }
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)]"
+                                    style={{
+                                      backgroundColor: "var(--bg-elevated)",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--accent)",
+                                    }}
+                                    title={`${messagingTargets[0].label}: ${messagingTargets[0].display}`}
+                                    aria-label={`${messagingTargets[0].label} ${displayName}`}
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+
+                                {messagingTargets.length > 1 && (
+                                  <div
+                                    className="relative"
+                                    onMouseDown={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setRowMessageMenuId((prev) =>
+                                          prev === c.id ? null : c.id,
+                                        );
+                                      }}
+                                      className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
+                                      style={{
+                                        backgroundColor: "var(--bg-elevated)",
+                                        borderColor:
+                                          rowMessageMenuId === c.id
+                                            ? "var(--accent)"
+                                            : "var(--border-subtle)",
+                                        color: "var(--accent)",
+                                      }}
+                                      title="Message via SMS, WhatsApp, or Telegram"
+                                      aria-label={`Message ${displayName}`}
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                    </button>
+                                    {rowMessageMenuId === c.id && (
+                                      <div
+                                        className="absolute right-0 top-full mt-1 w-44 rounded-xl border p-1 shadow-xl z-30"
+                                        style={{
+                                          backgroundColor: "var(--bg-elevated)",
+                                          borderColor: "var(--border-subtle)",
+                                        }}
+                                      >
+                                        {messagingTargets.map((t) => (
+                                          <a
+                                            key={t.id}
+                                            href={t.href}
+                                            target={
+                                              t.channel === "sms"
+                                                ? undefined
+                                                : "_blank"
+                                            }
+                                            rel={
+                                              t.channel === "sms"
+                                                ? undefined
+                                                : "noopener noreferrer"
+                                            }
+                                            onClick={() =>
+                                              setRowMessageMenuId(null)
+                                            }
+                                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs hover:bg-[var(--bg-surface-subtle)]"
+                                          >
+                                            <span className="font-medium">
+                                              {t.label}
+                                            </span>
+                                            <span
+                                              className="text-[11px] truncate max-w-[76px]"
+                                              style={{
+                                                color: "var(--text-muted)",
+                                              }}
+                                            >
+                                              {t.display}
+                                            </span>
+                                          </a>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                {primaryEmail && (
+                                  <a
+                                    href={buildMailtoHref(primaryEmail.value)}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)]"
+                                    style={{
+                                      backgroundColor: "var(--bg-elevated)",
+                                      borderColor: "var(--border-subtle)",
+                                      color: "var(--accent)",
+                                    }}
+                                    title={`Email ${primaryEmail.value}`}
+                                    aria-label={`Email ${displayName}`}
+                                  >
+                                    <Mail className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleRowCheckIn(e, c)}
+                                  className="h-7 w-7 rounded-lg border flex items-center justify-center hover:bg-[var(--bg-surface)] cursor-pointer"
+                                  style={{
+                                    backgroundColor: "var(--bg-elevated)",
+                                    borderColor: "var(--border-subtle)",
+                                    color: "var(--text-secondary)",
+                                  }}
+                                  title="Quick check-in today"
+                                  aria-label={`Log check-in for ${displayName}`}
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+
+                              {/* Mobile Consolidated Row Actions Button */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteSheetContactId(null);
+                                  setActionSheetContactId(c.id);
+                                }}
+                                aria-label={`Actions for ${displayName}`}
+                                className="sm:hidden h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] shrink-0 cursor-pointer"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                <MoreHorizontal className="w-4 h-4" />
+                              </button>
+
+                              {/* Freshness Status */}
+                              <div
+                                className="inline-flex items-center gap-1.5 min-w-[54px] justify-end text-[11px] font-mono tabular-nums"
+                                style={{ color: "var(--text-muted)" }}
+                                title={freshness.label}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{
+                                    backgroundColor: freshness.dotColor,
+                                  }}
+                                />
+                                <span>{freshness.shortLabel}</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
             </div>
           )}
         </div>
+
+        {/* Sticky Bulk Selection Bar (Q18: circles, tags, closeness, export, archive, delete) */}
+        {bulkMode && (
+          <div
+            className="absolute bottom-3 left-3 right-3 z-30 rounded-2xl border p-2.5 shadow-xl space-y-2"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+            }}
+          >
+            {/* Popovers above bulk bar */}
+            {bulkPopover === "circles" && (
+              <div
+                className="p-2.5 rounded-xl border space-y-1.5"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                  <span>Add or remove circle</span>
+                  <button
+                    type="button"
+                    onClick={() => setBulkPopover(null)}
+                    className="cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                  {circles.map((cir) => (
+                    <div
+                      key={cir.id}
+                      className="inline-flex items-center rounded-lg border overflow-hidden text-xs"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleBulkApplyCircle(cir.id, "add")}
+                        className="px-2 py-1 inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: cir.color }}
+                        />
+                        <span>+ {cir.name}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleBulkApplyCircle(cir.id, "remove")}
+                        className="px-1.5 py-1 border-l hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-muted)",
+                        }}
+                        title={`Remove from ${cir.name}`}
+                      >
+                        −
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {bulkPopover === "tags" && (
+              <form
+                onSubmit={handleBulkAddTag}
+                className="p-2 rounded-xl border flex items-center gap-2"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <Tag
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                />
+                <input
+                  type="text"
+                  value={bulkTagInput}
+                  onChange={(e) => setBulkTagInput(e.target.value)}
+                  placeholder="Add tag to selected..."
+                  autoFocus
+                  className="flex-1 h-8 px-2 rounded-lg border text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: "var(--bg-elevated)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  Apply
+                </button>
+              </form>
+            )}
+
+            {bulkPopover === "closeness" && (
+              <div
+                className="p-2 rounded-xl border flex flex-wrap items-center gap-1.5"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                {TIER_ORDER.map((tier) => {
+                  const meta = CLOSENESS_TIER_META[tier];
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => handleBulkAssignCloseness(tier)}
+                      className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: meta.color }}
+                      />
+                      <span>{meta.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {bulkPopover === "delete" && (
+              <div
+                className="p-2.5 rounded-xl border flex items-center justify-between gap-2"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--danger)",
+                }}
+              >
+                <span className="text-xs font-medium">
+                  Delete {selectedIds.size} selected contacts?
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBulkPopover(null)}
+                    className="h-7 px-2.5 rounded-lg text-xs hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      bulkDeleteContacts(Array.from(selectedIds));
+                      setSelectedIds(new Set());
+                      setBulkPopover(null);
+                      setBulkMode(false);
+                    }}
+                    className="h-7 px-3 rounded-lg text-xs font-semibold text-white cursor-pointer"
+                    style={{ backgroundColor: "var(--danger)" }}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Main Bulk Toolbar */}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-semibold tabular-nums">
+                  {selectedIds.size} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedIds.size === filteredContacts.length) {
+                      setSelectedIds(new Set());
+                    } else {
+                      setSelectedIds(new Set(filteredContacts.map((c) => c.id)));
+                    }
+                  }}
+                  className="text-[11px] font-medium hover:underline cursor-pointer"
+                  style={{ color: "var(--accent)" }}
+                >
+                  {selectedIds.size === filteredContacts.length
+                    ? "Clear all"
+                    : "Select all"}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0}
+                  onClick={() =>
+                    setBulkPopover((p) => (p === "circles" ? null : "circles"))
+                  }
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Circles</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0}
+                  onClick={() =>
+                    setBulkPopover((p) => (p === "tags" ? null : "tags"))
+                  }
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  <span>Tags</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0}
+                  onClick={() =>
+                    setBulkPopover((p) =>
+                      p === "closeness" ? null : "closeness",
+                    )
+                  }
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Tier</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0}
+                  onClick={handleBulkExportVcf}
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>.vcf</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0}
+                  onClick={() => {
+                    const ids = Array.from(selectedIds);
+                    bulkUpdateContacts(ids, { archived: !isArchivedScope });
+                    pushToast(
+                      isArchivedScope
+                        ? `Restored ${ids.length} contacts`
+                        : `Archived ${ids.length} contacts`,
+                    );
+                    setSelectedIds(new Set());
+                    setBulkPopover(null);
+                  }}
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  {isArchivedScope ? (
+                    <ArchiveRestore className="w-3.5 h-3.5" />
+                  ) : (
+                    <Archive className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isArchivedScope ? "Restore" : "Archive"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.size === 0}
+                  onClick={() =>
+                    setBulkPopover((p) => (p === "delete" ? null : "delete"))
+                  }
+                  className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1 disabled:opacity-40 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--danger)",
+                  }}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkMode(false);
+                    setSelectedIds(new Set());
+                    setBulkPopover(null);
+                  }}
+                  className="h-8 w-8 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                  style={{ color: "var(--text-muted)" }}
+                  aria-label="Exit select mode"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Pane 3 (Desktop): Docked Right Profile Inspector */}
@@ -1090,6 +1870,7 @@ export const ContactsView: React.FC = () => {
             onDelete={deleteContact}
             onSelectContact={handleSelectContact}
             onAddCircle={(name, color) => addContactCircle(name, color)}
+            onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
             onClose={() => setSelectedContactId(null)}
             onToast={pushToast}
           />
@@ -1114,11 +1895,35 @@ export const ContactsView: React.FC = () => {
             onDelete={deleteContact}
             onSelectContact={handleSelectContact}
             onAddCircle={(name, color) => addContactCircle(name, color)}
+            onJumpToCrossViewBacklink={onJumpToCrossViewBacklink}
             onClose={() => setMobileInspectorOpen(false)}
             onToast={pushToast}
           />
         </div>
       )}
+
+      {/* New Contact Quick Creation Modal / Sheet (Q14) */}
+      <ContactCreateModal
+        open={createModalOpen}
+        onClose={() => setCreateModalOpen(false)}
+        circles={circles}
+        defaultFavorite={scope.kind === "favorites"}
+        defaultCircleIds={scope.kind === "circle" ? [scope.circleId] : []}
+        defaultCloseness={scope.kind === "tier" ? scope.tier : "regular"}
+        defaultTags={scope.kind === "tag" ? [scope.tag] : []}
+        onCreate={addContact}
+        onCreated={(created) => {
+          if (scope.kind === "archived") {
+            setScope({ kind: "all" });
+          }
+          setSelectedContactId(created.id);
+          setMobileInspectorOpen(true);
+          pushToast(
+            `Created ${getContactDisplayName(created)}`,
+            "success",
+          );
+        }}
+      />
 
       {/* Import / Export Modal */}
       <ContactImportExportModal
@@ -1224,8 +2029,8 @@ export const ContactsView: React.FC = () => {
 
               <div className="space-y-2">
                 {circles.map((cir) => {
-                  const memberCount = contacts.filter((c) =>
-                    c.circleIds.includes(cir.id),
+                  const memberCount = contacts.filter(
+                    (c) => !c.archived && c.circleIds.includes(cir.id),
                   ).length;
                   return (
                     <div
@@ -1309,6 +2114,9 @@ export const ContactsView: React.FC = () => {
         const sheetCopy = sheetContact
           ? getContactPrimaryCopyTarget(sheetContact)
           : null;
+        const sheetMessaging = sheetContact
+          ? getContactMessagingTargets(sheetContact)
+          : [];
         const closeSheet = () => {
           setActionSheetContactId(null);
           setConfirmDeleteSheetContactId(null);
@@ -1377,6 +2185,40 @@ export const ContactsView: React.FC = () => {
                     </span>
                   </a>
                 )}
+
+                {sheetMessaging.map((target) => (
+                  <a
+                    key={target.id}
+                    href={target.href}
+                    target={target.channel === "sms" ? undefined : "_blank"}
+                    rel={
+                      target.channel === "sms"
+                        ? undefined
+                        : "noopener noreferrer"
+                    }
+                    onClick={closeSheet}
+                    className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)]"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-3 min-w-0">
+                      <MessageCircle
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: "var(--accent)" }}
+                      />
+                      <span>{target.label}</span>
+                    </span>
+                    <span
+                      className="text-xs font-mono truncate max-w-[160px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {target.display}
+                    </span>
+                  </a>
+                ))}
 
                 {sheetEmail && (
                   <a
@@ -1490,6 +2332,37 @@ export const ContactsView: React.FC = () => {
                     {sheetContact.favorite
                       ? "Remove from Favorites"
                       : "Add to Favorites"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextArchived = !sheetContact.archived;
+                    updateContact(sheetContact.id, { archived: nextArchived });
+                    pushToast(
+                      nextArchived
+                        ? `Archived ${sheetName}`
+                        : `Restored ${sheetName}`,
+                    );
+                    closeSheet();
+                  }}
+                  className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border flex items-center gap-3 text-left text-sm font-medium hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {sheetContact.archived ? (
+                    <ArchiveRestore className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Archive className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {sheetContact.archived
+                      ? "Restore from Archived"
+                      : "Archive Contact"}
                   </span>
                 </button>
 

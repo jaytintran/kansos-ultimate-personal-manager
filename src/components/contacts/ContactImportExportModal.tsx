@@ -3,6 +3,7 @@ import { Download, FileSpreadsheet, FileUser, Upload, X } from "lucide-react";
 import {
   exportContactsToCsv,
   exportContactsToVCard,
+  findDuplicateContact,
   getContactDisplayName,
   parseContactsCsv,
   parseVCardFile,
@@ -14,7 +15,10 @@ interface ContactImportExportModalProps {
   onClose: () => void;
   contacts: ContactRecord[];
   circles: ContactCircle[];
-  onImport: (incoming: Partial<ContactRecord>[]) => number;
+  onImport: (
+    incoming: Partial<ContactRecord>[],
+    options?: { duplicateStrategy?: "skip" | "merge" },
+  ) => { added: number; merged: number; skipped: number };
   onToast: (text: string, tone?: "neutral" | "success" | "error") => void;
 }
 
@@ -26,18 +30,28 @@ export const ContactImportExportModal: React.FC<
   const [detectedFormat, setDetectedFormat] = useState<"vcf" | "csv" | null>(
     null,
   );
+  const [duplicateStrategy, setDuplicateStrategy] = useState<"skip" | "merge">(
+    "skip",
+  );
 
   const parsedPreview = useMemo(() => {
     const trimmed = rawText.trim();
     if (!trimmed) return [];
-    if (
-      detectedFormat === "vcf" ||
-      /BEGIN:VCARD/i.test(trimmed)
-    ) {
+    if (detectedFormat === "vcf" || /BEGIN:VCARD/i.test(trimmed)) {
       return parseVCardFile(trimmed);
     }
     return parseContactsCsv(trimmed);
   }, [rawText, detectedFormat]);
+
+  const previewWithDupes = useMemo(() => {
+    let duplicateCount = 0;
+    const rows = parsedPreview.map((candidate) => {
+      const dup = findDuplicateContact(candidate, contacts);
+      if (dup) duplicateCount += 1;
+      return { candidate, dup };
+    });
+    return { rows, duplicateCount };
+  }, [parsedPreview, contacts]);
 
   if (!open) return null;
 
@@ -60,7 +74,11 @@ export const ContactImportExportModal: React.FC<
     }
     const vcf = exportContactsToVCard(contacts);
     const stamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(vcf, `kanso-contacts-${stamp}.vcf`, "text/vcard;charset=utf-8");
+    triggerDownload(
+      vcf,
+      `kanso-contacts-${stamp}.vcf`,
+      "text/vcard;charset=utf-8",
+    );
     onToast(`Exported ${contacts.length} contacts as vCard (.vcf)`, "success");
   };
 
@@ -95,12 +113,16 @@ export const ContactImportExportModal: React.FC<
 
   const handleConfirmImport = () => {
     if (parsedPreview.length === 0) return;
-    const added = onImport(parsedPreview);
+    const res = onImport(parsedPreview, { duplicateStrategy });
+    const parts: string[] = [];
+    if (res.added > 0) parts.push(`${res.added} added`);
+    if (res.merged > 0) parts.push(`${res.merged} merged`);
+    if (res.skipped > 0) parts.push(`${res.skipped} skipped`);
     onToast(
-      added > 0
-        ? `Imported ${added} ${added === 1 ? "contact" : "contacts"}`
-        : "All parsed contacts already exist in your directory",
-      added > 0 ? "success" : "neutral",
+      parts.length > 0
+        ? `Import complete: ${parts.join(", ")}`
+        : "No new changes imported",
+      res.added > 0 || res.merged > 0 ? "success" : "neutral",
     );
     setRawText("");
     setDetectedFormat(null);
@@ -145,7 +167,7 @@ export const ContactImportExportModal: React.FC<
           <button
             type="button"
             onClick={onClose}
-            className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)]"
+            className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             aria-label="Close modal"
           >
@@ -156,7 +178,10 @@ export const ContactImportExportModal: React.FC<
         <div className="p-4 sm:p-5 overflow-y-auto space-y-5">
           {/* Export section */}
           <section className="space-y-2.5">
-            <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
+            <div
+              className="text-xs font-semibold uppercase tracking-wider"
+              style={{ color: "var(--text-secondary)" }}
+            >
               Export Directory ({contacts.length})
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -170,10 +195,16 @@ export const ContactImportExportModal: React.FC<
                 }}
               >
                 <span className="flex items-center gap-2">
-                  <FileUser className="w-4 h-4" style={{ color: "var(--accent)" }} />
+                  <FileUser
+                    className="w-4 h-4"
+                    style={{ color: "var(--accent)" }}
+                  />
                   <span>Export vCard (.vcf)</span>
                 </span>
-                <Download className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
+                <Download
+                  className="w-3.5 h-3.5"
+                  style={{ color: "var(--text-muted)" }}
+                />
               </button>
 
               <button
@@ -186,18 +217,30 @@ export const ContactImportExportModal: React.FC<
                 }}
               >
                 <span className="flex items-center gap-2">
-                  <FileSpreadsheet className="w-4 h-4" style={{ color: "var(--accent)" }} />
+                  <FileSpreadsheet
+                    className="w-4 h-4"
+                    style={{ color: "var(--accent)" }}
+                  />
                   <span>Export CSV (.csv)</span>
                 </span>
-                <Download className="w-3.5 h-3.5" style={{ color: "var(--text-muted)" }} />
+                <Download
+                  className="w-3.5 h-3.5"
+                  style={{ color: "var(--text-muted)" }}
+                />
               </button>
             </div>
           </section>
 
           {/* Import section */}
-          <section className="space-y-3 pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+          <section
+            className="space-y-3 pt-2 border-t"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
+              <div
+                className="text-xs font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-secondary)" }}
+              >
                 Import vCard or CSV
               </div>
               <input
@@ -228,7 +271,9 @@ export const ContactImportExportModal: React.FC<
                 setRawText(e.target.value);
               }}
               rows={5}
-              placeholder={"Paste vCard (BEGIN:VCARD...) or CSV rows (First Name,Last Name,Email,Phone,Birthday...) here, or pick a file above."}
+              placeholder={
+                "Paste vCard (BEGIN:VCARD...) or CSV rows (First Name,Last Name,Email,Phone,Birthday...) here, or pick a file above."
+              }
               className="w-full rounded-xl border p-3 text-xs font-mono resize-y outline-none focus:border-[var(--accent)]"
               style={{
                 backgroundColor: "var(--bg-surface)",
@@ -239,47 +284,133 @@ export const ContactImportExportModal: React.FC<
 
             {rawText.trim() && (
               <div
-                className="p-3 rounded-xl border space-y-2"
+                className="p-3 rounded-xl border space-y-2.5"
                 style={{
                   backgroundColor: "var(--bg-surface)",
                   borderColor: "var(--border-subtle)",
                 }}
               >
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold">
+                  <span className="font-semibold tabular-nums">
                     Preview ({parsedPreview.length}{" "}
-                    {parsedPreview.length === 1 ? "contact" : "contacts"} detected)
+                    {parsedPreview.length === 1 ? "contact" : "contacts"}
+                    {previewWithDupes.duplicateCount > 0
+                      ? ` · ${previewWithDupes.duplicateCount} matching existing`
+                      : ""}
+                    )
                   </span>
                   {parsedPreview.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setRawText("")}
-                      className="text-[11px] hover:underline"
+                      className="text-[11px] hover:underline cursor-pointer"
                       style={{ color: "var(--text-muted)" }}
                     >
                       Clear
                     </button>
                   )}
                 </div>
+
+                {/* Duplicate handling selector (Q20) */}
+                {previewWithDupes.duplicateCount > 0 && (
+                  <div
+                    className="p-2.5 rounded-lg border space-y-1.5"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div
+                      className="text-[11px] font-semibold"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      Duplicate contacts found ({previewWithDupes.duplicateCount})
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDuplicateStrategy("skip")}
+                        className="h-8 px-2.5 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            duplicateStrategy === "skip"
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                          borderColor:
+                            duplicateStrategy === "skip"
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                          color:
+                            duplicateStrategy === "skip"
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
+                        Skip duplicates
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDuplicateStrategy("merge")}
+                        className="h-8 px-2.5 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor:
+                            duplicateStrategy === "merge"
+                              ? "var(--accent-soft)"
+                              : "var(--bg-surface)",
+                          borderColor:
+                            duplicateStrategy === "merge"
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                          color:
+                            duplicateStrategy === "merge"
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
+                        Merge missing fields
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {parsedPreview.length > 0 ? (
-                  <div className="max-h-32 overflow-y-auto space-y-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-                    {parsedPreview.slice(0, 12).map((c, idx) => (
-                      <div key={idx} className="flex items-center justify-between gap-2 truncate">
+                  <div
+                    className="max-h-32 overflow-y-auto space-y-1 text-xs"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {previewWithDupes.rows.slice(0, 12).map(({ candidate, dup }, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 truncate"
+                      >
                         <span className="font-medium truncate">
                           {getContactDisplayName({
-                            firstName: c.firstName || "",
-                            lastName: c.lastName || "",
-                            nickname: c.nickname,
-                            company: c.company,
+                            firstName: candidate.firstName || "",
+                            lastName: candidate.lastName || "",
+                            nickname: candidate.nickname,
+                            company: candidate.company,
                           })}
                         </span>
-                        <span className="text-[11px] font-mono truncate" style={{ color: "var(--text-muted)" }}>
-                          {c.emails?.[0]?.value || c.phones?.[0]?.value || c.company || ""}
+                        <span
+                          className="text-[11px] font-mono truncate shrink-0"
+                          style={{
+                            color: dup ? "var(--warning)" : "var(--text-muted)",
+                          }}
+                        >
+                          {dup
+                            ? `Matches ${getContactDisplayName(dup.match)}`
+                            : candidate.emails?.[0]?.value ||
+                              candidate.phones?.[0]?.value ||
+                              candidate.company ||
+                              "New"}
                         </span>
                       </div>
                     ))}
                     {parsedPreview.length > 12 && (
-                      <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      <div
+                        className="text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
                         +{parsedPreview.length - 12} more...
                       </div>
                     )}
@@ -304,7 +435,7 @@ export const ContactImportExportModal: React.FC<
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-3.5 rounded-xl text-xs font-medium hover:bg-[var(--bg-surface-subtle)]"
+            className="h-9 px-3.5 rounded-xl text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
           >
             Close
@@ -319,7 +450,8 @@ export const ContactImportExportModal: React.FC<
               color: "var(--accent-fg)",
             }}
           >
-            Import {parsedPreview.length > 0 ? parsedPreview.length : ""} Contacts
+            Import {parsedPreview.length > 0 ? parsedPreview.length : ""}{" "}
+            Contacts
           </button>
         </div>
       </div>

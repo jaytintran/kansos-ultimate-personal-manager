@@ -1,7 +1,9 @@
 import {
   aiVaultDb,
   computeSha256Hex,
+  CONTACT_PHOTO_WIRE_PREFIX,
   contactBodiesDb,
+  contactPhotoDb,
   extractNoteImageId,
   isLocalNoteImageUri,
   listItemBodiesDb,
@@ -524,16 +526,30 @@ async function prepareR2WorkspaceSnapshot(
   let aiChatBodies: AiChatBodyRecord[] = [];
 
   if (syncNoteBodies) {
-    const [noteBodies, listBodies, contactBodies, allImages] = await Promise.all([
-      noteBodiesDb.getAllBodies(),
-      listItemBodiesDb.getAllBodies(),
-      contactBodiesDb.getAllBodies(),
-      noteImageDb.listAllImages(),
-    ]);
+    const [noteBodies, listBodies, contactBodies, allImages, allContactPhotos] =
+      await Promise.all([
+        noteBodiesDb.getAllBodies(),
+        listItemBodiesDb.getAllBodies(),
+        contactBodiesDb.getAllBodies(),
+        noteImageDb.listAllImages(),
+        contactPhotoDb.listAllRecords(),
+      ]);
     for (const r of noteBodies) existingNoteBodiesMap.set(r.noteId, r);
     for (const r of listBodies) existingListBodiesMap.set(r.itemId, r);
     for (const r of contactBodies) existingContactBodiesMap.set(r.contactId, r);
     for (const img of allImages) existingImagesMap.set(img.id, img);
+    for (const photo of allContactPhotos) {
+      const wireId = `${CONTACT_PHOTO_WIRE_PREFIX}${photo.contactId}`;
+      existingImagesMap.set(wireId, {
+        id: wireId,
+        dataUrl: photo.dataUrl,
+        mimeType: photo.dataUrl.startsWith("data:image/webp")
+          ? "image/webp"
+          : "image/jpeg",
+        byteLength: photo.dataUrl.length,
+        createdAt: photo.updatedAt || Date.now(),
+      });
+    }
   }
 
   if (syncAiChats) {
@@ -688,8 +704,17 @@ async function prepareR2WorkspaceSnapshot(
           getJson: () => JSON.stringify(rec),
         });
       }
+      if (syncNoteBodies) {
+        const photoWireId = `${CONTACT_PHOTO_WIRE_PREFIX}${contact.id}`;
+        if (existingImagesMap.has(photoWireId)) {
+          referencedImageIds.add(photoWireId);
+        }
+      }
       return {
         ...contact,
+        hasLocalPhoto:
+          contact.hasLocalPhoto ||
+          existingImagesMap.has(`${CONTACT_PHOTO_WIRE_PREFIX}${contact.id}`),
         bioHtml: "",
         bodyExternalized: true,
         bioPreview: contact.bioPreview ?? derived.bioPreview,
@@ -697,10 +722,17 @@ async function prepareR2WorkspaceSnapshot(
       };
     }
 
-    if (syncNoteBodies && inlineBio) {
-      collectImagesFromHtml(inlineBio);
+    if (syncNoteBodies) {
+      if (inlineBio) collectImagesFromHtml(inlineBio);
+      const photoWireId = `${CONTACT_PHOTO_WIRE_PREFIX}${contact.id}`;
+      if (existingImagesMap.has(photoWireId)) {
+        referencedImageIds.add(photoWireId);
+      }
     }
-    return contact;
+    const photoWireId = `${CONTACT_PHOTO_WIRE_PREFIX}${contact.id}`;
+    return existingImagesMap.has(photoWireId) && !contact.hasLocalPhoto
+      ? { ...contact, hasLocalPhoto: true }
+      : contact;
   });
 
   if (syncNoteBodies) {
@@ -1406,11 +1438,12 @@ export async function pullWorkspaceFromR2(
   const localAiMap = new Map<string, AiChatBodyRecord>();
 
   if (syncNoteBodies) {
-    const [notes, listItems, contacts, images] = await Promise.all([
+    const [notes, listItems, contacts, images, contactPhotos] = await Promise.all([
       noteBodiesDb.getAllBodies(),
       listItemBodiesDb.getAllBodies(),
       contactBodiesDb.getAllBodies(),
       noteImageDb.listAllImages(),
+      contactPhotoDb.listAllRecords(),
     ]);
     for (const r of notes) localNoteMap.set(r.noteId, canonicalNoteBody(r));
     for (const r of listItems)
@@ -1418,6 +1451,21 @@ export async function pullWorkspaceFromR2(
     for (const r of contacts)
       localContactMap.set(r.contactId, canonicalContactBody(r));
     for (const img of images) localImageMap.set(img.id, canonicalNoteImage(img));
+    for (const photo of contactPhotos) {
+      const wireId = `${CONTACT_PHOTO_WIRE_PREFIX}${photo.contactId}`;
+      localImageMap.set(
+        wireId,
+        canonicalNoteImage({
+          id: wireId,
+          dataUrl: photo.dataUrl,
+          mimeType: photo.dataUrl.startsWith("data:image/webp")
+            ? "image/webp"
+            : "image/jpeg",
+          byteLength: photo.dataUrl.length,
+          createdAt: photo.updatedAt || 0,
+        }),
+      );
+    }
   }
   if (syncAiChats) {
     const ais = await aiVaultDb.getAllBodies();
@@ -2277,7 +2325,11 @@ export function mergeR2WorkspaceForPullThenPush(
       contactBodies: pullPreview.contactBodies.filter(
         (b) => !newerLocalContactIds.has(b.contactId),
       ),
-      noteImages: pullPreview.noteImages,
+      noteImages: pullPreview.noteImages.filter((img) => {
+        if (!img.id.startsWith(CONTACT_PHOTO_WIRE_PREFIX)) return true;
+        const cid = img.id.slice(CONTACT_PHOTO_WIRE_PREFIX.length);
+        return !newerLocalContactIds.has(cid);
+      }),
       aiBodies: pullPreview.aiBodies.filter(
         (b) => !newerLocalAiChatIds.has(b.chatId),
       ),

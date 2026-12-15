@@ -5,6 +5,7 @@ import type {
   ContactClosenessTier,
   ContactLabeledValue,
   ContactRecord,
+  ContactSocialPlatform,
 } from "../types/contacts";
 import { getTodayKey, pad2, parseLocalDateKey } from "../utils/date";
 
@@ -48,7 +49,28 @@ export const CHECKIN_CHANNEL_META: Record<
   other: { label: "Other" },
 };
 
-export type ContactFreshnessStatus = "fresh" | "due-soon" | "overdue" | "never";
+export const CONTACT_SOCIAL_PLATFORM_META: Record<
+  ContactSocialPlatform,
+  { label: string; placeholder: string }
+> = {
+  website: { label: "Website", placeholder: "https://example.com" },
+  instagram: { label: "Instagram", placeholder: "@username" },
+  x: { label: "X / Twitter", placeholder: "@username" },
+  linkedin: { label: "LinkedIn", placeholder: "username or profile URL" },
+  telegram: { label: "Telegram", placeholder: "@username or +1..." },
+  whatsapp: { label: "WhatsApp", placeholder: "+15551234567" },
+  discord: { label: "Discord", placeholder: "username" },
+  github: { label: "GitHub", placeholder: "username" },
+  youtube: { label: "YouTube", placeholder: "@channel" },
+  other: { label: "Other", placeholder: "@handle or link" },
+};
+
+export type ContactFreshnessStatus =
+  | "fresh"
+  | "due-soon"
+  | "overdue"
+  | "never"
+  | "paused";
 
 export interface ContactFreshnessInfo {
   status: ContactFreshnessStatus;
@@ -59,12 +81,44 @@ export interface ContactFreshnessInfo {
   dotColor: string;
 }
 
+export function getEffectiveContactCadenceDays(
+  contact: Pick<ContactRecord, "closeness" | "customCadenceDays">,
+): number {
+  if (
+    typeof contact.customCadenceDays === "number" &&
+    Number.isFinite(contact.customCadenceDays) &&
+    contact.customCadenceDays > 0
+  ) {
+    return Math.round(contact.customCadenceDays);
+  }
+  return CLOSENESS_TIER_META[contact.closeness].cadenceDays;
+}
+
 export function getContactFreshness(
-  contact: Pick<ContactRecord, "lastContactedAt" | "closeness">,
+  contact: Pick<
+    ContactRecord,
+    "lastContactedAt" | "closeness" | "customCadenceDays" | "cadencePaused"
+  >,
   todayKey = getTodayKey(),
 ): ContactFreshnessInfo {
-  const cadenceDays = CLOSENESS_TIER_META[contact.closeness].cadenceDays;
+  const cadenceDays = getEffectiveContactCadenceDays(contact);
   const daysSince = daysSinceDateKey(contact.lastContactedAt, todayKey);
+
+  if (contact.cadencePaused) {
+    return {
+      status: "paused",
+      daysSince,
+      cadenceDays,
+      label:
+        daysSince === null
+          ? "Reminders paused"
+          : daysSince <= 0
+            ? "Paused · Today"
+            : `Paused · ${daysSince}d ago`,
+      shortLabel: "Paused",
+      dotColor: "var(--text-muted)",
+    };
+  }
 
   if (daysSince === null) {
     return {
@@ -155,8 +209,284 @@ export function buildTelHref(phone: string): string {
   return `tel:${cleaned || phone.trim()}`;
 }
 
+export function buildSmsHref(phone: string): string {
+  const cleaned = phone.trim().replace(/[^\d+]/g, "");
+  return `sms:${cleaned || phone.trim()}`;
+}
+
+export function buildWhatsAppHref(phoneOrHandle: string): string | null {
+  const trimmed = phoneOrHandle.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\/(wa\.me|api\.whatsapp\.com)\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length < 7) return null;
+  return `https://wa.me/${digits}`;
+}
+
+export function buildTelegramHref(handleOrPhone: string): string | null {
+  const trimmed = handleOrPhone.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^\+?\d[\d\s()-]{6,}$/.test(trimmed)) {
+    const digits = trimmed.replace(/\D/g, "");
+    return digits ? `https://t.me/+${digits}` : null;
+  }
+  const handle = trimmed.replace(/^@+/, "").replace(/\s+/g, "");
+  return handle ? `https://t.me/${encodeURIComponent(handle)}` : null;
+}
+
+export function inferSocialPlatform(
+  item: Pick<ContactLabeledValue, "platform" | "label" | "value">,
+): ContactSocialPlatform {
+  if (item.platform) return item.platform;
+  const label = (item.label || "").trim().toLowerCase();
+  const val = (item.value || "").trim().toLowerCase();
+  if (label.includes("insta") || val.includes("instagram.com")) return "instagram";
+  if (
+    label === "x" ||
+    label.includes("twitter") ||
+    val.includes("x.com/") ||
+    val.includes("twitter.com/")
+  ) {
+    return "x";
+  }
+  if (label.includes("linkedin") || val.includes("linkedin.com")) return "linkedin";
+  if (label.includes("telegram") || val.includes("t.me/")) return "telegram";
+  if (label.includes("whatsapp") || val.includes("wa.me/")) return "whatsapp";
+  if (label.includes("discord") || val.includes("discord.gg")) return "discord";
+  if (label.includes("github") || val.includes("github.com")) return "github";
+  if (label.includes("youtube") || val.includes("youtube.com") || val.includes("youtu.be")) {
+    return "youtube";
+  }
+  if (label.includes("web") || label.includes("site") || /^https?:\/\//.test(val)) {
+    return "website";
+  }
+  return "other";
+}
+
+export function buildSocialPlatformHref(
+  item: Pick<ContactLabeledValue, "platform" | "label" | "value">,
+): string | null {
+  const raw = item.value.trim();
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+
+  const platform = inferSocialPlatform(item);
+  const handle = raw.replace(/^@+/, "").trim();
+  if (!handle) return null;
+
+  switch (platform) {
+    case "instagram":
+      return `https://instagram.com/${encodeURIComponent(handle)}`;
+    case "x":
+      return `https://x.com/${encodeURIComponent(handle)}`;
+    case "linkedin":
+      return handle.includes("/")
+        ? `https://linkedin.com/${handle.replace(/^\/+/, "")}`
+        : `https://linkedin.com/in/${encodeURIComponent(handle)}`;
+    case "telegram":
+      return buildTelegramHref(raw);
+    case "whatsapp":
+      return buildWhatsAppHref(raw);
+    case "github":
+      return `https://github.com/${encodeURIComponent(handle)}`;
+    case "youtube":
+      return raw.startsWith("@")
+        ? `https://youtube.com/${raw}`
+        : `https://youtube.com/@${encodeURIComponent(handle)}`;
+    case "website":
+      return /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(raw) ? `https://${raw}` : null;
+    default:
+      return /^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(raw) ? `https://${raw}` : null;
+  }
+}
+
+export interface ContactMessagingTarget {
+  id: string;
+  channel: "sms" | "whatsapp" | "telegram";
+  label: string;
+  display: string;
+  href: string;
+}
+
+export function getContactMessagingTargets(
+  contact: Pick<ContactRecord, "phones" | "socialHandles">,
+): ContactMessagingTarget[] {
+  const targets: ContactMessagingTarget[] = [];
+  const primaryPhone = getPrimaryLabeledValue(contact.phones);
+
+  if (primaryPhone) {
+    targets.push({
+      id: `sms-${primaryPhone.id}`,
+      channel: "sms",
+      label: "SMS",
+      display: primaryPhone.value,
+      href: buildSmsHref(primaryPhone.value),
+    });
+  }
+
+  const explicitWa = contact.socialHandles.find(
+    (s) => s.value.trim() && inferSocialPlatform(s) === "whatsapp",
+  );
+  const waHref = explicitWa
+    ? buildWhatsAppHref(explicitWa.value)
+    : primaryPhone
+      ? buildWhatsAppHref(primaryPhone.value)
+      : null;
+  if (waHref) {
+    targets.push({
+      id: `wa-${explicitWa?.id || primaryPhone?.id || "wa"}`,
+      channel: "whatsapp",
+      label: "WhatsApp",
+      display: explicitWa?.value || primaryPhone?.value || "WhatsApp",
+      href: waHref,
+    });
+  }
+
+  const explicitTg = contact.socialHandles.find(
+    (s) => s.value.trim() && inferSocialPlatform(s) === "telegram",
+  );
+  if (explicitTg) {
+    const tgHref = buildTelegramHref(explicitTg.value);
+    if (tgHref) {
+      targets.push({
+        id: `tg-${explicitTg.id}`,
+        channel: "telegram",
+        label: "Telegram",
+        display: explicitTg.value,
+        href: tgHref,
+      });
+    }
+  }
+
+  return targets;
+}
+
 export function buildMailtoHref(email: string): string {
   return `mailto:${email.trim()}`;
+}
+
+export function inferInverseRelation(relation: string): string {
+  const clean = relation.trim();
+  if (!clean) return "Connected";
+  const lower = clean.toLowerCase();
+  const asymmetricMap: Record<string, string> = {
+    parent: "Child",
+    mother: "Child",
+    mom: "Child",
+    father: "Child",
+    dad: "Child",
+    child: "Parent",
+    son: "Parent",
+    daughter: "Parent",
+    mentor: "Mentee",
+    mentee: "Mentor",
+    manager: "Direct Report",
+    boss: "Direct Report",
+    supervisor: "Direct Report",
+    "direct report": "Manager",
+    teacher: "Student",
+    professor: "Student",
+    coach: "Client",
+    student: "Teacher",
+    doctor: "Patient",
+    patient: "Doctor",
+    client: "Advisor",
+    advisor: "Client",
+    "introduced by": "Introduced",
+    introduced: "Introduced by",
+    founder: "Company",
+    grandparent: "Grandchild",
+    grandchild: "Grandparent",
+  };
+  if (asymmetricMap[lower]) return asymmetricMap[lower];
+  if (lower === "brother" || lower === "sister") return "Sibling";
+  if (lower === "husband" || lower === "wife") return "Spouse";
+  return clean;
+}
+
+export const COMMON_TIME_ZONES: { value: string; label: string }[] = [
+  { value: "America/Los_Angeles", label: "Pacific (Los Angeles)" },
+  { value: "America/Denver", label: "Mountain (Denver)" },
+  { value: "America/Chicago", label: "Central (Chicago)" },
+  { value: "America/New_York", label: "Eastern (New York)" },
+  { value: "America/Toronto", label: "Toronto" },
+  { value: "America/Sao_Paulo", label: "São Paulo" },
+  { value: "Europe/London", label: "London (GMT/BST)" },
+  { value: "Europe/Paris", label: "Paris (CET)" },
+  { value: "Europe/Berlin", label: "Berlin (CET)" },
+  { value: "Europe/Zurich", label: "Zurich" },
+  { value: "Asia/Dubai", label: "Dubai (GST)" },
+  { value: "Asia/Kolkata", label: "India (IST)" },
+  { value: "Asia/Bangkok", label: "Bangkok (ICT)" },
+  { value: "Asia/Ho_Chi_Minh", label: "Ho Chi Minh City (ICT)" },
+  { value: "Asia/Singapore", label: "Singapore (SGT)" },
+  { value: "Asia/Tokyo", label: "Tokyo (JST)" },
+  { value: "Asia/Seoul", label: "Seoul (KST)" },
+  { value: "Australia/Sydney", label: "Sydney (AEST)" },
+  { value: "Pacific/Auckland", label: "Auckland (NZST)" },
+];
+
+export function formatLiveLocalTime(
+  timeZone?: string | null,
+  now = new Date(),
+): { timeText: string; zoneAbbr: string } | null {
+  const tz = (timeZone || "").trim();
+  if (!tz) return null;
+  try {
+    const timeText = new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(now);
+    const parts = new Intl.DateTimeFormat(undefined, {
+      timeZone: tz,
+      timeZoneName: "short",
+    }).formatToParts(now);
+    const zoneAbbr =
+      parts.find((p) => p.type === "timeZoneName")?.value || tz.split("/").pop() || "";
+    return { timeText, zoneAbbr };
+  } catch {
+    return null;
+  }
+}
+
+export const MONTH_OPTIONS: { value: number; label: string }[] = [
+  { value: 1, label: "January" },
+  { value: 2, label: "February" },
+  { value: 3, label: "March" },
+  { value: 4, label: "April" },
+  { value: 5, label: "May" },
+  { value: 6, label: "June" },
+  { value: 7, label: "July" },
+  { value: 8, label: "August" },
+  { value: 9, label: "September" },
+  { value: 10, label: "October" },
+  { value: 11, label: "November" },
+  { value: 12, label: "December" },
+];
+
+export function getDaysInMonth(month: number, year?: number | null): number {
+  const refYear = year && year > 0 ? year : 2024;
+  return new Date(refYear, month, 0).getDate();
+}
+
+export function composeMonthDay(
+  month: number | null,
+  day: number | null,
+  year?: number | null,
+): string | null {
+  if (!month || !day) return null;
+  const maxDay = getDaysInMonth(month, year);
+  const clampedDay = Math.max(1, Math.min(day, maxDay));
+  if (year && year >= 1900 && year <= 2200) {
+    return `${year}-${pad2(month)}-${pad2(clampedDay)}`;
+  }
+  return `--${pad2(month)}-${pad2(clampedDay)}`;
 }
 
 export function getContactDisplayName(
@@ -860,3 +1190,226 @@ export function exportContactsToCsv(
   }
   return lines.join("\n");
 }
+
+// ============================================================================
+// Duplicate Detection & Smart Field Merge (vCard / CSV Import)
+// ============================================================================
+
+function normalizePhoneMatchKey(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length < 7) return "";
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
+function normalizeEmailMatchKey(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+function normalizeNameMatchKey(firstName?: string, lastName?: string): string {
+  const combined = `${firstName || ""} ${lastName || ""}`
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  return combined === "unnamed contact" ? "" : combined;
+}
+
+export interface DuplicateContactMatch {
+  match: ContactRecord;
+  reason: "email" | "phone" | "name";
+}
+
+export function findDuplicateContact(
+  candidate: Partial<ContactRecord>,
+  existing: ContactRecord[],
+): DuplicateContactMatch | null {
+  const candEmails = new Set(
+    (candidate.emails ?? [])
+      .map((e) => normalizeEmailMatchKey(e.value))
+      .filter(Boolean),
+  );
+  const candPhones = new Set(
+    (candidate.phones ?? [])
+      .map((p) => normalizePhoneMatchKey(p.value))
+      .filter(Boolean),
+  );
+  const candName = normalizeNameMatchKey(
+    candidate.firstName,
+    candidate.lastName,
+  );
+
+  for (const ex of existing) {
+    for (const e of ex.emails) {
+      const k = normalizeEmailMatchKey(e.value);
+      if (k && candEmails.has(k)) {
+        return { match: ex, reason: "email" };
+      }
+    }
+  }
+
+  for (const ex of existing) {
+    for (const p of ex.phones) {
+      const k = normalizePhoneMatchKey(p.value);
+      if (k && candPhones.has(k)) {
+        return { match: ex, reason: "phone" };
+      }
+    }
+  }
+
+  if (candName) {
+    for (const ex of existing) {
+      const exName = normalizeNameMatchKey(ex.firstName, ex.lastName);
+      if (exName && exName === candName) {
+        return { match: ex, reason: "name" };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function mergeContactMissingFields(
+  existing: ContactRecord,
+  incoming: Partial<ContactRecord>,
+): Partial<ContactRecord> | null {
+  const patch: Partial<ContactRecord> = {};
+  let changed = false;
+
+  if (!existing.firstName?.trim() && incoming.firstName?.trim()) {
+    patch.firstName = incoming.firstName.trim();
+    changed = true;
+  }
+  if (!existing.lastName?.trim() && incoming.lastName?.trim()) {
+    patch.lastName = incoming.lastName.trim();
+    changed = true;
+  }
+  if (!existing.nickname?.trim() && incoming.nickname?.trim()) {
+    patch.nickname = incoming.nickname.trim();
+    changed = true;
+  }
+  if (!existing.company?.trim() && incoming.company?.trim()) {
+    patch.company = incoming.company.trim();
+    changed = true;
+  }
+  if (!existing.jobTitle?.trim() && incoming.jobTitle?.trim()) {
+    patch.jobTitle = incoming.jobTitle.trim();
+    changed = true;
+  }
+  if (!existing.birthday && incoming.birthday) {
+    patch.birthday = incoming.birthday;
+    changed = true;
+  }
+  if (!existing.anniversary && incoming.anniversary) {
+    patch.anniversary = incoming.anniversary;
+    changed = true;
+  }
+  if (!existing.timeZone?.trim() && incoming.timeZone?.trim()) {
+    patch.timeZone = incoming.timeZone.trim();
+    changed = true;
+  }
+  if (!existing.lastContactedAt && incoming.lastContactedAt) {
+    patch.lastContactedAt = incoming.lastContactedAt;
+    changed = true;
+  }
+
+  // Append unique phones
+  const existingPhoneKeys = new Set(
+    existing.phones.map((p) => normalizePhoneMatchKey(p.value) || p.value.trim()),
+  );
+  const newPhones = (incoming.phones ?? []).filter((p) => {
+    const key = normalizePhoneMatchKey(p.value) || p.value.trim();
+    if (!key || existingPhoneKeys.has(key)) return false;
+    existingPhoneKeys.add(key);
+    return true;
+  });
+  if (newPhones.length > 0) {
+    patch.phones = [
+      ...existing.phones,
+      ...newPhones.map((p) => ({
+        ...p,
+        isPrimary: existing.phones.length === 0 ? p.isPrimary : false,
+      })),
+    ];
+    changed = true;
+  }
+
+  // Append unique emails
+  const existingEmailKeys = new Set(
+    existing.emails.map((e) => normalizeEmailMatchKey(e.value)),
+  );
+  const newEmails = (incoming.emails ?? []).filter((e) => {
+    const key = normalizeEmailMatchKey(e.value);
+    if (!key || existingEmailKeys.has(key)) return false;
+    existingEmailKeys.add(key);
+    return true;
+  });
+  if (newEmails.length > 0) {
+    patch.emails = [
+      ...existing.emails,
+      ...newEmails.map((e) => ({
+        ...e,
+        isPrimary: existing.emails.length === 0 ? e.isPrimary : false,
+      })),
+    ];
+    changed = true;
+  }
+
+  // Append unique social handles
+  const existingSocialKeys = new Set(
+    existing.socialHandles.map(
+      (s) => `${(s.platform || inferSocialPlatform(s))}:${s.value.trim().toLowerCase()}`,
+    ),
+  );
+  const newSocials = (incoming.socialHandles ?? []).filter((s) => {
+    const platform = s.platform || inferSocialPlatform(s);
+    const key = `${platform}:${s.value.trim().toLowerCase()}`;
+    if (!s.value.trim() || existingSocialKeys.has(key)) return false;
+    existingSocialKeys.add(key);
+    return true;
+  });
+  if (newSocials.length > 0) {
+    patch.socialHandles = [...existing.socialHandles, ...newSocials];
+    changed = true;
+  }
+
+  // Append unique addresses
+  const existingAddrKeys = new Set(
+    existing.addresses.map((a) => formatContactAddressOneLine(a).toLowerCase()),
+  );
+  const newAddresses = (incoming.addresses ?? []).filter((a) => {
+    const key = formatContactAddressOneLine(a).toLowerCase();
+    if (!key || existingAddrKeys.has(key)) return false;
+    existingAddrKeys.add(key);
+    return true;
+  });
+  if (newAddresses.length > 0) {
+    patch.addresses = [
+      ...existing.addresses,
+      ...newAddresses.map((a) => ({
+        ...a,
+        isPrimary: existing.addresses.length === 0 ? a.isPrimary : false,
+      })),
+    ];
+    changed = true;
+  }
+
+  // Merge tags
+  const mergedTags = Array.from(
+    new Set([
+      ...existing.tags,
+      ...(incoming.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+    ]),
+  );
+  if (mergedTags.length > existing.tags.length) {
+    patch.tags = mergedTags;
+    changed = true;
+  }
+
+  // Fill empty bio
+  if (!existing.bioPreview?.trim() && incoming.bioHtml?.trim()) {
+    patch.bioHtml = incoming.bioHtml;
+    changed = true;
+  }
+
+  return changed ? patch : null;
+}
+

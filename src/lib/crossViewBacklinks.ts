@@ -438,3 +438,263 @@ export function computeCrossViewBacklinks(params: {
 
   return results;
 }
+
+function findContactMentionSnippet(
+  rawHtml: string,
+  contactId: string,
+  matchTerms: string[],
+  fallbackPreview = "",
+): string | null {
+  const refs = rawHtml ? extractWikiLinks(rawHtml) : [];
+  const wikiHit = refs.find(
+    (ref) =>
+      ref.targetId === contactId ||
+      matchTerms.some((term) => ref.title.trim().toLowerCase() === term),
+  );
+  if (wikiHit) {
+    return buildBacklinkSnippet(
+      rawHtml,
+      wikiHit.title,
+      fallbackPreview,
+    );
+  }
+
+  const plain = rawHtml ? stripHtmlToText(rawHtml) : fallbackPreview;
+  if (!plain) return null;
+  const lower = plain.toLowerCase();
+  for (const term of matchTerms) {
+    if (term.length < 4) continue;
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").exec(
+      lower,
+    );
+    if (m) {
+      const idx = m.index + (m[1]?.length ?? 0);
+      const start = Math.max(0, idx - 44);
+      const end = Math.min(plain.length, idx + term.length + 68);
+      return `${start > 0 ? "…" : ""}${plain.slice(start, end).trim()}${
+        end < plain.length ? "…" : ""
+      }`;
+    }
+  }
+  return null;
+}
+
+export function computeContactCrossViewBacklinks(params: {
+  contact: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    nickname?: string;
+  };
+  workspace: KansoWorkspace;
+  entryBodyMap?: Map<string, NoteBodyRecord>;
+  listItemBodyMap?: Map<string, ListItemBodyRecord>;
+  contactBodyMap?: Map<string, ContactBodyRecord>;
+}): CrossViewBacklink[] {
+  const { contact, workspace, entryBodyMap, listItemBodyMap, contactBodyMap } =
+    params;
+
+  const fullName = `${contact.firstName || ""} ${contact.lastName || ""}`
+    .trim()
+    .toLowerCase();
+  const nickname = (contact.nickname || "").trim().toLowerCase();
+  const matchTerms = Array.from(
+    new Set([fullName, nickname].filter((t) => t.length >= 2)),
+  );
+  if (matchTerms.length === 0) return [];
+
+  const results: CrossViewBacklink[] = [];
+  const seenKeys = new Set<string>();
+  const pushUnique = (item: CrossViewBacklink) => {
+    const key = `${item.sourceKind}:${item.sourceId}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    results.push(item);
+  };
+
+  // 1. Entries (Notes, Tasks, Events, Logs, Timeblocks, Achievements)
+  for (const entry of workspace.entries) {
+    const rawBody =
+      entryBodyMap?.get(entry.id)?.content ?? entry.content ?? "";
+    const titleLower = (entry.title || "").trim().toLowerCase();
+    const titleMatch = matchTerms.some(
+      (term) => term.length >= 4 && titleLower.includes(term),
+    );
+    const snippet =
+      findContactMentionSnippet(
+        rawBody,
+        contact.id,
+        matchTerms,
+        entry.contentPreview || "",
+      ) ??
+      (titleMatch
+        ? stripHtmlToText(rawBody || entry.contentPreview || "").slice(0, 140)
+        : null);
+
+    if (snippet === null) continue;
+
+    let sourceKind: CrossViewSourceKind = "log";
+    let sourceKindLabel =
+      entry.type === "note"
+        ? "Note"
+        : entry.type === "timeblock"
+          ? "Timeblock"
+          : "Log";
+    let viewId: ViewId = entry.type === "note" ? "notes" : "timeline";
+
+    if (entry.isAchievement) {
+      sourceKind = "achievement";
+      sourceKindLabel = "Achievement";
+      viewId = "achievements";
+    } else if (entry.type === "event") {
+      sourceKind = "event";
+      sourceKindLabel = "Event";
+      viewId = "events";
+    } else if (entry.type === "task") {
+      sourceKind = "task";
+      sourceKindLabel = "Task";
+      viewId = entry.focusBucket ? "focus" : "timeline";
+    }
+
+    pushUnique({
+      id: `entry:${entry.id}`,
+      sourceKind,
+      sourceKindLabel,
+      sourceId: entry.id,
+      title: entry.title || `Untitled ${sourceKindLabel}`,
+      subtitle: entry.scheduledAt
+        ? entry.scheduledAt.slice(0, 10)
+        : undefined,
+      snippet,
+      viewId,
+      entryType: entry.type,
+    });
+  }
+
+  // 2. List Items
+  const listTitleById = new Map(
+    workspace.lists.map((l) => [l.id, l.title || "List"]),
+  );
+  for (const item of workspace.listItems) {
+    const rawBody =
+      listItemBodyMap?.get(item.id)?.content ?? item.content ?? "";
+    const titleMatch = matchTerms.some(
+      (t) => t.length >= 4 && (item.title || "").toLowerCase().includes(t),
+    );
+    const snippet =
+      findContactMentionSnippet(
+        rawBody,
+        contact.id,
+        matchTerms,
+        item.contentPreview || "",
+      ) ?? (titleMatch ? stripHtmlToText(rawBody || item.contentPreview || "").slice(0, 140) : null);
+    if (snippet === null) continue;
+    pushUnique({
+      id: `list_item:${item.id}`,
+      sourceKind: "list_item",
+      sourceKindLabel: "List Item",
+      sourceId: item.id,
+      title: item.title || "Untitled Item",
+      subtitle: listTitleById.get(item.listId) || "Lists",
+      snippet,
+      viewId: "lists",
+      listId: item.listId,
+    });
+  }
+
+  // 3. Other Contacts (Bios)
+  for (const other of workspace.contacts ?? []) {
+    if (other.id === contact.id) continue;
+    const rawBio =
+      contactBodyMap?.get(other.id)?.bioHtml ?? other.bioHtml ?? "";
+    const snippet = findContactMentionSnippet(
+      rawBio,
+      contact.id,
+      matchTerms,
+      other.bioPreview || "",
+    );
+    if (snippet === null) continue;
+    const otherName =
+      `${other.firstName || ""} ${other.lastName || ""}`.trim() ||
+      other.nickname ||
+      "Unnamed Contact";
+    pushUnique({
+      id: `contact:${other.id}`,
+      sourceKind: "contact",
+      sourceKindLabel: "Contact",
+      sourceId: other.id,
+      title: otherName,
+      subtitle: other.company || other.jobTitle || undefined,
+      snippet,
+      viewId: "contacts",
+    });
+  }
+
+  // 4. Library Books & Highlights
+  const bookById = new Map(workspace.books.map((b) => [b.id, b]));
+  for (const book of workspace.books) {
+    const snippet =
+      findContactMentionSnippet(book.readingNotes || "", contact.id, matchTerms) ??
+      findContactMentionSnippet(book.description || "", contact.id, matchTerms);
+    if (snippet === null) continue;
+    pushUnique({
+      id: `book:${book.id}`,
+      sourceKind: "book",
+      sourceKindLabel: "Book",
+      sourceId: book.id,
+      title: book.title || "Untitled Book",
+      subtitle: book.author || undefined,
+      snippet,
+      viewId: "library",
+      bookId: book.id,
+      unitIndex: book.currentLocation?.unitIndex ?? 0,
+    });
+  }
+
+  for (const highlight of workspace.bookHighlights ?? []) {
+    const snippet = findContactMentionSnippet(
+      highlight.note || "",
+      contact.id,
+      matchTerms,
+    );
+    if (snippet === null) continue;
+    const book = bookById.get(highlight.bookId);
+    pushUnique({
+      id: `highlight:${highlight.id}`,
+      sourceKind: "highlight",
+      sourceKindLabel: "Highlight",
+      sourceId: highlight.id,
+      title: book?.title || "Book Highlight",
+      subtitle: highlight.selectedText
+        ? `“${highlight.selectedText.slice(0, 50)}”`
+        : undefined,
+      snippet,
+      viewId: "library",
+      bookId: highlight.bookId,
+      unitIndex: highlight.unitIndex,
+    });
+  }
+
+  // 5. Finance Transactions
+  for (const tx of workspace.financeTransactions ?? []) {
+    const snippet = findContactMentionSnippet(
+      tx.note || "",
+      contact.id,
+      matchTerms,
+    );
+    if (snippet === null) continue;
+    pushUnique({
+      id: `finance:${tx.id}`,
+      sourceKind: "finance",
+      sourceKindLabel: "Finance",
+      sourceId: tx.id,
+      title: tx.merchant?.trim() || `${tx.type} · ${tx.amount} ${tx.currency}`,
+      subtitle: `${tx.dateKey} · ${tx.amount} ${tx.currency}`,
+      snippet,
+      viewId: "finance",
+    });
+  }
+
+  return results;
+}

@@ -12,6 +12,18 @@ export type ContactCheckInChannel =
   | "video"
   | "other";
 
+export type ContactSocialPlatform =
+  | "website"
+  | "instagram"
+  | "x"
+  | "linkedin"
+  | "telegram"
+  | "whatsapp"
+  | "discord"
+  | "github"
+  | "youtube"
+  | "other";
+
 export interface ContactCheckInLog {
   id: string;
   date: string; // YYYY-MM-DD
@@ -25,6 +37,7 @@ export interface ContactLabeledValue {
   label: string;
   value: string;
   isPrimary?: boolean;
+  platform?: ContactSocialPlatform;
 }
 
 export interface ContactAddress {
@@ -49,6 +62,7 @@ export interface ContactRelationshipLink {
   targetContactId?: string;
   targetName: string;
   relation: string;
+  inverseRelation?: string;
 }
 
 export interface ContactCircle {
@@ -69,6 +83,10 @@ export interface ContactRecord {
   jobTitle?: string;
   circleIds: string[];
   closeness: ContactClosenessTier;
+  customCadenceDays?: number | null;
+  cadencePaused?: boolean;
+  archived?: boolean;
+  timeZone?: string;
   tags: string[];
   favorite?: boolean;
   phones: ContactLabeledValue[];
@@ -98,4 +116,3 @@ export interface ContactBodyRecord {
   searchText: string;
   updatedAt: string;
 }
-

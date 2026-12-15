@@ -1296,6 +1296,8 @@ function notifyContactPhotoChanged(contactId?: string): void {
   }
 }
 
+export const CONTACT_PHOTO_WIRE_PREFIX = "contact-photo:";
+
 export const contactPhotoDb = {
   async savePhoto(contactId: string, dataUrl: string): Promise<void> {
     if (typeof indexedDB === "undefined") return;
@@ -1376,8 +1378,78 @@ export const contactPhotoDb = {
     }
   },
 
+  async listAllRecords(): Promise<StoredContactPhoto[]> {
+    if (typeof indexedDB === "undefined") return [];
+    try {
+      const db = await getDb();
+      return await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(CONTACT_PHOTOS_STORE, "readonly");
+          const req = tx.objectStore(CONTACT_PHOTOS_STORE).getAll();
+          req.onsuccess = () =>
+            resolve(
+              ((req.result as StoredContactPhoto[] | undefined) ?? []).filter(
+                (r) => Boolean(r?.contactId && r?.dataUrl),
+              ),
+            );
+          req.onerror = () => resolve([]);
+        } catch {
+          resolve([]);
+        }
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  async saveManyPhotos(records: StoredContactPhoto[]): Promise<void> {
+    if (typeof indexedDB === "undefined" || records.length === 0) return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CONTACT_PHOTOS_STORE, "readwrite");
+      const store = tx.objectStore(CONTACT_PHOTOS_STORE);
+      for (const rec of records) {
+        if (rec?.contactId && rec?.dataUrl) {
+          store.put({
+            contactId: rec.contactId,
+            dataUrl: rec.dataUrl,
+            updatedAt: rec.updatedAt || Date.now(),
+          });
+        }
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to save contact photos"));
+    });
+    notifyContactPhotoChanged();
+  },
+
+  async replaceAllPhotos(records: StoredContactPhoto[]): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const db = await getDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CONTACT_PHOTOS_STORE, "readwrite");
+      const store = tx.objectStore(CONTACT_PHOTOS_STORE);
+      store.clear();
+      for (const rec of records) {
+        if (rec?.contactId && rec?.dataUrl) {
+          store.put({
+            contactId: rec.contactId,
+            dataUrl: rec.dataUrl,
+            updatedAt: rec.updatedAt || Date.now(),
+          });
+        }
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error || new Error("Failed to replace contact photos"));
+    });
+    notifyContactPhotoChanged();
+  },
+
   async prunePhotos(validContactIds: Set<string>): Promise<void> {
     if (typeof indexedDB === "undefined") return;
+    let deletedAny = false;
     try {
       const db = await getDb();
       await new Promise<void>((resolve) => {
@@ -1389,6 +1461,7 @@ export const contactPhotoDb = {
             for (const key of keysReq.result || []) {
               if (!validContactIds.has(String(key))) {
                 store.delete(key);
+                deletedAny = true;
               }
             }
           };
@@ -1398,6 +1471,7 @@ export const contactPhotoDb = {
           resolve();
         }
       });
+      if (deletedAny) notifyContactPhotoChanged();
     } catch {
       // Ignore
     }

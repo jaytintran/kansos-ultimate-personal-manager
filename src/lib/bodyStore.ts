@@ -18,13 +18,16 @@ import {
   AI_VAULT_BODY_CHANGE_EVENT,
   aiVaultDb,
   CONTACT_BODY_CHANGE_EVENT,
+  CONTACT_PHOTO_WIRE_PREFIX,
   contactBodiesDb,
+  contactPhotoDb,
   LIST_ITEM_BODY_CHANGE_EVENT,
   listItemBodiesDb,
   NOTE_BODY_CHANGE_EVENT,
   NOTE_IMAGE_URI_PREFIX,
   noteBodiesDb,
   noteImageDb,
+  type StoredContactPhoto,
   type StoredNoteImage,
 } from "./db";
 
@@ -736,14 +739,52 @@ export async function applyPulledNoteImages(
   mode: "replace" | "merge" = "replace",
   pruneValidIds?: string[],
 ): Promise<void> {
+  const regularImages: StoredNoteImage[] = [];
+  const contactPhotos: StoredContactPhoto[] = [];
+
+  for (const img of images) {
+    if (!img?.id || !img?.dataUrl) continue;
+    if (img.id.startsWith(CONTACT_PHOTO_WIRE_PREFIX)) {
+      const contactId = img.id.slice(CONTACT_PHOTO_WIRE_PREFIX.length);
+      if (contactId) {
+        contactPhotos.push({
+          contactId,
+          dataUrl: img.dataUrl,
+          updatedAt: img.createdAt || Date.now(),
+        });
+      }
+    } else {
+      regularImages.push(img);
+    }
+  }
+
   if (mode === "replace") {
-    await noteImageDb.replaceAllImages(images);
+    await Promise.all([
+      noteImageDb.replaceAllImages(regularImages),
+      contactPhotoDb.replaceAllPhotos(contactPhotos),
+    ]);
   } else {
-    if (images.length > 0) {
-      await noteImageDb.saveManyImages(images);
+    if (regularImages.length > 0) {
+      await noteImageDb.saveManyImages(regularImages);
+    }
+    if (contactPhotos.length > 0) {
+      await contactPhotoDb.saveManyPhotos(contactPhotos);
     }
     if (pruneValidIds !== undefined) {
-      await noteImageDb.pruneImages(new Set(pruneValidIds));
+      const regularValidIds = new Set<string>();
+      const contactValidIds = new Set<string>();
+      for (const id of pruneValidIds) {
+        if (id.startsWith(CONTACT_PHOTO_WIRE_PREFIX)) {
+          const cid = id.slice(CONTACT_PHOTO_WIRE_PREFIX.length);
+          if (cid) contactValidIds.add(cid);
+        } else {
+          regularValidIds.add(id);
+        }
+      }
+      await Promise.all([
+        noteImageDb.pruneImages(regularValidIds),
+        contactPhotoDb.prunePhotos(contactValidIds),
+      ]);
     }
   }
 }
