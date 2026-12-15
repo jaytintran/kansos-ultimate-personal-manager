@@ -1047,8 +1047,16 @@ export interface EvidenceCardFieldVisibility {
   notesPreview: boolean;
 }
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastMessage {
   id: string;
   text: string;
-  tone?: "neutral" | "success" | "error";
+  title?: string;
+  tone?: "neutral" | "success" | "error" | "warning";
+  kind?: "default" | "offline" | "sync-error";
+  action?: ToastAction;
 }

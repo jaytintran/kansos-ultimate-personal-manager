@@ -36,12 +36,14 @@ import {
   Upload,
   Users,
   Wallet,
+  WifiOff,
   X,
   Zap,
 } from "lucide-react";
 import { useBookSync } from "../context/BookSyncContext";
 import { useGistSyncStatus, useWorkspace } from "../context/WorkspaceContext";
 import { DEFAULT_AUDIO_STATE } from "../data/seedData";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
 import { exportAudioBackupZip } from "../lib/audioBackup";
 import { findOrphanedMissingAudioIds } from "../lib/audioFileLoader";
@@ -294,6 +296,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     syncBusy: bookSyncBusy,
     clearSyncError: clearBookSyncError,
   } = useBookSync();
+  const isOnline = useOnlineStatus();
   const [timelineLocalPrefs, updateTimelineLocalPrefs] =
     useTimelineLocalPrefs();
 
@@ -2186,6 +2189,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         setR2SyncError(null);
                         void quickPushR2();
                       }}
+                      title={!isOnline ? "Offline — internet connection required to push workspace" : undefined}
                       className="h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       style={{
                         backgroundColor: "var(--accent)",
@@ -2196,6 +2200,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                       <span>
                         {effectiveBusy === "push" ? "Pushing..." : "Push Now"}
                       </span>
+                      {!isOnline && effectiveBusy !== "push" && (
+                        <WifiOff className="w-3 h-3 shrink-0 opacity-90" aria-label="Offline" />
+                      )}
                     </button>
 
                     <button
@@ -2209,6 +2216,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         setR2SyncError(null);
                         void quickPullR2();
                       }}
+                      title={!isOnline ? "Offline — internet connection required to pull workspace" : undefined}
                       className="h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       style={{
                         backgroundColor: "var(--bg-surface)",
@@ -2222,6 +2230,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                           ? "Pulling..."
                           : "Instant Pull"}
                       </span>
+                      {!isOnline && effectiveBusy !== "pull" && (
+                        <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+                      )}
                     </button>
 
                     <button
@@ -4000,6 +4011,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                         type="button"
                         disabled={effectiveBusy !== null || compactingShards}
                         onClick={() => void quickPushGist()}
+                        title={!isOnline ? "Offline — internet connection required to push Gist" : undefined}
                         className="h-10 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                         style={{
                           backgroundColor: "var(--accent)",
@@ -4012,12 +4024,16 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                             ? "Pushing..."
                             : "Push Gist Now"}
                         </span>
+                        {!isOnline && effectiveBusy !== "push" && (
+                          <WifiOff className="w-3 h-3 shrink-0 opacity-90" aria-label="Offline" />
+                        )}
                       </button>
 
                       <button
                         type="button"
                         disabled={effectiveBusy !== null || compactingShards}
                         onClick={() => void quickPullGist()}
+                        title={!isOnline ? "Offline — internet connection required to pull Gist" : undefined}
                         className="h-10 px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                         style={{
                           backgroundColor: "var(--bg-surface)",
@@ -4031,6 +4047,9 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                             ? "Pulling..."
                             : "Pull Gist Now"}
                         </span>
+                        {!isOnline && effectiveBusy !== "pull" && (
+                          <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+                        )}
                       </button>
 
                       <button

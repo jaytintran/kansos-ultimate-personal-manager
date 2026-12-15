@@ -27,8 +27,10 @@ import {
   Tag,
   Trash2,
   Tv,
+  WifiOff,
   X,
 } from 'lucide-react';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import type { ChannelPointerDropTarget } from '../../hooks/useVaultChannelDrag';
 import type { VaultPointerDropTarget } from '../../hooks/useVaultStreamDrag';
 import type { StreamChannelMeta, StreamFolder, StreamItem } from '../../types';
@@ -212,31 +214,36 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
   canPullCloudAudio = false,
   onPullAudio,
   onRelinkAudio,
-}) => (
-  <div
-    data-vault-reorder-id={item.id}
-    data-vault-reorder-axis="x"
-    onPointerDown={(e) => onPointerDown(item.id, e)}
-    onContextMenu={
-      onContextMenu
-        ? (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onContextMenu(item.id, e);
-          }
-        : undefined
-    }
-    className={`relative ${cardDensity === 'compact' ? 'w-52' : 'w-64'} shrink-0 rounded-xl border flex flex-col [content-visibility:auto] ${
-      isDraggingAny ? '' : 'transition-colors duration-150'
-    } ${isBeingDragged ? 'opacity-45' : ''} ${
-      isSelected ? 'ring-2 ring-[var(--accent)]' : ''
-    } ${reorderPosition ? 'ring-1 ring-[var(--accent)]/60' : ''}`}
-    style={{
-      containIntrinsicSize: cardDensity === 'compact' ? '208px 230px' : '256px 270px',
-      backgroundColor: 'var(--bg-surface)',
-      borderColor: reorderPosition || isSelected || inGrid ? 'var(--accent)' : 'var(--border-subtle)',
-    }}
-  >
+}) => {
+  const isAudioStream = isAudioStreamItem(item);
+  const isOnline = useOnlineStatus();
+  const isVideoOffline = !isAudioStream && !isOnline;
+
+  return (
+    <div
+      data-vault-reorder-id={item.id}
+      data-vault-reorder-axis="x"
+      onPointerDown={(e) => onPointerDown(item.id, e)}
+      onContextMenu={
+        onContextMenu
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenu(item.id, e);
+            }
+          : undefined
+      }
+      className={`relative ${cardDensity === 'compact' ? 'w-52' : 'w-64'} shrink-0 rounded-xl border flex flex-col [content-visibility:auto] ${
+        isDraggingAny ? '' : 'transition-colors duration-150'
+      } ${isBeingDragged ? 'opacity-45' : isVideoOffline ? 'opacity-80' : ''} ${
+        isSelected ? 'ring-2 ring-[var(--accent)]' : ''
+      } ${reorderPosition ? 'ring-1 ring-[var(--accent)]/60' : ''}`}
+      style={{
+        containIntrinsicSize: cardDensity === 'compact' ? '208px 230px' : '256px 270px',
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: reorderPosition || isSelected || inGrid ? 'var(--accent)' : 'var(--border-subtle)',
+      }}
+    >
     {reorderPosition && (
       <div
         aria-hidden="true"
@@ -282,14 +289,30 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
               draggable={false}
               referrerPolicy="no-referrer"
               onError={() => onBrokenThumb(item.id)}
-              className="w-full h-full object-cover pointer-events-none select-none"
+              className={`w-full h-full object-cover pointer-events-none select-none ${
+                isVideoOffline ? 'opacity-75' : ''
+              }`}
             />
           ) : (
             <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)] pointer-events-none">
-              <MonitorPlay className="w-6 h-6" />
+              {isVideoOffline ? (
+                <WifiOff className="w-5 h-5" />
+              ) : (
+                <MonitorPlay className="w-6 h-6" />
+              )}
             </div>
           )}
         </button>
+
+        {isVideoOffline && (
+          <span
+            title="Offline — reconnect to stream"
+            aria-label="Offline"
+            className="absolute top-2 right-2 w-6 h-6 rounded-md bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center pointer-events-none shadow-sm z-10"
+          >
+            <WifiOff className="w-3.5 h-3.5" />
+          </span>
+        )}
 
         {(bulkMode || isSelected) && (
           <button
@@ -492,7 +515,8 @@ const ChannelCarouselStreamCard = React.memo<ChannelStreamCardProps>(({
       </div>
     </div>
   </div>
-));
+  );
+});
 
 interface ChannelDetailRowProps {
   item: StreamItem;
@@ -916,6 +940,9 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
   onPullAudio,
   onRelinkAudio,
 }) => {
+  const isAudioStream = isAudioStreamItem(item);
+  const isOnline = useOnlineStatus();
+  const isVideoOffline = !isAudioStream && !isOnline;
   const rating = item.rating ?? 0;
 
   return (
@@ -934,7 +961,7 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
       }
       className={`relative rounded-xl border flex flex-col [content-visibility:auto] ${
         isDraggingAny ? '' : 'transition-colors duration-150'
-      } ${isBeingDragged ? 'opacity-45' : ''} ${
+      } ${isBeingDragged ? 'opacity-45' : isVideoOffline ? 'opacity-80' : ''} ${
         isSelected ? 'ring-2 ring-[var(--accent)]' : ''
       } ${reorderPosition ? 'ring-1 ring-[var(--accent)]/60' : ''}`}
       style={{
@@ -992,14 +1019,30 @@ const ChannelSplitMiniCard = React.memo<ChannelDetailRowProps>(({
                 draggable={false}
                 referrerPolicy="no-referrer"
                 onError={() => onBrokenThumb(item.id)}
-                className="w-full h-full object-cover pointer-events-none select-none"
+                className={`w-full h-full object-cover pointer-events-none select-none ${
+                  isVideoOffline ? 'opacity-75' : ''
+                }`}
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)] pointer-events-none">
-                <MonitorPlay className="w-5 h-5" />
+                {isVideoOffline ? (
+                  <WifiOff className="w-4 h-4" />
+                ) : (
+                  <MonitorPlay className="w-5 h-5" />
+                )}
               </div>
             )}
           </button>
+
+          {isVideoOffline && (
+            <span
+              title="Offline — reconnect to stream"
+              aria-label="Offline"
+              className="absolute top-1.5 right-1.5 w-5 h-5 rounded bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center pointer-events-none shadow-sm z-10"
+            >
+              <WifiOff className="w-3 h-3" />
+            </span>
+          )}
 
           {(bulkMode || isSelected) && (
             <button

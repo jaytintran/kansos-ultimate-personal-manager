@@ -19,6 +19,7 @@ import {
   Search,
   SlidersHorizontal,
   Upload,
+  WifiOff,
   X,
 } from "lucide-react";
 import React, {
@@ -29,6 +30,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { AudioAndroidFolderManagerModal } from "../components/audio/AudioAndroidFolderManagerModal";
 import { AudioAndroidImportChoiceModal } from "../components/audio/AudioAndroidImportChoiceModal";
 import { AudioBulkActionBar } from "../components/audio/AudioBulkActionBar";
@@ -201,6 +203,7 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
       pullAudio,
       downloadAudioTrack,
     } = useAudioSync();
+    const isOnline = useOnlineStatus();
 
     const canDownloadCloudAudio = isAudioSyncConfigured && !isAudioGistDisabled;
 
@@ -2404,11 +2407,13 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                     title={
                       isAudioGistDisabled
                         ? "Audio R2 Push is disabled while GitHub Gist Sync is active"
-                        : isAudioSyncConfigured
-                          ? "Push Audio tracks, covers & playlists to Cloudflare R2"
-                          : "Configure Cloudflare R2 Sync in Settings → Sync"
+                        : !isOnline
+                          ? "Offline — internet connection required to push audio"
+                          : isAudioSyncConfigured
+                            ? "Push Audio tracks, covers & playlists to Cloudflare R2"
+                            : "Configure Cloudflare R2 Sync in Settings → Sync"
                     }
-                    aria-label="Push Audio to R2"
+                    aria-label={isOnline ? "Push Audio to R2" : "Push Audio to R2 (Offline)"}
                     className={`inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-medium rounded-md border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                       canDownloadCloudAudio
                         ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
@@ -2421,6 +2426,9 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                       <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                     )}
                     <span className="hidden xl:inline">Push</span>
+                    {!isOnline && audioSyncBusy !== "push" && (
+                      <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+                    )}
                   </button>
 
                   <button
@@ -2430,11 +2438,13 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                     title={
                       isAudioGistDisabled
                         ? "Audio R2 Pull is disabled while GitHub Gist Sync is active"
-                        : isAudioSyncConfigured
-                          ? "Pull missing Audio tracks & metadata from Cloudflare R2"
-                          : "Configure Cloudflare R2 Sync in Settings → Sync"
+                        : !isOnline
+                          ? "Offline — internet connection required to pull audio"
+                          : isAudioSyncConfigured
+                            ? "Pull missing Audio tracks & metadata from Cloudflare R2"
+                            : "Configure Cloudflare R2 Sync in Settings → Sync"
                     }
-                    aria-label="Pull Audio from R2"
+                    aria-label={isOnline ? "Pull Audio from R2" : "Pull Audio from R2 (Offline)"}
                     className={`inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-medium rounded-md border transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                       canDownloadCloudAudio
                         ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
@@ -2447,6 +2457,9 @@ export const AudioView = React.forwardRef<AudioControllerHandle, AudioViewProps>
                       <CloudDownload className="w-3.5 h-3.5 shrink-0" />
                     )}
                     <span className="hidden xl:inline">Pull</span>
+                    {!isOnline && audioSyncBusy !== "pull" && (
+                      <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+                    )}
                   </button>
                 </div>
 

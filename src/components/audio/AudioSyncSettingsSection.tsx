@@ -9,9 +9,11 @@ import {
   Headphones,
   Loader2,
   RefreshCw,
+  WifiOff,
 } from "lucide-react";
 import React, { useMemo, useState } from "react";
 import { useAudioSync } from "../../context/AudioSyncContext";
+import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import {
   resolveAudioWorkerConfig,
   testR2AudioSyncConnection,
@@ -42,6 +44,7 @@ export const AudioSyncSettingsSection: React.FC<
     pullAudio,
     clearSyncError,
   } = useAudioSync();
+  const isOnline = useOnlineStatus();
 
   const [showToken, setShowToken] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -456,9 +459,11 @@ export const AudioSyncSettingsSection: React.FC<
           title={
             isGistDisabled
               ? gistTooltip
-              : isConfigured
-                ? "Push Audio tracks, covers, folders & playlists to Cloudflare R2"
-                : "Configure Cloudflare R2 Worker first"
+              : !isOnline
+                ? "Offline — internet connection required to push audio"
+                : isConfigured
+                  ? "Push Audio tracks, covers, folders & playlists to Cloudflare R2"
+                  : "Configure Cloudflare R2 Worker first"
           }
           className="h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           style={{
@@ -472,6 +477,9 @@ export const AudioSyncSettingsSection: React.FC<
             <CloudUpload className="w-3.5 h-3.5" />
           )}
           <span>{syncBusy === "push" ? "Pushing Audio…" : "Push Audio"}</span>
+          {!isOnline && syncBusy !== "push" && (
+            <WifiOff className="w-3 h-3 shrink-0 opacity-90" aria-label="Offline" />
+          )}
         </button>
 
         <button
@@ -481,9 +489,11 @@ export const AudioSyncSettingsSection: React.FC<
           title={
             isGistDisabled
               ? gistTooltip
-              : isConfigured
-                ? "Pull Audio tracks, covers, folders & playlists from Cloudflare R2"
-                : "Configure Cloudflare R2 Worker first"
+              : !isOnline
+                ? "Offline — internet connection required to pull audio"
+                : isConfigured
+                  ? "Pull Audio tracks, covers, folders & playlists from Cloudflare R2"
+                  : "Configure Cloudflare R2 Worker first"
           }
           className="h-9 px-4 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
           style={{
@@ -498,6 +508,9 @@ export const AudioSyncSettingsSection: React.FC<
             <CloudDownload className="w-3.5 h-3.5" />
           )}
           <span>{syncBusy === "pull" ? "Pulling Audio…" : "Pull Audio"}</span>
+          {!isOnline && syncBusy !== "pull" && (
+            <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+          )}
         </button>
       </div>
 

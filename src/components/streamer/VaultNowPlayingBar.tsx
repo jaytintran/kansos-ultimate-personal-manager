@@ -19,8 +19,11 @@ import {
   VideoOff,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
 } from 'lucide-react';
+import { useWorkspace } from '../../context/WorkspaceContext';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { resolveAudioPlaybackUrl } from '../../lib/audioFileLoader';
 import { StackSlot, StreamItem } from '../../types';
 import type { AudioTrackRecord } from '../../types/audio';
@@ -130,6 +133,16 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
   const fallbackThumbUrl =
     stream.thumbnailUrl || `https://i.ytimg.com/vi/${stream.videoId}/hqdefault.jpg`;
 
+  const isOnline = useOnlineStatus();
+  const { pushToast } = useWorkspace();
+  const isVideoOffline = !isAudioStream && !isOnline;
+  const [needsOfflineReload, setNeedsOfflineReload] = useState<boolean>(
+    () => !isAudioStream && !isOnline,
+  );
+  const [iframeReloadNonce, setIframeReloadNonce] = useState(0);
+  const showOfflinePoster = !isAudioStream && (!isOnline || needsOfflineReload);
+  const displayPlaying = showOfflinePoster ? false : isPlaying;
+
   const [thumbFailed, setThumbFailed] = useState(false);
   const [loopMenuOpen, setLoopMenuOpen] = useState(false);
   const [loopDraft, setLoopDraft] = useState(String(slot.loopCount));
@@ -145,6 +158,22 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
   }, [stream.videoId, stream.thumbnailUrl]);
 
   useEffect(() => {
+    if (isAudioStream) {
+      setNeedsOfflineReload(false);
+      return;
+    }
+    if (!isOnline) {
+      setNeedsOfflineReload(true);
+    }
+  }, [isAudioStream, isOnline]);
+
+  useEffect(() => {
+    if (isOnline) {
+      setThumbFailed(false);
+    }
+  }, [isOnline]);
+
+  useEffect(() => {
     setLoopDraft(String(slot.loopCount));
   }, [slot.loopCount]);
 
@@ -153,7 +182,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
     key: string;
     embedUrl: string;
   } | null>(null);
-  const mountKey = `${slot.slotId}:${stream.videoId}`;
+  const mountKey = `${slot.slotId}:${stream.videoId}:${iframeReloadNonce}`;
   if (!mountConfigRef.current || mountConfigRef.current.key !== mountKey) {
     const startSec =
       typeof stream.resumeSeconds === 'number' && stream.resumeSeconds > 0
@@ -165,7 +194,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
       typeof window !== 'undefined' ? window.innerWidth < 1024 : false;
     const baseUrl = buildYouTubeEmbedUrl(stream.videoId, false, startSec, {
       capMobileQuality: isMobileViewport,
-      autoplay: autoPlayOnMount,
+      autoplay: autoPlayOnMount || iframeReloadNonce > 0,
     });
     mountConfigRef.current = { key: mountKey, embedUrl: baseUrl };
   }
@@ -228,11 +257,13 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
 
   return (
     <article
-      className="w-[248px] sm:w-[268px] shrink-0 rounded-xl border overflow-hidden flex flex-col"
+      className={`w-[248px] sm:w-[268px] shrink-0 rounded-xl border overflow-hidden flex flex-col transition-opacity duration-150 ${
+        isVideoOffline ? 'opacity-80' : ''
+      }`}
       style={{
         order: orderIndex,
         backgroundColor: 'var(--bg-elevated)',
-        borderColor: isPlaying ? 'var(--accent)' : 'var(--border-subtle)',
+        borderColor: displayPlaying ? 'var(--accent)' : 'var(--border-subtle)',
       }}
     >
       {/* Compact Header Row: Static Thumbnail + Title/Channel + Remove (X) */}
@@ -376,6 +407,41 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
               </div>
             )}
           </>
+        ) : showOfflinePoster ? (
+          <div className="relative w-full h-full bg-neutral-950 overflow-hidden select-none">
+            {!thumbFailed && fallbackThumbUrl ? (
+              <img
+                src={fallbackThumbUrl}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                onError={() => setThumbFailed(true)}
+                className={`w-full h-full object-cover ${
+                  isVideoOffline ? 'opacity-70' : 'opacity-90'
+                }`}
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center bg-neutral-900 text-white/40">
+                <WifiOff className="w-5 h-5" />
+              </div>
+            )}
+            <div
+              className={`absolute inset-0 ${
+                isVideoOffline
+                  ? 'bg-gradient-to-t from-black/75 via-black/30 to-black/35'
+                  : 'bg-gradient-to-t from-black/45 via-transparent to-black/20'
+              }`}
+            />
+            {isVideoOffline && (
+              <span
+                title="Offline — reconnect to stream"
+                aria-label="Offline"
+                className="pointer-events-none absolute top-1.5 right-1.5 z-20 inline-flex items-center justify-center w-6 h-6 rounded-md bg-black/75 border border-white/15 text-amber-300 shadow-sm"
+              >
+                <WifiOff className="w-3.5 h-3.5" />
+              </span>
+            )}
+          </div>
         ) : (
           <>
             {!thumbFailed && fallbackThumbUrl && (
@@ -389,6 +455,7 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
               />
             )}
             <iframe
+              key={`${slot.slotId}-${iframeReloadNonce}`}
               ref={(el) => {
                 localIframeRef.current = el;
                 iframeRef(el);
@@ -414,17 +481,38 @@ const CompactVaultPlayerCard: React.FC<CompactVaultPlayerCardProps> = ({
       >
         <button
           type="button"
-          onClick={onTogglePlayPause}
+          onClick={() => {
+            if (!isAudioStream && !isOnline) {
+              if (isPlaying) {
+                onTogglePlayPause();
+              }
+              pushToast(
+                "You're offline — reconnect to Wi-Fi or mobile data to play this stream.",
+                'warning',
+                { title: 'Stream offline', kind: 'offline' },
+              );
+              return;
+            }
+            if (!isAudioStream && needsOfflineReload) {
+              setNeedsOfflineReload(false);
+              setIframeReloadNonce((n) => n + 1);
+              if (!isPlaying) {
+                onTogglePlayPause();
+              }
+              return;
+            }
+            onTogglePlayPause();
+          }}
           className="h-7 w-7 rounded-md border inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
           style={{
-            backgroundColor: isPlaying ? 'var(--accent-soft)' : 'var(--bg-surface)',
-            borderColor: isPlaying ? 'var(--accent)' : 'var(--border-subtle)',
-            color: isPlaying ? 'var(--accent)' : 'var(--text-primary)',
+            backgroundColor: displayPlaying ? 'var(--accent-soft)' : 'var(--bg-surface)',
+            borderColor: displayPlaying ? 'var(--accent)' : 'var(--border-subtle)',
+            color: displayPlaying ? 'var(--accent)' : 'var(--text-primary)',
           }}
-          title={isPlaying ? 'Pause' : 'Play'}
-          aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+          title={displayPlaying ? 'Pause' : 'Play'}
+          aria-label={displayPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
         >
-          {isPlaying ? (
+          {displayPlaying ? (
             <Pause className="w-3.5 h-3.5 fill-current" />
           ) : (
             <Play className="w-3.5 h-3.5 fill-current" />
@@ -1196,7 +1284,12 @@ export const VaultNowPlayingBar: React.FC<VaultNowPlayingBarProps> = ({
     }
 
     const iframe = iframeRefs.current[slot.slotId] || null;
-    if (!iframe) return;
+    if (!iframe) {
+      autoPlayCapturedRef.current.set(slot.slotId, true);
+      setAllPaused(false);
+      setPlayerStates((prev) => ({ ...prev, [slot.slotId]: 1 }));
+      return;
+    }
     const st = playerStates[slot.slotId];
     const playing = st === 1 || st === 3;
     if (playing) {

@@ -19,8 +19,11 @@ import {
   RotateCcw,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
 } from 'lucide-react';
+import { useWorkspace } from '../../context/WorkspaceContext';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { StackSlot, StreamItem, StreamViewMode } from '../../types';
 import type { AudioTrackRecord } from '../../types/audio';
 import { isAudioStreamItem } from '../../utils/streamerAudio';
@@ -203,6 +206,16 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     }
   }, [isTable, isDesktopGridViewport]);
 
+  const isOnline = useOnlineStatus();
+  const { pushToast } = useWorkspace();
+  const isVideoOffline = !isAudioStream && !isOnline;
+  const [needsOfflineReload, setNeedsOfflineReload] = useState<boolean>(
+    () => !isAudioStream && !isOnline,
+  );
+  const [iframeReloadNonce, setIframeReloadNonce] = useState(0);
+  const showOfflinePoster = !isAudioStream && (!isOnline || needsOfflineReload);
+  const displayPlaying = showOfflinePoster ? false : isPlaying;
+
   const watchUrl = getYouTubeWatchUrl(stream);
   const fallbackThumbUrl =
     stream.thumbnailUrl ||
@@ -212,6 +225,22 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
   useEffect(() => {
     setThumbFailed(false);
   }, [stream.videoId, stream.thumbnailUrl]);
+
+  useEffect(() => {
+    if (isAudioStream) {
+      setNeedsOfflineReload(false);
+      return;
+    }
+    if (!isOnline) {
+      setNeedsOfflineReload(true);
+    }
+  }, [isAudioStream, isOnline]);
+
+  useEffect(() => {
+    if (isOnline) {
+      setThumbFailed(false);
+    }
+  }, [isOnline]);
 
   // Capture initial start/resume offset once per slot/video mount so auto-saving resumeSeconds
   // during playback never mutates the iframe URL or reloads playback.
@@ -242,7 +271,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     key: '',
     url: '',
   });
-  const embedKey = `${slot.slotId}:${stream.videoId}:${cleanPlayer ? 1 : 0}`;
+  const embedKey = `${slot.slotId}:${stream.videoId}:${cleanPlayer ? 1 : 0}:${iframeReloadNonce}`;
   if (mountEmbedRef.current.key !== embedKey) {
     mountEmbedRef.current = {
       key: embedKey,
@@ -557,6 +586,29 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
     pointerType: string;
   } | null>(null);
 
+  const triggerCardPlayPause = () => {
+    if (!isAudioStream && !isOnline) {
+      if (isPlaying) {
+        onTogglePlayPause();
+      }
+      pushToast(
+        "You're offline — reconnect to Wi-Fi or mobile data to play this stream.",
+        'warning',
+        { title: 'Stream offline', kind: 'offline' },
+      );
+      return;
+    }
+    if (!isAudioStream && needsOfflineReload) {
+      setNeedsOfflineReload(false);
+      setIframeReloadNonce((n) => n + 1);
+      if (!isPlaying) {
+        onTogglePlayPause();
+      }
+      return;
+    }
+    onTogglePlayPause();
+  };
+
   const handlePlayButtonPointerDown = (e: React.PointerEvent<HTMLElement>) => {
     playButtonPointerStartRef.current = {
       x: e.clientX,
@@ -573,7 +625,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
       const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
       if (moved > 8) return;
     }
-    onTogglePlayPause();
+    triggerCardPlayPause();
   };
 
   // Seekable progress bar hover + pointer scrub state (supports pan-y vertical scrolling on touch)
@@ -1542,7 +1594,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
               isFirstRow ? 'rounded-t-[11px] md:rounded-t-none' : ''
             } ${isLastRow ? 'rounded-b-[11px]' : ''} hover:bg-[var(--bg-surface-hover)]/40`
           : 'rounded-xl border'
-      } ${isDragging ? 'opacity-45 scale-[0.98]' : ''} ${
+      } ${isDragging ? 'opacity-45 scale-[0.98]' : isVideoOffline ? 'opacity-80' : ''} ${
         dropPosition
           ? 'ring-1 ring-[var(--accent)]/60 ring-offset-1 ring-offset-[var(--bg-canvas)] z-10'
           : ''
@@ -1714,9 +1766,72 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     )}
                   </div>
                 </>
+              ) : showOfflinePoster ? (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 z-[5] bg-neutral-950 select-none overflow-hidden"
+                >
+                  {!thumbFailed && fallbackThumbUrl ? (
+                    <img
+                      src={fallbackThumbUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      onError={() => setThumbFailed(true)}
+                      className={`w-full h-full object-cover ${
+                        isVideoOffline ? 'opacity-70' : 'opacity-90'
+                      }`}
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-neutral-900 text-white/40">
+                      <WifiOff
+                        className={
+                          (isTable && !isTableExpanded) || isMobileMixer || isAudioMode
+                            ? 'w-3.5 h-3.5'
+                            : 'w-6 h-6'
+                        }
+                      />
+                    </div>
+                  )}
+                  <div
+                    className={`absolute inset-0 ${
+                      isVideoOffline
+                        ? 'bg-gradient-to-t from-black/75 via-black/30 to-black/35'
+                        : 'bg-gradient-to-t from-black/55 via-transparent to-black/25'
+                    }`}
+                  />
+                  {isAudioMode && !isVideoOffline && (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <span className="w-8 h-8 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center shadow-sm">
+                        <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                  )}
+                  {isVideoOffline && (
+                    <span
+                      title="Offline — reconnect to stream"
+                      aria-label="Offline"
+                      className={`pointer-events-none absolute z-20 inline-flex items-center justify-center rounded-md bg-black/75 border border-white/15 text-amber-300 shadow-sm ${
+                        (isTable && !isTableExpanded) || isMobileMixer || isAudioMode
+                          ? 'top-1 right-1 w-5 h-5'
+                          : isTable && isTableExpanded
+                            ? 'bottom-2 right-2 w-6 h-6'
+                            : 'top-2 right-2 w-6 h-6'
+                      }`}
+                    >
+                      <WifiOff
+                        className={
+                          (isTable && !isTableExpanded) || isMobileMixer || isAudioMode
+                            ? 'w-2.5 h-2.5'
+                            : 'w-3.5 h-3.5'
+                        }
+                      />
+                    </span>
+                  )}
+                </div>
               ) : (
                 <>
                   <iframe
+                    key={`${slot.slotId}-${iframeReloadNonce}`}
                     ref={iframeRef}
                     onLoad={(e) => onIframeLoad(e.currentTarget)}
                     src={mountEmbedRef.current.url}
@@ -1755,7 +1870,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       {isAudioMode ? (
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                           <span className="w-8 h-8 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center shadow-sm">
-                            {isPlaying ? (
+                            {displayPlaying ? (
                               <Pause className="w-3.5 h-3.5 fill-current" />
                             ) : (
                               <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
@@ -1765,7 +1880,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       ) : (isTable && !isTableExpanded) || isMobileMixer ? (
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                           {!isDesktopGridViewport ? (
-                            isPlaying ? (
+                            displayPlaying ? (
                               <Pause className="w-4 h-4 text-white fill-current drop-shadow" />
                             ) : (
                               <Play className="w-4 h-4 text-white fill-current ml-0.5 drop-shadow" />
@@ -1859,20 +1974,20 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   />
                 )
               ) : (
-                /* Clean-player, Low-Power, Native Audio & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
-                (cleanPlayer || lowPowerMode || isAudioStream || isAnyDragging) && !audioMissing && (
+                /* Clean-player, Low-Power, Native Audio, Offline poster & drag shield: desktop mouse toggles play/pause; touchscreens use dedicated buttons */
+                (cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster || isAnyDragging) && !audioMissing && (
                   <div
-                    role={cleanPlayer || lowPowerMode || isAudioStream ? 'button' : undefined}
-                    tabIndex={cleanPlayer || lowPowerMode || isAudioStream ? 0 : undefined}
-                    aria-hidden={cleanPlayer || lowPowerMode || isAudioStream ? undefined : true}
+                    role={cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster ? 'button' : undefined}
+                    tabIndex={cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster ? 0 : undefined}
+                    aria-hidden={cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster ? undefined : true}
                     aria-label={
-                      cleanPlayer || lowPowerMode || isAudioStream
-                        ? isPlaying
+                      cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster
+                        ? displayPlaying
                           ? `Pause ${displayTitle}`
                           : `Play ${displayTitle}`
                         : undefined
                     }
-                    aria-pressed={cleanPlayer || lowPowerMode || isAudioStream ? isPlaying : undefined}
+                    aria-pressed={cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster ? displayPlaying : undefined}
                     onPointerDown={(e) => {
                       lastVideoPointerTypeRef.current = e.pointerType;
                       didDragRef.current = false;
@@ -1881,21 +1996,21 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                       didDragRef.current = false;
                     }}
                     onClick={(e) => {
-                      if ((!cleanPlayer && !lowPowerMode && !isAudioStream) || isAnyDragging || didDragRef.current) return;
+                      if ((!cleanPlayer && !lowPowerMode && !isAudioStream && !showOfflinePoster) || isAnyDragging || didDragRef.current) return;
                       if (lastVideoPointerTypeRef.current !== 'mouse') return;
                       e.stopPropagation();
-                      onTogglePlayPause();
+                      triggerCardPlayPause();
                     }}
                     onKeyDown={(e) => {
-                      if (!cleanPlayer && !lowPowerMode && !isAudioStream) return;
+                      if (!cleanPlayer && !lowPowerMode && !isAudioStream && !showOfflinePoster) return;
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         e.stopPropagation();
-                        onTogglePlayPause();
+                        triggerCardPlayPause();
                       }
                     }}
                     className={`absolute inset-0 z-10 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent)] ${
-                      cleanPlayer || lowPowerMode || isAudioStream
+                      cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster
                         ? isAnyDragging
                           ? 'cursor-grabbing'
                           : 'lg:cursor-pointer'
@@ -1907,7 +2022,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
             </div>
 
             {/* Top-left Play/Pause pill + Mini Clickable Time Badge on the video frame */}
-            {(cleanPlayer || lowPowerMode || isAudioStream) &&
+            {(cleanPlayer || lowPowerMode || isAudioStream || showOfflinePoster) &&
               !audioMissing &&
               !isAnyDragging &&
               (!isTable || isTableExpanded) &&
@@ -1918,15 +2033,15 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   type="button"
                   onPointerDown={handlePlayButtonPointerDown}
                   onClick={handlePlayButtonClick}
-                  title={isPlaying ? 'Pause stream' : 'Play stream'}
-                  aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                  title={displayPlaying ? 'Pause stream' : 'Play stream'}
+                  aria-label={displayPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
                   className={`inline-flex items-center justify-center rounded-full bg-black/75 hover:bg-black/90 text-white border border-white/15 shadow-sm transition-colors cursor-pointer ${
                     isTiles || compactDense
                       ? 'h-6.5 w-6.5'
                       : 'h-7 px-2.5 gap-1.5 text-[11px] font-medium'
                   }`}
                 >
-                  {isPlaying ? (
+                  {displayPlaying ? (
                     <>
                       <Pause className="w-3 h-3 fill-current shrink-0" />
                       {!isTiles && !compactDense && <span>Pause</span>}
@@ -2129,12 +2244,12 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 onClick={handlePlayButtonClick}
                 className="hidden md:flex h-7 w-7 rounded-md items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed md:col-start-3 md:row-start-1 md:justify-self-center"
                 style={{
-                  color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                  color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
-                title={audioMissing ? 'Missing audio file' : isPlaying ? 'Pause stream' : 'Play stream'}
-                aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                title={audioMissing ? 'Missing audio file' : displayPlaying ? 'Pause stream' : 'Play stream'}
+                aria-label={displayPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
               >
-                {isPlaying ? (
+                {displayPlaying ? (
                   <Pause className="w-3.5 h-3.5 fill-current" />
                 ) : (
                   <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
@@ -2340,19 +2455,19 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                 onClick={handlePlayButtonClick}
                 className="h-8 w-8 md:h-7 md:w-7 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
                 style={{
-                  backgroundColor: isPlaying
+                  backgroundColor: displayPlaying
                     ? 'var(--accent-soft)'
                     : 'var(--bg-surface-subtle)',
-                  borderColor: isPlaying
+                  borderColor: displayPlaying
                     ? 'var(--accent)'
                     : 'var(--border-subtle)',
-                  color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                  color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                 }}
-                title={audioMissing ? 'Missing audio file' : isPlaying ? 'Pause stream' : 'Play stream'}
-                aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
-                aria-pressed={isPlaying}
+                title={audioMissing ? 'Missing audio file' : displayPlaying ? 'Pause stream' : 'Play stream'}
+                aria-label={displayPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                aria-pressed={displayPlaying}
               >
-                {isPlaying ? (
+                {displayPlaying ? (
                   <Pause className="w-3.5 h-3.5 fill-current" />
                 ) : (
                   <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
@@ -2579,7 +2694,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   backgroundColor: 'var(--bg-surface)',
                 }}
               >
-                {(cleanPlayer || isAudioStream) && (
+                {(cleanPlayer || isAudioStream || showOfflinePoster) && (
                   <button
                     type="button"
                     disabled={audioMissing}
@@ -2587,12 +2702,12 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     onClick={handlePlayButtonClick}
                     className="h-6.5 w-6.5 -ml-0.5 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
                     style={{
-                      color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                      color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
-                    title={audioMissing ? 'Missing audio file' : isPlaying ? 'Pause stream' : 'Play stream'}
-                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                    title={audioMissing ? 'Missing audio file' : displayPlaying ? 'Pause stream' : 'Play stream'}
+                    aria-label={displayPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
                   >
-                    {isPlaying ? (
+                    {displayPlaying ? (
                       <Pause className="w-3.5 h-3.5 fill-current" />
                     ) : (
                       <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
@@ -2639,19 +2754,19 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     onClick={handlePlayButtonClick}
                     className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                     style={{
-                      backgroundColor: isPlaying
+                      backgroundColor: displayPlaying
                         ? 'var(--accent-soft)'
                         : 'var(--bg-surface-subtle)',
-                      borderColor: isPlaying
+                      borderColor: displayPlaying
                         ? 'var(--accent)'
                         : 'var(--border-subtle)',
-                      color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                      color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
-                    title={isPlaying ? 'Pause stream' : 'Play stream'}
-                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
-                    aria-pressed={isPlaying}
+                    title={displayPlaying ? 'Pause stream' : 'Play stream'}
+                    aria-label={displayPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                    aria-pressed={displayPlaying}
                   >
-                    {isPlaying ? (
+                    {displayPlaying ? (
                       <Pause className="w-3.5 h-3.5 fill-current" />
                     ) : (
                       <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
@@ -2771,7 +2886,7 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                   backgroundColor: 'var(--bg-surface)',
                 }}
               >
-                {(cleanPlayer || isAudioStream) && (
+                {(cleanPlayer || isAudioStream || showOfflinePoster) && (
                   <button
                     type="button"
                     disabled={audioMissing}
@@ -2779,12 +2894,12 @@ export const StreamSlotCard: React.FC<StreamSlotCardProps> = ({
                     onClick={handlePlayButtonClick}
                     className={`${compactDense ? 'h-6.5 w-6.5' : 'h-7 w-7 -ml-1'} rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] disabled:opacity-35 disabled:cursor-not-allowed`}
                     style={{
-                      color: isPlaying ? 'var(--accent)' : 'var(--text-secondary)',
+                      color: displayPlaying ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
-                    title={audioMissing ? 'Missing audio file' : isPlaying ? 'Pause stream' : 'Play stream'}
-                    aria-label={isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
+                    title={audioMissing ? 'Missing audio file' : displayPlaying ? 'Pause stream' : 'Play stream'}
+                    aria-label={displayPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
                   >
-                    {isPlaying ? (
+                    {displayPlaying ? (
                       <Pause className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current`} />
                     ) : (
                       <Play className={`${compactDense ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill-current ml-0.5`} />

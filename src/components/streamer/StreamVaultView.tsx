@@ -41,8 +41,10 @@ import {
   Tv,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
 } from 'lucide-react';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { useVaultChannelDrag } from '../../hooks/useVaultChannelDrag';
 import { useVaultStreamDrag } from '../../hooks/useVaultStreamDrag';
 import { emitDomainJump } from '../../lib/crossViewBacklinks';
@@ -369,6 +371,9 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
   const listens = item.listenCount ?? 0;
   const isDropTarget = reorderPosition !== null;
 
+  const isOnline = useOnlineStatus();
+  const isVideoOffline = !isAudioStream && !isOnline;
+
   return (
     <article
       data-vault-reorder-id={item.id}
@@ -385,7 +390,7 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
       }
       className={`relative rounded-xl border flex flex-col [content-visibility:auto] ${
         isDraggingStreams ? '' : 'transition-colors duration-150'
-      } ${isBeingDragged ? 'opacity-45' : ''} ${
+      } ${isBeingDragged ? 'opacity-45' : isVideoOffline ? 'opacity-80' : ''} ${
         isSelected ? 'ring-2 ring-[var(--accent)]' : ''
       } ${
         isDropTarget
@@ -452,14 +457,20 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               draggable={false}
               referrerPolicy="no-referrer"
               onError={() => onBrokenThumb(item.id)}
-              className="w-full h-full object-cover pointer-events-none select-none"
+              className={`w-full h-full object-cover pointer-events-none select-none ${
+                isVideoOffline ? 'opacity-75' : ''
+              }`}
             />
           ) : (
             <div
               className="w-full h-full flex items-center justify-center pointer-events-none"
               style={{ color: 'var(--text-muted)' }}
             >
-              <MonitorPlay className="w-7 h-7" />
+              {isVideoOffline ? (
+                <WifiOff className="w-6 h-6" />
+              ) : (
+                <MonitorPlay className="w-7 h-7" />
+              )}
             </div>
           )}
           {(bulkMode || isSelected) && (
@@ -491,6 +502,15 @@ const VaultStreamCard = React.memo<VaultStreamRowProps>(({
               }}
             >
               Stacked
+            </span>
+          )}
+          {isVideoOffline && (
+            <span
+              title="Offline — reconnect to stream"
+              aria-label="Offline"
+              className="absolute top-2 right-2 w-6 h-6 rounded-md bg-black/75 border border-white/15 text-amber-300 flex items-center justify-center pointer-events-none shadow-sm z-10"
+            >
+              <WifiOff className="w-3.5 h-3.5" />
             </span>
           )}
           {isAudioStream && !isAudioFileAvailable && (
@@ -870,6 +890,8 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
   onRelinkAudio,
 }) => {
   const isAudioStream = isAudioStreamItem(item);
+  const isOnline = useOnlineStatus();
+  const isVideoOffline = !isAudioStream && !isOnline;
   const rating = item.rating ?? 0;
   const folderCount = item.folderIds?.length ?? 0;
 
@@ -889,7 +911,7 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
       }
       className={`relative px-3 py-2.5 flex items-center gap-2.5 [content-visibility:auto] ${
         isDraggingStreams ? '' : 'transition-colors'
-      } ${isBeingDragged ? 'opacity-45' : ''}`}
+      } ${isBeingDragged ? 'opacity-45' : isVideoOffline ? 'opacity-80' : ''}`}
       style={{
         containIntrinsicSize: 'auto 58px',
         backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
@@ -966,12 +988,27 @@ const VaultMobileCompactRow = React.memo<VaultMobileRowProps>(({
             draggable={false}
             referrerPolicy="no-referrer"
             onError={() => onBrokenThumb(item.id)}
-            className="w-full h-full object-cover pointer-events-none select-none"
+            className={`w-full h-full object-cover pointer-events-none select-none ${
+              isVideoOffline ? 'opacity-75' : ''
+            }`}
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center pointer-events-none">
-            <MonitorPlay className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+            {isVideoOffline ? (
+              <WifiOff className="w-3 h-3" style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <MonitorPlay className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+            )}
           </div>
+        )}
+        {isVideoOffline && (
+          <span
+            title="Offline — reconnect to stream"
+            aria-label="Offline"
+            className="absolute top-0.5 right-0.5 w-4 h-4 rounded bg-black/75 text-amber-300 flex items-center justify-center pointer-events-none"
+          >
+            <WifiOff className="w-2.5 h-2.5" />
+          </span>
         )}
       </button>
 
@@ -1230,6 +1267,8 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
   onRelinkAudio,
 }) => {
   const isAudioStream = isAudioStreamItem(item);
+  const isOnline = useOnlineStatus();
+  const isVideoOffline = !isAudioStream && !isOnline;
   const rating = item.rating ?? 0;
   const listens = item.listenCount ?? 0;
   const rowDropShadow = reorderPosition
@@ -1254,7 +1293,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
       }
       className={`${
         isDraggingStreams ? '' : 'transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]'
-      } ${isBeingDragged ? 'opacity-45' : ''}`}
+      } ${isBeingDragged ? 'opacity-45' : isVideoOffline ? 'opacity-80' : ''}`}
       style={{
         borderColor: 'var(--border-subtle)',
         backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
@@ -1301,7 +1340,7 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
               }
               onOpenEdit(item.id);
             }}
-            className="w-14 h-8 rounded overflow-hidden shrink-0 border select-none"
+            className="relative w-14 h-8 rounded overflow-hidden shrink-0 border select-none"
             style={{
               backgroundColor: 'var(--bg-surface-subtle)',
               borderColor: 'var(--border-subtle)',
@@ -1327,12 +1366,27 @@ const VaultDesktopTableRow = React.memo<VaultDesktopTableRowProps>(({
                 draggable={false}
                 referrerPolicy="no-referrer"
                 onError={() => onBrokenThumb(item.id)}
-                className="w-full h-full object-cover pointer-events-none select-none"
+                className={`w-full h-full object-cover pointer-events-none select-none ${
+                  isVideoOffline ? 'opacity-75' : ''
+                }`}
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center pointer-events-none">
-                <MonitorPlay className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                {isVideoOffline ? (
+                  <WifiOff className="w-3 h-3" style={{ color: 'var(--text-muted)' }} />
+                ) : (
+                  <MonitorPlay className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+                )}
               </div>
+            )}
+            {isVideoOffline && (
+              <span
+                title="Offline — reconnect to stream"
+                aria-label="Offline"
+                className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded bg-black/75 text-amber-300 flex items-center justify-center pointer-events-none"
+              >
+                <WifiOff className="w-2.5 h-2.5" />
+              </span>
             )}
           </button>
           <div className="min-w-0 flex-1">
@@ -1687,6 +1741,12 @@ export const StreamVaultView: React.FC<StreamVaultViewProps> = ({
   const toolbarPopoverRef = useRef<HTMLDivElement | null>(null);
   const [confirmClearStackDesktop, setConfirmClearStackDesktop] = useState(false);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
+  const isOnline = useOnlineStatus();
+  useEffect(() => {
+    if (isOnline) {
+      setBrokenThumbs({});
+    }
+  }, [isOnline]);
   const [inlinePopover, setInlinePopover] = useState<ActiveInlinePopoverState | null>(null);
 
   const handleOpenInlinePopover = useCallback(

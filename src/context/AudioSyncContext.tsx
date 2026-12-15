@@ -33,6 +33,7 @@ import {
   type ResolvedAndroidPullDestination,
 } from "../lib/bookSync";
 import { isAndroidCapacitor } from "../utils/androidSaf";
+import { formatSyncFailure, isDeviceOffline } from "../lib/syncErrors";
 import { useWorkspace } from "./WorkspaceContext";
 
 interface AudioSyncContextValue {
@@ -134,6 +135,13 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const configRef = useRef<AudioSyncConfig>(audioSyncConfig);
   configRef.current = audioSyncConfig;
+  const pullAudioRef = useRef<(manifest?: AudioR2Manifest) => Promise<boolean>>(
+    async () => false,
+  );
+  const pushAudioRef = useRef<() => Promise<boolean>>(async () => false);
+  const downloadAudioTrackRef = useRef<
+    (target: AudioDownloadTargetRef) => Promise<boolean>
+  >(async () => false);
 
   useEffect(() => {
     const onSharedChange = () => setSharedWorkerRevision((v) => v + 1);
@@ -258,7 +266,24 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!isAudioSyncConfigured(cfg)) {
         const msg = "Configure Cloudflare Worker URL and Bearer Token first.";
         setSyncError(msg);
-        pushToast(msg, "error");
+        pushToast(msg, "error", { title: "Audio Sync not configured" });
+        return false;
+      }
+      if (isDeviceOffline()) {
+        const formatted = formatSyncFailure({
+          action: "pull",
+          target: "Audio Library R2",
+          offlinePrecheck: true,
+        });
+        setSyncError(formatted.detail);
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void pullAudioRef.current(prefetchedManifest),
+          },
+        });
         return false;
       }
 
@@ -333,10 +358,20 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           pushToast("Audio pull cancelled", "neutral");
           return false;
         }
-        const message =
-          err instanceof Error ? err.message : "Audio sync pull failed.";
-        setSyncError(message);
-        pushToast(message, "error");
+        const formatted = formatSyncFailure({
+          action: "pull",
+          target: "Audio Library R2",
+          err,
+        });
+        setSyncError(formatted.detail);
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void pullAudioRef.current(prefetchedManifest),
+          },
+        });
         return false;
       } finally {
         abortControllerRef.current = null;
@@ -354,6 +389,7 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       pushToast,
     ],
   );
+  pullAudioRef.current = executePullAudio;
 
   const pushAudio = useCallback(async (): Promise<boolean> => {
     if (syncBusy || pendingPushConflict) return false;
@@ -368,7 +404,24 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!isAudioSyncConfigured(cfg)) {
       const msg = "Configure Cloudflare Worker URL and Bearer Token first.";
       setSyncError(msg);
-      pushToast(msg, "error");
+      pushToast(msg, "error", { title: "Audio Sync not configured" });
+      return false;
+    }
+    if (isDeviceOffline()) {
+      const formatted = formatSyncFailure({
+        action: "push",
+        target: "Audio Library R2",
+        offlinePrecheck: true,
+      });
+      setSyncError(formatted.detail);
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void pushAudioRef.current(),
+        },
+      });
       return false;
     }
 
@@ -515,10 +568,20 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
               pushToast("Audio sync cancelled", "neutral");
               return false;
             }
-            const message =
-              err instanceof Error ? err.message : "Audio Pull & Push failed.";
-            setSyncError(message);
-            pushToast(message, "error");
+            const formatted = formatSyncFailure({
+              action: "sync",
+              target: "Audio Library R2",
+              err,
+            });
+            setSyncError(formatted.detail);
+            pushToast(formatted.detail, formatted.tone, {
+              title: formatted.title,
+              kind: formatted.kind,
+              action: {
+                label: "Retry",
+                onClick: () => void pushAudioRef.current(),
+              },
+            });
             return false;
           } finally {
             abortControllerRef.current = null;
@@ -586,10 +649,20 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         pushToast("Audio push cancelled", "neutral");
         return false;
       }
-      const message =
-        err instanceof Error ? err.message : "Audio sync push failed.";
-      setSyncError(message);
-      pushToast(message, "error");
+      const formatted = formatSyncFailure({
+        action: "push",
+        target: "Audio Library R2",
+        err,
+      });
+      setSyncError(formatted.detail);
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void pushAudioRef.current(),
+        },
+      });
       return false;
     } finally {
       abortControllerRef.current = null;
@@ -608,6 +681,7 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     updateAudioSyncConfig,
     pushToast,
   ]);
+  pushAudioRef.current = pushAudio;
 
   const pullAudio = useCallback(async (): Promise<boolean> => {
     if (syncBusy || pendingPushConflict) return false;
@@ -632,7 +706,24 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         const msg =
           "Configure Cloudflare R2 Sync in Settings to pull audio files.";
         setSyncError(msg);
-        pushToast(msg, "error");
+        pushToast(msg, "error", { title: "Audio Sync not configured" });
+        return false;
+      }
+      if (isDeviceOffline()) {
+        const formatted = formatSyncFailure({
+          action: "download",
+          target: `"${target.title}"`,
+          offlinePrecheck: true,
+        });
+        setSyncError(formatted.detail);
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void downloadAudioTrackRef.current(target),
+          },
+        });
         return false;
       }
 
@@ -675,12 +766,20 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           pushToast(`Cancelled download for "${target.title}"`, "neutral");
           return false;
         }
-        const message =
-          err instanceof Error
-            ? err.message
-            : `Failed to download "${target.title}".`;
-        setSyncError(message);
-        pushToast(message, "error");
+        const formatted = formatSyncFailure({
+          action: "download",
+          target: `"${target.title}"`,
+          err,
+        });
+        setSyncError(formatted.detail);
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void downloadAudioTrackRef.current(target),
+          },
+        });
         return false;
       } finally {
         abortControllerRef.current = null;
@@ -702,6 +801,7 @@ export const AudioSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       pushToast,
     ],
   );
+  downloadAudioTrackRef.current = downloadAudioTrack;
 
   const value = useMemo<AudioSyncContextValue>(
     () => ({

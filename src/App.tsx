@@ -9,14 +9,17 @@ import React, {
   useState,
 } from "react";
 import {
+  AlertCircle,
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   CloudDownload,
   CloudUpload,
   Headphones,
+  Info,
   Loader2,
   MonitorPlay,
   Moon,
@@ -26,6 +29,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCw,
   Settings,
   SkipBack,
   SkipForward,
@@ -33,11 +37,13 @@ import {
   Sun,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
 } from "lucide-react";
 import { DetailSheet } from "./components/DetailSheet";
 import { KansoLogo } from "./components/KansoLogo";
 import { OfflineIndicator } from "./components/OfflineIndicator";
+import { useOnlineStatus } from "./hooks/useOnlineStatus";
 import { PWAInstallButton } from "./components/PWAInstallButton";
 import {
   SettingsModalTab,
@@ -1130,6 +1136,7 @@ const KansoShell: React.FC = () => {
     setSettingsOpen(true);
   };
 
+  const isOnline = useOnlineStatus();
   const hasGistToken = Boolean(gistConfig.token.trim());
   const hasGistId = Boolean(gistConfig.gistId.trim());
   const isGistConfigured = hasGistToken || hasGistId;
@@ -1966,6 +1973,12 @@ const KansoShell: React.FC = () => {
                                 ? "Conflict"
                                 : "Push"}
                       </span>
+                      {!isOnline && !isAutoPushWorking && (
+                        <WifiOff
+                          className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400"
+                          aria-label="Offline"
+                        />
+                      )}
                     </button>
 
                     <button
@@ -2000,15 +2013,17 @@ const KansoShell: React.FC = () => {
                               : "var(--text-primary)",
                       }}
                       title={
-                        isAutoPullConflict
-                          ? `Remote ${syncShortLabel} is newer, but local edits were kept safe — click Pull to overwrite or review in Settings → Sync`
-                          : canPullActiveSync
-                            ? `Pull from ${syncFullLabel}`
-                            : isR2Active
-                              ? "Configure Cloudflare Worker URL & Token in Settings → Sync to pull"
-                              : "Push once or add Gist ID in Settings → Sync to pull"
+                        !isOnline
+                          ? `Offline — click to check ${syncFullLabel} connection`
+                          : isAutoPullConflict
+                            ? `Remote ${syncShortLabel} is newer, but local edits were kept safe — click Pull to overwrite or review in Settings → Sync`
+                            : canPullActiveSync
+                              ? `Pull from ${syncFullLabel}`
+                              : isR2Active
+                                ? "Configure Cloudflare Worker URL & Token in Settings → Sync to pull"
+                                : "Push once or add Gist ID in Settings → Sync to pull"
                       }
-                      aria-label={`Pull from ${syncFullLabel}`}
+                      aria-label={`Pull from ${syncFullLabel}${!isOnline ? " (Offline)" : ""}`}
                     >
                       {isAutoPullWorking ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -2043,6 +2058,12 @@ const KansoShell: React.FC = () => {
                                 ? "Pulled"
                                 : "Pull"}
                       </span>
+                      {!isOnline && !isAutoPullWorking && (
+                        <WifiOff
+                          className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400"
+                          aria-label="Offline"
+                        />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -2174,8 +2195,12 @@ const KansoShell: React.FC = () => {
                           : "var(--accent)",
                       color: "var(--accent-fg)",
                     }}
-                    aria-label={`Push to ${syncFullLabel}`}
-                    title={`Push to ${syncFullLabel}`}
+                    aria-label={`Push to ${syncFullLabel}${!isOnline ? " (Offline)" : ""}`}
+                    title={
+                      !isOnline
+                        ? `Offline — click to check ${syncFullLabel} connection`
+                        : `Push to ${syncFullLabel}`
+                    }
                   >
                     {isAutoPushWorking ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -2197,6 +2222,12 @@ const KansoShell: React.FC = () => {
                         ? `Push ${autoPushStatus.secondsRemaining}s`
                         : "Push"}
                     </span>
+                    {!isOnline && !isAutoPushWorking && (
+                      <WifiOff
+                        className="w-3 h-3 shrink-0 opacity-90"
+                        aria-label="Offline"
+                      />
+                    )}
                   </button>
 
                   <button
@@ -2227,8 +2258,12 @@ const KansoShell: React.FC = () => {
                             ? "var(--accent)"
                             : "var(--text-primary)",
                     }}
-                    aria-label={`Pull from ${syncFullLabel}`}
-                    title={`Pull from ${syncFullLabel}`}
+                    aria-label={`Pull from ${syncFullLabel}${!isOnline ? " (Offline)" : ""}`}
+                    title={
+                      !isOnline
+                        ? `Offline — click to check ${syncFullLabel} connection`
+                        : `Pull from ${syncFullLabel}`
+                    }
                   >
                     {isAutoPullWorking ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -2255,6 +2290,12 @@ const KansoShell: React.FC = () => {
                             ? "Conflict"
                             : "Pull"}
                     </span>
+                    {!isOnline && !isAutoPullWorking && (
+                      <WifiOff
+                        className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400"
+                        aria-label="Offline"
+                      />
+                    )}
                   </button>
                 </>
               ) : (
@@ -3588,6 +3629,12 @@ const KansoShell: React.FC = () => {
                           ? `Push ${autoPushStatus.secondsRemaining}s`
                           : "Push"}
                       </span>
+                      {!isOnline && !isAutoPushWorking && (
+                        <WifiOff
+                          className="w-3 h-3 shrink-0 opacity-90"
+                          aria-label="Offline"
+                        />
+                      )}
                     </button>
 
                     <button
@@ -3646,6 +3693,12 @@ const KansoShell: React.FC = () => {
                                 ? "Pulled"
                                 : "Pull"}
                       </span>
+                      {!isOnline && !isAutoPullWorking && (
+                        <WifiOff
+                          className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400"
+                          aria-label="Offline"
+                        />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -4378,39 +4431,124 @@ const ToastViewport: React.FC = () => {
   if (toasts.length === 0) return null;
   return (
     <div
-      className="fixed bottom-20 lg:bottom-24 right-4 sm:right-6 z-[80] flex flex-col gap-2 max-w-[calc(100vw-2rem)] sm:max-w-sm"
+      className="fixed bottom-20 lg:bottom-24 right-4 sm:right-6 z-[80] flex flex-col gap-2 w-[calc(100vw-2rem)] sm:w-auto sm:min-w-[280px] sm:max-w-md"
       aria-live="polite"
     >
-      {toasts.map((toast) => (
-        <div
-          key={toast.id}
-          className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-medium"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor:
-              toast.tone === "error"
-                ? "var(--danger)"
-                : toast.tone === "success"
-                  ? "var(--accent)"
-                  : "var(--border-strong)",
-            color:
-              toast.tone === "error"
-                ? "var(--danger)"
-                : "var(--text-primary)",
-            boxShadow: "var(--shadow-popover)",
-          }}
-        >
-          <span>{toast.text}</span>
-          <button
-            type="button"
-            onClick={() => dismissToast(toast.id)}
-            className="opacity-70 hover:opacity-100 shrink-0"
-            aria-label="Dismiss notification"
+      {toasts.map((toast) => {
+        const isOffline = toast.kind === "offline";
+        const isError = toast.tone === "error";
+        const isWarning = toast.tone === "warning";
+        const isSuccess = toast.tone === "success";
+        const isRich = Boolean(toast.title || toast.action || isOffline || isError || isWarning);
+
+        const borderColor = isError
+          ? "color-mix(in srgb, var(--danger) 60%, var(--border-strong))"
+          : isOffline || isWarning
+            ? "color-mix(in srgb, #f59e0b 55%, var(--border-strong))"
+            : isSuccess
+              ? "color-mix(in srgb, var(--accent) 60%, var(--border-strong))"
+              : "var(--border-strong)";
+
+        return (
+          <div
+            key={toast.id}
+            className={`flex gap-2.5 px-3.5 py-2.5 rounded-xl border ${
+              isRich ? "items-start" : "items-center justify-between"
+            }`}
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor,
+              color: "var(--text-primary)",
+              boxShadow: "var(--shadow-popover)",
+            }}
           >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ))}
+            <span
+              className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                isRich ? "mt-0.5" : ""
+              } ${
+                isOffline || isWarning
+                  ? "bg-amber-500/15 text-amber-500 dark:text-amber-400"
+                  : isError
+                    ? "bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-[var(--danger)]"
+                    : isSuccess
+                      ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]"
+              }`}
+              aria-hidden="true"
+            >
+              {isOffline ? (
+                <WifiOff className="w-3.5 h-3.5" />
+              ) : isError ? (
+                <AlertCircle className="w-3.5 h-3.5" />
+              ) : isWarning ? (
+                <AlertTriangle className="w-3.5 h-3.5" />
+              ) : isSuccess ? (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              ) : (
+                <Info className="w-3.5 h-3.5" />
+              )}
+            </span>
+
+            <div className="min-w-0 flex-1">
+              {toast.title && (
+                <div
+                  className={`text-xs font-semibold leading-snug ${
+                    isOffline || isWarning
+                      ? "text-amber-600 dark:text-amber-300"
+                      : isError
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--text-primary)]"
+                  }`}
+                >
+                  {toast.title}
+                </div>
+              )}
+              <div
+                className={
+                  toast.title
+                    ? "text-[11px] leading-snug mt-0.5 text-[var(--text-secondary)]"
+                    : `text-xs font-medium leading-snug ${
+                        isError && !isOffline
+                          ? "text-[var(--danger)]"
+                          : "text-[var(--text-primary)]"
+                      }`
+                }
+              >
+                {toast.text}
+              </div>
+            </div>
+
+            {toast.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  const act = toast.action;
+                  dismissToast(toast.id);
+                  act?.onClick();
+                }}
+                className="h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors hover:bg-[var(--bg-surface-hover)]"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  backgroundColor: "var(--bg-surface-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <RotateCw className="w-3 h-3 shrink-0" />
+                <span>{toast.action.label}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => dismissToast(toast.id)}
+              className="p-1 -mr-1 rounded-md opacity-65 hover:opacity-100 shrink-0 cursor-pointer"
+              aria-label="Dismiss notification"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 };

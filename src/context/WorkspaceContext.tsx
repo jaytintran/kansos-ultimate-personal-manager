@@ -208,6 +208,7 @@ import {
   pullWorkspaceFromGist,
   pushWorkspaceToGist,
 } from "../utils/gist";
+import { formatSyncFailure, isDeviceOffline } from "../lib/syncErrors";
 import {
   R2PushConflictModal,
   type R2ConflictAction,
@@ -1631,7 +1632,16 @@ interface WorkspaceContextValue {
   updateR2SyncConfig: (patch: Partial<R2WorkspaceSyncConfig>) => void;
   isR2WorkspaceConfigured: boolean;
   gistConfig: GistSyncConfig;
-  pushToast: (text: string, tone?: ToastMessage["tone"]) => void;
+  pushToast: (
+    text: string,
+    tone?: ToastMessage["tone"],
+    options?: {
+      title?: string;
+      kind?: ToastMessage["kind"];
+      action?: ToastMessage["action"];
+      durationMs?: number;
+    },
+  ) => void;
 
   // Focus & Entry actions
   addFocusItem: (
@@ -2397,20 +2407,55 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const lastAutoPullConflictRemoteRef = useRef<string | null>(null);
   const initialAutoPullCheckedRef = useRef(false);
 
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
   const pushToast = useCallback(
-    (text: string, tone: ToastMessage["tone"] = "neutral") => {
+    (
+      text: string,
+      tone: ToastMessage["tone"] = "neutral",
+      options?: {
+        title?: string;
+        kind?: ToastMessage["kind"];
+        action?: ToastMessage["action"];
+        durationMs?: number;
+      },
+    ) => {
       const id = uid("toast");
-      setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
-      window.setTimeout(() => {
+      const durationMs =
+        options?.durationMs ??
+        (options?.action
+          ? 7500
+          : tone === "error" || tone === "warning"
+            ? 5000
+            : 3400);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        {
+          id,
+          text,
+          tone,
+          title: options?.title,
+          kind: options?.kind,
+          action: options?.action,
+        },
+      ]);
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3400);
+      }, durationMs);
+      toastTimersRef.current.set(id, timer);
     },
     [],
   );
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
 
   const enqueueIdbWorkspaceSave = useCallback((ws: KansoWorkspace) => {
     const task = idbWriteQueueRef.current
@@ -12217,8 +12262,34 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   replaceWorkspaceRef.current = replaceWorkspace;
 
+  const quickPushGistRef = useRef<() => Promise<boolean>>(async () => false);
+  const rebuildAndCompactGistShardsRef = useRef<() => Promise<boolean>>(
+    async () => false,
+  );
+  const quickPullGistRef = useRef<() => Promise<boolean>>(async () => false);
+  const quickPushR2Ref = useRef<
+    (options?: { forceFull?: boolean; bypassConflictCheck?: boolean }) => Promise<boolean>
+  >(async () => false);
+  const quickPullR2Ref = useRef<() => Promise<boolean>>(async () => false);
+
   const quickPushGist = useCallback(async (): Promise<boolean> => {
     if (latestGistSyncBusyRef.current !== null) return false;
+    if (isDeviceOffline()) {
+      const formatted = formatSyncFailure({
+        action: "push",
+        target: "GitHub Gist",
+        offlinePrecheck: true,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void quickPushGistRef.current(),
+        },
+      });
+      return false;
+    }
     clearAutoPushTimers();
     latestGistSyncBusyRef.current = "push";
     setGistSyncBusy("push");
@@ -12253,19 +12324,45 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       );
       return true;
     } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : "Gist push failed.",
-        "error",
-      );
+      const formatted = formatSyncFailure({
+        action: "push",
+        target: "GitHub Gist",
+        err,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void quickPushGistRef.current(),
+        },
+      });
       return false;
     } finally {
       latestGistSyncBusyRef.current = null;
       setGistSyncBusy(null);
     }
   }, [clearAutoPushTimers, updateGistConfig, pushToast]);
+  quickPushGistRef.current = quickPushGist;
 
   const rebuildAndCompactGistShards = useCallback(async (): Promise<boolean> => {
     if (latestGistSyncBusyRef.current !== null) return false;
+    if (isDeviceOffline()) {
+      const formatted = formatSyncFailure({
+        action: "push",
+        target: "GitHub Gist",
+        offlinePrecheck: true,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void rebuildAndCompactGistShardsRef.current(),
+        },
+      });
+      return false;
+    }
     clearAutoPushTimers();
     latestGistSyncBusyRef.current = "push";
     setGistSyncBusy("push");
@@ -12295,19 +12392,45 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       );
       return true;
     } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : "Failed to compact Gist shards.",
-        "error",
-      );
+      const formatted = formatSyncFailure({
+        action: "push",
+        target: "GitHub Gist",
+        err,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void rebuildAndCompactGistShardsRef.current(),
+        },
+      });
       return false;
     } finally {
       latestGistSyncBusyRef.current = null;
       setGistSyncBusy(null);
     }
   }, [clearAutoPushTimers, updateGistConfig, pushToast]);
+  rebuildAndCompactGistShardsRef.current = rebuildAndCompactGistShards;
 
   const quickPullGist = useCallback(async (): Promise<boolean> => {
     if (latestGistSyncBusyRef.current !== null) return false;
+    if (isDeviceOffline()) {
+      const formatted = formatSyncFailure({
+        action: "pull",
+        target: "GitHub Gist",
+        offlinePrecheck: true,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void quickPullGistRef.current(),
+        },
+      });
+      return false;
+    }
     clearAutoPushTimers();
     clearAutoPullTimers();
     latestGistSyncBusyRef.current = "pull";
@@ -12359,10 +12482,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       });
       return true;
     } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : "Gist pull failed.",
-        "error",
-      );
+      const formatted = formatSyncFailure({
+        action: "pull",
+        target: "GitHub Gist",
+        err,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void quickPullGistRef.current(),
+        },
+      });
       return false;
     } finally {
       latestGistSyncBusyRef.current = null;
@@ -12375,6 +12507,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     updateGistConfig,
     pushToast,
   ]);
+  quickPullGistRef.current = quickPullGist;
 
   const executeDirectR2Push = useCallback(
     async (
@@ -12627,12 +12760,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         setR2PushConflictPrompt(null);
         activePrompt.resolve(true);
       } catch (err) {
-        pushToast(
-          err instanceof Error
-            ? err.message
-            : "Failed to resolve Cloudflare R2 sync conflict.",
-          "error",
-        );
+        const formatted = formatSyncFailure({
+          action: busyKind,
+          target: "Cloudflare R2",
+          err,
+        });
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+        });
         setR2PushConflictPrompt((prev) =>
           prev ? { ...prev, busyAction: null } : null,
         );
@@ -12672,6 +12808,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       ) {
         return false;
       }
+      if (isDeviceOffline()) {
+        const formatted = formatSyncFailure({
+          action: "push",
+          target: "Cloudflare R2",
+          offlinePrecheck: true,
+        });
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void quickPushR2Ref.current(options),
+          },
+        });
+        return false;
+      }
       clearAutoPushTimers();
       latestGistSyncBusyRef.current = "push";
       setGistSyncBusy("push");
@@ -12708,10 +12860,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           prefetchedManifest: inspection.manifest,
         });
       } catch (err) {
-        pushToast(
-          err instanceof Error ? err.message : "Cloudflare R2 push failed.",
-          "error",
-        );
+        const formatted = formatSyncFailure({
+          action: "push",
+          target: "Cloudflare R2",
+          err,
+        });
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void quickPushR2Ref.current(options),
+          },
+        });
         return false;
       } finally {
         if (!handedOffToModal) {
@@ -12722,6 +12883,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     },
     [clearAutoPushTimers, executeDirectR2Push, openR2ConflictDialog, pushToast],
   );
+  quickPushR2Ref.current = quickPushR2;
 
   const openWorkspaceR2PushConflictPrompt = useCallback(async (): Promise<boolean> => {
     if (
@@ -12736,6 +12898,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         "Configure Cloudflare Worker URL and Bearer Token in Settings → Sync first.",
         "error",
       );
+      return false;
+    }
+    if (isDeviceOffline()) {
+      const formatted = formatSyncFailure({
+        action: "sync",
+        target: "Cloudflare R2",
+        offlinePrecheck: true,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+      });
       return false;
     }
 
@@ -12770,12 +12944,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       pushToast("Cloudflare R2 is now up to date — no conflict found.", "success");
       return true;
     } catch (err) {
-      pushToast(
-        err instanceof Error
-          ? err.message
-          : "Failed to inspect Cloudflare R2 conflict.",
-        "error",
-      );
+      const formatted = formatSyncFailure({
+        action: "sync",
+        target: "Cloudflare R2",
+        err,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+      });
       return false;
     } finally {
       if (!handedOffToModal) {
@@ -12787,6 +12964,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const quickPullR2 = useCallback(async (): Promise<boolean> => {
     if (latestGistSyncBusyRef.current !== null) return false;
+    if (isDeviceOffline()) {
+      const formatted = formatSyncFailure({
+        action: "pull",
+        target: "Cloudflare R2",
+        offlinePrecheck: true,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void quickPullR2Ref.current(),
+        },
+      });
+      return false;
+    }
     clearAutoPushTimers();
     clearAutoPullTimers();
     latestGistSyncBusyRef.current = "pull";
@@ -12794,16 +12987,26 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       return await executeDirectR2Pull();
     } catch (err) {
-      pushToast(
-        err instanceof Error ? err.message : "Cloudflare R2 pull failed.",
-        "error",
-      );
+      const formatted = formatSyncFailure({
+        action: "pull",
+        target: "Cloudflare R2",
+        err,
+      });
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void quickPullR2Ref.current(),
+        },
+      });
       return false;
     } finally {
       latestGistSyncBusyRef.current = null;
       setGistSyncBusy(null);
     }
   }, [clearAutoPullTimers, clearAutoPushTimers, executeDirectR2Pull, pushToast]);
+  quickPullR2Ref.current = quickPullR2;
 
   const quickPushWorkspace = useCallback(async (): Promise<boolean> => {
     return latestSyncProviderRef.current === "r2"

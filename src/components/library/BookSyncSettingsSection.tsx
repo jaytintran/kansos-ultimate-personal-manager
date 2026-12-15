@@ -13,9 +13,11 @@ import {
   HelpCircle,
   Loader2,
   RefreshCw,
+  WifiOff,
 } from "lucide-react";
 import React, { useMemo, useState } from "react";
 import { useBookSync } from "../../context/BookSyncContext";
+import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import {
   CLOUDFLARE_R2_WORKER_TEMPLATE,
   testR2BookSyncConnection,
@@ -43,6 +45,7 @@ export const BookSyncSettingsSection: React.FC<
     pullBooks,
     clearSyncError,
   } = useBookSync();
+  const isOnline = useOnlineStatus();
 
   const [showToken, setShowToken] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -439,6 +442,7 @@ export const BookSyncSettingsSection: React.FC<
           type="button"
           disabled={!isConfigured || Boolean(syncBusy)}
           onClick={() => void pushBooks()}
+          title={!isOnline ? "Offline — internet connection required to push books" : undefined}
           className="h-9 px-4 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           style={{
             backgroundColor: "var(--accent)",
@@ -451,12 +455,16 @@ export const BookSyncSettingsSection: React.FC<
             <CloudUpload className="w-3.5 h-3.5" />
           )}
           <span>{syncBusy === "push" ? "Pushing Books…" : "Push Books"}</span>
+          {!isOnline && syncBusy !== "push" && (
+            <WifiOff className="w-3 h-3 shrink-0 opacity-90" aria-label="Offline" />
+          )}
         </button>
 
         <button
           type="button"
           disabled={!isConfigured || Boolean(syncBusy)}
           onClick={() => void pullBooks()}
+          title={!isOnline ? "Offline — internet connection required to pull books" : undefined}
           className="h-9 px-4 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           style={{
             backgroundColor: "var(--bg-surface)",
@@ -470,6 +478,9 @@ export const BookSyncSettingsSection: React.FC<
             <CloudDownload className="w-3.5 h-3.5" />
           )}
           <span>{syncBusy === "pull" ? "Pulling Books…" : "Pull Books"}</span>
+          {!isOnline && syncBusy !== "pull" && (
+            <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+          )}
         </button>
       </div>
 

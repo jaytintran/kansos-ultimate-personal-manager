@@ -21,9 +21,11 @@ import {
   Tag,
   Trash2,
   Upload,
+  WifiOff,
   X,
 } from "lucide-react";
 import React, { useMemo, useRef, useState } from "react";
+import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { getAudioFolderIds } from "../../lib/audioFormatters";
 import {
   FOLDER_COLORS,
@@ -176,6 +178,7 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
   isOpenMobile,
   onCloseMobile,
 }) => {
+  const isOnline = useOnlineStatus();
   const [addingFolderParentId, setAddingFolderParentId] = useState<
     string | null | undefined
   >(undefined);
@@ -1181,9 +1184,11 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
               title={
                 isAudioGistDisabled
                   ? "Audio R2 Push & Pull is disabled while GitHub Gist Sync is active"
-                  : isAudioSyncConfigured
-                    ? "Push Audio files, covers, folders & playlists to Cloudflare R2"
-                    : "Configure Cloudflare R2 Sync in Settings → Sync"
+                  : !isOnline
+                    ? "Offline — internet connection required to push audio"
+                    : isAudioSyncConfigured
+                      ? "Push Audio files, covers, folders & playlists to Cloudflare R2"
+                      : "Configure Cloudflare R2 Sync in Settings → Sync"
               }
               className={`inline-flex items-center justify-center gap-1.5 rounded-md border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap truncate px-3 py-2 text-xs font-medium ${
                 isAudioSyncConfigured && !isAudioGistDisabled
@@ -1197,6 +1202,9 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
                 <CloudUpload className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
               )}
               <span className="truncate">Push Audio</span>
+              {!isOnline && audioSyncBusy !== "push" && (
+                <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+              )}
             </button>
 
             <button
@@ -1209,9 +1217,11 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
               title={
                 isAudioGistDisabled
                   ? "Audio R2 Push & Pull is disabled while GitHub Gist Sync is active"
-                  : isAudioSyncConfigured
-                    ? "Pull Audio files, covers, folders & playlists from Cloudflare R2"
-                    : "Configure Cloudflare R2 Sync in Settings → Sync"
+                  : !isOnline
+                    ? "Offline — internet connection required to pull audio"
+                    : isAudioSyncConfigured
+                      ? "Pull Audio files, covers, folders & playlists from Cloudflare R2"
+                      : "Configure Cloudflare R2 Sync in Settings → Sync"
               }
               className={`inline-flex items-center justify-center gap-1.5 rounded-md border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap truncate px-3 py-2 text-xs font-medium ${
                 isAudioSyncConfigured && !isAudioGistDisabled
@@ -1225,6 +1235,9 @@ export const AudioSidebar: React.FC<AudioSidebarProps> = ({
                 <CloudDownload className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
               )}
               <span className="truncate">Pull Audio</span>
+              {!isOnline && audioSyncBusy !== "pull" && (
+                <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+              )}
             </button>
           </div>
         )}

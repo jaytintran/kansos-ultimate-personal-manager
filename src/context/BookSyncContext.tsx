@@ -29,6 +29,7 @@ import {
 } from "../lib/bookSync";
 import type { BookRecord } from "../types/library";
 import { isAndroidCapacitor } from "../utils/androidSaf";
+import { formatSyncFailure, isDeviceOffline } from "../lib/syncErrors";
 import { useWorkspace } from "./WorkspaceContext";
 
 interface BookSyncContextValue {
@@ -127,6 +128,13 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const configRef = useRef<BookSyncConfig>(bookSyncConfig);
   configRef.current = bookSyncConfig;
+  const pullBooksRef = useRef<(manifest?: R2Manifest) => Promise<boolean>>(
+    async () => false,
+  );
+  const pushBooksRef = useRef<() => Promise<boolean>>(async () => false);
+  const downloadBookRef = useRef<(book: BookRecord) => Promise<boolean>>(
+    async () => false,
+  );
 
   const isConfigured = useMemo(
     () => isBookSyncConfigured(bookSyncConfig),
@@ -228,7 +236,24 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!isBookSyncConfigured(cfg)) {
         const msg = "Configure Cloudflare Worker URL and Bearer Token first.";
         setSyncError(msg);
-        pushToast(msg, "error");
+        pushToast(msg, "error", { title: "Book Sync not configured" });
+        return false;
+      }
+      if (isDeviceOffline()) {
+        const formatted = formatSyncFailure({
+          action: "pull",
+          target: "Book Library R2",
+          offlinePrecheck: true,
+        });
+        setSyncError(formatted.detail);
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void pullBooksRef.current(prefetchedManifest),
+          },
+        });
         return false;
       }
 
@@ -308,10 +333,20 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           pushToast("Book pull cancelled", "neutral");
           return false;
         }
-        const message =
-          err instanceof Error ? err.message : "Book sync pull failed.";
-        setSyncError(message);
-        pushToast(message, "error");
+        const formatted = formatSyncFailure({
+          action: "pull",
+          target: "Book Library R2",
+          err,
+        });
+        setSyncError(formatted.detail);
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void pullBooksRef.current(prefetchedManifest),
+          },
+        });
         return false;
       } finally {
         abortControllerRef.current = null;
@@ -328,6 +363,7 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       pushToast,
     ],
   );
+  pullBooksRef.current = executePullBooks;
 
   const pushBooks = useCallback(async (): Promise<boolean> => {
     if (syncBusy || pendingPushConflict) return false;
@@ -335,7 +371,24 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!isBookSyncConfigured(cfg)) {
       const msg = "Configure Cloudflare Worker URL and Bearer Token first.";
       setSyncError(msg);
-      pushToast(msg, "error");
+      pushToast(msg, "error", { title: "Book Sync not configured" });
+      return false;
+    }
+    if (isDeviceOffline()) {
+      const formatted = formatSyncFailure({
+        action: "push",
+        target: "Book Library R2",
+        offlinePrecheck: true,
+      });
+      setSyncError(formatted.detail);
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void pushBooksRef.current(),
+        },
+      });
       return false;
     }
 
@@ -487,10 +540,20 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
               pushToast("Book sync cancelled", "neutral");
               return false;
             }
-            const message =
-              err instanceof Error ? err.message : "Pull & Push failed.";
-            setSyncError(message);
-            pushToast(message, "error");
+            const formatted = formatSyncFailure({
+              action: "sync",
+              target: "Book Library R2",
+              err,
+            });
+            setSyncError(formatted.detail);
+            pushToast(formatted.detail, formatted.tone, {
+              title: formatted.title,
+              kind: formatted.kind,
+              action: {
+                label: "Retry",
+                onClick: () => void pushBooksRef.current(),
+              },
+            });
             return false;
           } finally {
             abortControllerRef.current = null;
@@ -558,10 +621,20 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         pushToast("Book push cancelled", "neutral");
         return false;
       }
-      const message =
-        err instanceof Error ? err.message : "Book sync push failed.";
-      setSyncError(message);
-      pushToast(message, "error");
+      const formatted = formatSyncFailure({
+        action: "push",
+        target: "Book Library R2",
+        err,
+      });
+      setSyncError(formatted.detail);
+      pushToast(formatted.detail, formatted.tone, {
+        title: formatted.title,
+        kind: formatted.kind,
+        action: {
+          label: "Retry",
+          onClick: () => void pushBooksRef.current(),
+        },
+      });
       return false;
     } finally {
       abortControllerRef.current = null;
@@ -580,6 +653,7 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     updateBookSyncConfig,
     pushToast,
   ]);
+  pushBooksRef.current = pushBooks;
 
   const pullBooks = useCallback(async (): Promise<boolean> => {
     if (syncBusy || pendingPushConflict) return false;
@@ -597,7 +671,24 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         const msg =
           "Configure Cloudflare R2 Book Sync in Settings to download books.";
         setSyncError(msg);
-        pushToast(msg, "error");
+        pushToast(msg, "error", { title: "Book Sync not configured" });
+        return false;
+      }
+      if (isDeviceOffline()) {
+        const formatted = formatSyncFailure({
+          action: "download",
+          target: `"${book.title}"`,
+          offlinePrecheck: true,
+        });
+        setSyncError(formatted.detail);
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void downloadBookRef.current(book),
+          },
+        });
         return false;
       }
 
@@ -637,12 +728,20 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           pushToast(`Cancelled download for "${book.title}"`, "neutral");
           return false;
         }
-        const message =
-          err instanceof Error
-            ? err.message
-            : `Failed to download "${book.title}".`;
-        setSyncError(message);
-        pushToast(message, "error");
+        const formatted = formatSyncFailure({
+          action: "download",
+          target: `"${book.title}"`,
+          err,
+        });
+        setSyncError(formatted.detail);
+        pushToast(formatted.detail, formatted.tone, {
+          title: formatted.title,
+          kind: formatted.kind,
+          action: {
+            label: "Retry",
+            onClick: () => void downloadBookRef.current(book),
+          },
+        });
         return false;
       } finally {
         abortControllerRef.current = null;
@@ -657,6 +756,7 @@ export const BookSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     },
     [syncBusy, pendingPushConflict, resolvePullDestination, updateBook, pushToast],
   );
+  downloadBookRef.current = downloadBook;
 
   const value = useMemo<BookSyncContextValue>(
     () => ({

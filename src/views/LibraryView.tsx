@@ -22,6 +22,7 @@ import {
   Tag,
   Trash2,
   Upload,
+  WifiOff,
   X,
 } from "lucide-react";
 import React, {
@@ -31,6 +32,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { AndroidFolderManagerModal } from "../components/library/AndroidFolderManagerModal";
 import { AndroidImportChoiceModal } from "../components/library/AndroidImportChoiceModal";
 import { AddBooksToFolderModal } from "../components/library/AddBooksToFolderModal";
@@ -245,6 +247,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     pullBooks,
     downloadBook,
   } = useBookSync();
+  const isOnline = useOnlineStatus();
 
   const {
     prefs,
@@ -3432,11 +3435,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   disabled={Boolean(bookSyncBusy)}
                   onClick={() => void pushBooks()}
                   title={
-                    isBookSyncConfigured
-                      ? "Push Library books to Cloudflare R2"
-                      : "Configure Cloudflare R2 Book Sync in Settings → Sync"
+                    !isOnline
+                      ? "Offline — internet connection required to push books"
+                      : isBookSyncConfigured
+                        ? "Push Library books to Cloudflare R2"
+                        : "Configure Cloudflare R2 Book Sync in Settings → Sync"
                   }
-                  aria-label="Push Books to R2"
+                  aria-label={isOnline ? "Push Books to R2" : "Push Books to R2 (Offline)"}
                   className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-50 ${
                     isBookSyncConfigured
                       ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
@@ -3449,6 +3454,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                   )}
                   <span className="hidden sm:inline">Push</span>
+                  {!isOnline && bookSyncBusy !== "push" && (
+                    <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+                  )}
                 </button>
 
                 <button
@@ -3456,11 +3464,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   disabled={Boolean(bookSyncBusy)}
                   onClick={() => void pullBooks()}
                   title={
-                    isBookSyncConfigured
-                      ? "Pull missing books from Cloudflare R2"
-                      : "Configure Cloudflare R2 Book Sync in Settings → Sync"
+                    !isOnline
+                      ? "Offline — internet connection required to pull books"
+                      : isBookSyncConfigured
+                        ? "Pull missing books from Cloudflare R2"
+                        : "Configure Cloudflare R2 Book Sync in Settings → Sync"
                   }
-                  aria-label="Pull Books from R2"
+                  aria-label={isOnline ? "Pull Books from R2" : "Pull Books from R2 (Offline)"}
                   className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-50 ${
                     isBookSyncConfigured
                       ? "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
@@ -3473,6 +3483,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     <CloudDownload className="w-3.5 h-3.5 shrink-0" />
                   )}
                   <span className="hidden sm:inline">Pull</span>
+                  {!isOnline && bookSyncBusy !== "pull" && (
+                    <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+                  )}
                 </button>
               </div>
 

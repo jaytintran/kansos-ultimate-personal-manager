@@ -23,6 +23,7 @@ import {
   Star,
   Trash2,
   Upload,
+  WifiOff,
   X,
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -30,6 +31,7 @@ import { BookSyncProgressBanner } from "./BookSyncProgressBanner";
 import { DynamicIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
 import type { LibraryPointerDropTarget } from "../../hooks/useLibraryBookDrag";
+import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import {
   DEFAULT_SIDEBAR_WIDTH,
   MAX_SIDEBAR_WIDTH,
@@ -187,6 +189,7 @@ const LibraryWorkspaceTreeBody: React.FC<
 }) => {
   const isTab = variant === "tab";
   const isDesktop = !isTab;
+  const isOnline = useOnlineStatus();
 
   // Sidebar / workspace search
   const [sidebarSearch, setSidebarSearch] = useState("");
@@ -1956,9 +1959,11 @@ const LibraryWorkspaceTreeBody: React.FC<
               disabled={Boolean(bookSyncBusy)}
               onClick={onPushBooks}
               title={
-                isBookSyncConfigured
-                  ? "Push Library books to Cloudflare R2"
-                  : "Configure Cloudflare R2 Book Sync in Settings → Sync"
+                !isOnline
+                  ? "Offline — internet connection required to push books"
+                  : isBookSyncConfigured
+                    ? "Push Library books to Cloudflare R2"
+                    : "Configure Cloudflare R2 Book Sync in Settings → Sync"
               }
               className={`inline-flex items-center justify-center gap-1.5 rounded-md border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap truncate px-3 py-2 text-xs font-medium ${
                 isBookSyncConfigured
@@ -1972,6 +1977,9 @@ const LibraryWorkspaceTreeBody: React.FC<
                 <CloudUpload className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" />
               )}
               <span className="truncate">Push Books</span>
+              {!isOnline && bookSyncBusy !== "push" && (
+                <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+              )}
             </button>
 
             <button
@@ -1979,9 +1987,11 @@ const LibraryWorkspaceTreeBody: React.FC<
               disabled={Boolean(bookSyncBusy)}
               onClick={onPullBooks}
               title={
-                isBookSyncConfigured
-                  ? "Pull missing books from Cloudflare R2"
-                  : "Configure Cloudflare R2 Book Sync in Settings → Sync"
+                !isOnline
+                  ? "Offline — internet connection required to pull books"
+                  : isBookSyncConfigured
+                    ? "Pull missing books from Cloudflare R2"
+                    : "Configure Cloudflare R2 Book Sync in Settings → Sync"
               }
               className={`inline-flex items-center justify-center gap-1.5 rounded-md border bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap truncate px-3 py-2 text-xs font-medium ${
                 isBookSyncConfigured
@@ -1995,6 +2005,9 @@ const LibraryWorkspaceTreeBody: React.FC<
                 <CloudDownload className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
               )}
               <span className="truncate">Pull Books</span>
+              {!isOnline && bookSyncBusy !== "pull" && (
+                <WifiOff className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" aria-label="Offline" />
+              )}
             </button>
           </div>
         )}
