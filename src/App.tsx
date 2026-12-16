@@ -1072,14 +1072,19 @@ const KansoShell: React.FC = () => {
 
     const activeFocus = hidden.has("focus")
       ? 0
-      : activeEntries.filter(
-          (e) =>
-            (e.source === "focus-anchor" ||
-              e.source === "focus-active" ||
-              e.focusBucket === "anchor" ||
-              e.focusBucket === "x-active") &&
-            !e.completed,
-        ).length;
+      : workspace.settings.focusMode === "autofocus"
+        ? activeEntries.filter(
+            (e) =>
+              e.source === "autofocus" && !e.completed && !e.archived,
+          ).length
+        : activeEntries.filter(
+            (e) =>
+              (e.source === "focus-anchor" ||
+                e.source === "focus-active" ||
+                e.focusBucket === "anchor" ||
+                e.focusBucket === "x-active") &&
+              !e.completed,
+          ).length;
     const logCreatedOnly =
       (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
     const todayTimeline = hidden.has("timeline")
@@ -2609,6 +2614,8 @@ const KansoShell: React.FC = () => {
                   streamerControllerRef.current?.togglePauseAll()
                 }
                 onNavigateView={(viewId) => navigateToView(viewId)}
+                onJumpToNote={handleJumpToNote}
+                onJumpToListItem={handleJumpToListItem}
               />
             )}
             {activeView === "timeline" && (

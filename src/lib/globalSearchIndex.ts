@@ -1,4 +1,8 @@
 import {
+  AUTOFOCUS_TYPE_META,
+  getAutofocusEntryType,
+} from "./autofocusUtils";
+import {
   getEffectiveContactBio,
   getEffectiveEntryContent,
   getEffectiveListItemContent,
@@ -422,13 +426,15 @@ export function buildEmptyGlobalSearchState(params: {
     let kind: GlobalSearchResultKind = "log";
     let domainLabel = "Timeline";
 
+    const isAutofocusEntry = entry.source === "autofocus";
     const isFocusTask =
       !entry.completed &&
       (entry.focusBucket === "anchor" ||
         entry.focusBucket === "x-active" ||
         entry.source === "focus-anchor" ||
         entry.source === "focus-active" ||
-        entry.source === "custom-tab");
+        entry.source === "custom-tab" ||
+        isAutofocusEntry);
 
     if (entry.isAchievement) {
       targetView = "achievements";
@@ -441,11 +447,20 @@ export function buildEmptyGlobalSearchState(params: {
     } else if (isFocusTask) {
       targetView = "focus";
       kind = "task";
-      domainLabel = "Focus";
+      domainLabel = isAutofocusEntry
+        ? `Autofocus ${AUTOFOCUS_TYPE_META[getAutofocusEntryType(entry)].label}`
+        : "Focus";
+    } else if (isAutofocusEntry && !isVisibleOnTimeline(entry)) {
+      targetView = "focus";
+      kind = "task";
+      domainLabel = `Autofocus ${AUTOFOCUS_TYPE_META[getAutofocusEntryType(entry)].label}`;
     } else if (entry.type === "task") {
       targetView = "timeline";
       kind = "task";
-      domainLabel = "Task";
+      domainLabel =
+        isAutofocusEntry && entry.autofocusResolution === "reentered"
+          ? "Autofocus Log"
+          : "Task";
     } else if (entry.type === "timeblock") {
       targetView = "timeline";
       kind = "timeblock";
@@ -1026,13 +1041,15 @@ export function buildGlobalSearchResults(params: {
   );
   for (const entry of workspace.entries) {
     if (entry.type === "note" || entry.archived) continue;
+    const isAutofocusEntry = entry.source === "autofocus";
     const isFocusTask =
       !entry.completed &&
       (entry.focusBucket === "anchor" ||
         entry.focusBucket === "x-active" ||
         entry.source === "focus-anchor" ||
         entry.source === "focus-active" ||
-        entry.source === "custom-tab");
+        entry.source === "custom-tab" ||
+        isAutofocusEntry);
 
     let targetView: ViewId = "timeline";
     let kind: GlobalSearchResultKind = "log";
@@ -1049,11 +1066,22 @@ export function buildGlobalSearchResults(params: {
     } else if (isFocusTask) {
       targetView = "focus";
       kind = "task";
-      domainLabel = "Focus Task";
+      domainLabel = isAutofocusEntry
+        ? `Autofocus ${AUTOFOCUS_TYPE_META[getAutofocusEntryType(entry)].label}`
+        : "Focus Task";
+    } else if (isAutofocusEntry && !isVisibleOnTimeline(entry)) {
+      targetView = "focus";
+      kind = "task";
+      domainLabel = `Autofocus ${AUTOFOCUS_TYPE_META[getAutofocusEntryType(entry)].label}`;
     } else if (entry.type === "task") {
       targetView = "timeline";
       kind = "task";
-      domainLabel = entry.completed ? "Completed Task" : "Task";
+      domainLabel =
+        isAutofocusEntry && entry.autofocusResolution === "reentered"
+          ? "Autofocus Log"
+          : entry.completed
+            ? "Completed Task"
+            : "Task";
     } else if (entry.type === "timeblock") {
       targetView = "timeline";
       kind = "timeblock";
@@ -1067,7 +1095,14 @@ export function buildGlobalSearchResults(params: {
     const cleanTitle = getCleanTitle(entry) || `Untitled ${domainLabel}`;
     const bodyHtml =
       noteBodiesMap.get(entry.id)?.content || getEffectiveEntryContent(entry);
-    const plainBody = stripHtmlToText(bodyHtml) || entry.contentPreview || "";
+    const autofocusLogsText = (entry.autofocusLogs || [])
+      .map((l) => l.text)
+      .join(" ");
+    const plainBody =
+      stripHtmlToText(bodyHtml) ||
+      entry.contentPreview ||
+      autofocusLogsText ||
+      "";
     const linkedListTitles = (entry.listIds || [])
       .map((id) => listTitleById.get(id))
       .filter(Boolean)
@@ -1078,6 +1113,8 @@ export function buildGlobalSearchResults(params: {
       cleanTitle,
       [
         entry.location,
+        entry.autofocusAttribution,
+        autofocusLogsText,
         (entry.tags || []).join(" "),
         (entry.identityLabels || []).join(" "),
         entry.proofTakeaway,

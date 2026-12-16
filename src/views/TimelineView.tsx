@@ -1038,6 +1038,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     const hasSecondaryMeta =
       !hideDateChip ||
       entry.tags.length > 0 ||
+      entry.source === "autofocus" ||
       primaryTimeField !== "created";
 
     const isJournal = displayMode === "journal";
@@ -1164,6 +1165,23 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             <CheckCircle2 className="w-3 h-3" />
             <span>{completedLabel}</span>
           </button>
+        )}
+
+        {entry.source === "autofocus" && (
+          <span
+            className="opacity-80"
+            style={{
+              color:
+                entry.autofocusResolution === "reentered"
+                  ? "var(--accent)"
+                  : "var(--text-muted)",
+            }}
+          >
+            [{entry.autofocusType ?? "t"}]
+            {entry.autofocusResolution === "reentered"
+              ? " · Re-entered"
+              : " · Autofocus"}
+          </span>
         )}
 
         {entry.tags.length > 0 && (

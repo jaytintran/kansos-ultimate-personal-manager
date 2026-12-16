@@ -21,6 +21,9 @@ import {
   AiChatFolder,
   AiChatRecord,
   AudioEqPreset,
+  AutofocusEntryType,
+  AutofocusLogEntry,
+  AutofocusPromotedTarget,
   AudioFolderRecord,
   AudioMixPreset,
   AudioMixSlot,
@@ -147,6 +150,7 @@ import {
   applyPulledListItemBodies,
   applyPulledNoteBodies,
   applyPulledNoteImages,
+  buildContentPreview,
   clearAllBodyCaches,
   computeContactBioDerivedFields,
   computeEntryDerivedFields,
@@ -154,6 +158,7 @@ import {
   deleteCachedContactBody,
   deleteCachedListItemBody,
   deleteCachedNoteBody,
+  getEffectiveEntryContent,
   migrateInlineBodiesToIndexedDb,
   resolveEntryContent,
   saveContactBody,
@@ -165,6 +170,14 @@ import {
   SYNC_BODY_DIRTY_EVENT,
   type SyncDirtyKind,
 } from "../lib/bodyStore";
+import {
+  clampAutofocusPageSize,
+  detectAutofocusPrefix,
+  formatAutofocusPromotionHtml,
+  getSortedAutofocusEntries,
+  splitAutofocusAttribution,
+  textToAutofocusHtml,
+} from "../lib/autofocusUtils";
 import {
   deleteAudioTracksFromR2,
   isAudioSyncConfigured,
@@ -1669,6 +1682,34 @@ interface WorkspaceContextValue {
     rawText: string,
     tabId?: string,
   ) => boolean;
+  addAutofocusItem: (
+    rawText: string,
+    options?: { typeOverride?: AutofocusEntryType; attribution?: string },
+  ) => Entry | null;
+  reenterAutofocusItem: (
+    entryId: string,
+    logText: string,
+  ) => { crossedOut: Entry; reentered: Entry } | null;
+  completeAutofocusItem: (entryId: string, noteText?: string) => void;
+  dismissAutofocusPage: (entryIds: string[]) => number;
+  promoteAutofocusItem: (
+    entryId: string,
+    options: { target: "list" | "note" | "commonplacing"; listId?: string },
+  ) => AutofocusPromotedTarget | null;
+  reorderAutofocusItem: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+  ) => void;
+  moveAutofocusItemToTarget: (
+    entryId: string,
+    destination:
+      | { kind: "page-bottom"; pageNumber?: number }
+      | { kind: "list-bottom" }
+      | { kind: "page-top"; pageNumber?: number }
+      | { kind: "list-top" },
+  ) => void;
+  deleteAutofocusItemWithUndo: (entryId: string) => void;
   moveFocusItem: (
     entryId: string,
     targetBucket: "anchor" | "x-active" | "custom-tab" | "timeline",
@@ -3988,6 +4029,563 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace, pushToast],
   );
 
+  const addAutofocusItem = useCallback(
+    (
+      rawText: string,
+      options?: { typeOverride?: AutofocusEntryType; attribution?: string },
+    ): Entry | null => {
+      const { detectedType, strippedText } = detectAutofocusPrefix(rawText);
+      const effectiveText = strippedText.trim();
+      if (!effectiveText) return null;
+
+      const currentWs = latestWorkspaceRef.current;
+      const afType: AutofocusEntryType =
+        detectedType ?? options?.typeOverride ?? "t";
+      const parsed = parseNlpInput(
+        effectiveText,
+        getTodayKey(),
+        currentWs.settings.timeFormat,
+      );
+      const { cleanBody, attribution } = splitAutofocusAttribution(
+        parsed.cleanTitle || effectiveText,
+        afType,
+        options?.attribution,
+      );
+      if (!cleanBody) return null;
+
+      const nowIso = new Date().toISOString();
+      let createdEntry: Entry | null = null;
+      mutateWorkspace((prev) => {
+        const existingAf = prev.entries.filter((e) => e.source === "autofocus");
+        const maxSeq = existingAf.reduce((max, item, idx) => {
+          const seq =
+            typeof item.autofocusSeq === "number" &&
+            Number.isFinite(item.autofocusSeq)
+              ? item.autofocusSeq
+              : idx + 1;
+          return Math.max(max, seq);
+        }, 0);
+        const entry: Entry = {
+          id: uid("ent"),
+          type: "task",
+          title: cleanBody,
+          content: "",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          scheduledAt: parsed.scheduledAt,
+          completedAt: null,
+          endAt: parsed.endAt,
+          completed: false,
+          focusBucket: null,
+          source: "autofocus",
+          tags: parsed.tags,
+          listIds: [],
+          autofocusType: afType,
+          autofocusSeq: maxSeq + 1,
+          autofocusLineageId: uid("af"),
+          autofocusLogs: [],
+          ...(attribution ? { autofocusAttribution: attribution } : {}),
+        };
+        createdEntry = entry;
+        return {
+          ...prev,
+          entries: [...prev.entries, entry],
+        };
+      });
+      return createdEntry;
+    },
+    [mutateWorkspace],
+  );
+
+  const reenterAutofocusItem = useCallback(
+    (
+      entryId: string,
+      logText: string,
+    ): { crossedOut: Entry; reentered: Entry } | null => {
+      const currentWs = latestWorkspaceRef.current;
+      const target = currentWs.entries.find(
+        (e) => e.id === entryId && e.source === "autofocus",
+      );
+      if (!target) return null;
+
+      const nowIso = new Date().toISOString();
+      const trimmedLog = logText.trim();
+      const nextLogEntry: AutofocusLogEntry | null = trimmedLog
+        ? { id: uid("aflog"), text: trimmedLog, loggedAt: nowIso }
+        : null;
+      const nextLogs: AutofocusLogEntry[] = nextLogEntry
+        ? [...(target.autofocusLogs ?? []), nextLogEntry]
+        : [...(target.autofocusLogs ?? [])];
+      const lineageId = target.autofocusLineageId || uid("af");
+
+      const crossedOutRaw: Entry = {
+        ...target,
+        completed: true,
+        completedAt: nowIso,
+        autofocusResolution: "reentered",
+        autofocusLineageId: lineageId,
+        autofocusLogs: nextLogs,
+        content: trimmedLog
+          ? textToAutofocusHtml(trimmedLog)
+          : target.content,
+        contentPreview: trimmedLog
+          ? buildContentPreview(trimmedLog, 200)
+          : target.contentPreview,
+        updatedAt: nowIso,
+      };
+      const crossedOut = prepareEntryForState(crossedOutRaw, true);
+
+      let reenteredResult: Entry | null = null;
+      mutateWorkspace((prev) => {
+        const existingAf = prev.entries.filter((e) => e.source === "autofocus");
+        const maxSeq = existingAf.reduce((max, item, idx) => {
+          const seq =
+            typeof item.autofocusSeq === "number" &&
+            Number.isFinite(item.autofocusSeq)
+              ? item.autofocusSeq
+              : idx + 1;
+          return Math.max(max, seq);
+        }, 0);
+        const reentered: Entry = {
+          id: uid("ent"),
+          type: "task",
+          title: target.title,
+          content: "",
+          contentPreview: "",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          scheduledAt: null,
+          completedAt: null,
+          endAt: null,
+          completed: false,
+          focusBucket: null,
+          source: "autofocus",
+          tags: [...target.tags],
+          listIds: [...(target.listIds ?? [])],
+          autofocusType: target.autofocusType ?? "t",
+          autofocusSeq: maxSeq + 1,
+          autofocusLineageId: lineageId,
+          autofocusLogs: nextLogs,
+          ...(target.autofocusAttribution
+            ? { autofocusAttribution: target.autofocusAttribution }
+            : {}),
+        };
+        reenteredResult = reentered;
+        return {
+          ...prev,
+          entries: [
+            ...prev.entries.map((e) => (e.id === entryId ? crossedOut : e)),
+            reentered,
+          ],
+        };
+      });
+
+      pushToast(
+        trimmedLog
+          ? "Re-entered to end of list · logged to Timeline"
+          : "Re-entered to end of list",
+        "success",
+      );
+      return reenteredResult
+        ? { crossedOut, reentered: reenteredResult }
+        : null;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const completeAutofocusItem = useCallback(
+    (entryId: string, noteText?: string) => {
+      const currentWs = latestWorkspaceRef.current;
+      const target = currentWs.entries.find(
+        (e) => e.id === entryId && e.source === "autofocus",
+      );
+      if (!target) return;
+      const nowIso = new Date().toISOString();
+      const trimmedNote = noteText?.trim() || "";
+      const nextLogs = trimmedNote
+        ? [
+            ...(target.autofocusLogs ?? []),
+            { id: uid("aflog"), text: trimmedNote, loggedAt: nowIso },
+          ]
+        : target.autofocusLogs ?? [];
+      const updated = prepareEntryForState(
+        {
+          ...target,
+          completed: true,
+          completedAt: nowIso,
+          autofocusResolution: "completed",
+          autofocusLogs: nextLogs,
+          ...(trimmedNote
+            ? {
+                content: textToAutofocusHtml(trimmedNote),
+                contentPreview: buildContentPreview(trimmedNote, 200),
+              }
+            : {}),
+          updatedAt: nowIso,
+        },
+        true,
+      );
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) => (e.id === entryId ? updated : e)),
+      }));
+      pushToast(
+        `Completed at ${formatTime(nowIso, currentWs.settings.timeFormat)}`,
+        "success",
+      );
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const dismissAutofocusPage = useCallback(
+    (entryIds: string[]): number => {
+      const targetSet = new Set(entryIds);
+      if (targetSet.size === 0) return 0;
+      const nowIso = new Date().toISOString();
+      let dismissedCount = 0;
+      mutateWorkspace((prev) => {
+        const nextEntries = prev.entries.map((e) => {
+          if (
+            targetSet.has(e.id) &&
+            e.source === "autofocus" &&
+            !e.completed
+          ) {
+            dismissedCount += 1;
+            return {
+              ...e,
+              completed: true,
+              completedAt: nowIso,
+              autofocusResolution: "dismissed" as const,
+              updatedAt: nowIso,
+            };
+          }
+          return e;
+        });
+        if (dismissedCount === 0) return prev;
+        return { ...prev, entries: nextEntries };
+      });
+      if (dismissedCount > 0) {
+        pushToast(
+          `Dismissed ${dismissedCount} open ${dismissedCount === 1 ? "item" : "items"}`,
+          "neutral",
+        );
+      }
+      return dismissedCount;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const promoteAutofocusItem = useCallback(
+    (
+      entryId: string,
+      options: { target: "list" | "note" | "commonplacing"; listId?: string },
+    ): AutofocusPromotedTarget | null => {
+      const currentWs = latestWorkspaceRef.current;
+      const target = currentWs.entries.find(
+        (e) => e.id === entryId && e.source === "autofocus",
+      );
+      if (!target) return null;
+
+      const nowIso = new Date().toISOString();
+      const extraContentHtml = getEffectiveEntryContent(target);
+      const formattedHtml = formatAutofocusPromotionHtml({
+        title: target.title,
+        attribution: target.autofocusAttribution,
+        logs: target.autofocusLogs,
+        extraContentHtml,
+      });
+
+      let promotedTarget: AutofocusPromotedTarget | null = null;
+      let createdCommonplacingList = false;
+
+      if (options.target === "note") {
+        const noteEntry = prepareEntryForState(
+          {
+            id: uid("ent"),
+            type: "note",
+            title: target.title,
+            content: formattedHtml,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            scheduledAt: null,
+            completedAt: null,
+            endAt: null,
+            completed: false,
+            focusBucket: null,
+            tags: [...target.tags],
+            pinned: false,
+            parentId: null,
+            notebookId: null,
+            icon: target.autofocusType === "c" ? "❝" : "📝",
+            coverPreset: null,
+            noteStatus: "draft",
+            favorite: false,
+            archived: false,
+            syncToTimeline: false,
+            editorWidth: "normal",
+            editorFont: "sans",
+          },
+          true,
+        );
+        promotedTarget = {
+          kind: "note",
+          id: noteEntry.id,
+          title: noteEntry.title,
+        };
+        mutateWorkspace((prev) => ({
+          ...prev,
+          entries: [
+            noteEntry,
+            ...prev.entries.map((e) =>
+              e.id === entryId
+                ? {
+                    ...e,
+                    completed: true,
+                    completedAt: nowIso,
+                    autofocusResolution: "promoted" as const,
+                    autofocusPromotedTarget: promotedTarget,
+                    updatedAt: nowIso,
+                  }
+                : e,
+            ),
+          ],
+        }));
+        pushToast(`Saved "${noteEntry.title}" to Notes`, "success");
+        return promotedTarget;
+      }
+
+      // Promote to List ("list" or "commonplacing")
+      let destList: ListCollection | undefined;
+      if (options.target === "commonplacing") {
+        destList = currentWs.lists.find(
+          (l) =>
+            l.listType === "reference" &&
+            l.title.trim().toLowerCase() === "commonplacing",
+        );
+        if (!destList) {
+          destList = {
+            id: uid("list"),
+            title: "Commonplacing",
+            icon: "BookOpen",
+            color: "#8b5cf6",
+            listType: "reference",
+            parentId: null,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          createdCommonplacingList = true;
+        }
+      } else {
+        destList = currentWs.lists.find((l) => l.id === options.listId);
+        if (!destList) return null;
+      }
+
+      const effectiveStatus: ListItemStatus = isReferenceList(destList)
+        ? "evergreen"
+        : "inbox";
+      const { url, strippedText, fallbackTitle } = extractUrlFromListInput(
+        target.title,
+      );
+      const itemTitle = url
+        ? strippedText || fallbackTitle || target.title
+        : target.title;
+      const newItemId = uid("li");
+      const hasBody = Boolean(
+        formattedHtml && formattedHtml.replace(/<[^>]+>/g, "").trim(),
+      );
+      const derived = hasBody
+        ? computeListItemDerivedFields(formattedHtml)
+        : null;
+      if (hasBody) {
+        void saveListItemBody(newItemId, formattedHtml, nowIso, true);
+      }
+      const newItem: ListItem = {
+        id: newItemId,
+        listId: destList.id,
+        title: itemTitle,
+        subtitle: target.autofocusAttribution || "",
+        status: effectiveStatus,
+        tags: [...target.tags],
+        content: "",
+        ...(hasBody && derived
+          ? {
+              bodyExternalized: true,
+              contentPreview: derived.contentPreview,
+              wordCount: derived.wordCount,
+            }
+          : {}),
+        url: url ?? undefined,
+        scheduledAt: target.scheduledAt,
+        completedAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      promotedTarget = {
+        kind: "list_item",
+        id: newItem.id,
+        title: destList.title,
+        listId: destList.id,
+      };
+
+      mutateWorkspace((prev) => ({
+        ...prev,
+        lists: createdCommonplacingList
+          ? [...prev.lists, destList!]
+          : prev.lists,
+        listItems: [newItem, ...prev.listItems],
+        entries: prev.entries.map((e) =>
+          e.id === entryId
+            ? {
+                ...e,
+                completed: true,
+                completedAt: nowIso,
+                autofocusResolution: "promoted" as const,
+                autofocusPromotedTarget: promotedTarget,
+                updatedAt: nowIso,
+              }
+            : e,
+        ),
+      }));
+
+      pushToast(
+        createdCommonplacingList
+          ? 'Created Reference list "Commonplacing" and added entry'
+          : `Added to "${destList.title}"`,
+        "success",
+      );
+      return promotedTarget;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const reorderAutofocusItem = useCallback(
+    (draggedId: string, targetId: string, position: "before" | "after") => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => {
+        const sorted = getSortedAutofocusEntries(prev.entries);
+        const dragged = sorted.find((e) => e.id === draggedId);
+        if (!dragged || !sorted.some((e) => e.id === targetId)) return prev;
+        const remaining = sorted.filter((e) => e.id !== draggedId);
+        const targetIdx = remaining.findIndex((e) => e.id === targetId);
+        if (targetIdx === -1) return prev;
+        const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+        const nextOrder = [
+          ...remaining.slice(0, insertIdx),
+          dragged,
+          ...remaining.slice(insertIdx),
+        ];
+        if (nextOrder.every((e, i) => e.id === sorted[i]?.id)) return prev;
+        const seqMap = new Map<string, number>();
+        nextOrder.forEach((e, idx) => seqMap.set(e.id, idx + 1));
+        return {
+          ...prev,
+          entries: prev.entries.map((e) => {
+            const nextSeq = seqMap.get(e.id);
+            if (nextSeq === undefined || nextSeq === e.autofocusSeq) return e;
+            return {
+              ...e,
+              autofocusSeq: nextSeq,
+              ...(e.id === draggedId ? { updatedAt: nowIso } : {}),
+            };
+          }),
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const moveAutofocusItemToTarget = useCallback(
+    (
+      entryId: string,
+      destination:
+        | { kind: "page-bottom"; pageNumber?: number }
+        | { kind: "list-bottom" }
+        | { kind: "page-top"; pageNumber?: number }
+        | { kind: "list-top" },
+    ) => {
+      if (!entryId) return;
+      const nowIso = new Date().toISOString();
+      let toastMessage: string | null = null;
+      mutateWorkspace((prev) => {
+        const sorted = getSortedAutofocusEntries(prev.entries);
+        const draggedIdx = sorted.findIndex((e) => e.id === entryId);
+        if (draggedIdx === -1) return prev;
+        const dragged = sorted[draggedIdx];
+        const remaining = sorted.filter((e) => e.id !== entryId);
+        const pageSize = clampAutofocusPageSize(
+          prev.settings.autofocusPageSize,
+        );
+
+        let nextOrder: Entry[];
+        const isTop =
+          destination.kind === "list-top" || destination.kind === "page-top";
+
+        if (destination.kind === "list-bottom") {
+          nextOrder = [...remaining, dragged];
+          const destPage = Math.max(1, Math.ceil(nextOrder.length / pageSize));
+          toastMessage =
+            destPage > 1
+              ? `Moved to bottom of list (Page ${destPage})`
+              : "Moved to bottom of list";
+        } else if (destination.kind === "list-top") {
+          nextOrder = [dragged, ...remaining];
+          toastMessage = "Moved to top of list";
+        } else if (destination.kind === "page-top") {
+          const targetPage =
+            destination.pageNumber ?? Math.floor(draggedIdx / pageSize) + 1;
+          const insertIdx = Math.max(
+            0,
+            Math.min((targetPage - 1) * pageSize, remaining.length),
+          );
+          nextOrder = [
+            ...remaining.slice(0, insertIdx),
+            dragged,
+            ...remaining.slice(insertIdx),
+          ];
+          toastMessage = `Moved to top of Page ${targetPage}`;
+        } else {
+          const targetPage =
+            destination.pageNumber ?? Math.floor(draggedIdx / pageSize) + 1;
+          const insertIdx = Math.max(
+            0,
+            Math.min(targetPage * pageSize - 1, remaining.length),
+          );
+          nextOrder = [
+            ...remaining.slice(0, insertIdx),
+            dragged,
+            ...remaining.slice(insertIdx),
+          ];
+          toastMessage = `Moved to bottom of Page ${targetPage}`;
+        }
+
+        if (nextOrder.every((e, i) => e.id === sorted[i]?.id)) {
+          toastMessage = isTop ? "Already at top" : "Already at bottom";
+          return prev;
+        }
+        const seqMap = new Map<string, number>();
+        nextOrder.forEach((e, idx) => seqMap.set(e.id, idx + 1));
+        return {
+          ...prev,
+          entries: prev.entries.map((e) => {
+            const nextSeq = seqMap.get(e.id);
+            if (nextSeq === undefined || nextSeq === e.autofocusSeq) return e;
+            return {
+              ...e,
+              autofocusSeq: nextSeq,
+              ...(e.id === entryId ? { updatedAt: nowIso } : {}),
+            };
+          }),
+        };
+      });
+      if (toastMessage) {
+        pushToast(toastMessage, "neutral");
+      }
+    },
+    [mutateWorkspace, pushToast],
+  );
+
   const moveFocusItem = useCallback(
     (
       entryId: string,
@@ -4534,6 +5132,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                 completedAt: nextCompleted ? nowIso : null,
                 // Un-completing a task auto-clears isAchievement
                 isAchievement: nextCompleted ? e.isAchievement : false,
+                ...(e.source === "autofocus"
+                  ? {
+                      autofocusResolution: nextCompleted
+                        ? e.autofocusResolution ?? ("completed" as const)
+                        : undefined,
+                    }
+                  : {}),
                 updatedAt: nowIso,
               }
             : e,
@@ -4545,7 +5150,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         (target.focusBucket !== null ||
           target.source === "focus-anchor" ||
           target.source === "focus-active" ||
-          target.source === "custom-tab")
+          target.source === "custom-tab" ||
+          target.source === "autofocus")
       ) {
         pushToast(
           `Completed at ${formatTime(nowIso, currentWs.settings.timeFormat)}`,
@@ -4718,6 +5324,55 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       deleteEntriesBatch([id]);
     },
     [deleteEntriesBatch],
+  );
+
+  const deleteAutofocusItemWithUndo = useCallback(
+    (entryId: string) => {
+      const target = latestWorkspaceRef.current.entries.find(
+        (e) => e.id === entryId,
+      );
+      if (!target) return;
+      const snapshot: Entry = { ...target };
+      let capturedBodyHtml = getEffectiveEntryContent(target);
+      const bodyReady =
+        target.bodyExternalized && !capturedBodyHtml
+          ? resolveEntryContent(target).then((html) => {
+              if (html) capturedBodyHtml = html;
+            })
+          : Promise.resolve();
+
+      deleteEntriesBatch([entryId]);
+      const shortTitle =
+        snapshot.title.length > 42
+          ? `${snapshot.title.slice(0, 39)}...`
+          : snapshot.title;
+      pushToast(`Deleted "${shortTitle}"`, "neutral", {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void bodyReady.then(() => {
+              const restored = prepareEntryForState(
+                capturedBodyHtml
+                  ? { ...snapshot, content: capturedBodyHtml }
+                  : snapshot,
+                true,
+              );
+              mutateWorkspace((prev) => {
+                if (prev.entries.some((e) => e.id === restored.id)) {
+                  return prev;
+                }
+                return {
+                  ...prev,
+                  entries: [restored, ...prev.entries],
+                };
+              });
+              pushToast(`Restored "${shortTitle}"`, "success");
+            });
+          },
+        },
+      });
+    },
+    [deleteEntriesBatch, mutateWorkspace, pushToast],
   );
 
   const deleteFocusDayEntries = useCallback(
@@ -13662,6 +14317,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       gistConfig,
       pushToast,
       addFocusItem,
+      addAutofocusItem,
+      reenterAutofocusItem,
+      completeAutofocusItem,
+      dismissAutofocusPage,
+      promoteAutofocusItem,
+      reorderAutofocusItem,
+      moveAutofocusItemToTarget,
+      deleteAutofocusItemWithUndo,
       moveFocusItem,
       clearFocusDayFromView,
       clearAllFocusFromView,
@@ -13906,6 +14569,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       gistConfig,
       pushToast,
       addFocusItem,
+      addAutofocusItem,
+      reenterAutofocusItem,
+      completeAutofocusItem,
+      dismissAutofocusPage,
+      promoteAutofocusItem,
+      reorderAutofocusItem,
+      moveAutofocusItemToTarget,
+      deleteAutofocusItemWithUndo,
       moveFocusItem,
       clearFocusDayFromView,
       clearAllFocusFromView,

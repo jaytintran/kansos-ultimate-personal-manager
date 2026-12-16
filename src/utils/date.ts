@@ -99,6 +99,15 @@ export function isVisibleOnTimeline(entry: Entry): boolean {
   if (source === "custom-tab" && !entry.completed) {
     return false;
   }
+  if (source === "autofocus") {
+    if (
+      entry.autofocusResolution === "dismissed" ||
+      entry.autofocusResolution === "promoted"
+    ) {
+      return Boolean(entry.scheduledAt);
+    }
+    return entry.completed || Boolean(entry.scheduledAt);
+  }
   return true;
 }
 

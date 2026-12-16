@@ -47,6 +47,7 @@ import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import { pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
 import { exportAudioBackupZip } from "../lib/audioBackup";
 import { findOrphanedMissingAudioIds } from "../lib/audioFileLoader";
+import { clampAutofocusPageSize } from "../lib/autofocusUtils";
 import { exportLibraryBackupZip } from "../lib/backup";
 import { findOrphanedMissingBookIds } from "../lib/bookFileLoader";
 import { CLOUDFLARE_R2_WORKER_TEMPLATE } from "../lib/bookSync";
@@ -1437,6 +1438,11 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
   const defaultViewLabel =
     STARTUP_VIEW_OPTIONS.find((v) => v.id === defaultView)?.label ?? "Focus";
   const visibleViewsCount = resolvedNav.enabledViews.length;
+  const focusMode =
+    workspace.settings.focusMode === "autofocus" ? "autofocus" : "standard";
+  const autofocusPageSize = clampAutofocusPageSize(
+    workspace.settings.autofocusPageSize,
+  );
 
   const settingsNavItems: Array<{
     id: SettingsModalTab;
@@ -1465,7 +1471,10 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
     {
       id: "workspace",
       label: "General",
-      summary: `Capture: ${defaultTimelineType} · Limit: ${workspace.settings.xActiveLimit}`,
+      summary:
+        focusMode === "autofocus"
+          ? `Focus: Autofocus (${autofocusPageSize}/pg)`
+          : `Focus: Standard · Limit: ${workspace.settings.xActiveLimit}`,
       icon: SlidersHorizontal,
     },
     {
@@ -4443,8 +4452,146 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
           {/* ================= WORKSPACE TAB ================= */}
           {tab === "workspace" && (
             <div className="space-y-5">
+              {/* Focus View Mode */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold">
+                    Focus View Mode
+                  </div>
+                  <div
+                    className="text-xs"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Switch between Standard (Anchors + X-Active) and Mark Forster’s paged Autofocus ledger with re-entry logging.
+                  </div>
+                </div>
+                <div
+                  className="inline-flex items-center p-1 rounded-xl border shrink-0 self-start sm:self-auto"
+                  style={{
+                    backgroundColor: "var(--bg-surface-subtle)",
+                    borderColor: "var(--border-subtle)",
+                  }}
+                  role="radiogroup"
+                  aria-label="Focus View Mode"
+                >
+                  {(
+                    [
+                      { id: "standard" as const, label: "Standard" },
+                      { id: "autofocus" as const, label: "Autofocus" },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = focusMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => updateSettings({ focusMode: opt.id })}
+                        className="h-9 sm:h-7 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                        style={{
+                          backgroundColor: selected
+                            ? "var(--bg-surface)"
+                            : "transparent",
+                          color: selected
+                            ? "var(--text-primary)"
+                            : "var(--text-muted)",
+                          boxShadow: selected
+                            ? "0 1px 2px rgba(0,0,0,0.06)"
+                            : "none",
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Autofocus Page Size */}
+              {focusMode === "autofocus" && (
+                <div
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div>
+                    <div className="text-sm font-semibold">
+                      Autofocus Items per Page
+                    </div>
+                    <div
+                      className="text-xs"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Fixed virtual page capacity (10–50 items). Crossing out items leaves them in place so page numbers stay stable.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          autofocusPageSize: clampAutofocusPageSize(
+                            autofocusPageSize - 1,
+                          ),
+                        })
+                      }
+                      className="h-11 w-11 sm:h-8 sm:w-8 rounded-lg border font-mono text-sm cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                      aria-label="Decrease Autofocus page size"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={10}
+                      max={50}
+                      value={autofocusPageSize}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (!Number.isNaN(n)) {
+                          updateSettings({
+                            autofocusPageSize: clampAutofocusPageSize(n),
+                          });
+                        }
+                      }}
+                      className="w-14 h-11 sm:h-8 text-center rounded-lg border font-mono tabular-nums text-sm font-bold outline-none"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                      aria-label="Autofocus items per page"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          autofocusPageSize: clampAutofocusPageSize(
+                            autofocusPageSize + 1,
+                          ),
+                        })
+                      }
+                      className="h-11 w-11 sm:h-8 sm:w-8 rounded-lg border font-mono text-sm cursor-pointer"
+                      style={{
+                        backgroundColor: "var(--bg-surface)",
+                        borderColor: "var(--border-subtle)",
+                      }}
+                      aria-label="Increase Autofocus page size"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* X-Active Cap */}
-              <div className="flex items-center justify-between gap-4">
+              <div
+                className="flex items-center justify-between gap-4 pt-4 border-t"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
                 <div>
                   <div className="text-sm font-semibold">
                     X-Active Queue Limit
@@ -4453,8 +4600,7 @@ export const SettingsSyncModal: React.FC<SettingsSyncModalProps> = ({
                     className="text-xs"
                     style={{ color: "var(--text-muted)" }}
                   >
-                    Maximum unscheduled tasks allowed simultaneously in Focus
-                    view.
+                    Maximum unscheduled tasks allowed simultaneously in Standard Focus view.
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">

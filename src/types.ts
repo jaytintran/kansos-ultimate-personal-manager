@@ -42,8 +42,31 @@ export type EntrySource =
   | "focus-anchor"
   | "focus-active"
   | "custom-tab"
+  | "autofocus"
   | "habit"
   | "achievement";
+
+export type AutofocusEntryType = "t" | "m" | "i" | "w" | "c";
+export type AutofocusResolution =
+  | "completed"
+  | "reentered"
+  | "promoted"
+  | "dismissed";
+
+export interface AutofocusLogEntry {
+  id: string;
+  text: string;
+  loggedAt: string;
+}
+
+export interface AutofocusPromotedTarget {
+  kind: "list_item" | "note";
+  id: string;
+  title: string;
+  listId?: string;
+}
+
+export type FocusMode = "standard" | "autofocus";
 
 export type EventCategory = "official" | "personal";
 export type EventAttendance = "attended" | "missed" | "universal" | null;
@@ -201,6 +224,14 @@ export interface Entry {
   proofImageUrl?: string;
   proofUrl?: string;
   identityLabels?: string[];
+  // Autofocus Focus-mode fields
+  autofocusType?: AutofocusEntryType;
+  autofocusSeq?: number;
+  autofocusLineageId?: string;
+  autofocusResolution?: AutofocusResolution;
+  autofocusLogs?: AutofocusLogEntry[];
+  autofocusAttribution?: string;
+  autofocusPromotedTarget?: AutofocusPromotedTarget | null;
   updatedAt?: string;
 }
 
@@ -604,6 +635,8 @@ export interface WorkspaceSettings {
   theme: ThemeId;
   colorMode: ColorMode;
   xActiveLimit: number;
+  focusMode?: FocusMode;
+  autofocusPageSize?: number;
   timeFormat: "12h" | "24h";
   timelineDisplayMode?: TimelineDisplayMode;
   timelineContentLength?: TimelineContentLength;

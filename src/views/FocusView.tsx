@@ -14,6 +14,10 @@ import {
 import { InlineTitleEdit } from "../components/InlineTitleEdit";
 import { FocusAnchorsSection } from "../components/focus/FocusAnchorsSection";
 import {
+  FocusAutofocusCaptureBar,
+  FocusAutofocusWorkspace,
+} from "../components/focus/FocusAutofocusWorkspace";
+import {
   FocusCaptureBar,
   FocusCaptureSubmitTarget,
   TodayCaptureBucket,
@@ -56,6 +60,7 @@ import {
   DOMAIN_JUMP_EVENT,
   type DomainJumpPayload,
 } from "../lib/crossViewBacklinks";
+import { clampAutofocusPageSize } from "../lib/autofocusUtils";
 import { focusAndPulseSearchTarget } from "../lib/searchDomHighlight";
 import type { AudioPlaybackSummary } from "./AudioView";
 import type { StreamerPlaybackSummary } from "./StreamerView";
@@ -90,6 +95,8 @@ interface FocusViewProps {
   onToggleAudioPlayback?: () => void;
   onToggleStreamerPlayback?: () => void;
   onNavigateView?: (view: ViewId) => void;
+  onJumpToNote?: (noteId: string) => void;
+  onJumpToListItem?: (listItemId: string) => void;
 }
 
 function formatPrefillHour(hour24: number, timeFormat: "12h" | "24h"): string {
@@ -111,6 +118,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
   onToggleAudioPlayback,
   onToggleStreamerPlayback,
   onNavigateView,
+  onJumpToNote,
+  onJumpToListItem,
 }) => {
   const {
     workspace,
@@ -151,6 +160,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
     text: string;
     bucket?: TodayCaptureBucket;
   } | null>(null);
+  const [autofocusPage, setAutofocusPage] = useState<number | "all">(1);
+  const [autofocusJumpId, setAutofocusJumpId] = useState<string | null>(null);
 
   const [internalFocusedEntryId, setInternalFocusedEntryId] = useState<
     string | null
@@ -231,6 +242,10 @@ export const FocusView: React.FC<FocusViewProps> = ({
   const todayKey = getTodayKey();
   const timeFormat = workspace.settings.timeFormat;
   const xLimit = workspace.settings.xActiveLimit;
+  const isAutofocusMode = workspace.settings.focusMode === "autofocus";
+  const autofocusPageSize = clampAutofocusPageSize(
+    workspace.settings.autofocusPageSize,
+  );
 
   const activeCustomTabs = useMemo(
     () => workspace.customTabs ?? [],
@@ -272,6 +287,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
       } else {
         setActiveTab("today");
         setMobileSection("all");
+        setAutofocusJumpId(payload.sourceId);
       }
       focusAndPulseSearchTarget(payload.sourceId);
     };
@@ -288,6 +304,16 @@ export const FocusView: React.FC<FocusViewProps> = ({
   }, [activeCustomTabs]);
 
   const activeEntries = useMemo(() => workspace.entries, [workspace.entries]);
+
+  const autofocusStats = useMemo(() => {
+    const items = activeEntries.filter(
+      (e) => e.source === "autofocus" && !e.archived,
+    );
+    const openCount = items.filter((e) => !e.completed).length;
+    const crossedCount = items.length - openCount;
+    const pageCount = Math.max(1, Math.ceil(items.length / autofocusPageSize));
+    return { total: items.length, openCount, crossedCount, pageCount };
+  }, [activeEntries, autofocusPageSize]);
 
   const allTags = useMemo(() => {
     const tagSet = new Set<string>();
@@ -765,13 +791,28 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 className="hidden sm:flex items-center gap-2 text-xs font-mono tabular-nums"
                 style={{ color: "var(--text-muted)" }}
               >
-                <span>
-                  {xActiveTasks.length}/{xLimit} active
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>{anchors.length} anchors</span>
-                <span aria-hidden="true">·</span>
-                <span>{totalCompletedCount} done</span>
+                {isAutofocusMode ? (
+                  <>
+                    <span>{autofocusStats.openCount} open</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {autofocusStats.pageCount}{" "}
+                      {autofocusStats.pageCount === 1 ? "page" : "pages"}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{autofocusStats.crossedCount} crossed</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {xActiveTasks.length}/{xLimit} active
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{anchors.length} anchors</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{totalCompletedCount} done</span>
+                  </>
+                )}
               </div>
             </div>
 
@@ -780,7 +821,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               aria-label="Focus tabs"
               className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 shrink-0"
             >
-              {/* Today */}
+              {/* Today / Autofocus */}
               <button
                 type="button"
                 onClick={() => setActiveTab("today")}
@@ -810,7 +851,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
                   }}
                 />
                 <span className={activeTab === "today" ? "font-semibold" : ""}>
-                  Today
+                  {isAutofocusMode ? "Autofocus" : "Today"}
                 </span>
                 <span
                   className="px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] leading-none"
@@ -825,7 +866,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
                         : "var(--text-muted)",
                   }}
                 >
-                  {anchors.length + xActiveTasks.length}
+                  {isAutofocusMode
+                    ? autofocusStats.openCount
+                    : anchors.length + xActiveTasks.length}
                 </span>
               </button>
 
@@ -955,8 +998,21 @@ export const FocusView: React.FC<FocusViewProps> = ({
             </nav>
           </header>
 
-          {/* ================= TODAY TAB ================= */}
-          {activeTab === "today" && (
+          {/* ================= TODAY / AUTOFOCUS TAB ================= */}
+          {activeTab === "today" && isAutofocusMode && (
+            <FocusAutofocusWorkspace
+              onOpenDetail={onOpenDetail}
+              onNavigateView={onNavigateView}
+              onJumpToNote={onJumpToNote}
+              onJumpToListItem={onJumpToListItem}
+              jumpTargetId={autofocusJumpId}
+              onJumpTargetHandled={() => setAutofocusJumpId(null)}
+              selectedPage={autofocusPage}
+              onSelectedPageChange={setAutofocusPage}
+            />
+          )}
+
+          {activeTab === "today" && !isAutofocusMode && (
             <div className="space-y-5">
               {/* 1. Pinned Scratchpad Quick-Peek: always visible on desktop; on mobile in All when pinned stickies exist */}
               <div
@@ -1754,20 +1810,38 @@ export const FocusView: React.FC<FocusViewProps> = ({
       {activeTab === "today" && (
         <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 lg:border-t-0 lg:bg-transparent lg:sticky lg:bottom-4 lg:z-20 lg:px-8 lg:pb-4 lg:pt-0 lg:pointer-events-none">
           <div className="max-w-6xl mx-auto lg:pointer-events-auto">
-            <FocusCaptureBar
-              customTabs={activeCustomTabs}
-              baseDateKey={todayKey}
-              xActiveCount={xActiveTasks.length}
-              xLimit={xLimit}
-              availableTags={allTags}
-              bucket={captureBucket}
-              onBucketChange={setCaptureBucket}
-              onSubmitItem={handleCaptureSubmit}
-              previewPosition="top"
-              compact
-              elevated
-              prefillSeed={capturePrefill}
-            />
+            {isAutofocusMode ? (
+              <FocusAutofocusCaptureBar
+                availableTags={allTags}
+                compact
+                elevated
+                onAddedEntry={() => {
+                  const nextTotal = autofocusStats.total + 1;
+                  const lastPage = Math.max(
+                    1,
+                    Math.ceil(nextTotal / autofocusPageSize),
+                  );
+                  if (autofocusPage !== "all" && autofocusPage !== lastPage) {
+                    setAutofocusPage(lastPage);
+                  }
+                }}
+              />
+            ) : (
+              <FocusCaptureBar
+                customTabs={activeCustomTabs}
+                baseDateKey={todayKey}
+                xActiveCount={xActiveTasks.length}
+                xLimit={xLimit}
+                availableTags={allTags}
+                bucket={captureBucket}
+                onBucketChange={setCaptureBucket}
+                onSubmitItem={handleCaptureSubmit}
+                previewPosition="top"
+                compact
+                elevated
+                prefillSeed={capturePrefill}
+              />
+            )}
           </div>
         </div>
       )}
