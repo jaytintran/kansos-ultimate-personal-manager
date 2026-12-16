@@ -488,7 +488,7 @@ export function buildKanbanColumnsForTags(
   if (untagged.length > 0 || cols.length === 0) {
     cols.push({
       id: "tag:__untagged__",
-      label: cols.length === 0 ? "Resources" : "Untagged",
+      label: cols.length === 0 ? "Items" : "Untagged",
       color: fallbackColor,
       items: untagged,
     });

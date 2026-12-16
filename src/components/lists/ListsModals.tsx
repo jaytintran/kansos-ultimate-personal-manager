@@ -22,7 +22,7 @@ import {
 } from "./ListsCardStylePicker";
 import { formatCompactDayHeading, getEntryDayKey, toLocalDateKey } from "../../utils/date";
 
-export type ListsViewMode = "stacked" | "grid" | "table" | "board";
+export type ListsViewMode = "grid" | "table" | "board";
 export type ListsGroupBy = "tag" | "status" | "sublist" | "date" | "none";
 export type ListsSortMode =
   | "custom"
@@ -603,10 +603,9 @@ export const MobileListsFilterSheet: React.FC<MobileListsFilterSheetProps> = ({
           >
             Layout
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { id: "stacked", label: "Rows" },
                 { id: "grid", label: "Grid" },
                 { id: "table", label: "Table" },
                 { id: "board", label: "Kanban" },

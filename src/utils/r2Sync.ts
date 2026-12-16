@@ -2197,6 +2197,10 @@ export function mergeR2WorkspaceForPullThenPush(
     habitLogs: mergeArrayByIdNewer(remote.habitLogs, localWorkspace.habitLogs),
     lists: mergeArrayByIdNewer(remote.lists, localWorkspace.lists),
     listItems: mergedListItems,
+    listSpaces: mergeArrayByIdNewer(
+      remote.listSpaces,
+      localWorkspace.listSpaces,
+    ),
     // Keep local Library books/audio untouched; synced shelf orders merged cleanly
     books: localWorkspace.books,
     libraryFolders: localWorkspace.libraryFolders,

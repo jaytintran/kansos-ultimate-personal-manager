@@ -51,6 +51,7 @@ import { DeleteListItemsConfirmModal } from "./DeleteListItemsConfirmModal";
 import { ListItemLinkedNotesSection } from "./ListItemLinkedNotesSection";
 import { BookLinkPicker, buildBookNoteLink } from "../library/BookLinkPicker";
 import { flattenListTree, formatIndentedListOptionLabel } from "../../lib/listTree";
+import { isReferenceList, normalizeListCollectionType } from "../../lib/listSpaceUtils";
 
 const STATUS_OPTIONS: { id: ListItemStatus; label: string }[] = [
   { id: "inbox", label: "Inbox" },
@@ -65,30 +66,15 @@ const ITEM_META: Record<
   ListCollectionType,
   { subtitleLabel: string; subtitlePlaceholder: string; dueLabel: string }
 > = {
-  books: {
-    subtitleLabel: "Author",
-    subtitlePlaceholder: "e.g. Martin Kleppmann",
-    dueLabel: "Due Date",
-  },
-  projects: {
-    subtitleLabel: "Scope",
-    subtitlePlaceholder: "e.g. Mobile + Desktop rollout",
-    dueLabel: "Due Date",
-  },
-  courses: {
-    subtitleLabel: "Provider",
-    subtitlePlaceholder: "e.g. MIT OCW / Frontend Masters",
-    dueLabel: "Due Date",
-  },
-  resources: {
-    subtitleLabel: "Source / Creator",
-    subtitlePlaceholder: "e.g. MDN / Dan Abramov / Stripe Docs",
-    dueLabel: "Due Date",
-  },
-  custom: {
+  checklist: {
     subtitleLabel: "Subtitle",
-    subtitlePlaceholder: "Short context or subtitle...",
+    subtitlePlaceholder: "Short context, author, or scope...",
     dueLabel: "Due Date",
+  },
+  reference: {
+    subtitleLabel: "Source / Creator",
+    subtitlePlaceholder: "e.g. MDN / Martin Kleppmann / Docs",
+    dueLabel: "Review Date",
   },
 };
 
@@ -440,8 +426,9 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
     () => lists.find((l) => l.id === listId) || null,
     [lists, listId],
   );
-  const isResourcesList = currentListCollection?.listType === "resources";
-  const itemMeta = ITEM_META[currentListCollection?.listType || "custom"];
+  const isResourcesList = isReferenceList(currentListCollection);
+  const itemMeta =
+    ITEM_META[normalizeListCollectionType(currentListCollection?.listType)];
   const linkedBook = useMemo(
     () =>
       bookLink?.bookId
@@ -735,10 +722,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
               onChange={(e) => {
                 const nextListId = e.target.value;
                 setListId(nextListId);
-                if (
-                  lists.find((l) => l.id === nextListId)?.listType ===
-                  "resources"
-                ) {
+                if (isReferenceList(lists.find((l) => l.id === nextListId))) {
                   setStatus("evergreen");
                 }
               }}
@@ -869,7 +853,7 @@ export const ListItemInspector: React.FC<ListItemInspectorProps> = ({
             </div>
           </InspectorRow>
 
-          {currentListCollection?.listType === "books" && (
+          {(workspace.books.length > 0 || Boolean(bookLink)) && (
             <InspectorRow
               icon={<BookOpen className="w-3.5 h-3.5" />}
               label="Library"

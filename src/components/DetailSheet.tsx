@@ -135,30 +135,15 @@ const ITEM_META: Record<
   ListCollectionType,
   { subtitleLabel: string; subtitlePlaceholder: string; dueLabel: string }
 > = {
-  books: {
-    subtitleLabel: "Author",
-    subtitlePlaceholder: "e.g. Martin Kleppmann",
-    dueLabel: "Due Date",
-  },
-  projects: {
-    subtitleLabel: "Scope",
-    subtitlePlaceholder: "e.g. Mobile + Desktop rollout",
-    dueLabel: "Due Date",
-  },
-  courses: {
-    subtitleLabel: "Provider",
-    subtitlePlaceholder: "e.g. MIT OCW / Frontend Masters",
-    dueLabel: "Due Date",
-  },
-  resources: {
-    subtitleLabel: "Source / Creator",
-    subtitlePlaceholder: "e.g. MDN / Dan Abramov / Stripe Docs",
-    dueLabel: "Due Date",
-  },
-  custom: {
+  checklist: {
     subtitleLabel: "Subtitle",
-    subtitlePlaceholder: "Short context or subtitle...",
+    subtitlePlaceholder: "Short context, author, or scope...",
     dueLabel: "Due Date",
+  },
+  reference: {
+    subtitleLabel: "Source / Creator",
+    subtitlePlaceholder: "e.g. MDN / Martin Kleppmann / Docs",
+    dueLabel: "Review Date",
   },
 };
 
@@ -624,7 +609,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
       const nextListId = src?.listId ?? activeLists[0]?.id ?? "";
       const targetList = activeLists.find((l) => l.id === nextListId);
       const nextStatus: ListItemStatus =
-        targetList?.listType === "resources"
+        targetList?.listType === "reference"
           ? "evergreen"
           : src?.status ?? "inbox";
       const nextTags = src?.tags ?? [];
@@ -1220,8 +1205,9 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
   };
 
   const currentListCollection = activeLists.find((l) => l.id === listId);
-  const isResourcesList = currentListCollection?.listType === "resources";
-  const itemMeta = ITEM_META[currentListCollection?.listType || "custom"];
+  const isResourcesList = currentListCollection?.listType === "reference";
+  const itemMeta =
+    ITEM_META[currentListCollection?.listType === "reference" ? "reference" : "checklist"];
   const timeFormat = workspace.settings.timeFormat;
   const logCreatedOnly =
     (workspace.settings.logTimestampMode ?? "created-only") === "created-only";
@@ -2262,7 +2248,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
               setListId(nextListId);
               if (
                 activeLists.find((l) => l.id === nextListId)?.listType ===
-                "resources"
+                "reference"
               ) {
                 setListStatus("evergreen");
               }
@@ -2352,7 +2338,7 @@ const DetailSheetInner: React.FC<DetailSheetInnerProps> = ({
           </div>
         </PropertyRow>
 
-        {currentListCollection?.listType === "books" && (() => {
+        {(workspace.books.length > 0 || Boolean(listBookLink)) && (() => {
           const linkedBook = listBookLink?.bookId
             ? workspace.books.find((b) => b.id === listBookLink.bookId) || null
             : null;

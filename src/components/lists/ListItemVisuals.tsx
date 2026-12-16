@@ -11,6 +11,7 @@ import {
   Square,
 } from "lucide-react";
 import type { BookNoteLink, ListCollection, ListItem } from "../../types";
+import { isReferenceList } from "../../lib/listSpaceUtils";
 import { formatCompactDayHeading } from "../../utils/date";
 import {
   formatUrlDisplayLabel,
@@ -186,6 +187,7 @@ export interface CommonItemHandlersProps {
   isSingleCol: boolean;
   isSelectedForEdit: boolean;
   isKeyboardFocused?: boolean;
+  isSearchHighlighted?: boolean;
   isChecked: boolean;
   selectionActive: boolean;
   visibility?: ListsItemVisibility;
@@ -203,525 +205,12 @@ export interface CommonItemHandlersProps {
   onOpenTab: (activate?: boolean) => void;
   onToggleSelection: () => void;
   onOpenContextMenu: (e: React.MouseEvent) => void;
+  onOpenMobileActionSheet?: (item: ListItem) => void;
   onPlayYouTube: () => void;
   onJumpToBook?: (bookLink: BookNoteLink) => void;
   onInlineUpdateTitle?: (nextTitle: string) => void;
   onInlineUpdateDueDate?: (nextDateKey: string) => void;
 }
-
-export const StackedListRow: React.FC<CommonItemHandlersProps> = ({
-  item,
-  itemList,
-  todayKey,
-  isCustomSort,
-  isDragging,
-  isDropTarget,
-  dropPosition,
-  isSelectedForEdit,
-  isKeyboardFocused = false,
-  isChecked,
-  visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
-  snippet,
-  linkedNotesCount = 0,
-  resumeLabel,
-  bookLink,
-  linkedBookTitle,
-  renderStatusButton,
-  dragHandle,
-  dragBindings,
-  onOpenInspector,
-  onOpenTab,
-  onToggleSelection,
-  onOpenContextMenu,
-  onPlayYouTube,
-  onJumpToBook,
-  onInlineUpdateTitle,
-  onInlineUpdateDueDate,
-}) => {
-  const isResourceItem = itemList?.listType === "resources";
-  const { src } = useListItemCover(item);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState(item.title);
-  const [duePopoverOpen, setDuePopoverOpen] = useState(false);
-  const titleInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    if (!editingTitle) {
-      setTitleDraft(item.title);
-    }
-  }, [item.title, editingTitle]);
-
-  useEffect(() => {
-    if (editingTitle) {
-      requestAnimationFrame(() => {
-        titleInputRef.current?.focus();
-        titleInputRef.current?.select();
-      });
-    }
-  }, [editingTitle]);
-
-  useEffect(() => {
-    if (!duePopoverOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setDuePopoverOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [duePopoverOpen]);
-
-  const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
-  const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
-  const effectiveCoverSrc =
-    src && failedSrc !== src
-      ? src
-      : ytCourseInfo?.thumbnailUrl && failedSrc !== ytCourseInfo.thumbnailUrl
-        ? ytCourseInfo.thumbnailUrl
-        : null;
-  const hasRealMedia = Boolean(effectiveCoverSrc || ytCourseInfo);
-  const palette = getDeterministicBannerPalette(item.id);
-
-  const isDone = item.status === "done";
-  const dueKey = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
-  const isOverdue =
-    Boolean(dueKey) &&
-    dueKey < todayKey &&
-    item.status !== "done" &&
-    item.status !== "dropped";
-  const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
-
-  const commitTitleEdit = () => {
-    const trimmed = titleDraft.trim();
-    setEditingTitle(false);
-    if (trimmed && trimmed !== item.title && onInlineUpdateTitle) {
-      onInlineUpdateTitle(trimmed);
-    } else {
-      setTitleDraft(item.title);
-    }
-  };
-
-  const secondaryLine =
-    (visibility.subtitle && item.subtitle?.trim()) ||
-    (!item.subtitle?.trim() && snippet?.trim() ? snippet.trim() : "");
-
-  const longPress = useTouchLongPress(
-    (clientX, clientY) => {
-      onOpenContextMenu({
-        clientX,
-        clientY,
-        preventDefault: () => {},
-        stopPropagation: () => {},
-      } as unknown as React.MouseEvent);
-    },
-    editingTitle || duePopoverOpen,
-  );
-  const typedDragBindings = dragBindings as React.HTMLAttributes<HTMLDivElement>;
-
-  return (
-    <div
-      {...typedDragBindings}
-      onTouchStart={(e) => {
-        typedDragBindings.onTouchStart?.(e);
-        longPress.onTouchStart(e);
-      }}
-      onTouchMove={(e) => {
-        typedDragBindings.onTouchMove?.(e);
-        longPress.onTouchMove(e);
-      }}
-      onTouchEnd={(e) => {
-        typedDragBindings.onTouchEnd?.(e);
-        longPress.onTouchEnd();
-      }}
-      onTouchCancel={(e) => {
-        typedDragBindings.onTouchCancel?.(e);
-        longPress.onTouchEnd();
-      }}
-      onClick={(e) => {
-        if (longPress.consumeLongPress()) return;
-        if (editingTitle || duePopoverOpen) return;
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          e.stopPropagation();
-          onOpenTab(false);
-          return;
-        }
-        onOpenInspector();
-      }}
-      onDoubleClick={(e) => {
-        if (editingTitle) return;
-        e.stopPropagation();
-        onOpenTab(true);
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        onOpenContextMenu(e);
-      }}
-      style={{
-        backgroundColor: isChecked
-          ? "var(--accent-soft)"
-          : isSelectedForEdit
-            ? "var(--bg-surface-subtle)"
-            : "transparent",
-      }}
-      className={`group relative flex items-center gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-2.5 min-h-[54px] cursor-pointer transition-colors duration-150 hover:bg-[var(--bg-surface-subtle)]/75 ${
-        isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${isDragging ? "opacity-45" : isDone ? "opacity-65" : ""} ${
-        isKeyboardFocused
-          ? "ring-2 ring-inset ring-[var(--accent)]/60"
-          : isDropTarget
-            ? "ring-1 ring-inset ring-[var(--accent)]"
-            : ""
-      }`}
-    >
-      {isDropTarget && (
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-3 h-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_8px_var(--accent)] z-20 ${
-            dropPosition === "before" ? "top-0" : "bottom-0"
-          }`}
-        />
-      )}
-
-      {/* Checkbox + Drag Handle */}
-      {(visibility.checkbox || (visibility.dragHandle && dragHandle)) && (
-        <div className="flex items-center gap-1 shrink-0">
-          {visibility.dragHandle ? dragHandle : null}
-          {visibility.checkbox && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleSelection();
-              }}
-              aria-label={isChecked ? "Deselect item" : "Select item"}
-              className={`h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-opacity cursor-pointer ${
-                isChecked
-                  ? "opacity-100"
-                  : "opacity-75 sm:opacity-35 group-hover:opacity-100"
-              }`}
-              style={{
-                color: isChecked ? "var(--accent)" : "var(--text-muted)",
-              }}
-            >
-              {isChecked ? (
-                <CheckSquare className="w-4 h-4" />
-              ) : (
-                <Square className="w-4 h-4" />
-              )}
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Media Thumbnail ONLY when an actual cover or YouTube course exists */}
-      {visibility.cover &&
-        hasRealMedia &&
-        (ytCourseInfo ? (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onPlayYouTube();
-            }}
-            title={
-              resumeLabel ? `Resume course (${resumeLabel})` : "Play course"
-            }
-            className="relative w-12 h-9 sm:w-14 sm:h-9 rounded-lg overflow-hidden border shrink-0 cursor-pointer"
-            style={{
-              background: palette.bg,
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            {effectiveCoverSrc ? (
-              <img
-                src={effectiveCoverSrc}
-                alt={item.title}
-                referrerPolicy="no-referrer"
-                loading="lazy"
-                onError={() => setFailedSrc(effectiveCoverSrc)}
-                className={`w-full h-full object-cover ${
-                  isDone ? "opacity-60 grayscale-[50%]" : ""
-                }`}
-              />
-            ) : null}
-            <span className="absolute inset-0 bg-black/35 flex items-center justify-center">
-              <Play className="w-3 h-3 text-white fill-white" />
-            </span>
-          </button>
-        ) : effectiveCoverSrc ? (
-          <div
-            className="w-10 h-10 rounded-lg overflow-hidden border shrink-0"
-            style={{
-              backgroundColor: "var(--bg-surface-subtle)",
-              borderColor: "var(--border-subtle)",
-            }}
-          >
-            <img
-              src={effectiveCoverSrc}
-              alt=""
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              onError={() => setFailedSrc(effectiveCoverSrc)}
-              className={`w-full h-full object-cover ${
-                isDone ? "opacity-60 grayscale-[50%]" : ""
-              }`}
-            />
-          </div>
-        ) : null)}
-
-      {/* Status Icon + Popover */}
-      {visibility.status && !isResourceItem && renderStatusButton()}
-
-      {/* Title + Clean Unboxed Metadata */}
-      <div className="flex-1 min-w-0">
-        {editingTitle ? (
-          <input
-            ref={titleInputRef}
-            type="text"
-            value={titleDraft}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setTitleDraft(e.target.value)}
-            onBlur={commitTitleEdit}
-            onKeyDown={(e) => {
-              e.stopPropagation();
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitTitleEdit();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setTitleDraft(item.title);
-                setEditingTitle(false);
-              }
-            }}
-            className="w-full h-8 px-2 rounded-md border text-sm font-medium outline-none"
-            style={{
-              backgroundColor: "var(--bg-canvas)",
-              borderColor: "var(--accent)",
-              color: "var(--text-primary)",
-            }}
-          />
-        ) : (
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                onDoubleClick={(e) => {
-                  if (!onInlineUpdateTitle) return;
-                  e.stopPropagation();
-                  setEditingTitle(true);
-                }}
-                title={`${item.title} (Double-click title to rename)`}
-                className={`text-sm font-medium leading-snug truncate ${
-                  isDone ? "line-through" : ""
-                }`}
-                style={{
-                  color: isSelectedForEdit
-                    ? "var(--accent)"
-                    : "var(--text-primary)",
-                }}
-              >
-                {item.title}
-              </span>
-              {visibility.link && ytCourseInfo && resumeLabel && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onPlayYouTube();
-                  }}
-                  className="hidden md:inline-flex items-center gap-1 text-[11px] font-mono tabular-nums shrink-0 cursor-pointer hover:underline"
-                  style={{ color: "var(--accent)" }}
-                >
-                  <Play className="w-2.5 h-2.5 fill-current" />
-                  <span>{resumeLabel}</span>
-                </button>
-              )}
-            </div>
-
-            {(secondaryLine ||
-              (visibility.resourceBadge &&
-                isResourceItem &&
-                item.resourceType?.trim()) ||
-              (visibility.tags && item.tags && item.tags.length > 0) ||
-              (visibility.link && validUrl && !ytCourseInfo) ||
-              (visibility.link &&
-                bookLink &&
-                linkedBookTitle &&
-                onJumpToBook) ||
-              linkedNotesCount > 0) && (
-              <div
-                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] leading-snug truncate"
-                style={{ color: "var(--text-muted)" }}
-              >
-                {secondaryLine && (
-                  <span
-                    className="truncate max-w-[320px]"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {secondaryLine}
-                  </span>
-                )}
-                {visibility.resourceBadge &&
-                  isResourceItem &&
-                  item.resourceType?.trim() && (
-                    <>
-                      {secondaryLine && <span aria-hidden="true">·</span>}
-                      <span>{item.resourceType.trim()}</span>
-                    </>
-                  )}
-                {visibility.tags &&
-                  item.tags &&
-                  item.tags.length > 0 &&
-                  item.tags.slice(0, 3).map((tag) => (
-                    <span
-                      key={tag}
-                      className="font-mono"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                {linkedNotesCount > 0 && (
-                  <span className="inline-flex items-center gap-1 tabular-nums">
-                    <FileText className="w-3 h-3 shrink-0 opacity-75" />
-                    <span>{linkedNotesCount}</span>
-                  </span>
-                )}
-                {visibility.link && validUrl && !ytCourseInfo && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openExternalUrlSafely(item.url!);
-                    }}
-                    title={`Open ${validUrl}`}
-                    className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] hover:underline cursor-pointer max-w-[160px]"
-                  >
-                    <Globe className="w-3 h-3 shrink-0 opacity-70" />
-                    <span className="truncate">
-                      {formatUrlDisplayLabel(item.url!)}
-                    </span>
-                  </button>
-                )}
-                {visibility.link &&
-                  bookLink &&
-                  linkedBookTitle &&
-                  onJumpToBook && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onJumpToBook(bookLink);
-                      }}
-                      className="inline-flex items-center gap-1 hover:underline cursor-pointer max-w-[150px]"
-                      style={{ color: "var(--accent)" }}
-                    >
-                      <BookOpen className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{linkedBookTitle}</span>
-                    </button>
-                  )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Right Controls: Quiet Unboxed Due Date + Hover/Mobile Actions */}
-      <div className="flex items-center gap-1 shrink-0">
-        {visibility.dueDate && (
-          <div className="relative">
-            {dueLabel ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDuePopoverOpen((o) => !o);
-                }}
-                title="Click to edit due date"
-                className="h-9 sm:h-7 px-2 rounded-md text-[11px] font-mono tabular-nums inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap"
-                style={{
-                  color: isOverdue ? "var(--danger)" : "var(--text-muted)",
-                }}
-              >
-                <Calendar className="w-3 h-3 shrink-0 opacity-75" />
-                <span>{dueLabel}</span>
-              </button>
-            ) : onInlineUpdateDueDate ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDuePopoverOpen((o) => !o);
-                }}
-                title="Set due date"
-                aria-label="Set due date"
-                className={`hidden sm:inline-flex h-7 px-2 rounded-md text-[11px] font-medium items-center gap-1 transition-opacity cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                  duePopoverOpen
-                    ? "opacity-100"
-                    : "opacity-0 group-hover:opacity-100 focus:opacity-100"
-                }`}
-                style={{ color: "var(--text-muted)" }}
-              >
-                <Calendar className="w-3 h-3 shrink-0" />
-                <span>Due</span>
-              </button>
-            ) : null}
-
-            {duePopoverOpen && onInlineUpdateDueDate && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDuePopoverOpen(false);
-                  }}
-                />
-                <div
-                  role="dialog"
-                  aria-label="Set due date"
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 top-full mt-1.5 z-50 w-[280px] sm:w-[296px] p-3 rounded-xl border"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-strong)",
-                    boxShadow: "var(--shadow-popover)",
-                  }}
-                >
-                  <KansoCalendarPanel
-                    value={dueKey}
-                    compact
-                    onSelectDate={(nextKey) => {
-                      onInlineUpdateDueDate(nextKey ?? "");
-                      setDuePopoverOpen(false);
-                    }}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
-        {visibility.moreActions && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenContextMenu(e);
-            }}
-            title="More actions"
-            aria-label="Item actions"
-            className="h-9 w-9 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer sm:opacity-55 sm:group-hover:opacity-100"
-            style={{ color: "var(--text-muted)" }}
-          >
-            <MoreVertical className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-          </button>
-        )}
-      </div>
-    </div>
-  );
-};
 
 export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   item,
@@ -733,6 +222,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   dropPosition,
   isSelectedForEdit,
   isKeyboardFocused = false,
+  isSearchHighlighted = false,
   isChecked,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
   statusMeta,
@@ -743,19 +233,21 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   onOpenTab,
   onToggleSelection,
   onOpenContextMenu,
+  onOpenMobileActionSheet,
   onInlineUpdateDueDate,
 }) => {
-  const isResourceItem = itemList?.listType === "resources";
-  const isDone = item.status === "done";
+  const isResourceItem = isReferenceList(itemList);
+  const isDone = !isResourceItem && item.status === "done";
   const dueKey = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
   const isOverdue =
     Boolean(dueKey) &&
     dueKey < todayKey &&
+    !isResourceItem &&
     item.status !== "done" &&
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
   const showStatusCol = isResourceItem
-    ? visibility.resourceBadge
+    ? visibility.resourceBadge && Boolean(item.resourceType?.trim())
     : visibility.status;
   const [duePopoverOpen, setDuePopoverOpen] = useState(false);
 
@@ -773,6 +265,10 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
 
   const longPress = useTouchLongPress(
     (clientX, clientY) => {
+      if (onOpenMobileActionSheet) {
+        onOpenMobileActionSheet(item);
+        return;
+      }
       onOpenContextMenu({
         clientX,
         clientY,
@@ -787,6 +283,7 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
   return (
     <div
       {...typedDragBindings}
+      data-list-item-id={item.id}
       onTouchStart={(e) => {
         typedDragBindings.onTouchStart?.(e);
         longPress.onTouchStart(e);
@@ -831,11 +328,13 @@ export const TableListRow: React.FC<CommonItemHandlersProps> = ({
       className={`group relative flex items-center gap-3 px-3 min-h-[38px] py-1.5 cursor-pointer transition-colors hover:bg-[var(--bg-surface-subtle)] ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
       } ${isDragging ? "opacity-45 bg-[var(--accent-soft)]" : isDone ? "opacity-65" : ""} ${
-        isKeyboardFocused
-          ? "ring-1 ring-inset ring-[var(--accent)]/60"
-          : isDropTarget
-            ? "ring-1 ring-inset ring-[var(--accent)]"
-            : ""
+        isSearchHighlighted
+          ? "ring-2 ring-[var(--accent)] rounded-lg bg-[var(--accent-soft)]/50"
+          : isKeyboardFocused
+            ? "ring-1 ring-inset ring-[var(--accent)]/60"
+            : isDropTarget
+              ? "ring-1 ring-inset ring-[var(--accent)]"
+              : ""
       }`}
     >
       {isDropTarget && (
@@ -1011,6 +510,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   dropPosition,
   isSingleCol,
   isSelectedForEdit,
+  isSearchHighlighted = false,
   isChecked,
   selectionActive,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
@@ -1028,15 +528,16 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   onOpenTab,
   onToggleSelection,
   onOpenContextMenu,
+  onOpenMobileActionSheet,
   onPlayYouTube,
   onJumpToBook,
 }) => {
-  const isResourceItem = itemList?.listType === "resources";
+  const isResourceItem = isReferenceList(itemList);
   const { src } = useListItemCover(item);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
   const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
-  const isDone = item.status === "done";
+  const isDone = !isResourceItem && item.status === "done";
   const palette = getDeterministicBannerPalette(item.id);
 
   const showYouTubeCover = Boolean(ytCourseInfo) && !item.coverUrl;
@@ -1049,6 +550,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   const isOverdue =
     Boolean(dueKey) &&
     dueKey < todayKey &&
+    !isResourceItem &&
     item.status !== "done" &&
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
@@ -1086,10 +588,13 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
         ? "var(--bg-surface-subtle)"
         : "var(--bg-surface)",
     borderColor:
-      isDropTarget || isChecked || isSelectedForEdit
+      isSearchHighlighted || isDropTarget || isChecked || isSelectedForEdit
         ? "var(--accent)"
         : "var(--border-subtle)",
   };
+  const highlightRingCls = isSearchHighlighted
+    ? "ring-2 ring-[var(--accent)]"
+    : "";
 
   const renderDropBar = () =>
     isDropTarget ? (
@@ -1333,6 +838,10 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
   };
 
   const gridLongPress = useTouchLongPress((clientX, clientY) => {
+    if (onOpenMobileActionSheet) {
+      onOpenMobileActionSheet(item);
+      return;
+    }
     onOpenContextMenu({
       clientX,
       clientY,
@@ -1344,6 +853,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
 
   const commonCardEvents = {
     ...typedGridDragBindings,
+    "data-list-item-id": item.id,
     onTouchStart: (e: React.TouchEvent<HTMLDivElement>) => {
       typedGridDragBindings.onTouchStart?.(e);
       gridLongPress.onTouchStart(e);
@@ -1401,7 +911,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
           isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
         } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
           isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
-        }`}
+        } ${highlightRingCls}`}
       >
         {renderDropBar()}
         <div className="flex items-start gap-2.5 min-w-0">
@@ -1495,7 +1005,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
           isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
         } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
           isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
-        }`}
+        } ${highlightRingCls}`}
       >
         {renderDropBar()}
         <div className="space-y-2">
@@ -1548,7 +1058,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
           isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
         } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
           isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
-        }`}
+        } ${highlightRingCls}`}
       >
         {renderDropBar()}
         {visibility.cover && (
@@ -1569,7 +1079,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
                 >
                   {showResourceLabel
                     ? item.resourceType!.trim()
-                    : itemList?.title || statusMeta.label}
+                    : itemList?.title || (isResourceItem ? "Reference" : statusMeta.label)}
                 </span>
               </div>
             )}
@@ -1628,8 +1138,10 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
     kickerParts.push(item.resourceType!.trim());
   } else if (itemList?.title) {
     kickerParts.push(itemList.title);
-  } else {
+  } else if (!isResourceItem) {
     kickerParts.push(statusMeta.label);
+  } else {
+    kickerParts.push("Reference");
   }
   if (!isResourceItem && itemList?.title) {
     kickerParts.push(statusMeta.label);
@@ -1643,7 +1155,7 @@ export const GridListCard: React.FC<CommonItemHandlersProps> = ({
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
       } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-65" : ""} ${
         isDropTarget ? "ring-1 ring-[var(--accent)]/60" : ""
-      }`}
+      } ${highlightRingCls}`}
     >
       {renderDropBar()}
 
@@ -1708,6 +1220,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   isDropTarget,
   dropPosition,
   isSelectedForEdit,
+  isSearchHighlighted = false,
   isChecked,
   selectionActive,
   visibility = DEFAULT_LISTS_ITEM_VISIBILITY,
@@ -1721,17 +1234,19 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   onOpenTab,
   onToggleSelection,
   onOpenContextMenu,
+  onOpenMobileActionSheet,
   onPlayYouTube,
   onJumpToBook,
 }) => {
-  const isResourceItem = itemList?.listType === "resources";
+  const isResourceItem = isReferenceList(itemList);
   const ytCourseInfo = item.url ? parseYouTubeCourseUrl(item.url) : null;
   const validUrl = item.url ? normalizeExternalUrl(item.url) : "";
-  const isDone = item.status === "done";
+  const isDone = !isResourceItem && item.status === "done";
   const dueKey = item.scheduledAt ? item.scheduledAt.slice(0, 10) : "";
   const isOverdue =
     Boolean(dueKey) &&
     dueKey < todayKey &&
+    !isResourceItem &&
     item.status !== "done" &&
     item.status !== "dropped";
   const dueLabel = dueKey ? formatCompactDayHeading(dueKey) : null;
@@ -1745,6 +1260,10 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   const hasFooter = showDueDate || showTags || showExternalLink || showBookLink;
 
   const kanbanLongPress = useTouchLongPress((clientX, clientY) => {
+    if (onOpenMobileActionSheet) {
+      onOpenMobileActionSheet(item);
+      return;
+    }
     onOpenContextMenu({
       clientX,
       clientY,
@@ -1757,6 +1276,7 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
   return (
     <div
       {...typedKanbanDragBindings}
+      data-list-item-id={item.id}
       onTouchStart={(e) => {
         typedKanbanDragBindings.onTouchStart?.(e);
         kanbanLongPress.onTouchStart(e);
@@ -1799,13 +1319,15 @@ export const KanbanListCard: React.FC<CommonItemHandlersProps> = ({
             ? "var(--bg-surface-subtle)"
             : "var(--bg-surface)",
         borderColor:
-          isDropTarget || isChecked || isSelectedForEdit
+          isSearchHighlighted || isDropTarget || isChecked || isSelectedForEdit
             ? "var(--accent)"
             : "var(--border-subtle)",
       }}
       className={`group relative rounded-xl border p-3 cursor-pointer transition-all duration-150 hover:border-[var(--border-strong)] flex flex-col gap-2 ${
         isCustomSort ? "cursor-grab active:cursor-grabbing" : ""
-      } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-60" : ""}`}
+      } ${isDragging ? "opacity-45 scale-[0.98]" : isDone ? "opacity-60" : ""} ${
+        isSearchHighlighted ? "ring-2 ring-[var(--accent)]" : ""
+      }`}
     >
       {isDropTarget && (
         <div

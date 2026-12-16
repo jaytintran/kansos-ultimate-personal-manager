@@ -8,6 +8,8 @@ import { BottomSheet } from "../ui/BottomSheet";
 interface TargetListPickerModalProps {
   open: boolean;
   isDesktop: boolean;
+  mode?: "create" | "move";
+  itemLabel?: string;
   lists: ListCollection[];
   listItemCounts: Map<string, number>;
   defaultListId: string | null;
@@ -19,6 +21,8 @@ interface TargetListPickerModalProps {
 export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
   open,
   isDesktop,
+  mode = "create",
+  itemLabel,
   lists,
   listItemCounts,
   defaultListId,
@@ -110,37 +114,39 @@ export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
         </div>
       ) : (
         <>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (fallbackTargetListId) {
-                handleConfirmWithList(fallbackTargetListId);
-              }
-            }}
-            className="space-y-1.5"
-          >
-            <label
-              htmlFor="kanso-target-list-item-title"
-              className="block text-[11px] font-medium"
-              style={{ color: "var(--text-muted)" }}
-            >
-              Item title (optional)
-            </label>
-            <input
-              id="kanso-target-list-item-title"
-              ref={titleInputRef}
-              type="text"
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              placeholder="e.g. Designing Data-Intensive Applications, #research..."
-              className="w-full h-10 sm:h-9 px-3 rounded-lg border text-sm sm:text-xs outline-none transition-colors focus:border-[var(--accent)]"
-              style={{
-                backgroundColor: "var(--bg-surface)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
+          {mode === "create" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (fallbackTargetListId) {
+                  handleConfirmWithList(fallbackTargetListId);
+                }
               }}
-            />
-          </form>
+              className="space-y-1.5"
+            >
+              <label
+                htmlFor="kanso-target-list-item-title"
+                className="block text-[11px] font-medium"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Item title (optional)
+              </label>
+              <input
+                id="kanso-target-list-item-title"
+                ref={titleInputRef}
+                type="text"
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                placeholder="e.g. Designing Data-Intensive Applications, #research..."
+                className="w-full h-10 sm:h-9 px-3 rounded-lg border text-sm sm:text-xs outline-none transition-colors focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            </form>
+          )}
 
           {lists.length > 5 && (
             <div
@@ -279,14 +285,23 @@ export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
 
   if (!open) return null;
 
+  const modalTitle =
+    mode === "move" ? "Move to List" : "New List Item Tab";
+  const modalSubtitle =
+    mode === "move"
+      ? itemLabel
+        ? `Choose a destination list for "${itemLabel}"`
+        : "Pick a target list to move this item into"
+      : "Pick a target list to create and open this item";
+
   if (!isDesktop) {
     return (
       <BottomSheet
         isOpen={open}
         onClose={onClose}
-        title="New List Item Tab"
-        subtitle="Pick a target list to create and open this item"
-        ariaLabel="Choose target list for new item tab"
+        title={modalTitle}
+        subtitle={modalSubtitle}
+        ariaLabel={modalTitle}
       >
         {pickerBody}
       </BottomSheet>
@@ -325,13 +340,13 @@ export const TargetListPickerModal: React.FC<TargetListPickerModalProps> = ({
               className="font-display text-sm font-semibold truncate"
               style={{ color: "var(--text-primary)" }}
             >
-              New List Item Tab
+              {modalTitle}
             </h2>
             <p
               className="text-[11px] truncate mt-0.5"
               style={{ color: "var(--text-muted)" }}
             >
-              Pick a target list to create and open this item
+              {modalSubtitle}
             </p>
           </div>
           <button

@@ -2,12 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   Calendar,
   Check,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Circle,
   Clock,
   Columns3,
@@ -33,6 +37,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Table2,
   Tag,
   Trash2,
@@ -40,16 +45,15 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  DynamicIcon,
   ListIcon as CollectionIcon,
 } from "../components/IconLibrary";
 import { IconPicker, IconPickerPopover } from "../components/IconPicker";
-import { ListsCaptureBar } from "../components/lists/ListsCaptureBar";
 import {
   DEFAULT_LISTS_ITEM_VISIBILITY,
   GridListCard,
   KanbanListCard,
   ListsItemVisibility,
-  StackedListRow,
   TableListRow,
 } from "../components/lists/ListItemVisuals";
 import {
@@ -64,7 +68,20 @@ import {
 } from "../lib/bodyStore";
 import { ListItemInspector } from "../components/lists/ListItemInspector";
 import { ListItemTabEditor } from "../components/lists/ListItemTabEditor";
+import { ListSpaceCanvas } from "../components/lists/ListSpaceCanvas";
+import {
+  ListSpaceModal,
+  type ListSpaceDraftSubmit,
+} from "../components/lists/ListSpaceModal";
+import { ListsMobileActionSheet } from "../components/lists/ListsMobileActionSheet";
 import { ListsQuickSwitcherModal } from "../components/lists/ListsQuickSwitcherModal";
+import {
+  DEFAULT_LIST_COLOR,
+  isReferenceList,
+  normalizeListCollectionType,
+  resolveListSpace,
+  resolveSpaceOrListIcon,
+} from "../lib/listSpaceUtils";
 import {
   SingleTabStrip,
   type SingleTabDisplayItem,
@@ -139,6 +156,7 @@ import {
   ListItem,
   ListItemJumpRequest,
   ListItemStatus,
+  ListSpace,
 } from "../types";
 import { BACK_PRIORITY, useBackHandler } from "../utils/androidBackNav";
 import {
@@ -167,11 +185,11 @@ import {
 type ListsSubTab = "items" | "notes" | "events";
 type ContextPaneTab = "notes" | "events";
 type RightPaneMode = "inspector" | "linked";
-type SublistFilterValue = "all" | "direct" | string;
 
 type ListsScope =
   | { kind: "list"; listId: string }
-  | { kind: "smart"; status: ListItemStatus };
+  | { kind: "smart"; status: ListItemStatus }
+  | { kind: "space"; spaceId: string };
 
 type ListsDestination =
   | { kind: "scope"; scope: ListsScope }
@@ -203,25 +221,17 @@ interface ListsWorkspaceState {
   perListLayout: Record<string, LayoutConfig>;
   sidebarWidth: number;
   sidebarCollapsedDesktop: boolean;
-  sidebarSectionsCollapsed: { smart: boolean; lists: boolean };
+  sidebarSectionsCollapsed: { spaces: boolean; smart: boolean; lists: boolean };
   expandedListIds: Record<string, boolean>;
   boardByByScope: Record<string, "status" | "sublist">;
+  includeNestedByScope: Record<string, boolean>;
+  sublistShelfCollapsedByListId: Record<string, boolean>;
 }
 
 const PREFS_KEY = "kanso_lists_prefs_v1";
 // Intentionally excluded from viewPreferences.ts & GitHub Gist sync (device-local workspace memory)
 const LOCAL_WORKSPACE_KEY = "kanso_lists_workspace_state_v1";
 const SINGLE_TABS_STORAGE_KEY = "kanso_lists_single_tabs_v2";
-
-const LIST_COLORS = [
-  "#4f46e5",
-  "#b45309",
-  "#059669",
-  "#0284c7",
-  "#e11d48",
-  "#9333ea",
-  "#d97706",
-];
 
 const STATUS_META: Record<
   ListItemStatus,
@@ -283,13 +293,15 @@ const STATUS_ORDER: ListItemStatus[] = [
 ];
 
 function getScopeStorageKey(scope: ListsScope): string {
-  return scope.kind === "smart" ? `smart:${scope.status}` : `list:${scope.listId}`;
+  if (scope.kind === "smart") return `smart:${scope.status}`;
+  if (scope.kind === "space") return `space:${scope.spaceId}`;
+  return `list:${scope.listId}`;
 }
 
 function normalizeListsViewMode(mode: unknown): ListsViewMode {
   if (mode === "grid" || mode === "board") return mode;
   if (mode === "compact" || mode === "table") return "table";
-  return "stacked";
+  return "grid";
 }
 
 function normalizeVisibilityRecord(
@@ -358,7 +370,7 @@ function loadGlobalPrefs(): LayoutConfig & {
     // Ignore storage errors
   }
   return {
-    viewMode: "stacked",
+    viewMode: "grid",
     cardStyle: "editorial",
     groupBy: "status",
     thenBy: "none",
@@ -372,9 +384,17 @@ function loadGlobalPrefs(): LayoutConfig & {
 
 function isValidListsScope(raw: unknown): raw is ListsScope {
   if (!raw || typeof raw !== "object") return false;
-  const cand = raw as { kind?: unknown; listId?: unknown; status?: unknown };
+  const cand = raw as {
+    kind?: unknown;
+    listId?: unknown;
+    status?: unknown;
+    spaceId?: unknown;
+  };
   if (cand.kind === "list") {
     return typeof cand.listId === "string" && cand.listId.length > 0;
+  }
+  if (cand.kind === "space") {
+    return typeof cand.spaceId === "string" && cand.spaceId.length > 0;
   }
   if (cand.kind === "smart") {
     return (
@@ -388,6 +408,7 @@ function isValidListsScope(raw: unknown): raw is ListsScope {
 function isSameListsScope(a: ListsScope, b: ListsScope): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "list" && b.kind === "list") return a.listId === b.listId;
+  if (a.kind === "space" && b.kind === "space") return a.spaceId === b.spaceId;
   if (a.kind === "smart" && b.kind === "smart") return a.status === b.status;
   return false;
 }
@@ -420,6 +441,10 @@ function parseLegacyScopeTabKey(key: string): ListsScope | null {
   if (key.startsWith("list:")) {
     const listId = key.slice("list:".length);
     return listId ? { kind: "list", listId } : null;
+  }
+  if (key.startsWith("space:")) {
+    const spaceId = key.slice("space:".length);
+    return spaceId ? { kind: "space", spaceId } : null;
   }
   if (key.startsWith("smart:")) {
     const st = key.slice("smart:".length) as ListItemStatus;
@@ -580,16 +605,24 @@ function loadLocalWorkspaceState(): ListsWorkspaceState {
     perListLayout: {},
     sidebarWidth: DEFAULT_LISTS_SIDEBAR_WIDTH,
     sidebarCollapsedDesktop: false,
-    sidebarSectionsCollapsed: { smart: false, lists: false },
+    sidebarSectionsCollapsed: { spaces: false, smart: false, lists: false },
     expandedListIds: {},
     boardByByScope: {},
+    includeNestedByScope: {},
+    sublistShelfCollapsedByListId: {},
   };
 
   if (typeof localStorage === "undefined") return defaults;
   try {
     const raw = localStorage.getItem(LOCAL_WORKSPACE_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<ListsWorkspaceState>;
+    const parsed = JSON.parse(raw) as Partial<ListsWorkspaceState> & {
+      sidebarSectionsCollapsed?: {
+        spaces?: boolean;
+        smart?: boolean;
+        lists?: boolean;
+      };
+    };
 
     const rawWidth =
       typeof parsed.sidebarWidth === "number" &&
@@ -628,6 +661,7 @@ function loadLocalWorkspaceState(): ListsWorkspaceState {
         parsed.sidebarSectionsCollapsed &&
         typeof parsed.sidebarSectionsCollapsed === "object"
           ? {
+              spaces: Boolean(parsed.sidebarSectionsCollapsed.spaces),
               smart: Boolean(parsed.sidebarSectionsCollapsed.smart),
               lists: Boolean(parsed.sidebarSectionsCollapsed.lists),
             }
@@ -647,6 +681,16 @@ function loadLocalWorkspaceState(): ListsWorkspaceState {
       boardByByScope:
         parsed.boardByByScope && typeof parsed.boardByByScope === "object"
           ? parsed.boardByByScope
+          : {},
+      includeNestedByScope:
+        parsed.includeNestedByScope &&
+        typeof parsed.includeNestedByScope === "object"
+          ? parsed.includeNestedByScope
+          : {},
+      sublistShelfCollapsedByListId:
+        parsed.sublistShelfCollapsedByListId &&
+        typeof parsed.sublistShelfCollapsedByListId === "object"
+          ? parsed.sublistShelfCollapsedByListId
           : {},
     };
   } catch {
@@ -687,6 +731,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
     deleteListItem,
     deleteListItems,
     reorderListItems,
+    addListSpace,
+    updateListSpace,
+    deleteListSpace,
+    reorderListSpaces,
+    addItemToListSpace,
     updateEntry,
   } = useWorkspace();
 
@@ -694,6 +743,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const listById = useMemo(
     () => new Map(activeLists.map((l) => [l.id, l])),
     [activeLists],
+  );
+  const activeSpaces = useMemo(
+    () => workspace.listSpaces || [],
+    [workspace.listSpaces],
+  );
+  const spaceById = useMemo(
+    () => new Map(activeSpaces.map((sp) => [sp.id, sp])),
+    [activeSpaces],
   );
   const bookLinksMap = useListItemBookLinks();
   const courseProgressMap = useCoursePlaybackProgress();
@@ -746,11 +803,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
 
   const [search, setSearch] = useState("");
-  const [sublistFilter, setSublistFilter] = useState<SublistFilterValue>("all");
-  const [sublistViewDropdownOpen, setSublistViewDropdownOpen] = useState(false);
   const [sublistRowDropTargetId, setSublistRowDropTargetId] = useState<
     string | null
   >(null);
+  const sublistShelfRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollShelfLeft, setCanScrollShelfLeft] = useState(false);
+  const [canScrollShelfRight, setCanScrollShelfRight] = useState(false);
   const [statusPickerItemId, setStatusPickerItemId] = useState<string | null>(
     null,
   );
@@ -778,13 +836,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [focusedRowIndex, setFocusedRowIndex] = useState(-1);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [targetListPickerOpen, setTargetListPickerOpen] = useState(false);
+  const [moveTargetItem, setMoveTargetItem] = useState<ListItem | null>(null);
+  const [mobileActionItem, setMobileActionItem] = useState<ListItem | null>(
+    null,
+  );
+  const [highlightedItemId, setHighlightedItemId] = useState<string | null>(
+    null,
+  );
+  const highlightTimerRef = useRef<number | null>(null);
 
   const [smartAddTargetListId, setSmartAddTargetListId] = useState<string>(
     () => activeLists[0]?.id || "",
   );
-  const [captureStatusByScope, setCaptureStatusByScope] = useState<
-    Record<string, ListItemStatus>
-  >({});
 
   // Multi-select bulk action state
   const [selectionMode, setSelectionMode] = useState(false);
@@ -794,7 +857,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [bulkTagInput, setBulkTagInput] = useState("");
   const [bulkTagOpen, setBulkTagOpen] = useState(false);
 
-  // Modals: Safe delete, Attach linked entries, List Create/Edit
+  // Modals: Safe delete, Attach linked entries, List Create/Edit, Space Create/Edit
   const [deleteTargetList, setDeleteTargetList] =
     useState<ListCollection | null>(null);
   const [pendingBulkDeleteIds, setPendingBulkDeleteIds] = useState<string[] | null>(
@@ -803,9 +866,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const [attachModalKind, setAttachModalKind] = useState<
     "notes" | "events" | null
   >(null);
-  const [listAddTargetByScope, setListAddTargetByScope] = useState<
-    Record<string, string>
-  >({});
+
+  const [spaceModal, setSpaceModal] = useState<{
+    mode: "create" | "edit";
+    space?: ListSpace;
+  } | null>(null);
 
   const [listModal, setListModal] = useState<{
     mode: "create" | "edit";
@@ -971,9 +1036,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }
   }, [tabs, activeTabId, overviewScope]);
 
-  // Reconcile overviewScope & smartAddTargetListId if lists change
+  // Reconcile overviewScope & smartAddTargetListId if lists or spaces change
   useEffect(() => {
     if (overviewScope.kind === "list" && !listById.has(overviewScope.listId)) {
+      setOverviewScope(
+        activeLists[0]
+          ? { kind: "list", listId: activeLists[0].id }
+          : { kind: "smart", status: "inbox" },
+      );
+    } else if (
+      overviewScope.kind === "space" &&
+      !spaceById.has(overviewScope.spaceId)
+    ) {
       setOverviewScope(
         activeLists[0]
           ? { kind: "list", listId: activeLists[0].id }
@@ -983,9 +1057,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
     if (!activeLists.some((l) => l.id === smartAddTargetListId)) {
       setSmartAddTargetListId(activeLists[0]?.id || "");
     }
-  }, [activeLists, listById, overviewScope, smartAddTargetListId]);
+  }, [activeLists, listById, spaceById, overviewScope, smartAddTargetListId]);
 
-  // Reconcile tabs & selectedItemId when items or lists are deleted
+  // Reconcile tabs & selectedItemId when items, lists, or spaces are deleted
   useEffect(() => {
     setLocalState((prev) => {
       if (prev.selectedItemId && !listItemById.has(prev.selectedItemId)) {
@@ -997,6 +1071,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const isDestValid = (dest: ListsDestination): boolean => {
       if (dest.kind === "item") return listItemById.has(dest.itemId);
       if (dest.scope.kind === "list") return listById.has(dest.scope.listId);
+      if (dest.scope.kind === "space") return spaceById.has(dest.scope.spaceId);
       return true;
     };
 
@@ -1037,7 +1112,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       }
       return changed ? nextTabs : prev;
     });
-  }, [listItemById, listById]);
+  }, [listItemById, listById, spaceById]);
 
   useEffect(() => {
     if (
@@ -1091,28 +1166,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [activeLists, workspace.listItems],
   );
 
-  // Auto-expand ancestor lists in the sidebar whenever an individual item tab becomes active
-  useEffect(() => {
-    if (!activeTabItem) return;
-    const ancestors = getListAncestors(activeTabItem.listId, listTreeIndex.byId);
-    if (ancestors.length <= 1) return;
-    setLocalState((prev) => {
-      let changed = false;
-      const nextExpanded = { ...prev.expandedListIds };
-      for (let i = 0; i < ancestors.length - 1; i++) {
-        if (!nextExpanded[ancestors[i].id]) {
-          nextExpanded[ancestors[i].id] = true;
-          changed = true;
-        }
-      }
-      return changed ? { ...prev, expandedListIds: nextExpanded } : prev;
-    });
-  }, [activeTabItem, listTreeIndex.byId]);
-
   const isSmartScope = scope.kind === "smart";
+  const isSpaceScope = scope.kind === "space";
   const currentList =
     scope.kind === "list"
       ? activeLists.find((l) => l.id === scope.listId) || null
+      : null;
+  const currentSpace =
+    scope.kind === "space"
+      ? activeSpaces.find((sp) => sp.id === scope.spaceId) || null
       : null;
   const linkedContextList = activeTabItem ? activeTabItemList : currentList;
   const hasOpenTabs = tabs.length > 0;
@@ -1120,6 +1182,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const showEmptyPicker = !hasOpenTabs || showMobileRootPicker;
   const scopeKey = getScopeStorageKey(scope);
   const isScopeActiveOnCanvas = !showEmptyPicker && hasOpenTabs && !activeTabItem;
+
+  const spaceMatchedCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const sp of activeSpaces) {
+      const resolved = resolveListSpace({
+        space: sp,
+        lists: activeLists,
+        listMap: listTreeIndex.byId,
+        allItems: workspace.listItems,
+      });
+      map.set(sp.id, resolved.allMatchedItems.length);
+    }
+    return map;
+  }, [activeSpaces, activeLists, listTreeIndex.byId, workspace.listItems]);
 
   useEffect(() => {
     setEditingHeaderListId(null);
@@ -1156,13 +1232,29 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const effectiveBaseDirectSublists = directSublists;
   const effectiveHasSublists = hasSublists;
 
-  const isResourcesScope = !isSmartScope && currentList?.listType === "resources";
+  // Root Only (false) vs All Nested (true) for concrete lists with sublists
+  const includeNested = Boolean(localState.includeNestedByScope[scopeKey]);
+  const setIncludeNestedForScope = useCallback(
+    (nextVal: boolean) => {
+      setLocalState((prev) => ({
+        ...prev,
+        includeNestedByScope: {
+          ...prev.includeNestedByScope,
+          [scopeKey]: nextVal,
+        },
+      }));
+    },
+    [scopeKey],
+  );
+
+  const isResourcesScope =
+    !isSmartScope && !isSpaceScope && isReferenceList(currentList);
 
   const activeLayout: LayoutConfig = useMemo(() => {
     const saved = localState.perListLayout[scopeKey];
     const defaultGroup: ListsGroupBy = isSmartScope
       ? "none"
-      : hasSublists
+      : hasSublists && includeNested
         ? "sublist"
         : isResourcesScope
           ? "none"
@@ -1189,6 +1281,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     isSmartScope,
     isResourcesScope,
     hasSublists,
+    includeNested,
     prefs,
   ]);
 
@@ -1197,19 +1290,21 @@ export const ListsView: React.FC<ListsViewProps> = ({
   );
 
   const rawEffectiveGroupBy: ListsGroupBy =
-    activeLayout.groupBy === "sublist" && !effectiveHasSublists
+    activeLayout.groupBy === "sublist" &&
+    (!effectiveHasSublists || !includeNested)
       ? isResourcesScope
         ? "none"
         : "status"
       : activeLayout.groupBy;
   const effectiveGroupBy: ListsGroupBy =
     isResourcesScope && rawEffectiveGroupBy === "status"
-      ? effectiveHasSublists
+      ? effectiveHasSublists && includeNested
         ? "sublist"
         : "none"
       : rawEffectiveGroupBy;
   const rawEffectiveThenBy: ListsGroupBy =
-    activeLayout.thenBy === "sublist" && !effectiveHasSublists
+    activeLayout.thenBy === "sublist" &&
+    (!effectiveHasSublists || !includeNested)
       ? "none"
       : activeLayout.thenBy !== "none" &&
           activeLayout.thenBy !== effectiveGroupBy
@@ -1221,7 +1316,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       : rawEffectiveThenBy;
 
   const effectiveBoardBy: "status" | "sublist" =
-    currentList && effectiveHasSublists
+    currentList && effectiveHasSublists && includeNested
       ? isResourcesScope
         ? "sublist"
         : localState.boardByByScope[scopeKey] || "sublist"
@@ -1322,10 +1417,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
       dropped: 0,
     };
     workspace.listItems.forEach((item) => {
-      if (
-        item.status === "inbox" &&
-        listById.get(item.listId)?.listType === "resources"
-      ) {
+      if (isReferenceList(listById.get(item.listId))) {
         return;
       }
       counts[item.status] = (counts[item.status] || 0) + 1;
@@ -1335,16 +1427,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const scopedListIdSet = useMemo(() => {
     if (scope.kind !== "list") return null;
-    return new Set(getDescendantListIds(scope.listId, listTreeIndex.childrenMap));
-  }, [scope, listTreeIndex.childrenMap]);
+    if (includeNested) {
+      return new Set(
+        getDescendantListIds(scope.listId, listTreeIndex.childrenMap),
+      );
+    }
+    return new Set([scope.listId]);
+  }, [scope, includeNested, listTreeIndex.childrenMap]);
 
   const scopeItemsAll = useMemo(() => {
     if (scope.kind === "smart") {
       return workspace.listItems.filter((i) => {
-        if (
-          scope.status === "inbox" &&
-          listById.get(i.listId)?.listType === "resources"
-        ) {
+        if (isReferenceList(listById.get(i.listId))) {
           return false;
         }
         return i.status === scope.status;
@@ -1405,53 +1499,64 @@ export const ListsView: React.FC<ListsViewProps> = ({
     Boolean(search.trim()),
   );
 
-  const { sublistFilterCounts, directSublistCount } = useMemo(() => {
-    const counts = new Map<string, number>();
-    let direct = 0;
-    if (!isSmartScope && effectiveBaseList && effectiveHasSublists) {
-      for (const item of scopeItemsAll) {
-        const branch = getDirectChildBranchId(
-          item.listId,
-          effectiveBaseList.id,
-          listTreeIndex.byId,
-        );
-        if (branch === "__direct__") {
-          direct++;
-        } else if (branch) {
-          counts.set(branch, (counts.get(branch) || 0) + 1);
-        }
+  const sublistStatsMap = useMemo(() => {
+    const stats = new Map<
+      string,
+      { totalItems: number; nestedSublists: number; latestUpdatedMs: number }
+    >();
+    if (!currentList || effectiveBaseDirectSublists.length === 0) return stats;
+
+    for (const sub of effectiveBaseDirectSublists) {
+      const branchIds = getDescendantListIds(sub.id, listTreeIndex.childrenMap);
+      const branchSet = new Set(branchIds);
+      let latestMs = new Date(sub.updatedAt || sub.createdAt).getTime();
+      let count = 0;
+      for (const item of workspace.listItems) {
+        if (!branchSet.has(item.listId)) continue;
+        count++;
+        const itemMs = new Date(item.updatedAt || item.createdAt).getTime();
+        if (itemMs > latestMs) latestMs = itemMs;
       }
+      stats.set(sub.id, {
+        totalItems: count,
+        nestedSublists: Math.max(0, branchIds.length - 1),
+        latestUpdatedMs: latestMs,
+      });
     }
-    return { sublistFilterCounts: counts, directSublistCount: direct };
+    return stats;
   }, [
-    isSmartScope,
-    effectiveBaseList,
-    effectiveHasSublists,
-    scopeItemsAll,
-    listTreeIndex.byId,
+    currentList,
+    effectiveBaseDirectSublists,
+    listTreeIndex.childrenMap,
+    workspace.listItems,
+  ]);
+
+  const updateShelfScrollState = useCallback(() => {
+    const el = sublistShelfRef.current;
+    if (!el) {
+      setCanScrollShelfLeft(false);
+      setCanScrollShelfRight(false);
+      return;
+    }
+    setCanScrollShelfLeft(el.scrollLeft > 4);
+    setCanScrollShelfRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(updateShelfScrollState, 30);
+    return () => window.clearTimeout(timer);
+  }, [
+    updateShelfScrollState,
+    effectiveBaseDirectSublists.length,
+    currentList?.id,
+    splitVisible,
+    localState.sidebarCollapsedDesktop,
   ]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopeItemsAll
       .filter((item) => {
-        if (
-          !isSmartScope &&
-          effectiveBaseList &&
-          effectiveHasSublists &&
-          sublistFilter !== "all"
-        ) {
-          const branch = getDirectChildBranchId(
-            item.listId,
-            effectiveBaseList.id,
-            listTreeIndex.byId,
-          );
-          if (sublistFilter === "direct") {
-            if (branch !== "__direct__") return false;
-          } else if (branch !== sublistFilter) {
-            return false;
-          }
-        }
         if (
           !isSmartScope &&
           !isResourcesScope &&
@@ -1533,10 +1638,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
     scopeItemsAll,
     isSmartScope,
     isResourcesScope,
-    effectiveBaseList,
-    effectiveHasSublists,
-    sublistFilter,
-    listTreeIndex.byId,
     localState.statusFilter,
     localState.tagFilter,
     search,
@@ -2046,7 +2147,46 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [renderedItemOrder, isSingleColumnForElement, isSmartScope, effectiveGroupBy],
   );
 
-  // Unified Single-Tab Navigation Handlers
+  const clearSearchHighlight = useCallback(() => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    setHighlightedItemId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!highlightedItemId || activeTabItem || scope.kind !== "list") return;
+    let rafId = 0;
+    const timer = window.setTimeout(() => {
+      rafId = window.requestAnimationFrame(() => {
+        const escaped =
+          typeof CSS !== "undefined" && typeof CSS.escape === "function"
+            ? CSS.escape(highlightedItemId)
+            : highlightedItemId;
+        const el = document.querySelector(
+          `[data-list-item-id="${escaped}"]`,
+        ) as HTMLElement | null;
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      });
+    }, 60);
+    return () => {
+      window.clearTimeout(timer);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [highlightedItemId, activeTabItem, scope.kind, activeLayout.viewMode]);
+
+  // Unified Single-Tab Navigation Handlers (never auto-expand sidebar tree)
   const navigateListsTab = useCallback(
     (
       destination: ListsDestination,
@@ -2056,47 +2196,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
       if (destination.kind === "scope" && (!options?.newTab || shouldActivate)) {
         setSplitItemId(null);
         setOverviewScope(destination.scope);
-        setSublistFilter("all");
         setAddingGroupKey(null);
         setGroupDraftText("");
         setSelectedIds(new Set());
         setSelectionMode(false);
         setFocusedRowIndex(-1);
         if (destination.scope.kind === "list") {
-          const ancestors = getListAncestors(
-            destination.scope.listId,
-            listTreeIndex.byId,
-          );
-          if (ancestors.length > 1) {
-            setLocalState((prev) => {
-              const nextExpanded = { ...prev.expandedListIds };
-              let changed = false;
-              for (let i = 0; i < ancestors.length - 1; i++) {
-                if (!nextExpanded[ancestors[i].id]) {
-                  nextExpanded[ancestors[i].id] = true;
-                  changed = true;
-                }
-              }
-              return changed
-                ? {
-                    ...prev,
-                    expandedListIds: nextExpanded,
-                    statusFilter: "all",
-                    tagFilter: "all",
-                  }
-                : {
-                    ...prev,
-                    statusFilter: "all",
-                    tagFilter: "all",
-                  };
-            });
-          } else {
-            setLocalState((prev) => ({
-              ...prev,
-              statusFilter: "all",
-              tagFilter: "all",
-            }));
-          }
+          setLocalState((prev) => ({
+            ...prev,
+            statusFilter: "all",
+            tagFilter: "all",
+          }));
         } else {
           setLocalState((prev) => ({
             ...prev,
@@ -2154,17 +2264,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
         setSplitItemId(null);
       }
     },
-    [listTreeIndex.byId],
+    [],
   );
 
   const handleSelectScope = useCallback(
     (nextScope: ListsScope, options?: ListsSelectOptions) => {
+      clearSearchHighlight();
       navigateListsTab(
         { kind: "scope", scope: nextScope },
         { newTab: options?.newTab, activate: options?.activate ?? true },
       );
     },
-    [navigateListsTab],
+    [clearSearchHighlight, navigateListsTab],
   );
 
   const handleOpenItemTab = useCallback(
@@ -2173,6 +2284,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
       options?: { newTab?: boolean; activate?: boolean },
     ) => {
       if (!listItemById.has(itemId)) return;
+      if (highlightedItemId === itemId) {
+        clearSearchHighlight();
+      }
       navigateListsTab(
         { kind: "item", itemId },
         {
@@ -2181,7 +2295,34 @@ export const ListsView: React.FC<ListsViewProps> = ({
         },
       );
     },
-    [listItemById, navigateListsTab],
+    [listItemById, highlightedItemId, clearSearchHighlight, navigateListsTab],
+  );
+
+  const handleRevealItemInList = useCallback(
+    (item: ListItem, options?: { newTab?: boolean }) => {
+      if (!listById.has(item.listId)) {
+        handleOpenItemTab(item.id, { newTab: options?.newTab, activate: true });
+        return;
+      }
+      clearSearchHighlight();
+      setSearch("");
+      setLocalState((prev) => ({
+        ...prev,
+        statusFilter: "all",
+        tagFilter: "all",
+        subTab: "items",
+      }));
+      navigateListsTab(
+        { kind: "scope", scope: { kind: "list", listId: item.listId } },
+        { newTab: options?.newTab, activate: true },
+      );
+      setHighlightedItemId(item.id);
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedItemId(null);
+      }, 5000);
+    },
+    [listById, handleOpenItemTab, clearSearchHighlight, navigateListsTab],
   );
 
   const lastConsumedItemJumpNonceRef = useRef<number | null>(null);
@@ -2313,12 +2454,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const handleCreateItemTabInList = useCallback(
     (targetListId: string, rawTitle?: string) => {
       const targetList = listById.get(targetListId);
-      const defaultStatus: ListItemStatus =
-        targetList?.listType === "resources"
-          ? "evergreen"
-          : scope.kind === "smart"
-            ? scope.status
-            : "inbox";
+      const defaultStatus: ListItemStatus = isReferenceList(targetList)
+        ? "evergreen"
+        : scope.kind === "smart"
+          ? scope.status
+          : "inbox";
       const created = addListItem(
         targetListId,
         rawTitle?.trim() || "Untitled Item",
@@ -2332,6 +2472,32 @@ export const ListsView: React.FC<ListsViewProps> = ({
       );
     },
     [addListItem, listById, scope, navigateListsTab],
+  );
+
+  const handleCreateItemInListForSpace = useCallback(
+    (targetListId: string) => {
+      const targetList = listById.get(targetListId);
+      if (!targetList) return;
+      const defaultStatus: ListItemStatus = isReferenceList(targetList)
+        ? "evergreen"
+        : "inbox";
+      const created = addListItem(targetListId, "Untitled Item", defaultStatus);
+      if (!created) return;
+      if (isDesktop && inspectorEnabled) {
+        setLocalState((prev) => ({
+          ...prev,
+          selectedItemId: created.id,
+          rightPaneMode: "inspector",
+        }));
+        setPrefs((p) => (p.splitOpen ? p : { ...p, splitOpen: true }));
+      } else {
+        navigateListsTab(
+          { kind: "item", itemId: created.id },
+          { activate: true },
+        );
+      }
+    },
+    [addListItem, listById, isDesktop, inspectorEnabled, navigateListsTab],
   );
 
   useEffect(() => {
@@ -2371,9 +2537,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
   });
   useBackHandler(statusDropdownOpen, BACK_PRIORITY.POPOVER, () => {
     setStatusDropdownOpen(false);
-  });
-  useBackHandler(sublistViewDropdownOpen, BACK_PRIORITY.POPOVER, () => {
-    setSublistViewDropdownOpen(false);
   });
   useBackHandler(tagDropdownOpen, BACK_PRIORITY.POPOVER, () => {
     setTagDropdownOpen(false);
@@ -2424,6 +2587,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
   useBackHandler(Boolean(listModal), BACK_PRIORITY.MODAL, () => {
     setListModal(null);
   });
+  useBackHandler(Boolean(spaceModal), BACK_PRIORITY.MODAL, () => {
+    setSpaceModal(null);
+  });
   useBackHandler(Boolean(attachModalKind), BACK_PRIORITY.MODAL, () => {
     setAttachModalKind(null);
   });
@@ -2432,6 +2598,12 @@ export const ListsView: React.FC<ListsViewProps> = ({
   });
   useBackHandler(targetListPickerOpen, BACK_PRIORITY.MODAL, () => {
     setTargetListPickerOpen(false);
+  });
+  useBackHandler(Boolean(moveTargetItem), BACK_PRIORITY.MODAL, () => {
+    setMoveTargetItem(null);
+  });
+  useBackHandler(Boolean(mobileActionItem), BACK_PRIORITY.SHEET, () => {
+    setMobileActionItem(null);
   });
 
   useBackHandler(mobileFilterOpen, BACK_PRIORITY.SHEET, () => {
@@ -2459,6 +2631,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const handleOpenItem = useCallback(
     (item: ListItem) => {
       if (draggingItemId) return;
+      if (highlightedItemId === item.id) {
+        clearSearchHighlight();
+      }
       if (selectionMode || selectedIds.size > 0) {
         setSelectedIds((prev) => {
           const next = new Set(prev);
@@ -2482,6 +2657,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
     },
     [
       draggingItemId,
+      highlightedItemId,
+      clearSearchHighlight,
       selectionMode,
       selectedIds.size,
       isDesktop,
@@ -2594,75 +2771,182 @@ export const ListsView: React.FC<ListsViewProps> = ({
     e.preventDefault();
     if (!listModal || !listModal.title.trim()) return;
     const targetParentId = listModal.parentId ?? null;
+    const normalizedType = normalizeListCollectionType(listModal.listType);
     if (listModal.mode === "create") {
       const created = addList(
         listModal.title.trim(),
         listModal.icon,
-        listModal.color,
-        listModal.listType,
+        DEFAULT_LIST_COLOR,
+        normalizedType,
         targetParentId,
       );
-      setLocalState((prev) => {
-        const nextExpanded = { ...prev.expandedListIds };
-        let ancCursor = targetParentId;
-        const seen = new Set<string>();
-        while (ancCursor && !seen.has(ancCursor)) {
-          seen.add(ancCursor);
-          nextExpanded[ancCursor] = true;
-          ancCursor = listTreeIndex.byId.get(ancCursor)?.parentId ?? null;
-        }
-        return {
-          ...prev,
-          expandedListIds: nextExpanded,
-          statusFilter: "all",
-          tagFilter: "all",
-        };
-      });
+      setLocalState((prev) => ({
+        ...prev,
+        statusFilter: "all",
+        tagFilter: "all",
+      }));
       handleSelectScope({ kind: "list", listId: created.id });
     } else if (listModal.list) {
       updateList(listModal.list.id, {
         title: listModal.title.trim(),
         icon: listModal.icon,
-        color: listModal.color,
-        listType: listModal.listType,
-        parentId: targetParentId,
+        color: DEFAULT_LIST_COLOR,
+        listType: normalizedType,
       });
-      if (targetParentId) {
-        setLocalState((prev) => {
-          const nextExpanded = { ...prev.expandedListIds };
-          let ancCursor: string | null | undefined = targetParentId;
-          const seen = new Set<string>();
-          while (ancCursor && !seen.has(ancCursor)) {
-            seen.add(ancCursor);
-            nextExpanded[ancCursor] = true;
-            ancCursor = listTreeIndex.byId.get(ancCursor)?.parentId ?? null;
-          }
-          return { ...prev, expandedListIds: nextExpanded };
-        });
-      }
     }
     setListModal(null);
   };
 
-  const openCreateListModal = () =>
-    setListModal({
-      mode: "create",
-      title: "",
-      icon: "ListChecks",
-      color: LIST_COLORS[activeLists.length % LIST_COLORS.length],
-      listType: "custom",
-      parentId: null,
-    });
+  const openCreateListModal = useCallback(
+    () =>
+      setListModal({
+        mode: "create",
+        title: "",
+        icon: "ListChecks",
+        color: DEFAULT_LIST_COLOR,
+        listType: "checklist",
+        parentId: null,
+      }),
+    [],
+  );
 
-  const openCreateSublistModal = (parentList: ListCollection) =>
-    setListModal({
-      mode: "create",
-      title: "",
-      icon: parentList.icon || "FolderKanban",
-      color: parentList.color || LIST_COLORS[activeLists.length % LIST_COLORS.length],
-      listType: parentList.listType || "custom",
-      parentId: parentList.id,
-    });
+  const openCreateSublistModal = useCallback(
+    (parentList: ListCollection) =>
+      setListModal({
+        mode: "create",
+        title: "",
+        icon: parentList.icon || "FolderKanban",
+        color: DEFAULT_LIST_COLOR,
+        listType: normalizeListCollectionType(parentList.listType),
+        parentId: parentList.id,
+      }),
+    [],
+  );
+
+  const handleCreateDirectItem = useCallback(() => {
+    const targetListId = currentList
+      ? currentList.id
+      : isSpaceScope && currentSpace
+        ? currentSpace.listIds.find((id) => listById.has(id)) ||
+          activeLists[0]?.id ||
+          ""
+        : smartAddTargetListId && listById.has(smartAddTargetListId)
+          ? smartAddTargetListId
+          : activeLists[0]?.id || "";
+
+    if (!targetListId) {
+      openCreateListModal();
+      return;
+    }
+
+    const targetList = listById.get(targetListId);
+    const initialStatus: ListItemStatus = isReferenceList(targetList)
+      ? "evergreen"
+      : isSmartScope && scope.kind === "smart"
+        ? scope.status
+        : localState.statusFilter !== "all"
+          ? localState.statusFilter
+          : "inbox";
+
+    const created = addListItem(targetListId, "Untitled Item", initialStatus);
+    if (!created) return;
+
+    if (isDesktop && inspectorEnabled) {
+      setLocalState((prev) => ({
+        ...prev,
+        subTab: "items",
+        selectedItemId: created.id,
+        rightPaneMode: "inspector",
+      }));
+      setPrefs((p) => (p.splitOpen ? p : { ...p, splitOpen: true }));
+    } else {
+      handleOpenItemTab(created.id, { activate: true });
+    }
+  }, [
+    currentList,
+    isSpaceScope,
+    currentSpace,
+    listById,
+    activeLists,
+    smartAddTargetListId,
+    isSmartScope,
+    scope,
+    localState.statusFilter,
+    addListItem,
+    isDesktop,
+    inspectorEnabled,
+    handleOpenItemTab,
+  ]);
+
+  const handleExpandAllLists = useCallback(() => {
+    const nextExpanded: Record<string, boolean> = {};
+    for (const l of activeLists) {
+      if ((listTreeIndex.childrenMap.get(l.id) || []).length > 0) {
+        nextExpanded[l.id] = true;
+      }
+    }
+    setLocalState((prev) => ({ ...prev, expandedListIds: nextExpanded }));
+  }, [activeLists, listTreeIndex.childrenMap]);
+
+  const handleCollapseAllLists = useCallback(() => {
+    setLocalState((prev) => ({ ...prev, expandedListIds: {} }));
+  }, []);
+
+  const handleSaveSpaceModal = useCallback(
+    (draft: ListSpaceDraftSubmit) => {
+      if (spaceModal?.mode === "edit" && spaceModal.space) {
+        updateListSpace(spaceModal.space.id, draft);
+        pushToast(`Updated space "${draft.name}"`, "success");
+      } else {
+        const created = addListSpace(draft);
+        handleSelectScope({ kind: "space", spaceId: created.id });
+        pushToast(`Created space "${created.name}"`, "success");
+      }
+      setSpaceModal(null);
+    },
+    [spaceModal, updateListSpace, addListSpace, handleSelectScope, pushToast],
+  );
+
+  const handleDeleteSpace = useCallback(
+    (space: ListSpace) => {
+      deleteListSpace(space.id);
+      pushToast(`Deleted space "${space.name}"`, "neutral");
+      if (overviewScope.kind === "space" && overviewScope.spaceId === space.id) {
+        setOverviewScope(
+          activeLists[0]
+            ? { kind: "list", listId: activeLists[0].id }
+            : { kind: "smart", status: "inbox" },
+        );
+      }
+    },
+    [deleteListSpace, pushToast, overviewScope, activeLists],
+  );
+
+  const handleAddItemToSpace = useCallback(
+    (
+      spaceId: string,
+      payload: { listId?: string; itemIds?: string[] },
+    ) => {
+      addItemToListSpace(spaceId, payload);
+      const sp = spaceById.get(spaceId);
+      pushToast(
+        `Added to space${sp ? ` "${sp.name}"` : ""}`,
+        "success",
+      );
+    },
+    [addItemToListSpace, spaceById, pushToast],
+  );
+
+  const handleUnpinItemFromSpace = useCallback(
+    (spaceId: string, itemId: string) => {
+      const sp = spaceById.get(spaceId);
+      if (!sp) return;
+      updateListSpace(spaceId, {
+        pinnedItemIds: sp.pinnedItemIds.filter((id) => id !== itemId),
+      });
+    },
+    [spaceById, updateListSpace],
+  );
 
   const handleSelectContextTab = (tab: ListsSubTab) => {
     setLocalState((prev) => ({ ...prev, subTab: tab }));
@@ -2742,15 +3026,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         if (!targetListId) return;
         handleQuickAddListItem(targetListId, rawText, scope.status);
       } else {
-        const targetListId = col.listId || scope.listId;
+        const targetListId = col.listId || (scope.kind === "list" ? scope.listId : "");
         const targetList = listById.get(targetListId);
-        const targetStatus: ListItemStatus =
-          targetList?.listType === "resources"
-            ? "evergreen"
-            : col.status ||
-              (localState.statusFilter === "all"
-                ? "inbox"
-                : localState.statusFilter);
+        const targetStatus: ListItemStatus = isReferenceList(targetList)
+          ? "evergreen"
+          : col.status ||
+            (localState.statusFilter === "all"
+              ? "inbox"
+              : localState.statusFilter);
         const formattedRaw =
           col.tag && !rawText.toLowerCase().includes(`#${col.tag.toLowerCase()}`)
             ? `${rawText.trim()} #${col.tag}`
@@ -3107,8 +3390,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const resumeLabel = ytCourseInfo
       ? formatCourseResumeLabel(courseProgressMap[item.id], item.status)
       : null;
-    const bookLink =
-      itemList?.listType === "books" ? bookLinksMap[item.id] ?? null : null;
+    const bookLink = bookLinksMap[item.id] ?? null;
     const linkedBookRecord = bookLink
       ? workspace.books.find((b) => b.id === bookLink.bookId) || null
       : null;
@@ -3129,6 +3411,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         dropPosition={itemDropTarget?.position}
         isSingleCol={singleCol}
         isSelectedForEdit={isSelectedForEdit}
+        isSearchHighlighted={highlightedItemId === item.id}
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
         visibility={activeItemVisibility}
@@ -3150,15 +3433,16 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onOpenContextMenu={(e) =>
           onOpenContextMenu({ kind: "list_item", item }, e)
         }
+        onOpenMobileActionSheet={(it) => setMobileActionItem(it)}
         onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
         onJumpToBook={onJumpToBookLocation}
       />
     );
   };
 
-  // Stacked Rows / Table Row Renderer
+  // Grid / Table Row Renderer
   const renderItemRow = (item: ListItem) => {
-    if (activeLayout.viewMode === "grid") {
+    if (activeLayout.viewMode !== "table") {
       return renderCard(item, false);
     }
 
@@ -3178,18 +3462,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
     const resumeLabel = ytCourseInfo
       ? formatCourseResumeLabel(courseProgressMap[item.id], item.status)
       : null;
-    const bookLink =
-      itemList?.listType === "books" ? bookLinksMap[item.id] ?? null : null;
+    const bookLink = bookLinksMap[item.id] ?? null;
     const linkedBookRecord = bookLink
       ? workspace.books.find((b) => b.id === bookLink.bookId) || null
       : null;
     const statusMeta = STATUS_META[item.status] || STATUS_META.inbox;
 
-    const RowComp =
-      activeLayout.viewMode === "table" ? TableListRow : StackedListRow;
-
     return (
-      <RowComp
+      <TableListRow
         key={item.id}
         item={item}
         itemList={itemList}
@@ -3201,6 +3481,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isSingleCol
         isSelectedForEdit={isSelectedForEdit}
         isKeyboardFocused={isKeyboardFocused}
+        isSearchHighlighted={highlightedItemId === item.id}
         isChecked={isChecked}
         selectionActive={selectionMode || selectedIds.size > 0}
         visibility={activeItemVisibility}
@@ -3224,6 +3505,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onOpenContextMenu={(e) =>
           onOpenContextMenu({ kind: "list_item", item }, e)
         }
+        onOpenMobileActionSheet={(it) => setMobileActionItem(it)}
         onPlayYouTube={() => handlePlayYouTubeItem(item.id)}
         onJumpToBook={onJumpToBookLocation}
         onInlineUpdateTitle={(nextTitle) =>
@@ -3249,25 +3531,22 @@ export const ListsView: React.FC<ListsViewProps> = ({
       if (!trimmed) return;
       const targetListId =
         group.listId ||
-        (sublistFilter !== "all" && sublistFilter !== "direct"
-          ? sublistFilter
-          : currentList?.id) ||
+        currentList?.id ||
         smartAddTargetListId ||
         activeLists[0]?.id;
       if (!targetListId) return;
 
       const targetList = listById.get(targetListId);
-      let targetStatus: ListItemStatus =
-        targetList?.listType === "resources"
-          ? "evergreen"
-          : scope.kind === "smart"
-            ? scope.status
-            : localState.statusFilter === "all"
-              ? "inbox"
-              : localState.statusFilter;
+      let targetStatus: ListItemStatus = isReferenceList(targetList)
+        ? "evergreen"
+        : scope.kind === "smart"
+          ? scope.status
+          : localState.statusFilter === "all"
+            ? "inbox"
+            : localState.statusFilter;
 
       if (
-        targetList?.listType !== "resources" &&
+        !isReferenceList(targetList) &&
         !isSmartScope &&
         effectiveGroupBy === "status" &&
         STATUS_ORDER.includes(group.key as ListItemStatus)
@@ -3296,10 +3575,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
       setGroupDraftText("");
     },
     [
-      sublistFilter,
       currentList?.id,
       smartAddTargetListId,
       activeLists,
+      listById,
       scope,
       localState.statusFilter,
       isSmartScope,
@@ -3521,7 +3800,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
       if (e.key === "Escape") {
         setHeaderMenuOpen(false);
         setStatusDropdownOpen(false);
-        setSublistViewDropdownOpen(false);
         setTagDropdownOpen(false);
         setDisplayMenuOpen(false);
         setOpenTableColMenu(null);
@@ -3533,12 +3811,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         newTabHubOpen ||
         mobileTreeDrawerOpen ||
         listModal ||
+        spaceModal ||
         deleteTargetList ||
         pendingBulkDeleteIds ||
         attachModalKind ||
         targetListPickerOpen ||
+        moveTargetItem ||
         activeTabItem ||
-        (activeLayout.viewMode !== "stacked" &&
+        (activeLayout.viewMode !== "grid" &&
           activeLayout.viewMode !== "table") ||
         renderedItemOrder.length === 0
       ) {
@@ -3572,7 +3852,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         }
       } else if (e.key === " " && focusedRowIndex >= 0) {
         const item = renderedItemOrder[focusedRowIndex];
-        if (item) {
+        if (item && !isReferenceList(listById.get(item.listId))) {
           e.preventDefault();
           const curIdx = STATUS_ORDER.indexOf(item.status);
           const nextStatus =
@@ -3596,14 +3876,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
     newTabHubOpen,
     mobileTreeDrawerOpen,
     listModal,
+    spaceModal,
     deleteTargetList,
     pendingBulkDeleteIds,
     attachModalKind,
     targetListPickerOpen,
+    moveTargetItem,
     activeTabItem,
     activeLayout.viewMode,
     renderedItemOrder,
     focusedRowIndex,
+    listById,
     handleOpenItem,
     handleChangeItemStatus,
     toggleItemSelection,
@@ -3617,14 +3900,15 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const hasActiveFilters = Boolean(
     search.trim() ||
-      (!isSmartScope && !isResourcesScope && localState.statusFilter !== "all") ||
-      localState.tagFilter !== "all" ||
-      sublistFilter !== "all",
+      (!isSmartScope &&
+        !isSpaceScope &&
+        !isResourcesScope &&
+        localState.statusFilter !== "all") ||
+      localState.tagFilter !== "all",
   );
 
   const handleResetAllFilters = useCallback(() => {
     setSearch("");
-    setSublistFilter("all");
     setLocalState((prev) => ({
       ...prev,
       statusFilter: "all",
@@ -3632,97 +3916,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
     }));
   }, []);
 
-  const resolvedCaptureTargetListId = useMemo(() => {
-    const savedListTarget = listAddTargetByScope[scopeKey];
-    if (scope.kind === "smart") {
-      return smartAddTargetListId && listById.has(smartAddTargetListId)
-        ? smartAddTargetListId
-        : activeLists[0]?.id || "";
-    }
-    if (savedListTarget && listById.has(savedListTarget)) {
-      return savedListTarget;
-    }
-    if (
-      sublistFilter !== "all" &&
-      sublistFilter !== "direct" &&
-      listById.has(sublistFilter)
-    ) {
-      return sublistFilter;
-    }
-    return currentList?.id || activeLists[0]?.id || "";
-  }, [
-    listAddTargetByScope,
-    scopeKey,
-    scope.kind,
-    smartAddTargetListId,
-    listById,
-    activeLists,
-    sublistFilter,
-    currentList?.id,
-  ]);
-
-  const resolvedCaptureTargetIsResources =
-    listById.get(resolvedCaptureTargetListId)?.listType === "resources";
-
-  const resolvedCaptureStatus: ListItemStatus = resolvedCaptureTargetIsResources
-    ? "evergreen"
-    : captureStatusByScope[scopeKey] ??
-      (scope.kind === "smart"
-        ? scope.status
-        : localState.statusFilter === "all"
-          ? "inbox"
-          : localState.statusFilter);
-
-  const renderCaptureComposer = (
-    previewPosition: "top" | "bottom",
-    elevated = false,
-  ) => (
-    <ListsCaptureBar
-      lists={activeLists}
-      targetListId={resolvedCaptureTargetListId}
-      onTargetListChange={(nextId) => {
-        if (scope.kind === "smart") {
-          setSmartAddTargetListId(nextId);
-        } else {
-          setListAddTargetByScope((prev) => ({
-            ...prev,
-            [scopeKey]: nextId,
-          }));
-        }
-      }}
-      status={resolvedCaptureStatus}
-      onStatusChange={(nextStatus) =>
-        setCaptureStatusByScope((prev) => ({
-          ...prev,
-          [scopeKey]: nextStatus,
-        }))
-      }
-      availableTags={scopeUniqueTags}
-      onSubmitItem={(targetId, raw, chosenStatus) => {
-        const created = handleQuickAddListItem(targetId, raw, chosenStatus);
-        if (!created) return false;
-        if (scope.kind === "list" && !scopedListIdSet?.has(targetId)) {
-          const targetTitle = listById.get(targetId)?.title || "target list";
-          pushToast(`Added to ${targetTitle}`, "neutral");
-        } else if (scope.kind === "smart" && chosenStatus !== scope.status) {
-          pushToast(
-            `Added to ${STATUS_META[chosenStatus].label}`,
-            "neutral",
-          );
-        }
-        return true;
-      }}
-      previewPosition={previewPosition}
-      compact
-      elevated={elevated}
-    />
-  );
-
-  const listsScopeTitle = currentList
-    ? currentList.title
-    : activeSmartMeta
-      ? `All ${activeSmartMeta.label}`
-      : "Lists";
+  const listsScopeTitle = currentSpace
+    ? currentSpace.name
+    : currentList
+      ? currentList.title
+      : activeSmartMeta
+        ? `All ${activeSmartMeta.label}`
+        : "Lists";
 
   const singleTabDisplayItems = useMemo<SingleTabDisplayItem[]>(() => {
     const parseDroppedItemId = (dt: DataTransfer): string | null =>
@@ -3764,12 +3964,42 @@ export const ListsView: React.FC<ListsViewProps> = ({
               activeTabItem?.id !== item.id,
           ),
           strikethrough: Boolean(
-            item && (item.status === "done" || item.status === "dropped"),
+            item &&
+              !isReferenceList(itemList) &&
+              (item.status === "done" || item.status === "dropped"),
           ),
         };
       }
 
       const sc = dest.scope;
+      if (sc.kind === "space") {
+        const sp = spaceById.get(sc.spaceId);
+        return {
+          tabId: tab.id,
+          title: sp?.name || "Space",
+          subtitle: "Space",
+          icon: (
+            <DynamicIcon
+              name={resolveSpaceOrListIcon(sp?.icon, "LayoutGrid")}
+              className="w-3.5 h-3.5"
+              style={{ color: "var(--accent)" }}
+            />
+          ),
+          dropTarget: sp
+            ? {
+                acceptsMimeTypes: ["application/x-kanso-list-item-id"],
+                onDropDataTransfer: (dt) => {
+                  const itemId = parseDroppedItemId(dt);
+                  clearAllDragStates();
+                  if (itemId) {
+                    handleAddItemToSpace(sp.id, { itemIds: [itemId] });
+                  }
+                },
+              }
+            : undefined,
+        };
+      }
+
       if (sc.kind === "list") {
         const list = listById.get(sc.listId);
         return {
@@ -3780,7 +4010,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             <CollectionIcon
               name={list?.icon || "ListChecks"}
               className="w-3.5 h-3.5"
-              style={{ color: list?.color || "#4f46e5" }}
+              style={{ color: list?.color || DEFAULT_LIST_COLOR }}
             />
           ),
           dropTarget: list
@@ -3817,12 +4047,64 @@ export const ListsView: React.FC<ListsViewProps> = ({
     tabs,
     listItemById,
     listById,
+    spaceById,
     splitTabItem,
     activeTabItem?.id,
     clearAllDragStates,
     handleMoveItemToList,
     handleChangeItemStatus,
+    handleAddItemToSpace,
   ]);
+
+  const allWorkspaceTags = useMemo(() => {
+    const set = new Set<string>();
+    workspace.listItems.forEach((item) =>
+      (item.tags || []).forEach((t) => set.add(t)),
+    );
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [workspace.listItems]);
+
+  const currentSpaceResolved = useMemo(
+    () =>
+      currentSpace
+        ? resolveListSpace({
+            space: currentSpace,
+            lists: activeLists,
+            listMap: listTreeIndex.byId,
+            allItems: workspace.listItems,
+          })
+        : null,
+    [currentSpace, activeLists, listTreeIndex.byId, workspace.listItems],
+  );
+
+  const collapsibleGroupKeys = useMemo(
+    () =>
+      groupedTree
+        .filter((g) => Boolean(g.label))
+        .map((g) => `${scopeKey}:${g.key}`),
+    [groupedTree, scopeKey],
+  );
+
+  const areAllGroupsCollapsed =
+    collapsibleGroupKeys.length > 0 &&
+    collapsibleGroupKeys.every((k) => Boolean(localState.collapsedGroups[k]));
+
+  const handleToggleCollapseAllGroups = useCallback(() => {
+    if (collapsibleGroupKeys.length === 0) return;
+    setLocalState((prev) => {
+      const next = { ...prev.collapsedGroups };
+      if (areAllGroupsCollapsed) {
+        collapsibleGroupKeys.forEach((k) => {
+          delete next[k];
+        });
+      } else {
+        collapsibleGroupKeys.forEach((k) => {
+          next[k] = true;
+        });
+      }
+      return { ...prev, collapsedGroups: next };
+    });
+  }, [collapsibleGroupKeys, areAllGroupsCollapsed]);
 
   const splitPickerOpenTabs = useMemo<SplitPickerCandidate[]>(() => {
     const candidates: SplitPickerCandidate[] = [];
@@ -3844,7 +4126,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           <CollectionIcon
             name={itemList.icon}
             className="w-3.5 h-3.5"
-            style={{ color: itemList.color || "var(--accent)" }}
+            style={{ color: itemList.color || DEFAULT_LIST_COLOR }}
           />
         ) : (
           <FileText className="w-3.5 h-3.5 opacity-75" />
@@ -3872,7 +4154,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
             <CollectionIcon
               name={itemList.icon}
               className="w-3.5 h-3.5"
-              style={{ color: itemList.color || "var(--accent)" }}
+              style={{ color: itemList.color || DEFAULT_LIST_COLOR }}
             />
           ) : (
             <FileText className="w-3.5 h-3.5 opacity-75" />
@@ -3896,8 +4178,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
         icon: <FolderPlus className="w-3.5 h-3.5" />,
         onTrigger: openCreateListModal,
       },
+      {
+        id: "new-list-space",
+        label: "New Space",
+        icon: <LayoutGrid className="w-3.5 h-3.5" />,
+        onTrigger: () => setSpaceModal({ mode: "create" }),
+      },
     ],
-    [],
+    [openCreateListModal],
   );
 
   const newTabHubSmartViews = useMemo<NewTabHubItem<ListsDestination>[]>(
@@ -3917,32 +4205,54 @@ export const ListsView: React.FC<ListsViewProps> = ({
     [globalStatusCounts],
   );
 
-  const newTabHubContainers = useMemo<NewTabHubItem<ListsDestination>[]>(
-    () =>
-      flattenedLists.map(({ list, depth }) => {
-        const count = listItemCountsByCollection.get(list.id) || 0;
-        const parentTitle =
-          depth > 0 && list.parentId
-            ? listById.get(list.parentId)?.title
-            : undefined;
-        return {
-          key: `list-${list.id}`,
-          title: list.title,
-          subtitle: parentTitle
-            ? `${parentTitle} · ${count}`
-            : `${count} ${count === 1 ? "item" : "items"}`,
-          icon: (
-            <CollectionIcon
-              name={list.icon}
-              className="w-4 h-4"
-              style={{ color: list.color || "#4f46e5" }}
-            />
-          ),
-          destination: { kind: "scope", scope: { kind: "list", listId: list.id } },
-        };
-      }),
-    [flattenedLists, listItemCountsByCollection, listById],
-  );
+  const newTabHubContainers = useMemo<NewTabHubItem<ListsDestination>[]>(() => {
+    const items: NewTabHubItem<ListsDestination>[] = [];
+    for (const sp of activeSpaces) {
+      const count = spaceMatchedCountMap.get(sp.id) || 0;
+      items.push({
+        key: `space-${sp.id}`,
+        title: sp.name,
+        subtitle: `Space · ${count} ${count === 1 ? "item" : "items"}`,
+        icon: (
+          <DynamicIcon
+            name={resolveSpaceOrListIcon(sp.icon, "LayoutGrid")}
+            className="w-4 h-4"
+            style={{ color: "var(--accent)" }}
+          />
+        ),
+        destination: { kind: "scope", scope: { kind: "space", spaceId: sp.id } },
+      });
+    }
+    for (const { list, depth } of flattenedLists) {
+      const count = listItemCountsByCollection.get(list.id) || 0;
+      const parentTitle =
+        depth > 0 && list.parentId
+          ? listById.get(list.parentId)?.title
+          : undefined;
+      items.push({
+        key: `list-${list.id}`,
+        title: list.title,
+        subtitle: parentTitle
+          ? `${parentTitle} · ${count}`
+          : `${count} ${count === 1 ? "item" : "items"}`,
+        icon: (
+          <CollectionIcon
+            name={list.icon}
+            className="w-4 h-4"
+            style={{ color: list.color || DEFAULT_LIST_COLOR }}
+          />
+        ),
+        destination: { kind: "scope", scope: { kind: "list", listId: list.id } },
+      });
+    }
+    return items;
+  }, [
+    activeSpaces,
+    spaceMatchedCountMap,
+    flattenedLists,
+    listItemCountsByCollection,
+    listById,
+  ]);
 
   const newTabHubRecentItems = useMemo<NewTabHubItem<ListsDestination>[]>(
     () =>
@@ -3962,7 +4272,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
               <CollectionIcon
                 name={itemList.icon}
                 className="w-3.5 h-3.5"
-                style={{ color: itemList.color || "var(--accent)" }}
+                style={{ color: itemList.color || DEFAULT_LIST_COLOR }}
               />
             ) : (
               <FileText className="w-3.5 h-3.5" />
@@ -3991,6 +4301,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onClick: openCreateListModal,
       },
       {
+        id: "lists-picker-new-space",
+        label: "New Space",
+        description: "Group lists & rules into a hub",
+        icon: <LayoutGrid className="w-4 h-4" />,
+        onClick: () => setSpaceModal({ mode: "create" }),
+      },
+      {
         id: "lists-picker-inbox",
         label: "All Inbox",
         description: `${globalStatusCounts.inbox || 0} items`,
@@ -4001,34 +4318,47 @@ export const ListsView: React.FC<ListsViewProps> = ({
             { newTab: true, activate: true },
           ),
       },
-      {
-        id: "lists-picker-processing",
-        label: "In Progress",
-        description: `${globalStatusCounts.processing || 0} items`,
-        icon: <Clock className="w-4 h-4" />,
-        onClick: () =>
-          handleSelectScope(
-            { kind: "smart", status: "processing" },
-            { newTab: true, activate: true },
-          ),
-      },
     ],
-    [globalStatusCounts.inbox, globalStatusCounts.processing, handleSelectScope],
+    [globalStatusCounts.inbox, handleSelectScope, openCreateListModal],
   );
 
   const emptyPickerFolders = useMemo<EmptyPickerFolderCard[]>(() => {
-    return flattenedLists.map(({ list, depth }) => {
+    const cards: EmptyPickerFolderCard[] = [];
+    for (const sp of activeSpaces) {
+      const count = spaceMatchedCountMap.get(sp.id) || 0;
+      cards.push({
+        id: `space:${sp.id}`,
+        title: sp.name,
+        subtitle: "Space",
+        meta: `${count} ${count === 1 ? "item" : "items"}`,
+        accentColor: DEFAULT_LIST_COLOR,
+        icon: (
+          <DynamicIcon
+            name={resolveSpaceOrListIcon(sp.icon, "LayoutGrid")}
+            className="w-4 h-4"
+          />
+        ),
+        onClick: () => {
+          setSearch("");
+          handleSelectScope(
+            { kind: "space", spaceId: sp.id },
+            { newTab: true, activate: true },
+          );
+        },
+      });
+    }
+    for (const { list, depth } of flattenedLists) {
       const count = listItemCountsByCollection.get(list.id) || 0;
       const parentTitle =
         depth > 0 && list.parentId
           ? listById.get(list.parentId)?.title
           : undefined;
-      return {
+      cards.push({
         id: list.id,
         title: list.title,
         subtitle: parentTitle,
         meta: `${count} ${count === 1 ? "item" : "items"}`,
-        accentColor: list.color || "#4f46e5",
+        accentColor: list.color || DEFAULT_LIST_COLOR,
         icon: <CollectionIcon name={list.icon} className="w-4 h-4" />,
         onClick: () => {
           setSearch("");
@@ -4037,9 +4367,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
             { newTab: true, activate: true },
           );
         },
-      };
-    });
-  }, [flattenedLists, listItemCountsByCollection, listById, handleSelectScope]);
+      });
+    }
+    return cards;
+  }, [
+    activeSpaces,
+    spaceMatchedCountMap,
+    flattenedLists,
+    listItemCountsByCollection,
+    listById,
+    handleSelectScope,
+  ]);
 
   const emptyPickerRecents = useMemo<EmptyPickerRecentCard[]>(() => {
     return [...workspace.listItems]
@@ -4051,14 +4389,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
       .slice(0, 12)
       .map((item) => {
         const itemList = listById.get(item.listId);
+        const refList = isReferenceList(itemList);
         const stMeta = STATUS_META[item.status] || STATUS_META.inbox;
-        const StIcon = stMeta.icon;
+        const StIcon = refList ? FileText : stMeta.icon;
         return {
           id: item.id,
           title: item.title?.trim() || "Untitled Item",
           subtitle: itemList?.title || stMeta.label,
-          meta: stMeta.chipLabel,
-          icon: <StIcon className="w-4 h-4" style={{ color: stMeta.color }} />,
+          meta: refList ? "Reference" : stMeta.chipLabel,
+          icon: (
+            <StIcon
+              className="w-4 h-4"
+              style={{ color: refList ? "var(--text-muted)" : stMeta.color }}
+            />
+          ),
           onClick: () =>
             handleOpenItemTab(item.id, { newTab: true, activate: true }),
         };
@@ -4068,8 +4412,17 @@ export const ListsView: React.FC<ListsViewProps> = ({
   const pickerSearchResults = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q || !showEmptyPicker) {
-      return { lists: [] as ListCollection[], items: [] as ListItem[] };
+      return {
+        spaces: [] as ListSpace[],
+        lists: [] as ListCollection[],
+        items: [] as ListItem[],
+      };
     }
+    const matchedSpaces = activeSpaces.filter(
+      (sp) =>
+        sp.name.toLowerCase().includes(q) ||
+        (sp.description || "").toLowerCase().includes(q),
+    );
     const matchedLists = flattenedLists
       .filter(({ list }) => {
         const ancestors = getListAncestors(list.id, listTreeIndex.byId)
@@ -4100,10 +4453,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
           new Date(a.updatedAt || a.createdAt).getTime(),
       )
       .slice(0, 32);
-    return { lists: matchedLists, items: matchedItems };
+    return { spaces: matchedSpaces, lists: matchedLists, items: matchedItems };
   }, [
     search,
     showEmptyPicker,
+    activeSpaces,
     flattenedLists,
     listTreeIndex.byId,
     workspace.listItems,
@@ -4113,13 +4467,41 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
   const renderInlineSublistsSection = () => {
     if (!currentList || !effectiveHasSublists) return null;
-    const isFiltering = sublistFilter !== "all";
+    const isShelfCollapsed = Boolean(
+      localState.sublistShelfCollapsedByListId[currentList.id],
+    );
+    const toggleShelfCollapsed = () => {
+      setLocalState((prev) => ({
+        ...prev,
+        sublistShelfCollapsedByListId: {
+          ...prev.sublistShelfCollapsedByListId,
+          [currentList.id]: !prev.sublistShelfCollapsedByListId[currentList.id],
+        },
+      }));
+    };
+
     return (
-      <section aria-label="Sublists" className="space-y-2">
+      <section aria-label="Sublists" className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={toggleShelfCollapsed}
+            aria-expanded={!isShelfCollapsed}
+            className="inline-flex items-center gap-1.5 group/shelf cursor-pointer select-none"
+          >
+            {isShelfCollapsed ? (
+              <ChevronRight
+                className="w-3.5 h-3.5"
+                style={{ color: "var(--text-muted)" }}
+              />
+            ) : (
+              <ChevronDown
+                className="w-3.5 h-3.5"
+                style={{ color: "var(--text-muted)" }}
+              />
+            )}
             <h2
-              className="text-xs font-semibold tracking-wide whitespace-nowrap"
+              className="text-[11px] font-semibold uppercase tracking-[0.06em] group-hover/shelf:text-[var(--text-primary)] transition-colors whitespace-nowrap"
               style={{ color: "var(--text-muted)" }}
             >
               Sublists
@@ -4130,107 +4512,88 @@ export const ListsView: React.FC<ListsViewProps> = ({
             >
               {effectiveBaseDirectSublists.length}
             </span>
-            {isFiltering && (
-              <button
-                type="button"
-                onClick={() => setSublistFilter("all")}
-                className="text-[11px] font-medium hover:underline cursor-pointer whitespace-nowrap"
-                style={{ color: "var(--accent)" }}
-              >
-                Show all in list
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => openCreateSublistModal(currentList)}
-            className="h-7 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <FolderPlus className="w-3 h-3" />
-            <span>New Sublist</span>
           </button>
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-          {effectiveBaseDirectSublists.map((sub) => {
-            const subCount = listItemCountsByCollection.get(sub.id) || 0;
-            const isFilteredHere = sublistFilter === sub.id;
-            const isDropHover = sublistRowDropTargetId === sub.id;
-            return (
-              <div
-                key={sub.id}
-                onDragOver={(e) => {
-                  if (
-                    !e.dataTransfer.types.includes(
-                      "application/x-kanso-list-item-id",
-                    )
-                  ) {
-                    return;
-                  }
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
-                  setSublistRowDropTargetId(sub.id);
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                    setSublistRowDropTargetId((prev) =>
-                      prev === sub.id ? null : prev,
-                    );
-                  }
-                }}
-                onDrop={(e) => {
-                  if (
-                    !e.dataTransfer.types.includes(
-                      "application/x-kanso-list-item-id",
-                    )
-                  ) {
-                    return;
-                  }
-                  const draggedId =
-                    e.dataTransfer.getData("application/x-kanso-list-item-id") ||
-                    activeDragItemIdRef.current;
-                  clearAllDragStates();
-                  if (!draggedId) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  handleMoveItemToList(draggedId, sub.id);
-                }}
-                onMouseDown={(e) => {
-                  if (e.button === 1) e.preventDefault();
-                }}
-                onAuxClick={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    handleSelectScope(
-                      { kind: "list", listId: sub.id },
-                      { newTab: true, activate: true },
-                    );
-                  }
-                }}
-                className={`group flex items-center gap-2 px-3 py-2 rounded-xl border transition-colors ${
-                  isDropHover
-                    ? "ring-1 ring-[var(--accent)]"
-                    : "hover:border-[var(--border-strong)]"
-                }`}
-                style={{
-                  backgroundColor: isDropHover
-                    ? "var(--accent-soft)"
-                    : isFilteredHere
-                      ? "var(--accent-soft)"
-                      : "var(--bg-surface)",
-                  borderColor:
-                    isDropHover || isFilteredHere
-                      ? "var(--accent)"
-                      : "var(--border-subtle)",
-                }}
-              >
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => openCreateSublistModal(currentList)}
+              className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <Plus className="w-3 h-3" />
+              <span>New Sublist</span>
+            </button>
+
+            {!isShelfCollapsed && (canScrollShelfLeft || canScrollShelfRight) && (
+              <div className="inline-flex items-center gap-0.5 ml-1">
                 <button
                   type="button"
+                  onClick={() =>
+                    sublistShelfRef.current?.scrollBy({
+                      left: -260,
+                      behavior: "smooth",
+                    })
+                  }
+                  disabled={!canScrollShelfLeft}
+                  aria-label="Scroll sublists left"
+                  className="h-6 w-6 flex items-center justify-center rounded-md border disabled:opacity-35 cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    sublistShelfRef.current?.scrollBy({
+                      left: 260,
+                      behavior: "smooth",
+                    })
+                  }
+                  disabled={!canScrollShelfRight}
+                  aria-label="Scroll sublists right"
+                  className="h-6 w-6 flex items-center justify-center rounded-md border disabled:opacity-35 cursor-pointer"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {!isShelfCollapsed && (
+          <div
+            ref={sublistShelfRef}
+            onScroll={updateShelfScrollState}
+            className="flex gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1 snap-x"
+          >
+            {effectiveBaseDirectSublists.map((sub) => {
+              const stats = sublistStatsMap.get(sub.id) || {
+                totalItems: listItemCountsByCollection.get(sub.id) || 0,
+                nestedSublists: 0,
+                latestUpdatedMs: new Date(
+                  sub.updatedAt || sub.createdAt,
+                ).getTime(),
+              };
+              const updatedLabel = formatCompactDayHeading(
+                toLocalDateKey(new Date(stats.latestUpdatedMs).toISOString()),
+              );
+              const isDropHover = sublistRowDropTargetId === sub.id;
+
+              return (
+                <div
+                  key={sub.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={(e) =>
                     handleSelectScope(
                       { kind: "list", listId: sub.id },
@@ -4240,51 +4603,123 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       },
                     )
                   }
-                  className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
-                >
-                  <CollectionIcon
-                    name={sub.icon}
-                    className="w-4 h-4 shrink-0"
-                    style={{ color: sub.color || currentList.color || "#4f46e5" }}
-                  />
-                  <span
-                    className="text-xs font-medium truncate"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {sub.title}
-                  </span>
-                  <span
-                    className="text-[11px] font-mono tabular-nums shrink-0 ml-auto"
-                    style={{ color: "var(--text-muted)" }}
-                  >
-                    {subCount}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleSelectScope(
-                      { kind: "list", listId: sub.id },
-                      { newTab: true, activate: true },
-                    );
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleSelectScope({ kind: "list", listId: sub.id });
+                    }
                   }}
-                  title={`Open ${sub.title} in new tab`}
-                  aria-label={`Open ${sub.title} in new tab`}
-                  className="h-6 w-6 rounded-md inline-flex items-center justify-center opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                  style={{ color: "var(--text-muted)" }}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) e.preventDefault();
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      handleSelectScope(
+                        { kind: "list", listId: sub.id },
+                        { newTab: true, activate: true },
+                      );
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    if (
+                      !e.dataTransfer.types.includes(
+                        "application/x-kanso-list-item-id",
+                      )
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    setSublistRowDropTargetId(sub.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                      setSublistRowDropTargetId((prev) =>
+                        prev === sub.id ? null : prev,
+                      );
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (
+                      !e.dataTransfer.types.includes(
+                        "application/x-kanso-list-item-id",
+                      )
+                    ) {
+                      return;
+                    }
+                    const draggedId =
+                      e.dataTransfer.getData(
+                        "application/x-kanso-list-item-id",
+                      ) || activeDragItemIdRef.current;
+                    clearAllDragStates();
+                    if (!draggedId) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleMoveItemToList(draggedId, sub.id);
+                  }}
+                  className={`group relative w-[228px] shrink-0 snap-start rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors cursor-pointer select-none hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-subtle)] ${
+                    isDropHover ? "ring-2 ring-[var(--accent)]" : ""
+                  }`}
+                  style={{
+                    backgroundColor: isDropHover
+                      ? "var(--accent-soft)"
+                      : "var(--bg-surface)",
+                    borderColor: isDropHover
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  }}
                 >
-                  <ExternalLink className="w-3 h-3" />
-                </button>
-                <ChevronRight
-                  className="w-3.5 h-3.5 shrink-0 opacity-45"
-                  style={{ color: "var(--text-muted)" }}
-                />
-              </div>
-            );
-          })}
-        </div>
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <CollectionIcon
+                          name={sub.icon}
+                          className="w-4 h-4 shrink-0"
+                          style={{ color: sub.color || DEFAULT_LIST_COLOR }}
+                        />
+                        <span
+                          className="text-[11px] truncate"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {isReferenceList(sub) ? "Reference" : "Sublist"}
+                        </span>
+                      </div>
+                      <ArrowUpRight
+                        className="w-3.5 h-3.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
+                        style={{ color: "var(--text-muted)" }}
+                      />
+                    </div>
+
+                    <div
+                      className="font-display text-[13.5px] font-semibold truncate leading-snug"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      {sub.title}
+                    </div>
+                  </div>
+
+                  <div
+                    className="pt-2 border-t flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    <span className="truncate">
+                      {stats.totalItems}{" "}
+                      {stats.totalItems === 1 ? "item" : "items"}
+                      {stats.nestedSublists > 0
+                        ? ` · ${stats.nestedSublists} sub`
+                        : ""}
+                    </span>
+                    <span className="shrink-0">{updatedLabel}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     );
   };
@@ -4297,8 +4732,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
       {/* Desktop Resizable/Collapsible Left Sidebar */}
       <ListsLeftSidebar
         lists={activeLists}
+        spaces={activeSpaces}
         listItemCounts={listItemCountsByCollection}
         directListItemCounts={directListItemCountsByCollection}
+        spaceMatchedCountMap={spaceMatchedCountMap}
         globalStatusCounts={globalStatusCounts}
         statusOrder={STATUS_ORDER}
         statusMeta={STATUS_META}
@@ -4317,6 +4754,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
             },
           }))
         }
+        onExpandAllLists={handleExpandAllLists}
+        onCollapseAllLists={handleCollapseAllLists}
         onToggleSection={(section) =>
           setLocalState((prev) => ({
             ...prev,
@@ -4326,13 +4765,13 @@ export const ListsView: React.FC<ListsViewProps> = ({
             },
           }))
         }
+        onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
         onSidebarWidthChange={(w) =>
           setLocalState((prev) => ({ ...prev, sidebarWidth: w }))
         }
         onSelectScope={handleSelectScope}
         onCreateList={openCreateListModal}
         onCreateSublist={openCreateSublistModal}
-        listColors={LIST_COLORS}
         onRenameList={(listId, title) => updateList(listId, { title })}
         onUpdateListAppearance={(listId, patch) => updateList(listId, patch)}
         onEditList={(list) =>
@@ -4341,13 +4780,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
             list,
             title: list.title,
             icon: list.icon,
-            color: list.color || LIST_COLORS[0],
-            listType: list.listType || "custom",
+            color: DEFAULT_LIST_COLOR,
+            listType: normalizeListCollectionType(list.listType),
             parentId: list.parentId ?? null,
           })
         }
         onDeleteList={(list) => setDeleteTargetList(list)}
         onReorderList={reorderLists}
+        onCreateSpace={() => setSpaceModal({ mode: "create" })}
+        onEditSpace={(sp) => setSpaceModal({ mode: "edit", space: sp })}
+        onDeleteSpace={handleDeleteSpace}
+        onReorderSpace={reorderListSpaces}
+        onAddItemToSpace={handleAddItemToSpace}
         onMoveItemToList={handleMoveItemToList}
         onChangeItemStatus={handleChangeItemStatus}
         activeDragItemIdRef={activeDragItemIdRef}
@@ -4408,29 +4852,150 @@ export const ListsView: React.FC<ListsViewProps> = ({
         tabSheetTitle="Lists Tabs"
       />
 
-      {/* ================= PINNED TWO-TIER TOP CHROME + STICKY COMPOSER ================= */}
+      {/* ================= PINNED TWO-TIER TOP CHROME ================= */}
       {!showEmptyPicker && !activeTabItem && (
         <div className="shrink-0 relative z-20">
-          {/* Tier 1: Title Bar + Canvas Sub-Tabs + Inspector + Overflow */}
+          {/* Tier 1: Title Bar + Sub-Tabs / Space Actions + Inspector + + New Item */}
           <header
             className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 pt-3 pb-2.5 border-b"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-            {currentList ? (
+            {currentSpace && currentSpaceResolved ? (
+              <>
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <span
+                    aria-hidden="true"
+                    className="h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5"
+                    style={{
+                      backgroundColor: "var(--bg-surface-subtle)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <DynamicIcon
+                      name={resolveSpaceOrListIcon(
+                        currentSpace.icon,
+                        "LayoutGrid",
+                      )}
+                      className="w-[17px] h-[17px]"
+                    />
+                  </span>
+                  <div className="min-w-0 space-y-0.5">
+                    <h1 className="font-display text-lg sm:text-[20px] font-semibold tracking-tight leading-tight truncate">
+                      {currentSpace.name}
+                    </h1>
+                    <div
+                      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] leading-snug"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      {currentSpace.description && (
+                        <>
+                          <span
+                            className="truncate max-w-[260px] sm:max-w-md"
+                            style={{ color: "var(--text-secondary)" }}
+                            title={currentSpace.description}
+                          >
+                            {currentSpace.description}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span className="font-mono tabular-nums whitespace-nowrap">
+                        {currentSpaceResolved.includedLists.length}{" "}
+                        {currentSpaceResolved.includedLists.length === 1
+                          ? "list"
+                          : "lists"}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums whitespace-nowrap">
+                        {currentSpaceResolved.allMatchedItems.length}{" "}
+                        {currentSpaceResolved.allMatchedItems.length === 1
+                          ? "item"
+                          : "items"}
+                      </span>
+                      {currentSpaceResolved.pinnedStripItems.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums whitespace-nowrap">
+                            {currentSpaceResolved.pinnedStripItems.length} pinned
+                          </span>
+                        </>
+                      )}
+                      {currentSpaceResolved.hasDynamicRules && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className="inline-flex items-center gap-1 whitespace-nowrap"
+                            style={{ color: "var(--accent)" }}
+                          >
+                            <Sparkles className="w-3 h-3 shrink-0" />
+                            <span>
+                              {[
+                                ...(currentSpace.filterStatuses || []).map(
+                                  (s) => STATUS_META[s]?.chipLabel || s,
+                                ),
+                                ...(currentSpace.filterTags || []).map(
+                                  (t) => `#${t}`,
+                                ),
+                              ].join(", ")}
+                            </span>
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSpaceModal({ mode: "edit", space: currentSpace })
+                    }
+                    aria-label={`Edit ${currentSpace.name} Space`}
+                    title="Edit Space"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <Pencil className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Edit Space</span>
+                  </button>
+
+                  {renderInspectorHeaderControl()}
+
+                  <button
+                    type="button"
+                    onClick={handleCreateDirectItem}
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Item</span>
+                  </button>
+                </div>
+              </>
+            ) : currentList ? (
               <>
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <div className="relative shrink-0">
                     <button
                       type="button"
                       onClick={() => setHeaderIconPickerOpen((o) => !o)}
-                      aria-label="Change list icon and color"
-                      title="Change icon & color"
+                      aria-label="Change list icon"
+                      title="Change icon"
                       className="h-8 w-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
                       style={{
                         backgroundColor: headerIconPickerOpen
                           ? "var(--bg-surface-hover)"
                           : "transparent",
-                        color: currentList.color || "#4f46e5",
+                        color: currentList.color || DEFAULT_LIST_COLOR,
                       }}
                     >
                       <CollectionIcon
@@ -4445,12 +5010,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         updateList(currentList.id, { icon: nextIcon })
                       }
                       onClose={() => setHeaderIconPickerOpen(false)}
-                      accentColor={currentList.color || LIST_COLORS[0]}
-                      colorOptions={LIST_COLORS}
-                      selectedColor={currentList.color || LIST_COLORS[0]}
-                      onColorChange={(nextColor) =>
-                        updateList(currentList.id, { color: nextColor })
-                      }
+                      accentColor={currentList.color || DEFAULT_LIST_COLOR}
                       title="List Icon"
                     />
                   </div>
@@ -4539,11 +5099,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           {currentList.title}
                         </h1>
                       )}
+                      {isResourcesScope && (
+                        <span
+                          className="text-[11px] font-medium whitespace-nowrap shrink-0"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          · Reference
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                {/* Right: Canvas Sub-tabs (Items | Notes | Events) + Inspector + Overflow */}
+                {/* Right: Canvas Sub-tabs (Items | Notes | Events) + Inspector + Overflow + + New Item */}
                 <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
                   <div
                     role="tablist"
@@ -4559,7 +5127,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       role="tab"
                       aria-selected={localState.subTab === "items"}
                       onClick={() => handleSelectContextTab("items")}
-                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       style={{
                         backgroundColor:
                           localState.subTab === "items"
@@ -4582,7 +5150,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       role="tab"
                       aria-selected={localState.subTab === "notes"}
                       onClick={() => handleSelectContextTab("notes")}
-                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       style={{
                         backgroundColor:
                           localState.subTab === "notes"
@@ -4606,7 +5174,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       role="tab"
                       aria-selected={localState.subTab === "events"}
                       onClick={() => handleSelectContextTab("events")}
-                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       style={{
                         backgroundColor:
                           localState.subTab === "events"
@@ -4628,7 +5196,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                   {renderInspectorHeaderControl()}
 
-                  {/* Overflow Menu: New Sub-list, Edit List, Delete List */}
+                  {/* Overflow Menu: New Sublist, Edit List, Delete List */}
                   <div className="relative">
                     <button
                       type="button"
@@ -4637,7 +5205,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       aria-haspopup="menu"
                       title="List actions"
                       aria-label="List actions"
-                      className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      className="h-8 w-8 rounded-lg border inline-flex items-center justify-center transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
                       style={{
                         backgroundColor: headerMenuOpen
                           ? "var(--bg-surface-subtle)"
@@ -4675,7 +5243,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             style={{ color: "var(--text-primary)" }}
                           >
                             <FolderPlus className="w-3.5 h-3.5 opacity-75" />
-                            <span>New Sub-list</span>
+                            <span>New Sublist</span>
                           </button>
 
                           <button
@@ -4688,8 +5256,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                 list: currentList,
                                 title: currentList.title,
                                 icon: currentList.icon,
-                                color: currentList.color || LIST_COLORS[0],
-                                listType: currentList.listType || "custom",
+                                color: DEFAULT_LIST_COLOR,
+                                listType: normalizeListCollectionType(
+                                  currentList.listType,
+                                ),
                                 parentId: currentList.parentId ?? null,
                               });
                             }}
@@ -4722,6 +5292,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
                       </>
                     )}
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCreateDirectItem}
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Item</span>
+                  </button>
                 </div>
               </>
             ) : activeSmartMeta && SmartHeaderIcon ? (
@@ -4745,6 +5328,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
 
                 <div className="flex items-center gap-2 shrink-0">
                   {renderInspectorHeaderControl()}
+                  <button
+                    type="button"
+                    onClick={handleCreateDirectItem}
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>New Item</span>
+                  </button>
                 </div>
               </>
             ) : (
@@ -4758,9 +5353,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setQuickSwitcherOpen(true)}
-                    title="Quick Switcher (Ctrl+K)"
-                    aria-label="Quick Switcher"
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    title="Master Search (Ctrl+K)"
+                    aria-label="Master Search"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor: "var(--bg-surface)",
                       borderColor: "var(--border-subtle)",
@@ -4775,7 +5370,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <button
                     type="button"
                     onClick={openCreateListModal}
-                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor: "var(--accent)",
                       color: "var(--accent-fg)",
@@ -4789,14 +5384,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
             )}
           </header>
 
-          {/* Tier 2: Unified Search + Status Dropdown + Searchable Tags Dropdown + Inline View Mode + Display Popover */}
+          {/* Tier 2: Unified Search + Status Dropdown + Searchable Tags Dropdown + Root Only | All Nested + Display Popover */}
           {(currentList || isSmartScope) && localState.subTab === "items" && (
             <div
               className="px-4 sm:px-6 py-2 border-b bg-[var(--bg-canvas)]"
               style={{ borderColor: "var(--border-subtle)" }}
             >
               <div className="flex flex-wrap items-center gap-2">
-                {/* Unified Search & Quick Switcher Command Bar */}
+                {/* Unified Search & Master Search Command Bar */}
                 <div
                   className="flex items-center gap-1.5 h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border flex-1 min-w-[175px]"
                   style={{
@@ -4812,7 +5407,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Filter items or jump…"
+                    placeholder="Filter items in view…"
                     className="flex-1 min-w-0 bg-transparent text-xs outline-none"
                     style={{ color: "var(--text-primary)" }}
                   />
@@ -4829,7 +5424,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setQuickSwitcherOpen(true)}
-                    title="Open Quick Switcher (Ctrl+K)"
+                    title="Open Master Search (Ctrl+K)"
                     className="h-5 px-1.5 rounded border text-[10px] font-mono inline-flex items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
                     style={{
                       backgroundColor: "var(--bg-surface-subtle)",
@@ -4841,20 +5436,19 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </button>
                 </div>
 
-                {/* Single Status Dropdown Filter (Concrete Lists excluding Resources) */}
+                {/* Single Status Dropdown Filter (Checklist Lists only) */}
                 {currentList && !isResourcesScope && (
                   <div className="relative">
                     <button
                       type="button"
                       onClick={() => {
                         setStatusDropdownOpen((o) => !o);
-                        setSublistViewDropdownOpen(false);
                         setTagDropdownOpen(false);
                         setDisplayMenuOpen(false);
                       }}
                       aria-expanded={statusDropdownOpen}
                       aria-haspopup="listbox"
-                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
                       style={{
                         backgroundColor:
                           localState.statusFilter !== "all"
@@ -4978,12 +5572,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         setTagDropdownOpen((o) => !o);
                         setTagDropdownQuery("");
                         setStatusDropdownOpen(false);
-                        setSublistViewDropdownOpen(false);
                         setDisplayMenuOpen(false);
                       }}
                       aria-expanded={tagDropdownOpen}
                       aria-haspopup="listbox"
-                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
                       style={{
                         backgroundColor:
                           localState.tagFilter !== "all"
@@ -5127,185 +5720,49 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   </div>
                 )}
 
-                {/* Compact Sublist View Dropdown (Replaces SublistTabStrip) */}
+                {/* Root Only | All Nested Segmented Pills (matching NotesView) */}
                 {currentList && effectiveHasSublists && (
-                  <div className="relative">
+                  <div
+                    role="group"
+                    aria-label="Sublist item scope"
+                    className="inline-flex items-center rounded-lg border p-0.5 text-[11px] font-medium shrink-0"
+                    style={{
+                      backgroundColor: "var(--bg-surface)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
                     <button
                       type="button"
-                      onClick={() => {
-                        setSublistViewDropdownOpen((o) => !o);
-                        setStatusDropdownOpen(false);
-                        setTagDropdownOpen(false);
-                        setDisplayMenuOpen(false);
-                      }}
-                      aria-expanded={sublistViewDropdownOpen}
-                      aria-haspopup="listbox"
-                      className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap"
+                      onClick={() => setIncludeNestedForScope(false)}
+                      aria-pressed={!includeNested}
+                      className="h-7 lg:h-6 px-2.5 rounded-md transition-colors cursor-pointer whitespace-nowrap"
                       style={{
-                        backgroundColor:
-                          sublistFilter !== "all"
-                            ? "var(--accent-soft)"
-                            : "var(--bg-surface)",
-                        borderColor:
-                          sublistFilter !== "all"
-                            ? "var(--accent)"
-                            : "var(--border-subtle)",
-                        color:
-                          sublistFilter !== "all"
-                            ? "var(--accent)"
-                            : "var(--text-secondary)",
+                        backgroundColor: !includeNested
+                          ? "var(--accent-soft)"
+                          : "transparent",
+                        color: !includeNested
+                          ? "var(--accent)"
+                          : "var(--text-muted)",
                       }}
                     >
-                      <span className="max-w-[140px] truncate">
-                        {sublistFilter === "all"
-                          ? "View: All"
-                          : sublistFilter === "direct"
-                            ? "View: Direct"
-                            : `View: ${listById.get(sublistFilter)?.title || "Sublist"}`}
-                      </span>
-                      <ChevronDown className="w-3 h-3 opacity-65 shrink-0" />
+                      Root only
                     </button>
-
-                    {sublistViewDropdownOpen && (
-                      <>
-                        <div
-                          className="fixed inset-0 z-30"
-                          onClick={() => setSublistViewDropdownOpen(false)}
-                        />
-                        <div
-                          role="listbox"
-                          aria-label="Filter by sublist view"
-                          className="absolute right-0 sm:left-0 sm:right-auto top-10 lg:top-9 z-40 w-60 rounded-xl border p-1 space-y-0.5 max-h-72 overflow-y-auto"
-                          style={{
-                            backgroundColor: "var(--bg-elevated)",
-                            borderColor: "var(--border-strong)",
-                            boxShadow: "var(--shadow-popover)",
-                          }}
-                        >
-                          <button
-                            type="button"
-                            role="option"
-                            aria-selected={sublistFilter === "all"}
-                            onClick={() => {
-                              setSublistFilter("all");
-                              setSublistViewDropdownOpen(false);
-                            }}
-                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                            style={{
-                              backgroundColor:
-                                sublistFilter === "all"
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              color:
-                                sublistFilter === "all"
-                                  ? "var(--accent)"
-                                  : "var(--text-primary)",
-                            }}
-                          >
-                            <span>All items</span>
-                            <span className="tabular-nums text-[11px] opacity-70">
-                              {scopeItemsAll.length}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            role="option"
-                            aria-selected={sublistFilter === "direct"}
-                            onClick={() => {
-                              setSublistFilter("direct");
-                              setSublistViewDropdownOpen(false);
-                            }}
-                            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
-                            style={{
-                              backgroundColor:
-                                sublistFilter === "direct"
-                                  ? "var(--accent-soft)"
-                                  : "transparent",
-                              color:
-                                sublistFilter === "direct"
-                                  ? "var(--accent)"
-                                  : "var(--text-primary)",
-                            }}
-                          >
-                            <span>Direct in {currentList.title}</span>
-                            <span className="tabular-nums text-[11px] opacity-70">
-                              {directSublistCount}
-                            </span>
-                          </button>
-
-                          <div
-                            className="my-1 border-t"
-                            style={{ borderColor: "var(--border-subtle)" }}
-                          />
-
-                          {effectiveBaseDirectSublists.map((sub) => {
-                            const active = sublistFilter === sub.id;
-                            const count = sublistFilterCounts.get(sub.id) || 0;
-                            return (
-                              <div
-                                key={sub.id}
-                                className="flex items-center gap-1 rounded-lg hover:bg-[var(--bg-surface-subtle)]"
-                                style={{
-                                  backgroundColor: active
-                                    ? "var(--accent-soft)"
-                                    : "transparent",
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  role="option"
-                                  aria-selected={active}
-                                  onClick={() => {
-                                    setSublistFilter(sub.id);
-                                    setSublistViewDropdownOpen(false);
-                                  }}
-                                  className="flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-medium cursor-pointer"
-                                  style={{
-                                    color: active
-                                      ? "var(--accent)"
-                                      : "var(--text-primary)",
-                                  }}
-                                >
-                                  <span className="inline-flex items-center gap-2 min-w-0">
-                                    <CollectionIcon
-                                      name={sub.icon}
-                                      className="w-3.5 h-3.5 shrink-0"
-                                      style={{
-                                        color:
-                                          sub.color ||
-                                          currentList.color ||
-                                          "#4f46e5",
-                                      }}
-                                    />
-                                    <span className="truncate">{sub.title}</span>
-                                  </span>
-                                  <span className="tabular-nums text-[11px] opacity-70">
-                                    {count}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSublistViewDropdownOpen(false);
-                                    handleSelectScope({
-                                      kind: "list",
-                                      listId: sub.id,
-                                    });
-                                  }}
-                                  title={`Open ${sub.title}`}
-                                  aria-label={`Open ${sub.title}`}
-                                  className="h-6 w-6 mr-1 rounded-md inline-flex items-center justify-center hover:bg-[var(--bg-surface-hover)] cursor-pointer shrink-0"
-                                  style={{ color: "var(--text-muted)" }}
-                                >
-                                  <ChevronRight className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIncludeNestedForScope(true)}
+                      aria-pressed={includeNested}
+                      className="h-7 lg:h-6 px-2.5 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: includeNested
+                          ? "var(--accent-soft)"
+                          : "transparent",
+                        color: includeNested
+                          ? "var(--accent)"
+                          : "var(--text-muted)",
+                      }}
+                    >
+                      All nested
+                    </button>
                   </div>
                 )}
 
@@ -5313,7 +5770,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setMobileFilterOpen(true)}
-                  className="lg:hidden h-9 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                  className="lg:hidden h-9 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                   style={{
                     backgroundColor:
                       activeMobileFilterCount > 0
@@ -5338,19 +5795,18 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   )}
                 </button>
 
-                {/* Desktop Compact Display Popover (Layout, Card Design, Group By, Then By, Sort, Board Columns, Custom Order, Show on Items) */}
+                {/* Desktop Compact Display Popover */}
                 <div className="hidden lg:block relative">
                   <button
                     type="button"
                     onClick={() => {
                       setDisplayMenuOpen((o) => !o);
                       setStatusDropdownOpen(false);
-                      setSublistViewDropdownOpen(false);
                       setTagDropdownOpen(false);
                     }}
                     aria-expanded={displayMenuOpen}
                     aria-haspopup="dialog"
-                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                    className="h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer whitespace-nowrap shrink-0"
                     style={{
                       backgroundColor: displayMenuOpen
                         ? "var(--accent-soft)"
@@ -5384,7 +5840,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           boxShadow: "var(--shadow-popover)",
                         }}
                       >
-                        {/* Layout Switcher: Rows | Grid | Table | Kanban */}
+                        {/* Layout Switcher: Grid | Table | Kanban */}
                         <div className="space-y-1.5">
                           <span
                             className="text-xs font-semibold block"
@@ -5392,10 +5848,9 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           >
                             Layout
                           </span>
-                          <div className="grid grid-cols-4 gap-1">
+                          <div className="grid grid-cols-3 gap-1">
                             {(
                               [
-                                { id: "stacked", icon: ListIcon, label: "Rows" },
                                 { id: "grid", icon: LayoutGrid, label: "Grid" },
                                 { id: "table", icon: Table2, label: "Table" },
                                 { id: "board", icon: Columns3, label: "Kanban" },
@@ -5475,6 +5930,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         {activeLayout.viewMode === "board" &&
                         currentList &&
                         effectiveHasSublists &&
+                        includeNested &&
                         !isResourcesScope ? (
                           <div
                             className="pt-2.5 border-t space-y-1"
@@ -5539,7 +5995,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                     color: "var(--text-primary)",
                                   }}
                                 >
-                                  {effectiveHasSublists && (
+                                  {effectiveHasSublists && includeNested && (
                                     <option value="sublist">Sublist</option>
                                   )}
                                   {!isResourcesScope && (
@@ -5576,6 +6032,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                                   >
                                     <option value="none">None</option>
                                     {effectiveHasSublists &&
+                                      includeNested &&
                                       effectiveGroupBy !== "sublist" && (
                                         <option value="sublist">Sublist</option>
                                       )}
@@ -5699,17 +6156,35 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           <div className="grid grid-cols-2 gap-1">
                             {(
                               [
-                                { key: "checkbox", label: "Checkbox" },
-                                { key: "dragHandle", label: "Drag handle" },
-                                { key: "status", label: "Status" },
-                                { key: "subtitle", label: "Subtitle" },
-                                { key: "cover", label: "Cover" },
-                                { key: "dueDate", label: "Due date" },
-                                { key: "tags", label: "Tags" },
-                                { key: "link", label: "Links" },
-                                { key: "resourceBadge", label: "Type label" },
-                                { key: "moreActions", label: "More actions" },
-                              ] as {
+                                !isResourcesScope && {
+                                  key: "checkbox" as const,
+                                  label: "Checkbox",
+                                },
+                                {
+                                  key: "dragHandle" as const,
+                                  label: "Drag handle",
+                                },
+                                !isResourcesScope && {
+                                  key: "status" as const,
+                                  label: "Status",
+                                },
+                                {
+                                  key: "subtitle" as const,
+                                  label: "Subtitle",
+                                },
+                                { key: "cover" as const, label: "Cover" },
+                                { key: "dueDate" as const, label: "Due date" },
+                                { key: "tags" as const, label: "Tags" },
+                                { key: "link" as const, label: "Links" },
+                                {
+                                  key: "resourceBadge" as const,
+                                  label: "Type label",
+                                },
+                                {
+                                  key: "moreActions" as const,
+                                  label: "More actions",
+                                },
+                              ].filter(Boolean) as {
                                 key: keyof ListsItemVisibility;
                                 label: string;
                               }[]
@@ -5778,56 +6253,40 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             </button>
                           )}
                         </div>
+
+                        {collapsibleGroupKeys.length > 0 && (
+                          <div
+                            className="pt-2 border-t flex flex-wrap items-center gap-1.5"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          >
+                            <button
+                              type="button"
+                              onClick={handleToggleCollapseAllGroups}
+                              className="h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                              style={{
+                                backgroundColor: "var(--bg-surface)",
+                                borderColor: "var(--border-subtle)",
+                                color: "var(--text-secondary)",
+                              }}
+                            >
+                              {areAllGroupsCollapsed ? (
+                                <ChevronsUpDown className="w-3 h-3" />
+                              ) : (
+                                <ChevronsDownUp className="w-3 h-3" />
+                              )}
+                              <span>
+                                {areAllGroupsCollapsed
+                                  ? "Expand all groups"
+                                  : "Collapse all groups"}
+                              </span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </>
                   )}
                 </div>
-
-                {/* Multi-select Toggle Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectionMode || selectedIds.size > 0) {
-                      setSelectionMode(false);
-                      setSelectedIds(new Set());
-                      setBulkTagOpen(false);
-                    } else {
-                      setSelectionMode(true);
-                    }
-                  }}
-                  title="Select multiple items for bulk actions"
-                  aria-label="Toggle multi-select mode"
-                  aria-pressed={selectionMode || selectedIds.size > 0}
-                  className="h-9 lg:h-8 px-2.5 rounded-xl lg:rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                  style={{
-                    backgroundColor:
-                      selectionMode || selectedIds.size > 0
-                        ? "var(--accent-soft)"
-                        : "var(--bg-surface)",
-                    borderColor:
-                      selectionMode || selectedIds.size > 0
-                        ? "var(--accent)"
-                        : "var(--border-subtle)",
-                    color:
-                      selectionMode || selectedIds.size > 0
-                        ? "var(--accent)"
-                        : "var(--text-secondary)",
-                  }}
-                >
-                  <CheckSquare className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Select</span>
-                </button>
               </div>
-            </div>
-          )}
-
-          {/* Sticky Top Quick-Capture Composer (Desktop & Tablet md+) */}
-          {(currentList || isSmartScope) && localState.subTab === "items" && (
-            <div
-              className="hidden md:block px-4 sm:px-6 py-2 border-b bg-[var(--bg-canvas)]"
-              style={{ borderColor: "var(--border-subtle)" }}
-            >
-              {renderCaptureComposer("bottom", false)}
             </div>
           )}
         </div>
@@ -6055,7 +6514,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter items, tags, URLs, or lists..."
+                placeholder="Filter spaces, lists, tags, or items..."
                 className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm outline-none"
                 style={{ color: "var(--text-primary)" }}
               />
@@ -6073,7 +6532,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setQuickSwitcherOpen(true)}
-                title="Open Quick Switcher (Ctrl+K)"
+                title="Master Search (Ctrl+K)"
                 className="hidden sm:inline-flex h-6 px-2 rounded border text-[11px] font-mono items-center gap-1 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
                 style={{
                   backgroundColor: "var(--bg-canvas)",
@@ -6088,6 +6547,57 @@ export const ListsView: React.FC<ListsViewProps> = ({
           isSearching={Boolean(search.trim())}
           searchResultsContent={
             <div className="space-y-5">
+              {pickerSearchResults.spaces.length > 0 && (
+                <section aria-label="Matching spaces" className="space-y-2">
+                  <h2
+                    className="text-[11px] font-semibold uppercase tracking-wider px-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Spaces ({pickerSearchResults.spaces.length})
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                    {pickerSearchResults.spaces.map((sp) => {
+                      const count = spaceMatchedCountMap.get(sp.id) || 0;
+                      return (
+                        <button
+                          key={sp.id}
+                          type="button"
+                          onClick={() => {
+                            setSearch("");
+                            handleSelectScope(
+                              { kind: "space", spaceId: sp.id },
+                              { newTab: true, activate: true },
+                            );
+                          }}
+                          className="rounded-xl border p-3 text-left transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer flex items-center gap-2.5 min-w-0"
+                          style={{
+                            backgroundColor: "var(--bg-surface)",
+                            borderColor: "var(--border-subtle)",
+                          }}
+                        >
+                          <DynamicIcon
+                            name={resolveSpaceOrListIcon(sp.icon, "LayoutGrid")}
+                            className="w-4 h-4 shrink-0"
+                            style={{ color: "var(--accent)" }}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold truncate">
+                              {sp.name}
+                            </div>
+                            <div
+                              className="text-[11px] font-mono tabular-nums"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {count} {count === 1 ? "item" : "items"}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               {pickerSearchResults.lists.length > 0 && (
                 <section aria-label="Matching lists" className="space-y-2">
                   <h2
@@ -6119,7 +6629,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           <CollectionIcon
                             name={list.icon}
                             className="w-4 h-4 shrink-0"
-                            style={{ color: list.color || "#4f46e5" }}
+                            style={{ color: list.color || DEFAULT_LIST_COLOR }}
                           />
                           <div className="min-w-0">
                             <div className="text-xs font-semibold truncate">
@@ -6167,9 +6677,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   >
                     {pickerSearchResults.items.map((item) => {
                       const itemList = listById.get(item.listId);
+                      const isRef = isReferenceList(itemList);
                       const stMeta =
                         STATUS_META[item.status] || STATUS_META.inbox;
-                      const StIcon = stMeta.icon;
+                      const StIcon = isRef ? FileText : stMeta.icon;
                       return (
                         <button
                           key={item.id}
@@ -6185,7 +6696,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           <div className="flex items-center gap-2.5 min-w-0">
                             <StIcon
                               className="w-4 h-4 shrink-0"
-                              style={{ color: stMeta.color }}
+                              style={{
+                                color: isRef
+                                  ? "var(--text-muted)"
+                                  : stMeta.color,
+                              }}
                             />
                             <div className="min-w-0">
                               <div
@@ -6208,7 +6723,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                             className="text-[11px] font-mono shrink-0"
                             style={{ color: "var(--text-muted)" }}
                           >
-                            {itemList?.title || stMeta.chipLabel}
+                            {itemList?.title ||
+                              (isRef ? "Reference" : stMeta.chipLabel)}
                           </span>
                         </button>
                       );
@@ -6219,14 +6735,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
             </div>
           }
           quickActions={emptyPickerQuickActions}
-          foldersSectionTitle="Lists & Sublists"
+          foldersSectionTitle="Spaces & Lists"
           folders={emptyPickerFolders}
-          foldersEmptyMessage="No lists yet. Create a list to organize items, links, or projects."
+          foldersEmptyMessage="No spaces or lists yet. Create a list to organize items, links, or checklists."
           recentsSectionTitle="Recent Items"
           recents={emptyPickerRecents}
           recentsEmptyMessage="No list items yet."
         />
-      ) : !currentList && !isSmartScope ? (
+      ) : !currentList && !isSmartScope && !currentSpace ? (
         <div className="flex-1 flex items-center justify-center p-6">
           <div
             className="max-w-sm w-full rounded-2xl border border-dashed py-14 px-6 text-center space-y-3"
@@ -6240,11 +6756,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
               className="text-sm font-medium"
               style={{ color: "var(--text-primary)" }}
             >
-              Create your first list collection
+              Create your first list
             </p>
             <p className="text-xs">
-              Organize reading lists, projects, courses, or custom queues with
-              instant #tag grouping.
+              Organize completable checklists or persistent reference collections
+              with instant #tag grouping.
             </p>
             <button
               type="button"
@@ -6262,8 +6778,49 @@ export const ListsView: React.FC<ListsViewProps> = ({
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* FULL-BLEED MAIN CANVAS COLUMN */}
-          <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
+          {currentSpace && currentSpaceResolved ? (
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
+              <section className="flex-1 min-w-0 overflow-y-auto overscroll-none px-4 sm:px-6 py-4">
+                <ListSpaceCanvas
+                  space={currentSpace}
+                  lists={activeLists}
+                  allItems={workspace.listItems}
+                  onEditSpace={(sp) =>
+                    setSpaceModal({ mode: "edit", space: sp })
+                  }
+                  onUpdateSpace={updateListSpace}
+                  onUnpinItemFromSpace={handleUnpinItemFromSpace}
+                  onOpenItem={(itemId, opts) => {
+                    const target = listItemById.get(itemId);
+                    if (!target) return;
+                    if (opts?.newTab) {
+                      handleOpenItemTab(itemId, {
+                        newTab: true,
+                        activate: true,
+                      });
+                    } else {
+                      handleOpenItem(target);
+                    }
+                  }}
+                  onOpenList={(listId) =>
+                    handleSelectScope({ kind: "list", listId })
+                  }
+                  onCreateItem={handleCreateItemInListForSpace}
+                  onToggleItemComplete={(item) => {
+                    if (isReferenceList(listById.get(item.listId))) return;
+                    handleChangeItemStatus(
+                      item.id,
+                      item.status === "done" ? "inbox" : "done",
+                    );
+                  }}
+                  onMoveItemToList={handleMoveItemToList}
+                  onJumpToBookLocation={onJumpToBookLocation}
+                  onJumpToNote={onJumpToNote}
+                />
+              </section>
+            </div>
+          ) : (
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
             {localState.subTab === "items" &&
             activeLayout.viewMode === "board" ? (
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-4 sm:px-6 pt-3 pb-2 gap-3">
@@ -6314,7 +6871,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
                         <p className="text-xs">
                           {hasActiveFilters
                             ? "No items match your active filters."
-                            : "This list is empty. Capture your first item above."}
+                            : "This list is empty. Click New Item to add an entry."}
                         </p>
                         {hasActiveFilters && (
                           <button
@@ -7378,8 +7935,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                           </div>
                         )}
 
-                        {/* Subtle Keyboard Navigation Shortcut Hint (Stacked Mode) */}
-                        {activeLayout.viewMode === "stacked" && (
+                        {/* Subtle Keyboard Navigation Shortcut Hint (Table Mode) */}
+                        {activeLayout.viewMode === "table" && (
                           <div
                             className="hidden lg:flex items-center justify-center gap-3 pt-1 text-[11px] font-mono"
                             style={{ color: "var(--text-muted)" }}
@@ -7678,15 +8235,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
               </div>
             )}
 
-            {/* Mobile Clean Bottom Capture Bar (< md) */}
-            {(currentList || isSmartScope) &&
-              localState.subTab === "items" &&
-              !(selectionMode || selectedIds.size > 0) && (
-                <div className="md:hidden shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2">
-                  {renderCaptureComposer("top", true)}
-                </div>
-              )}
-          </div>
+            </div>
+          )}
 
           {/* DEDICATED DESKTOP ITEM INSPECTOR PANE */}
           {splitVisible && (
@@ -7832,18 +8382,41 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onCreateList={openCreateListModal}
       />
 
-      {/* Quick Switcher (Ctrl+K) */}
+      {/* Move Single Item Modal / BottomSheet */}
+      <TargetListPickerModal
+        open={Boolean(moveTargetItem)}
+        isDesktop={isDesktop}
+        mode="move"
+        itemLabel={moveTargetItem?.title || "Untitled Item"}
+        lists={activeLists}
+        listItemCounts={listItemCountsByCollection}
+        defaultListId={moveTargetItem?.listId ?? null}
+        onClose={() => setMoveTargetItem(null)}
+        onSelectList={(targetListId) => {
+          if (moveTargetItem) {
+            handleMoveItemToList(moveTargetItem.id, targetListId);
+          }
+          setMoveTargetItem(null);
+        }}
+        onCreateList={() => {
+          setMoveTargetItem(null);
+          openCreateListModal();
+        }}
+      />
+
+      {/* Master List Search (Ctrl+K) */}
       <ListsQuickSwitcherModal
         open={quickSwitcherOpen}
         onClose={() => setQuickSwitcherOpen(false)}
         lists={activeLists}
         items={workspace.listItems}
+        spaces={activeSpaces}
         statusOrder={STATUS_ORDER}
         statusMeta={STATUS_META}
         globalStatusCounts={globalStatusCounts}
         listItemCounts={listItemCountsByCollection}
         onSelectScope={handleSelectScope}
-        onOpenItemTab={handleOpenItemTab}
+        onRevealItemInList={handleRevealItemInList}
       />
 
       {/* Mobile Slide-Up Filter & Layout Sheet */}
@@ -7852,7 +8425,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
         onClose={() => setMobileFilterOpen(false)}
         isSmartScope={isSmartScope}
         hideStatusControls={isResourcesScope}
-        hasSublists={effectiveHasSublists}
+        hasSublists={effectiveHasSublists && includeNested}
         viewMode={activeLayout.viewMode}
         cardStyle={activeCardStyle}
         groupBy={effectiveGroupBy}
@@ -7891,7 +8464,7 @@ export const ListsView: React.FC<ListsViewProps> = ({
           updateActiveLayout({
             groupBy: isSmartScope
               ? "none"
-              : hasSublists
+              : hasSublists && includeNested
                 ? "sublist"
                 : isResourcesScope
                   ? "none"
@@ -7933,8 +8506,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 {listModal.mode === "create"
                   ? listModal.parentId
                     ? "New Sublist"
-                    : "New List Collection"
-                  : "Edit List Collection"}
+                    : "New List"
+                  : "Edit List"}
               </h3>
               <button
                 type="button"
@@ -7962,8 +8535,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
                 }
                 placeholder={
                   listModal.parentId
-                    ? "e.g. Philosophy, Systems, Fiction..."
-                    : "e.g. Books to Read, Ship Roadmap..."
+                    ? "e.g. Philosophy, Systems, Reading Queue..."
+                    : "e.g. Ship Roadmap, Design Tools..."
                 }
                 autoFocus
                 className="w-full h-10 sm:h-9 px-3 rounded-lg border text-sm outline-none"
@@ -7975,108 +8548,66 @@ export const ListsView: React.FC<ListsViewProps> = ({
               />
             </div>
 
-            {activeLists.length > 0 && (
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="kanso-list-parent-select"
-                  className="text-xs font-medium"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Parent List
-                </label>
-                <select
-                  id="kanso-list-parent-select"
-                  value={listModal.parentId || ""}
-                  onChange={(e) =>
-                    setListModal({
-                      ...listModal,
-                      parentId: e.target.value || null,
-                    })
-                  }
-                  className="w-full h-10 sm:h-9 px-2.5 rounded-lg border text-xs font-medium outline-none cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-surface)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  <option value="">None (Top-level list)</option>
-                  {flattenListTree(
-                    activeLists,
-                    listModal.mode === "edit" ? listModal.list?.id : undefined,
-                  ).map((node) => (
-                    <option key={node.list.id} value={node.list.id}>
-                      {formatIndentedListOptionLabel(node)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             <div className="space-y-1.5">
               <label
                 className="text-xs font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                List Type (tailors item fields)
+                List Type
               </label>
-              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    "projects",
-                    "books",
-                    "courses",
-                    "resources",
-                    "custom",
-                  ] as ListCollectionType[]
-                ).map((lt) => (
-                  <button
-                    key={lt}
-                    type="button"
-                    onClick={() => setListModal({ ...listModal, listType: lt })}
-                    className="h-9 sm:h-8 rounded-lg border text-xs capitalize font-medium cursor-pointer"
-                    style={{
-                      backgroundColor:
-                        listModal.listType === lt
+                    {
+                      id: "checklist" as ListCollectionType,
+                      label: "Checklist",
+                      hint: "Completable items with checkboxes & status",
+                      icon: CheckSquare,
+                    },
+                    {
+                      id: "reference" as ListCollectionType,
+                      label: "Reference",
+                      hint: "Persistent evergreen entries without status",
+                      icon: FileText,
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const active =
+                    normalizeListCollectionType(listModal.listType) === opt.id;
+                  const TypeIcon = opt.icon;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        setListModal({ ...listModal, listType: opt.id })
+                      }
+                      className="p-2.5 rounded-xl border text-left transition-colors cursor-pointer space-y-1"
+                      style={{
+                        backgroundColor: active
                           ? "var(--accent-soft)"
                           : "var(--bg-surface)",
-                      borderColor:
-                        listModal.listType === lt
+                        borderColor: active
                           ? "var(--accent)"
                           : "var(--border-subtle)",
-                      color:
-                        listModal.listType === lt
+                        color: active
                           ? "var(--accent)"
-                          : "var(--text-secondary)",
-                    }}
-                  >
-                    {lt}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                className="text-xs font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Accent Color
-              </label>
-              <div className="flex items-center flex-wrap gap-2">
-                {LIST_COLORS.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() => setListModal({ ...listModal, color: hex })}
-                    className="w-9 h-9 sm:w-7 sm:h-7 rounded-full flex items-center justify-center cursor-pointer"
-                    style={{ backgroundColor: hex }}
-                  >
-                    {listModal.color === hex && (
-                      <Check className="w-3.5 h-3.5 text-white" />
-                    )}
-                  </button>
-                ))}
+                          : "var(--text-primary)",
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <TypeIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{opt.label}</span>
+                      </div>
+                      <p
+                        className="text-[11px] leading-snug"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {opt.hint}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -8095,14 +8626,14 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   <CollectionIcon
                     name={listModal.icon}
                     className="w-3.5 h-3.5"
-                    style={{ color: listModal.color }}
+                    style={{ color: DEFAULT_LIST_COLOR }}
                   />
                   <span>{listModal.icon}</span>
                 </span>
               </div>
               <IconPicker
                 value={listModal.icon}
-                accentColor={listModal.color}
+                accentColor={DEFAULT_LIST_COLOR}
                 onChange={(key) => setListModal({ ...listModal, icon: key })}
               />
             </div>
@@ -8129,19 +8660,67 @@ export const ListsView: React.FC<ListsViewProps> = ({
                   color: "var(--accent-fg)",
                 }}
               >
-                {listModal.mode === "create" ? "Create List" : "Save"}
+                {listModal.mode === "create"
+                  ? listModal.parentId
+                    ? "Create Sublist"
+                    : "Create List"
+                  : "Save"}
               </button>
             </div>
           </form>
         </div>
       )}
 
+      {/* Create / Edit List Space Modal */}
+      <ListSpaceModal
+        open={Boolean(spaceModal)}
+        mode={spaceModal?.mode || "create"}
+        initialSpace={spaceModal?.space ?? null}
+        lists={activeLists}
+        allItems={workspace.listItems}
+        allWorkspaceTags={allWorkspaceTags}
+        onClose={() => setSpaceModal(null)}
+        onSave={handleSaveSpaceModal}
+      />
+
+      {/* Mobile Long-Press Action Sheet */}
+      <ListsMobileActionSheet
+        item={mobileActionItem}
+        parentList={
+          mobileActionItem ? listById.get(mobileActionItem.listId) || null : null
+        }
+        isSelected={
+          mobileActionItem ? selectedIds.has(mobileActionItem.id) : false
+        }
+        onClose={() => setMobileActionItem(null)}
+        onOpenItem={(it) => handleOpenItem(it)}
+        onOpenInNewTab={(it) =>
+          handleOpenItemTab(it.id, { newTab: true, activate: true })
+        }
+        onChangeStatus={(it, status) => handleChangeItemStatus(it.id, status)}
+        onMoveItem={(it) => setMoveTargetItem(it)}
+        onToggleSelect={(it) => {
+          setSelectionMode(true);
+          toggleItemSelection(it.id);
+        }}
+        onDeleteItem={(it) => {
+          const counts = countLinkedNotesForListItems(workspace.entries, [
+            it.id,
+          ]);
+          if (counts.totalAffectedNotes > 0) {
+            setPendingBulkDeleteIds([it.id]);
+          } else {
+            commitBulkDelete([it.id], "keep");
+          }
+        }}
+      />
+
       {/* Mobile Workspace Tree Drawer (≡ Button on < lg) */}
       <MobileTreeDrawer
         isOpen={mobileTreeDrawerOpen}
         onClose={() => setMobileTreeDrawerOpen(false)}
         title="Lists Workspace"
-        subtitle={`${activeLists.length} lists · ${workspace.listItems.length} items`}
+        subtitle={`${activeSpaces.length} spaces · ${activeLists.length} lists · ${workspace.listItems.length} items`}
         headerActions={
           <button
             type="button"
@@ -8163,8 +8742,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
         <ListsWorkspaceTree
           variant="tab"
           lists={activeLists}
+          spaces={activeSpaces}
           listItemCounts={listItemCountsByCollection}
           directListItemCounts={directListItemCountsByCollection}
+          spaceMatchedCountMap={spaceMatchedCountMap}
           globalStatusCounts={globalStatusCounts}
           statusOrder={STATUS_ORDER}
           statusMeta={STATUS_META}
@@ -8181,6 +8762,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
               },
             }))
           }
+          onExpandAllLists={handleExpandAllLists}
+          onCollapseAllLists={handleCollapseAllLists}
           onToggleSection={(section) =>
             setLocalState((prev) => ({
               ...prev,
@@ -8190,6 +8773,10 @@ export const ListsView: React.FC<ListsViewProps> = ({
               },
             }))
           }
+          onOpenQuickSwitcher={() => {
+            setMobileTreeDrawerOpen(false);
+            setQuickSwitcherOpen(true);
+          }}
           onSelectScope={(nextScope, opts) => {
             setMobileTreeDrawerOpen(false);
             handleSelectScope(nextScope, opts);
@@ -8202,7 +8789,6 @@ export const ListsView: React.FC<ListsViewProps> = ({
             setMobileTreeDrawerOpen(false);
             openCreateSublistModal(parent);
           }}
-          listColors={LIST_COLORS}
           onRenameList={(listId, title) => updateList(listId, { title })}
           onUpdateListAppearance={(listId, patch) => updateList(listId, patch)}
           onEditList={(list) => {
@@ -8212,8 +8798,8 @@ export const ListsView: React.FC<ListsViewProps> = ({
               list,
               title: list.title,
               icon: list.icon,
-              color: list.color || LIST_COLORS[0],
-              listType: list.listType || "custom",
+              color: DEFAULT_LIST_COLOR,
+              listType: normalizeListCollectionType(list.listType),
               parentId: list.parentId ?? null,
             });
           }}
@@ -8222,6 +8808,20 @@ export const ListsView: React.FC<ListsViewProps> = ({
             setDeleteTargetList(list);
           }}
           onReorderList={reorderLists}
+          onCreateSpace={() => {
+            setMobileTreeDrawerOpen(false);
+            setSpaceModal({ mode: "create" });
+          }}
+          onEditSpace={(sp) => {
+            setMobileTreeDrawerOpen(false);
+            setSpaceModal({ mode: "edit", space: sp });
+          }}
+          onDeleteSpace={(sp) => {
+            setMobileTreeDrawerOpen(false);
+            handleDeleteSpace(sp);
+          }}
+          onReorderSpace={reorderListSpaces}
+          onAddItemToSpace={handleAddItemToSpace}
           onMoveItemToList={handleMoveItemToList}
           onChangeItemStatus={handleChangeItemStatus}
           activeDragItemIdRef={activeDragItemIdRef}
@@ -8234,11 +8834,11 @@ export const ListsView: React.FC<ListsViewProps> = ({
         isOpen={newTabHubOpen}
         onClose={() => setNewTabHubOpen(false)}
         title="Open in New Lists Tab"
-        searchPlaceholder="Search lists, items, or statuses..."
+        searchPlaceholder="Search spaces, lists, items, or statuses..."
         quickActions={newTabHubQuickActions}
         smartViews={newTabHubSmartViews}
         containers={newTabHubContainers}
-        containerSectionLabel="Lists & Sublists"
+        containerSectionLabel="Spaces & Lists"
         recentItems={newTabHubRecentItems}
         recentSectionLabel="Recent List Items"
         onSelectDestination={(dest) =>

@@ -2,18 +2,24 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ExternalLink,
   FolderPlus,
+  MoreVertical,
   Pencil,
   Plus,
   Search,
   Trash2,
-  X,
 } from "lucide-react";
-import { ListIcon as CollectionIcon } from "../IconLibrary";
+import { DynamicIcon, ListIcon as CollectionIcon } from "../IconLibrary";
 import { IconPickerPopover } from "../IconPicker";
+import {
+  DEFAULT_LIST_COLOR,
+  resolveSpaceOrListIcon,
+} from "../../lib/listSpaceUtils";
 import { buildListTreeIndex, wouldCreateListCycle } from "../../lib/listTree";
-import type { ListCollection, ListItemStatus } from "../../types";
+import type { ListCollection, ListItemStatus, ListSpace } from "../../types";
 
 export const DEFAULT_LISTS_SIDEBAR_WIDTH = 252;
 export const MIN_LISTS_SIDEBAR_WIDTH = 200;
@@ -21,7 +27,8 @@ export const MAX_LISTS_SIDEBAR_WIDTH = 380;
 
 export type ListsSidebarScope =
   | { kind: "list"; listId: string }
-  | { kind: "smart"; status: ListItemStatus };
+  | { kind: "smart"; status: ListItemStatus }
+  | { kind: "space"; spaceId: string };
 
 export interface ListsSelectOptions {
   newTab?: boolean;
@@ -30,8 +37,10 @@ export interface ListsSelectOptions {
 
 export interface ListsWorkspaceTreeProps {
   lists: ListCollection[];
+  spaces?: ListSpace[];
   listItemCounts: Map<string, number>;
   directListItemCounts?: Map<string, number>;
+  spaceMatchedCountMap?: Map<string, number>;
   globalStatusCounts: Record<ListItemStatus, number>;
   statusOrder: ListItemStatus[];
   statusMeta: Record<
@@ -48,10 +57,13 @@ export interface ListsWorkspaceTreeProps {
   >;
   scope: ListsSidebarScope;
   isScopeActiveOnCanvas?: boolean;
-  sectionsCollapsed: { smart: boolean; lists: boolean };
+  sectionsCollapsed: { smart: boolean; spaces: boolean; lists: boolean };
   expandedListIds: Record<string, boolean>;
   onToggleExpandList: (listId: string) => void;
-  onToggleSection: (section: "smart" | "lists") => void;
+  onExpandAllLists?: () => void;
+  onCollapseAllLists?: () => void;
+  onToggleSection: (section: "smart" | "spaces" | "lists") => void;
+  onOpenQuickSwitcher?: () => void;
   onSelectScope: (
     scope: ListsSidebarScope,
     options?: ListsSelectOptions,
@@ -64,12 +76,23 @@ export interface ListsWorkspaceTreeProps {
     listId: string,
     patch: { icon?: string; color?: string },
   ) => void;
-  listColors?: string[];
   onDeleteList: (list: ListCollection) => void;
   onReorderList: (
     draggedId: string,
     targetId: string,
     position: "before" | "after" | "inside",
+  ) => void;
+  onCreateSpace?: () => void;
+  onEditSpace?: (space: ListSpace) => void;
+  onDeleteSpace?: (space: ListSpace) => void;
+  onReorderSpace?: (
+    draggedSpaceId: string,
+    targetSpaceId: string,
+    position: "before" | "after",
+  ) => void;
+  onAddItemToSpace?: (
+    spaceId: string,
+    payload: { listId?: string; itemIds?: string[] },
   ) => void;
   onMoveItemToList: (itemId: string, targetListId: string) => void;
   onChangeItemStatus: (itemId: string, targetStatus: ListItemStatus) => void;
@@ -83,13 +106,44 @@ interface ListsLeftSidebarProps extends ListsWorkspaceTreeProps {
   onSidebarWidthChange: (width: number) => void;
 }
 
+function extractDraggedListItemIds(
+  e: React.DragEvent,
+  fallbackId: string | null,
+): string[] {
+  const multiRaw = e.dataTransfer.getData("application/x-kanso-list-item-ids");
+  if (multiRaw) {
+    try {
+      const parsed = JSON.parse(multiRaw);
+      if (Array.isArray(parsed)) {
+        const clean = parsed.filter((x): x is string => typeof x === "string");
+        if (clean.length > 0) return clean;
+      }
+    } catch {
+      // ignore invalid json
+    }
+  }
+  const single =
+    e.dataTransfer.getData("application/x-kanso-list-item-id") || fallbackId;
+  return single ? [single] : [];
+}
+
+function hasDraggedListItemType(types: DOMStringList | readonly string[]): boolean {
+  const list = Array.from(types);
+  return (
+    list.includes("application/x-kanso-list-item-id") ||
+    list.includes("application/x-kanso-list-item-ids")
+  );
+}
+
 export const ListsWorkspaceTree: React.FC<
   ListsWorkspaceTreeProps & { variant: "sidebar" | "tab" }
 > = ({
   variant,
   lists,
+  spaces = [],
   listItemCounts,
   directListItemCounts,
+  spaceMatchedCountMap,
   globalStatusCounts,
   statusOrder,
   statusMeta,
@@ -98,23 +152,29 @@ export const ListsWorkspaceTree: React.FC<
   sectionsCollapsed,
   expandedListIds,
   onToggleExpandList,
+  onExpandAllLists,
+  onCollapseAllLists,
   onToggleSection,
+  onOpenQuickSwitcher,
   onSelectScope,
   onCreateList,
   onCreateSublist,
   onEditList,
   onRenameList,
   onUpdateListAppearance,
-  listColors,
   onDeleteList,
   onReorderList,
+  onCreateSpace,
+  onEditSpace,
+  onDeleteSpace,
+  onReorderSpace,
+  onAddItemToSpace,
   onMoveItemToList,
   onChangeItemStatus,
   activeDragItemIdRef,
   onClearAllDragStates,
 }) => {
   const isTab = variant === "tab";
-  const [sidebarSearch, setSidebarSearch] = useState("");
   const [renamingListId, setRenamingListId] = useState<string | null>(null);
   const [renamingListTitle, setRenamingListTitle] = useState("");
   const [sidebarIconListId, setSidebarIconListId] = useState<string | null>(
@@ -132,6 +192,7 @@ export const ListsWorkspaceTree: React.FC<
 
   // Drag & drop highlights inside sidebar
   const dragListRowIdRef = useRef<string | null>(null);
+  const dragSpaceIdRef = useRef<string | null>(null);
   const [draggingListRowId, setDraggingListRowId] = useState<string | null>(
     null,
   );
@@ -139,11 +200,15 @@ export const ListsWorkspaceTree: React.FC<
     listId: string;
     position: "before" | "after" | "inside";
   } | null>(null);
+  const [spaceDropTarget, setSpaceDropTarget] = useState<{
+    id: string;
+    mode: "before" | "after";
+  } | null>(null);
   const [itemDropHighlightKey, setItemDropHighlightKey] = useState<
     string | null
   >(null);
 
-  // Right-click context menu for sidebar list & smart rows
+  // Right-click context menu for sidebar list, smart & space rows
   const [listRowContextMenu, setListRowContextMenu] = useState<{
     list: ListCollection;
     x: number;
@@ -155,52 +220,32 @@ export const ListsWorkspaceTree: React.FC<
     x: number;
     y: number;
   } | null>(null);
-
-  const normalizedSearch = sidebarSearch.trim().toLowerCase();
-
-  const filteredSmartStatuses = useMemo(() => {
-    if (!normalizedSearch) return statusOrder;
-    return statusOrder.filter(
-      (st) =>
-        statusMeta[st].label.toLowerCase().includes(normalizedSearch) ||
-        statusMeta[st].chipLabel.toLowerCase().includes(normalizedSearch),
-    );
-  }, [normalizedSearch, statusOrder, statusMeta]);
+  const [spaceRowContextMenu, setSpaceRowContextMenu] = useState<{
+    space: ListSpace;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const treeIndex = useMemo(() => buildListTreeIndex(lists), [lists]);
 
-  const hasAnyNestedLists = useMemo(
-    () => lists.some((l) => Boolean(l.parentId && treeIndex.byId.has(l.parentId))),
-    [lists, treeIndex.byId],
+  const expandableListIds = useMemo(
+    () =>
+      lists
+        .filter((l) => (treeIndex.childrenMap.get(l.id) || []).length > 0)
+        .map((l) => l.id),
+    [lists, treeIndex.childrenMap],
   );
-
-  // When searching, compute which nodes match directly or have matching descendants
-  const visibleSearchIds = useMemo(() => {
-    if (!normalizedSearch) return null;
-    const visible = new Set<string>();
-    const visit = (node: ListCollection): boolean => {
-      const selfMatches = node.title.toLowerCase().includes(normalizedSearch);
-      const children = treeIndex.childrenMap.get(node.id) || [];
-      let childMatches = false;
-      for (const child of children) {
-        if (visit(child)) childMatches = true;
-      }
-      if (selfMatches || childMatches) {
-        visible.add(node.id);
-        return true;
-      }
-      return false;
-    };
-    for (const root of treeIndex.rootLists) {
-      visit(root);
-    }
-    return visible;
-  }, [normalizedSearch, treeIndex]);
+  const hasAnyNestedLists = expandableListIds.length > 0;
+  const areAllListsExpanded =
+    hasAnyNestedLists &&
+    expandableListIds.every((id) => Boolean(expandedListIds[id]));
 
   const resetSidebarDrag = () => {
     dragListRowIdRef.current = null;
+    dragSpaceIdRef.current = null;
     setDraggingListRowId(null);
     setListRowDropTarget(null);
+    setSpaceDropTarget(null);
     setItemDropHighlightKey(null);
   };
 
@@ -232,25 +277,16 @@ export const ListsWorkspaceTree: React.FC<
     list: ListCollection,
     depth: number,
   ): React.ReactNode => {
-    if (visibleSearchIds && !visibleSearchIds.has(list.id)) {
-      return null;
-    }
-
-    const children = (treeIndex.childrenMap.get(list.id) || []).filter(
-      (c) => !visibleSearchIds || visibleSearchIds.has(c.id),
-    );
-    const allChildren = treeIndex.childrenMap.get(list.id) || [];
-    const hasChildren = allChildren.length > 0;
-    const isExpanded = normalizedSearch
-      ? children.length > 0
-      : Boolean(expandedListIds[list.id]);
+    const children = treeIndex.childrenMap.get(list.id) || [];
+    const hasChildren = children.length > 0;
+    const isExpanded = Boolean(expandedListIds[list.id]);
 
     const active =
       isScopeActiveOnCanvas && scope.kind === "list" && scope.listId === list.id;
     const totalCount = listItemCounts.get(list.id) || 0;
     const directCount = directListItemCounts?.get(list.id) ?? totalCount;
-    const accentHex = list.color || "#4f46e5";
-    const selectedColor = list.color || "var(--accent)";
+    const accentHex = list.color || DEFAULT_LIST_COLOR;
+    const selectedColor = "var(--accent)";
     const isDefaultFolderIcon = !list.icon || list.icon === "Folder";
     const resolvedListIcon =
       isDefaultFolderIcon && (active || (hasChildren && isExpanded))
@@ -265,9 +301,9 @@ export const ListsWorkspaceTree: React.FC<
     return (
       <div key={list.id} className="space-y-0.5">
         <div
-          draggable={!isTab && !normalizedSearch && renamingListId !== list.id}
+          draggable={!isTab && renamingListId !== list.id}
           onDragStart={(e) => {
-            if (isTab || normalizedSearch || renamingListId === list.id) {
+            if (isTab || renamingListId === list.id) {
               e.preventDefault();
               return;
             }
@@ -282,16 +318,13 @@ export const ListsWorkspaceTree: React.FC<
           }}
           onDragOver={(e) => {
             const types = e.dataTransfer.types;
-            if (types.includes("application/x-kanso-list-item-id")) {
+            if (hasDraggedListItemType(types)) {
               e.preventDefault();
               e.dataTransfer.dropEffect = "move";
               setItemDropHighlightKey(dropKey);
               return;
             }
-            if (
-              !normalizedSearch &&
-              types.includes("application/x-kanso-list-tab-id")
-            ) {
+            if (types.includes("application/x-kanso-list-tab-id")) {
               const pos = computeListRowDropPosition(
                 e,
                 dragListRowIdRef.current,
@@ -319,15 +352,16 @@ export const ListsWorkspaceTree: React.FC<
           }}
           onDrop={(e) => {
             const types = e.dataTransfer.types;
-            if (types.includes("application/x-kanso-list-item-id")) {
-              const itemId =
-                e.dataTransfer.getData("application/x-kanso-list-item-id") ||
-                activeDragItemIdRef.current;
+            if (hasDraggedListItemType(types)) {
+              const itemIds = extractDraggedListItemIds(
+                e,
+                activeDragItemIdRef.current,
+              );
               resetSidebarDrag();
               onClearAllDragStates();
-              if (!itemId) return;
+              if (itemIds.length === 0) return;
               e.preventDefault();
-              onMoveItemToList(itemId, list.id);
+              itemIds.forEach((id) => onMoveItemToList(id, list.id));
               return;
             }
             if (types.includes("application/x-kanso-list-tab-id")) {
@@ -362,7 +396,7 @@ export const ListsWorkspaceTree: React.FC<
           style={{
             paddingLeft: `${(isTab ? 10 : 8) + Math.min(depth, 6) * (isTab ? 16 : 14)}px`,
             backgroundColor:
-              isItemDropHover || dropPos === "inside"
+              isItemDropHover || dropPos === "inside" || active
                 ? "var(--accent-soft)"
                 : undefined,
             boxShadow:
@@ -373,7 +407,7 @@ export const ListsWorkspaceTree: React.FC<
                   : undefined,
           }}
         >
-          {/* Expand/collapse chevron */}
+          {/* Expand/collapse chevron — ONLY explicit chevron click expands/collapses */}
           {hasChildren ? (
             <button
               type="button"
@@ -398,7 +432,10 @@ export const ListsWorkspaceTree: React.FC<
               )}
             </button>
           ) : hasAnyNestedLists ? (
-            <span className={isTab ? "w-5 shrink-0" : "w-3.5 shrink-0"} aria-hidden="true" />
+            <span
+              className={isTab ? "w-5 shrink-0" : "w-3.5 shrink-0"}
+              aria-hidden="true"
+            />
           ) : null}
 
           <div className="flex-1 min-w-0 flex items-center gap-1.5 py-0.5">
@@ -415,8 +452,8 @@ export const ListsWorkspaceTree: React.FC<
                       prev === list.id ? null : list.id,
                     );
                   }}
-                  title="Change list icon and color"
-                  aria-label={`Change icon and color for ${list.title}`}
+                  title="Change list icon"
+                  aria-label={`Change icon for ${list.title}`}
                   className={`${
                     isTab ? "w-6 h-6" : "w-5 h-5 -ml-0.5"
                   } rounded flex items-center justify-center hover:bg-[var(--bg-surface)] transition-colors cursor-pointer`}
@@ -449,11 +486,6 @@ export const ListsWorkspaceTree: React.FC<
                     onUpdateListAppearance(list.id, { icon: nextIcon })
                   }
                   accentColor={accentHex}
-                  colorOptions={listColors}
-                  selectedColor={accentHex}
-                  onColorChange={(nextColor) =>
-                    onUpdateListAppearance(list.id, { color: nextColor })
-                  }
                   title="List Icon"
                   align="left"
                 />
@@ -551,7 +583,7 @@ export const ListsWorkspaceTree: React.FC<
                 }
               >
                 <span
-                  className="truncate font-normal"
+                  className={`truncate ${active ? "font-medium" : "font-normal"}`}
                   style={{
                     color:
                       active || isItemDropHover
@@ -565,7 +597,6 @@ export const ListsWorkspaceTree: React.FC<
             )}
           </div>
 
-          {/* Inline Actions on mobile tab only (+ Sublist, Edit, Delete) + Recursive Item Count */}
           <div className="flex items-center gap-0.5 shrink-0">
             {isTab && (
               <div className="flex items-center gap-0.5 opacity-75">
@@ -637,44 +668,52 @@ export const ListsWorkspaceTree: React.FC<
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      {/* Find List Search Box */}
-      <div className={isTab ? "px-4 pt-3 pb-1 shrink-0" : "px-2.5 pt-2.5 pb-1 shrink-0"}>
-        <div
-          className={`${
+      {/* Master List Search Trigger */}
+      <div
+        className={
+          isTab ? "px-4 pt-3 pb-1 shrink-0" : "px-2.5 pt-2.5 pb-1 shrink-0"
+        }
+      >
+        <button
+          type="button"
+          onClick={() => onOpenQuickSwitcher?.()}
+          title="Master List Search (Ctrl+K)"
+          aria-label="Master List Search"
+          className={`w-full ${
             isTab ? "h-9 px-3" : "h-8 px-2.5"
-          } rounded-lg border flex items-center gap-2`}
+          } rounded-lg border flex items-center justify-between gap-2 transition-colors hover:bg-[var(--bg-surface-subtle)] cursor-pointer`}
           style={{
             backgroundColor: isTab ? "var(--bg-surface)" : "var(--bg-canvas)",
             borderColor: "var(--border-subtle)",
+            color: "var(--text-secondary)",
           }}
         >
-          <Search
-            className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
-            style={{ color: "var(--text-muted)" }}
-          />
-          <input
-            type="text"
-            value={sidebarSearch}
-            onChange={(e) => setSidebarSearch(e.target.value)}
-            placeholder="Find list..."
-            aria-label="Filter lists in workspace"
-            className={`flex-1 min-w-0 bg-transparent outline-none placeholder:opacity-60 ${
-              isTab ? "text-base sm:text-[13px]" : "text-xs"
-            }`}
-            style={{ color: "var(--text-primary)" }}
-          />
-          {sidebarSearch && (
-            <button
-              type="button"
-              onClick={() => setSidebarSearch("")}
-              aria-label="Clear search"
-              className="opacity-70 hover:opacity-100 cursor-pointer"
+          <span className="flex items-center gap-2 min-w-0">
+            <Search
+              className={isTab ? "w-4 h-4 shrink-0" : "w-3.5 h-3.5 shrink-0"}
               style={{ color: "var(--text-muted)" }}
+            />
+            <span
+              className={`font-medium truncate ${
+                isTab ? "text-[13px]" : "text-xs"
+              }`}
+              style={{ color: "var(--text-primary)" }}
             >
-              <X className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
-            </button>
+              Master Search
+            </span>
+          </span>
+          {!isTab && (
+            <kbd
+              className="text-[10px] font-mono px-1 rounded border shrink-0"
+              style={{
+                borderColor: "var(--border-subtle)",
+                color: "var(--text-muted)",
+              }}
+            >
+              ⌘K
+            </kbd>
           )}
-        </div>
+        </button>
       </div>
 
       {/* Scrollable Sections */}
@@ -684,7 +723,7 @@ export const ListsWorkspaceTree: React.FC<
         }`}
       >
         {/* Section 1: Cross-List Smart Views */}
-        {filteredSmartStatuses.length > 0 && (
+        {statusOrder.length > 0 && (
           <div className="space-y-1.5">
             <button
               type="button"
@@ -704,7 +743,7 @@ export const ListsWorkspaceTree: React.FC<
 
             {!sectionsCollapsed.smart && (
               <div className="grid grid-cols-2 gap-1">
-                {filteredSmartStatuses.map((st) => {
+                {statusOrder.map((st) => {
                   const sm = statusMeta[st];
                   const Icon = sm.icon;
                   const active =
@@ -728,11 +767,7 @@ export const ListsWorkspaceTree: React.FC<
                         });
                       }}
                       onDragOver={(e) => {
-                        if (
-                          !e.dataTransfer.types.includes(
-                            "application/x-kanso-list-item-id",
-                          )
-                        ) {
+                        if (!hasDraggedListItemType(e.dataTransfer.types)) {
                           return;
                         }
                         e.preventDefault();
@@ -747,22 +782,18 @@ export const ListsWorkspaceTree: React.FC<
                         }
                       }}
                       onDrop={(e) => {
-                        if (
-                          !e.dataTransfer.types.includes(
-                            "application/x-kanso-list-item-id",
-                          )
-                        ) {
+                        if (!hasDraggedListItemType(e.dataTransfer.types)) {
                           return;
                         }
-                        const itemId =
-                          e.dataTransfer.getData(
-                            "application/x-kanso-list-item-id",
-                          ) || activeDragItemIdRef.current;
+                        const itemIds = extractDraggedListItemIds(
+                          e,
+                          activeDragItemIdRef.current,
+                        );
                         resetSidebarDrag();
                         onClearAllDragStates();
-                        if (!itemId) return;
+                        if (itemIds.length === 0) return;
                         e.preventDefault();
-                        onChangeItemStatus(itemId, st);
+                        itemIds.forEach((id) => onChangeItemStatus(id, st));
                       }}
                       onClick={(e) => {
                         if (e.ctrlKey || e.metaKey) {
@@ -789,9 +820,10 @@ export const ListsWorkspaceTree: React.FC<
                           : "min-h-[28px] px-2 py-1 text-[12px]"
                       } ${isItemDropHover ? "ring-1 ring-[var(--accent)]" : ""}`}
                       style={{
-                        backgroundColor: isItemDropHover
-                          ? "var(--accent-soft)"
-                          : undefined,
+                        backgroundColor:
+                          isItemDropHover || active
+                            ? "var(--accent-soft)"
+                            : undefined,
                         color:
                           active || isItemDropHover
                             ? "var(--accent)"
@@ -832,43 +864,417 @@ export const ListsWorkspaceTree: React.FC<
           </div>
         )}
 
+        {/* Section 2: Spaces (Dedicated section above Lists & Sublists) */}
+        {(spaces.length > 0 || onCreateSpace) && (
+          <>
+            <div
+              className="border-t mx-1"
+              style={{ borderColor: "var(--border-subtle)" }}
+            />
+            <div className="space-y-1">
+              <div className="px-1.5 py-0.5 rounded-md flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => onToggleSection("spaces")}
+                  className={`flex items-center gap-1 font-semibold uppercase tracking-wider cursor-pointer ${
+                    isTab ? "text-[11px]" : "text-[10.5px]"
+                  }`}
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {sectionsCollapsed.spaces ? (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>Spaces</span>
+                </button>
+                {onCreateSpace && (
+                  <button
+                    type="button"
+                    onClick={onCreateSpace}
+                    title="New space"
+                    aria-label="New space"
+                    className={`${
+                      isTab ? "h-7 w-7" : "h-5 w-5"
+                    } flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <Plus className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"} />
+                  </button>
+                )}
+              </div>
+
+              {!sectionsCollapsed.spaces && (
+                <div className={isTab ? "space-y-1" : "space-y-0.5"}>
+                  {spaces.map((sp) => {
+                    const active =
+                      isScopeActiveOnCanvas &&
+                      scope.kind === "space" &&
+                      scope.spaceId === sp.id;
+                    const count = spaceMatchedCountMap?.get(sp.id) ?? 0;
+                    const dropKey = `space:${sp.id}`;
+                    const isItemDropHover = itemDropHighlightKey === dropKey;
+                    const reorderMode =
+                      spaceDropTarget?.id === sp.id
+                        ? spaceDropTarget.mode
+                        : null;
+                    const iconName = resolveSpaceOrListIcon(
+                      sp.icon,
+                      "LayoutGrid",
+                    );
+
+                    return (
+                      <div
+                        key={sp.id}
+                        role="button"
+                        tabIndex={0}
+                        draggable={!isTab}
+                        onDragStart={(e) => {
+                          if (isTab) {
+                            e.preventDefault();
+                            return;
+                          }
+                          e.stopPropagation();
+                          e.dataTransfer.setData(
+                            "application/x-kanso-list-space-id",
+                            sp.id,
+                          );
+                          e.dataTransfer.effectAllowed = "move";
+                          dragSpaceIdRef.current = sp.id;
+                        }}
+                        onDragEnd={() => {
+                          resetSidebarDrag();
+                          onClearAllDragStates();
+                        }}
+                        onDragOver={(e) => {
+                          const types = e.dataTransfer.types;
+                          if (
+                            types.includes("application/x-kanso-list-tab-id") ||
+                            hasDraggedListItemType(types)
+                          ) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.dataTransfer.dropEffect = "link";
+                            setItemDropHighlightKey((prev) =>
+                              prev === dropKey ? prev : dropKey,
+                            );
+                            return;
+                          }
+                          if (
+                            types.includes("application/x-kanso-list-space-id")
+                          ) {
+                            if (dragSpaceIdRef.current === sp.id) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const mode: "before" | "after" =
+                              e.clientY < rect.top + rect.height / 2
+                                ? "before"
+                                : "after";
+                            setSpaceDropTarget((prev) =>
+                              prev?.id === sp.id && prev.mode === mode
+                                ? prev
+                                : { id: sp.id, mode },
+                            );
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                            setItemDropHighlightKey((prev) =>
+                              prev === dropKey ? null : prev,
+                            );
+                            setSpaceDropTarget((prev) =>
+                              prev?.id === sp.id ? null : prev,
+                            );
+                          }
+                        }}
+                        onDrop={(e) => {
+                          const types = e.dataTransfer.types;
+                          if (
+                            types.includes("application/x-kanso-list-tab-id")
+                          ) {
+                            const listId =
+                              e.dataTransfer.getData(
+                                "application/x-kanso-list-tab-id",
+                              ) || dragListRowIdRef.current;
+                            resetSidebarDrag();
+                            onClearAllDragStates();
+                            if (!listId) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onAddItemToSpace?.(sp.id, { listId });
+                            return;
+                          }
+                          if (hasDraggedListItemType(types)) {
+                            const itemIds = extractDraggedListItemIds(
+                              e,
+                              activeDragItemIdRef.current,
+                            );
+                            resetSidebarDrag();
+                            onClearAllDragStates();
+                            if (itemIds.length === 0) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onAddItemToSpace?.(sp.id, { itemIds });
+                            return;
+                          }
+                          if (
+                            types.includes("application/x-kanso-list-space-id")
+                          ) {
+                            const draggedSpaceId =
+                              e.dataTransfer.getData(
+                                "application/x-kanso-list-space-id",
+                              ) || dragSpaceIdRef.current;
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const mode: "before" | "after" =
+                              e.clientY < rect.top + rect.height / 2
+                                ? "before"
+                                : "after";
+                            resetSidebarDrag();
+                            onClearAllDragStates();
+                            if (!draggedSpaceId || draggedSpaceId === sp.id) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onReorderSpace?.(draggedSpaceId, sp.id, mode);
+                          }
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSpaceRowContextMenu({
+                            space: sp,
+                            x: e.clientX,
+                            y: e.clientY,
+                          });
+                        }}
+                        onClick={(e) =>
+                          onSelectScope(
+                            { kind: "space", spaceId: sp.id },
+                            { newTab: e.ctrlKey || e.metaKey },
+                          )
+                        }
+                        onAuxClick={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            onSelectScope(
+                              { kind: "space", spaceId: sp.id },
+                              { newTab: true, activate: false },
+                            );
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onSelectScope(
+                              { kind: "space", spaceId: sp.id },
+                              { newTab: e.ctrlKey || e.metaKey },
+                            );
+                          }
+                        }}
+                        title={sp.description || sp.name}
+                        className={`group relative w-full flex items-center justify-between gap-2 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                          isTab
+                            ? "min-h-[36px] px-2.5 py-2 text-[13px]"
+                            : "min-h-[30px] px-2 py-1 text-[12.5px]"
+                        } ${
+                          isItemDropHover ? "ring-1 ring-[var(--accent)]" : ""
+                        }`}
+                        style={{
+                          backgroundColor:
+                            isItemDropHover || active
+                              ? "var(--accent-soft)"
+                              : undefined,
+                          color:
+                            isItemDropHover || active
+                              ? "var(--accent)"
+                              : "var(--text-secondary)",
+                        }}
+                      >
+                        {reorderMode && (
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute left-1.5 right-1.5 h-[2px] rounded-full bg-[var(--accent)] z-20 ${
+                              reorderMode === "before" ? "top-0" : "bottom-0"
+                            }`}
+                          />
+                        )}
+
+                        <span className="flex items-center gap-2 min-w-0 flex-1">
+                          <DynamicIcon
+                            name={iconName}
+                            className="w-3.5 h-3.5 shrink-0"
+                            style={{
+                              color:
+                                isItemDropHover || active
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                            }}
+                          />
+                          <span
+                            className={`truncate ${
+                              active ? "font-medium" : "font-normal"
+                            }`}
+                            style={{
+                              color:
+                                isItemDropHover || active
+                                  ? "var(--accent)"
+                                  : "var(--text-primary)",
+                            }}
+                          >
+                            {sp.name}
+                          </span>
+                        </span>
+
+                        <span className="flex items-center gap-1 shrink-0">
+                          {!isTab && onEditSpace && (
+                            <span className="hidden lg:inline-flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onEditSpace(sp);
+                                }}
+                                title="Edit space"
+                                aria-label={`Edit ${sp.name}`}
+                                className="h-5 w-5 rounded flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            </span>
+                          )}
+                          {isTab && onEditSpace && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const rect =
+                                  e.currentTarget.getBoundingClientRect();
+                                setSpaceRowContextMenu({
+                                  space: sp,
+                                  x: rect.right,
+                                  y: rect.bottom + 4,
+                                });
+                              }}
+                              aria-label={`Actions for ${sp.name}`}
+                              className="h-7 w-7 rounded flex items-center justify-center hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              <MoreVertical className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <span
+                            className="text-[11px] font-mono tabular-nums"
+                            style={{
+                              color:
+                                isItemDropHover || active
+                                  ? "var(--accent)"
+                                  : "var(--text-muted)",
+                            }}
+                          >
+                            {count}
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
+
+                  {spaces.length === 0 && onCreateSpace && (
+                    <button
+                      type="button"
+                      onClick={onCreateSpace}
+                      className="w-full px-2 py-1.5 rounded-lg text-xs text-left flex items-center gap-1.5 transition-colors hover:bg-[var(--bg-surface-hover)] cursor-pointer"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>Create custom space</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
         {/* Section Divider */}
         <div
           className="border-t mx-1"
           style={{ borderColor: "var(--border-subtle)" }}
         />
 
-        {/* Section 2: User Lists (Nested Tree) */}
+        {/* Section 3: Lists & Sublists (Nested Tree) */}
         <div className="space-y-1.5">
-          <div className="px-1.5 flex items-center justify-between">
+          <div className="px-1.5 flex items-center justify-between gap-1">
             <button
               type="button"
               onClick={() => onToggleSection("lists")}
-              className={`flex items-center gap-1 font-semibold uppercase tracking-wider cursor-pointer ${
+              className={`flex items-center gap-1 font-semibold uppercase tracking-wider cursor-pointer min-w-0 ${
                 isTab ? "text-[11px]" : "text-[10.5px]"
               }`}
               style={{ color: "var(--text-muted)" }}
             >
-              <span>Your Lists</span>
               {sectionsCollapsed.lists ? (
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5 shrink-0" />
               ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
               )}
+              <span className="truncate">Lists & Sublists</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onCreateList}
-              title="Create new list"
-              aria-label="Create new list"
-              className={`${
-                isTab ? "w-9 h-9" : "w-5 h-5"
-              } flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
-              style={{ color: "var(--text-muted)" }}
-            >
-              <Plus className={isTab ? "w-4 h-4" : "w-3 h-3"} />
-            </button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              {hasAnyNestedLists &&
+                (onExpandAllLists || onCollapseAllLists) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (areAllListsExpanded) {
+                        onCollapseAllLists?.();
+                      } else {
+                        onExpandAllLists?.();
+                      }
+                    }}
+                    title={
+                      areAllListsExpanded
+                        ? "Collapse all sublists"
+                        : "Expand all sublists"
+                    }
+                    aria-label={
+                      areAllListsExpanded
+                        ? "Collapse all sublists"
+                        : "Expand all sublists"
+                    }
+                    className={`${
+                      isTab ? "w-8 h-8" : "w-5 h-5"
+                    } flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {areAllListsExpanded ? (
+                      <ChevronsDownUp
+                        className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"}
+                      />
+                    ) : (
+                      <ChevronsUpDown
+                        className={isTab ? "w-3.5 h-3.5" : "w-3 h-3"}
+                      />
+                    )}
+                  </button>
+                )}
+
+              <button
+                type="button"
+                onClick={onCreateList}
+                title="New list"
+                aria-label="New list"
+                className={`${
+                  isTab ? "w-8 h-8" : "w-5 h-5"
+                } flex items-center justify-center rounded hover:bg-[var(--bg-surface-hover)] cursor-pointer`}
+                style={{ color: "var(--text-muted)" }}
+              >
+                <Plus className={isTab ? "w-4 h-4" : "w-3 h-3"} />
+              </button>
+            </div>
           </div>
 
           {!sectionsCollapsed.lists && (
@@ -880,7 +1286,7 @@ export const ListsWorkspaceTree: React.FC<
                   className="px-2 py-2 text-xs"
                   style={{ color: "var(--text-muted)" }}
                 >
-                  {normalizedSearch ? "No matching lists" : "No lists yet"}
+                  No lists yet
                 </p>
               )}
             </div>
@@ -998,6 +1404,111 @@ export const ListsWorkspaceTree: React.FC<
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete List</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Sidebar Space Context Menu */}
+      {spaceRowContextMenu && (
+        <div
+          className="fixed inset-0 z-[80]"
+          onClick={() => setSpaceRowContextMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setSpaceRowContextMenu(null);
+          }}
+        >
+          <div
+            className="fixed w-48 rounded-xl border p-1 space-y-0.5"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              left:
+                typeof window !== "undefined"
+                  ? Math.min(
+                      Math.max(12, spaceRowContextMenu.x),
+                      window.innerWidth - 204,
+                    )
+                  : spaceRowContextMenu.x,
+              top:
+                typeof window !== "undefined"
+                  ? Math.min(
+                      Math.max(12, spaceRowContextMenu.y),
+                      window.innerHeight - 170,
+                    )
+                  : spaceRowContextMenu.y,
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            <div
+              className="px-2.5 py-1 text-[11px] font-semibold truncate border-b mb-0.5"
+              style={{
+                color: "var(--text-muted)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              {spaceRowContextMenu.space.name}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const sp = spaceRowContextMenu.space;
+                setSpaceRowContextMenu(null);
+                onSelectScope({ kind: "space", spaceId: sp.id });
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+              <span>Open Space</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const sp = spaceRowContextMenu.space;
+                setSpaceRowContextMenu(null);
+                onSelectScope(
+                  { kind: "space", spaceId: sp.id },
+                  { newTab: true, activate: true },
+                );
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+              style={{ color: "var(--text-primary)" }}
+            >
+              <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+              <span>Open in New Tab</span>
+            </button>
+            {onEditSpace && (
+              <button
+                type="button"
+                onClick={() => {
+                  const sp = spaceRowContextMenu.space;
+                  setSpaceRowContextMenu(null);
+                  onEditSpace(sp);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <Pencil className="w-3.5 h-3.5 opacity-75" />
+                <span>Edit Space</span>
+              </button>
+            )}
+            {onDeleteSpace && (
+              <button
+                type="button"
+                onClick={() => {
+                  const sp = spaceRowContextMenu.space;
+                  setSpaceRowContextMenu(null);
+                  onDeleteSpace(sp);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+                style={{ color: "var(--danger)" }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Space</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1138,8 +1649,8 @@ export const ListsLeftSidebar: React.FC<ListsLeftSidebarProps> = ({
             <button
               type="button"
               onClick={treeProps.onCreateList}
-              title="New list collection"
-              aria-label="New list collection"
+              title="New list"
+              aria-label="New list"
               className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-surface-hover)] cursor-pointer"
               style={{ color: "var(--text-secondary)" }}
             >

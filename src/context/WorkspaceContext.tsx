@@ -64,6 +64,8 @@ import {
   ListItemBodyRecord,
   ListItemNoteLink,
   ListItemStatus,
+  ListSpace,
+  ListSpaceLayout,
   NoteBodyRecord,
   NoteNotebook,
   NoteSpace,
@@ -88,6 +90,12 @@ import {
   WorkspaceSettings,
   WorkspaceSyncProvider,
 } from "../types";
+import {
+  DEFAULT_LIST_COLOR,
+  isReferenceList,
+  migrateListCollections,
+  normalizeListCollectionType,
+} from "../lib/listSpaceUtils";
 import { pruneBookVoicePreferences, pruneMissingBookVoicePreferences } from "../hooks/useVoicePreferences";
 import {
   findDuplicateContact,
@@ -473,6 +481,7 @@ function hasSyncableWorkspaceChanged(
     prev.habitLogs !== next.habitLogs ||
     prev.lists !== next.lists ||
     prev.listItems !== next.listItems ||
+    prev.listSpaces !== next.listSpaces ||
     prev.scratchpads !== next.scratchpads ||
     prev.customTabs !== next.customTabs ||
     prev.noteNotebooks !== next.noteNotebooks ||
@@ -1151,8 +1160,9 @@ function purgeWorkspace(ws: KansoWorkspace): KansoWorkspace {
     customTabs: purgeLegacyDeleted(ws.customTabs),
     habits: purgeLegacyDeleted(ws.habits),
     habitLogs: purgeLegacyDeleted(ws.habitLogs),
-    lists: purgeLegacyDeleted(ws.lists),
+    lists: migrateListCollections(purgeLegacyDeleted(ws.lists)),
     listItems: purgeLegacyDeleted(ws.listItems),
+    listSpaces: Array.isArray(ws.listSpaces) ? ws.listSpaces : [],
   };
 }
 
@@ -1242,6 +1252,9 @@ function normalizeParsedWorkspace(
     noteSpaces: Array.isArray(parsed.noteSpaces)
       ? parsed.noteSpaces
       : (seed.noteSpaces ?? []),
+    listSpaces: Array.isArray(parsed.listSpaces)
+      ? parsed.listSpaces
+      : (seed.listSpaces ?? []),
     aiChats: Array.isArray(parsed.aiChats) ? parsed.aiChats : [],
     aiChatFolders: Array.isArray(parsed.aiChatFolders)
       ? parsed.aiChatFolders
@@ -1874,6 +1887,29 @@ interface WorkspaceContextValue {
     noteId: string,
     itemId: string,
     quote: string,
+  ) => void;
+  addListSpace: (input: {
+    name: string;
+    description?: string;
+    icon?: string;
+    listIds?: string[];
+    pinnedItemIds?: string[];
+    filterTags?: string[];
+    filterStatuses?: ListItemStatus[];
+    defaultLayout?: ListSpaceLayout;
+    itemsPerCard?: number;
+    showPinnedStrip?: boolean;
+  }) => ListSpace;
+  updateListSpace: (id: string, patch: Partial<ListSpace>) => void;
+  deleteListSpace: (id: string) => void;
+  reorderListSpaces: (
+    draggedId: string,
+    targetId: string,
+    position: "before" | "after",
+  ) => void;
+  addItemToListSpace: (
+    spaceId: string,
+    item: { listId?: string; itemId?: string | string[] },
   ) => void;
 
   // Library Studio actions (Gist-synced metadata + IndexedDB annotations)
@@ -6157,8 +6193,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     (
       title: string,
       icon: string,
-      color = "#6366f1",
-      listType: ListCollectionType = "custom",
+      color = DEFAULT_LIST_COLOR,
+      listType: ListCollectionType = "checklist",
       parentId: string | null = null,
     ): ListCollection => {
       const nowIso = new Date().toISOString();
@@ -6170,8 +6206,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         id: uid("list"),
         title: title.trim() || "Untitled List",
         icon,
-        color,
-        listType,
+        color: color || DEFAULT_LIST_COLOR,
+        listType: normalizeListCollectionType(listType),
         parentId: validParentId,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -6371,6 +6407,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
                   : item,
               )
             : prev.listItems.filter((item) => !subtreeSet.has(item.listId)),
+          listSpaces: (prev.listSpaces ?? []).map((sp) => ({
+            ...sp,
+            listIds: (sp.listIds ?? []).filter((lid) => !subtreeSet.has(lid)),
+            pinnedItemIds: deleteSet.size > 0
+              ? (sp.pinnedItemIds ?? []).filter((iid) => !deleteSet.has(iid))
+              : (sp.pinnedItemIds ?? []),
+          })),
           entries: finalEntries,
         };
       });
@@ -6403,8 +6446,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       const targetList = latestWorkspaceRef.current.lists.find(
         (l) => l.id === listId,
       );
-      const effectiveStatus: ListItemStatus =
-        targetList?.listType === "resources" ? "evergreen" : status;
+      const effectiveStatus: ListItemStatus = isReferenceList(targetList)
+        ? "evergreen"
+        : status;
       const { url, strippedText, fallbackTitle } =
         extractUrlFromListInput(trimmed);
       const parsed = parseNlpInput(
@@ -6446,12 +6490,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         listItems: prev.listItems.map((item) => {
           if (item.id !== id) return item;
           const targetListId = patch.listId ?? item.listId;
-          const movingIntoResources =
+          const movingIntoReference =
             patch.listId !== undefined &&
             patch.listId !== item.listId &&
             prev.lists.find((l) => l.id === targetListId)?.listType ===
-              "resources";
-          const effectivePatch: Partial<ListItem> = movingIntoResources
+              "reference";
+          const effectivePatch: Partial<ListItem> = movingIntoReference
             ? { ...patch, status: "evergreen" }
             : patch;
           let completedAt = item.completedAt ?? null;
@@ -6636,6 +6680,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         return {
           ...prev,
           listItems: prev.listItems.filter((item) => !deleteSet.has(item.id)),
+          listSpaces: (prev.listSpaces ?? []).map((sp) => ({
+            ...sp,
+            pinnedItemIds: (sp.pinnedItemIds ?? []).filter(
+              (iid) => !deleteSet.has(iid),
+            ),
+          })),
           entries: nextEntries,
         };
       });
@@ -6753,6 +6803,171 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       }));
     },
     [mutateWorkspace],
+  );
+
+  const addListSpace = useCallback(
+    (input: {
+      name: string;
+      description?: string;
+      icon?: string;
+      listIds?: string[];
+      pinnedItemIds?: string[];
+      filterTags?: string[];
+      filterStatuses?: ListItemStatus[];
+      defaultLayout?: ListSpaceLayout;
+      itemsPerCard?: number;
+      showPinnedStrip?: boolean;
+    }): ListSpace => {
+      const nowIso = new Date().toISOString();
+      const trimmed = input.name.trim() || "Untitled Space";
+      const created: ListSpace = {
+        id: uid("lspace"),
+        name: trimmed,
+        description: input.description?.trim() || undefined,
+        icon: input.icon || "LayoutGrid",
+        listIds: Array.from(new Set(input.listIds ?? [])),
+        pinnedItemIds: Array.from(new Set(input.pinnedItemIds ?? [])),
+        filterTags: Array.from(new Set(input.filterTags ?? [])),
+        filterStatuses: Array.from(new Set(input.filterStatuses ?? [])),
+        defaultLayout: input.defaultLayout ?? "bento",
+        itemsPerCard: input.itemsPerCard ?? 5,
+        showPinnedStrip: input.showPinnedStrip ?? true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      mutateWorkspace((prev) => ({
+        ...prev,
+        listSpaces: [...(prev.listSpaces ?? []), created],
+      }));
+      pushToast(`Space "${trimmed}" created`, "success");
+      return created;
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const updateListSpace = useCallback(
+    (id: string, patch: Partial<ListSpace>) => {
+      const nowIso = new Date().toISOString();
+      mutateWorkspace((prev) => ({
+        ...prev,
+        listSpaces: (prev.listSpaces ?? []).map((sp) =>
+          sp.id === id ? { ...sp, ...patch, updatedAt: nowIso } : sp,
+        ),
+      }));
+    },
+    [mutateWorkspace],
+  );
+
+  const deleteListSpace = useCallback(
+    (id: string) => {
+      mutateWorkspace((prev) => ({
+        ...prev,
+        listSpaces: (prev.listSpaces ?? []).filter((sp) => sp.id !== id),
+      }));
+      pushToast("Space deleted (lists and items preserved)");
+    },
+    [mutateWorkspace, pushToast],
+  );
+
+  const reorderListSpaces = useCallback(
+    (draggedId: string, targetId: string, position: "before" | "after") => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      mutateWorkspace((prev) => {
+        const current = prev.listSpaces ?? [];
+        const dragged = current.find((sp) => sp.id === draggedId);
+        if (!dragged || !current.some((sp) => sp.id === targetId)) return prev;
+        const remaining = current.filter((sp) => sp.id !== draggedId);
+        const targetIdx = remaining.findIndex((sp) => sp.id === targetId);
+        if (targetIdx === -1) return prev;
+        const insertIdx = position === "before" ? targetIdx : targetIdx + 1;
+        const nextSpaces = [
+          ...remaining.slice(0, insertIdx),
+          dragged,
+          ...remaining.slice(insertIdx),
+        ];
+        if (nextSpaces.every((sp, idx) => sp.id === current[idx]?.id)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          listSpaces: nextSpaces,
+        };
+      });
+    },
+    [mutateWorkspace],
+  );
+
+  const addItemToListSpace = useCallback(
+    (
+      spaceId: string,
+      item: { listId?: string; itemId?: string | string[] },
+    ) => {
+      const itemIdsToAdd = item.itemId
+        ? Array.isArray(item.itemId)
+          ? item.itemId
+          : [item.itemId]
+        : [];
+      if (!item.listId && itemIdsToAdd.length === 0) return;
+
+      let targetSpaceName = "";
+      let didChange = false;
+      const nowIso = new Date().toISOString();
+
+      mutateWorkspace((prev) => {
+        const spaces = prev.listSpaces ?? [];
+        const target = spaces.find((sp) => sp.id === spaceId);
+        if (!target) return prev;
+        targetSpaceName = target.name;
+
+        const nextListIds = item.listId
+          ? Array.from(new Set([...(target.listIds ?? []), item.listId]))
+          : target.listIds ?? [];
+        const nextPinnedIds =
+          itemIdsToAdd.length > 0
+            ? Array.from(
+                new Set([...(target.pinnedItemIds ?? []), ...itemIdsToAdd]),
+              )
+            : target.pinnedItemIds ?? [];
+
+        if (
+          nextListIds.length === (target.listIds ?? []).length &&
+          nextPinnedIds.length === (target.pinnedItemIds ?? []).length
+        ) {
+          return prev;
+        }
+
+        didChange = true;
+        return {
+          ...prev,
+          listSpaces: spaces.map((sp) =>
+            sp.id === spaceId
+              ? {
+                  ...sp,
+                  listIds: nextListIds,
+                  pinnedItemIds: nextPinnedIds,
+                  updatedAt: nowIso,
+                }
+              : sp,
+          ),
+        };
+      });
+
+      if (didChange && targetSpaceName) {
+        if (item.listId) {
+          pushToast(`Added list to "${targetSpaceName}"`, "success");
+        } else {
+          pushToast(
+            itemIdsToAdd.length > 1
+              ? `Pinned ${itemIdsToAdd.length} items to "${targetSpaceName}"`
+              : `Pinned item to "${targetSpaceName}"`,
+            "success",
+          );
+        }
+      } else if (targetSpaceName) {
+        pushToast(`Already in "${targetSpaceName}"`, "neutral");
+      }
+    },
+    [mutateWorkspace, pushToast],
   );
 
   // Library Studio (Ebook Manager & Reader)
@@ -12266,6 +12481,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           noteSpaces: Array.isArray(cleanNext.noteSpaces)
             ? cleanNext.noteSpaces
             : [],
+          listSpaces: Array.isArray(cleanNext.listSpaces)
+            ? cleanNext.listSpaces
+            : [],
           aiChats: Array.isArray(cleanNext.aiChats)
             ? cleanNext.aiChats
             : [],
@@ -13519,6 +13737,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       linkNoteToListItem,
       unlinkNoteFromListItem,
       updateNoteListItemLinkQuote,
+      addListSpace,
+      updateListSpace,
+      deleteListSpace,
+      reorderListSpaces,
+      addItemToListSpace,
       addBook,
       updateBook,
       deleteBook,
@@ -13758,6 +13981,11 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       linkNoteToListItem,
       unlinkNoteFromListItem,
       updateNoteListItemLinkQuote,
+      addListSpace,
+      updateListSpace,
+      deleteListSpace,
+      reorderListSpaces,
+      addItemToListSpace,
       addBook,
       updateBook,
       deleteBook,

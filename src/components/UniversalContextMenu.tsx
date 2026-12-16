@@ -43,6 +43,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { isReferenceList } from '../lib/listSpaceUtils';
 import { getNoteDescendantIds } from '../lib/noteGraphUtils';
 import { ContextMenuRecord, DetailSheetTarget, ListItemStatus } from '../types';
 import type { AiChatFolder, AiVaultContextHandlers } from '../types/aiVault';
@@ -203,7 +204,7 @@ export const UniversalContextMenu: React.FC<UniversalContextMenuProps> = ({
   const freshListItemCollection = freshListItem
     ? workspace.lists.find((l) => l.id === freshListItem.listId) || null
     : null;
-  const hideListItemStatus = freshListItemCollection?.listType === 'resources';
+  const hideListItemStatus = isReferenceList(freshListItemCollection);
   const freshAiChat =
     record.kind === 'ai_chat'
       ? (workspace.aiChats || []).find((c) => c.id === record.chat.id) || record.chat

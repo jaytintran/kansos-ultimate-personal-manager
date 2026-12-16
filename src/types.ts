@@ -235,12 +235,26 @@ export type ListItemStatus =
   | "evergreen"
   | "maybe-later"
   | "dropped";
-export type ListCollectionType =
-  | "projects"
-  | "books"
-  | "courses"
-  | "resources"
-  | "custom";
+export type ListCollectionType = "checklist" | "reference";
+
+export type ListSpaceLayout = "bento" | "map" | "kanban" | "split" | "feed";
+
+export interface ListSpace {
+  id: string;
+  name: string;
+  description?: string;
+  icon: string;
+  listIds: string[];
+  pinnedItemIds: string[];
+  filterTags?: string[];
+  filterStatuses?: ListItemStatus[];
+  defaultLayout?: ListSpaceLayout;
+  itemsPerCard?: number;
+  showPinnedStrip?: boolean;
+  sortOrder?: number;
+  createdAt: string;
+  updatedAt?: string;
+}
 
 export interface ListCollection {
   id: string;
@@ -987,6 +1001,7 @@ export interface KansoWorkspace {
   habitLogs?: HabitLog[];
   lists: ListCollection[];
   listItems: ListItem[];
+  listSpaces?: ListSpace[];
   books: BookRecord[];
   libraryFolders?: LibraryFolder[];
   libraryCategories?: LibraryCategory[];

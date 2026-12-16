@@ -554,6 +554,7 @@ export interface WorkspaceSectionsDataMap {
   lists: {
     lists: KansoWorkspace["lists"];
     listItems: ListItem[];
+    listSpaces?: NonNullable<KansoWorkspace["listSpaces"]>;
   };
   streamer: {
     streams: KansoWorkspace["streams"];
@@ -689,6 +690,7 @@ export function buildWorkspaceSectionsData(params: {
     lists: {
       lists: workspace.lists ?? [],
       listItems: slimListItems,
+      listSpaces: workspace.listSpaces ?? [],
     },
     streamer: {
       streams: workspace.streams ?? [],
@@ -812,6 +814,7 @@ export function assembleWorkspaceFromSections(
     habitLogs: sections.habits.habitLogs ?? [],
     lists: sections.lists.lists ?? [],
     listItems: sections.lists.listItems ?? [],
+    listSpaces: sections.lists.listSpaces ?? [],
     streams: sections.streamer.streams ?? [],
     streamFolders: sections.streamer.streamFolders ?? [],
     streamPlaylistFolders: sections.streamer.streamPlaylistFolders ?? [],
