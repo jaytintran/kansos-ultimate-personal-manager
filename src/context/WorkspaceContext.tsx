@@ -1691,6 +1691,7 @@ interface WorkspaceContextValue {
     logText: string,
   ) => { crossedOut: Entry; reentered: Entry } | null;
   completeAutofocusItem: (entryId: string, noteText?: string) => void;
+  dismissAutofocusItem: (entryId: string) => void;
   dismissAutofocusPage: (entryIds: string[]) => number;
   promoteAutofocusItem: (
     entryId: string,
@@ -4241,39 +4242,150 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     [mutateWorkspace, pushToast],
   );
 
+  const dismissAutofocusItem = useCallback(
+    (entryId: string) => {
+      const currentWs = latestWorkspaceRef.current;
+      const target = currentWs.entries.find(
+        (e) => e.id === entryId && e.source === "autofocus" && !e.completed,
+      );
+      if (!target) return;
+
+      const snapshot = {
+        scheduledAt: target.scheduledAt ?? null,
+        endAt: target.endAt ?? null,
+        completedAt: target.completedAt ?? null,
+        autofocusResolution: target.autofocusResolution,
+      };
+      const nowIso = new Date().toISOString();
+
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) =>
+          e.id === entryId && e.source === "autofocus" && !e.completed
+            ? {
+                ...e,
+                completed: true,
+                completedAt: nowIso,
+                scheduledAt: null,
+                endAt: null,
+                autofocusResolution: "dismissed" as const,
+                updatedAt: nowIso,
+              }
+            : e,
+        ),
+      }));
+
+      const shortTitle =
+        target.title.length > 42
+          ? `${target.title.slice(0, 39)}...`
+          : target.title;
+
+      pushToast(`Dismissed "${shortTitle}"`, "neutral", {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            const undoIso = new Date().toISOString();
+            mutateWorkspace((prev) => ({
+              ...prev,
+              entries: prev.entries.map((e) =>
+                e.id === entryId
+                  ? {
+                      ...e,
+                      completed: false,
+                      completedAt: snapshot.completedAt,
+                      scheduledAt: snapshot.scheduledAt,
+                      endAt: snapshot.endAt,
+                      autofocusResolution: snapshot.autofocusResolution,
+                      updatedAt: undoIso,
+                    }
+                  : e,
+              ),
+            }));
+            pushToast(`Restored "${shortTitle}"`, "success");
+          },
+        },
+      });
+    },
+    [mutateWorkspace, pushToast],
+  );
+
   const dismissAutofocusPage = useCallback(
     (entryIds: string[]): number => {
       const targetSet = new Set(entryIds);
       if (targetSet.size === 0) return 0;
-      const nowIso = new Date().toISOString();
-      let dismissedCount = 0;
-      mutateWorkspace((prev) => {
-        const nextEntries = prev.entries.map((e) => {
-          if (
-            targetSet.has(e.id) &&
-            e.source === "autofocus" &&
-            !e.completed
-          ) {
-            dismissedCount += 1;
-            return {
-              ...e,
-              completed: true,
-              completedAt: nowIso,
-              autofocusResolution: "dismissed" as const,
-              updatedAt: nowIso,
-            };
-          }
-          return e;
-        });
-        if (dismissedCount === 0) return prev;
-        return { ...prev, entries: nextEntries };
-      });
-      if (dismissedCount > 0) {
-        pushToast(
-          `Dismissed ${dismissedCount} open ${dismissedCount === 1 ? "item" : "items"}`,
-          "neutral",
-        );
+      const currentWs = latestWorkspaceRef.current;
+      const snapshots = new Map<
+        string,
+        {
+          scheduledAt: string | null;
+          endAt: string | null;
+          completedAt: string | null;
+          autofocusResolution: Entry["autofocusResolution"];
+        }
+      >();
+      for (const e of currentWs.entries) {
+        if (targetSet.has(e.id) && e.source === "autofocus" && !e.completed) {
+          snapshots.set(e.id, {
+            scheduledAt: e.scheduledAt ?? null,
+            endAt: e.endAt ?? null,
+            completedAt: e.completedAt ?? null,
+            autofocusResolution: e.autofocusResolution,
+          });
+        }
       }
+      if (snapshots.size === 0) return 0;
+
+      const nowIso = new Date().toISOString();
+      const dismissedCount = snapshots.size;
+      mutateWorkspace((prev) => ({
+        ...prev,
+        entries: prev.entries.map((e) =>
+          snapshots.has(e.id)
+            ? {
+                ...e,
+                completed: true,
+                completedAt: nowIso,
+                scheduledAt: null,
+                endAt: null,
+                autofocusResolution: "dismissed" as const,
+                updatedAt: nowIso,
+              }
+            : e,
+        ),
+      }));
+
+      pushToast(
+        `Dismissed ${dismissedCount} open ${dismissedCount === 1 ? "item" : "items"}`,
+        "neutral",
+        {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              const undoIso = new Date().toISOString();
+              mutateWorkspace((prev) => ({
+                ...prev,
+                entries: prev.entries.map((e) => {
+                  const snap = snapshots.get(e.id);
+                  if (!snap) return e;
+                  return {
+                    ...e,
+                    completed: false,
+                    completedAt: snap.completedAt,
+                    scheduledAt: snap.scheduledAt,
+                    endAt: snap.endAt,
+                    autofocusResolution: snap.autofocusResolution,
+                    updatedAt: undoIso,
+                  };
+                }),
+              }));
+              pushToast(
+                `Restored ${dismissedCount} ${dismissedCount === 1 ? "item" : "items"}`,
+                "success",
+              );
+            },
+          },
+        },
+      );
       return dismissedCount;
     },
     [mutateWorkspace, pushToast],
@@ -14324,6 +14436,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addAutofocusItem,
       reenterAutofocusItem,
       completeAutofocusItem,
+      dismissAutofocusItem,
       dismissAutofocusPage,
       promoteAutofocusItem,
       reorderAutofocusItem,
@@ -14576,6 +14689,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       addAutofocusItem,
       reenterAutofocusItem,
       completeAutofocusItem,
+      dismissAutofocusItem,
       dismissAutofocusPage,
       promoteAutofocusItem,
       reorderAutofocusItem,

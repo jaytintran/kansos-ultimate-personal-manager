@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleSlash,
   Clock,
   CornerDownLeft,
   ExternalLink,
@@ -381,6 +382,7 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
     toggleEntryCompleted,
     reenterAutofocusItem,
     completeAutofocusItem,
+    dismissAutofocusItem,
     dismissAutofocusPage,
     promoteAutofocusItem,
     reorderAutofocusItem,
@@ -874,7 +876,9 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
       return `Sent to ${entry.autofocusPromotedTarget.title}`;
     }
     if (res === "dismissed") {
-      return "Dismissed";
+      return entry.completedAt
+        ? `Dismissed · ${formatTime(entry.completedAt, timeFormat)}`
+        : "Dismissed";
     }
     return entry.completedAt
       ? `Done · ${formatTime(entry.completedAt, timeFormat)}`
@@ -1416,7 +1420,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
                   <div className="flex-1 min-w-0 space-y-0.5">
                     <div
                       className={`text-sm font-medium break-words ${
-                        entry.completed ? "line-through opacity-65" : ""
+                        entry.completed
+                          ? entry.autofocusResolution === "dismissed"
+                            ? "line-through opacity-50"
+                            : "line-through opacity-65"
+                          : ""
                       }`}
                       style={{
                         color: entry.completed
@@ -1999,47 +2007,79 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
               const isEntryCompleted = Boolean(quickEditEntry?.completed);
               return (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const trimmedTitle = quickEditSession.title.trim();
-                      if (trimmedTitle) {
-                        updateEntry(quickEditSession.entryId, {
-                          title: trimmedTitle,
-                          autofocusType: quickEditSession.autofocusType,
-                          content: textToAutofocusHtml(
-                            quickEditSession.contentText,
-                          ),
-                        });
-                      }
-                      if (isEntryCompleted) {
-                        toggleEntryCompleted(quickEditSession.entryId);
-                      } else {
-                        completeAutofocusItem(quickEditSession.entryId);
-                      }
-                      quickEditEntryIdRef.current = null;
-                      setQuickEditSession(null);
-                    }}
-                    className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
-                    style={{
-                      borderColor: "var(--border-subtle)",
-                      color: isEntryCompleted
-                        ? "var(--accent)"
-                        : "var(--success)",
-                    }}
-                  >
-                    {isEntryCompleted ? (
-                      <>
-                        <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                        <span>Restore</span>
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>Cross Out</span>
-                      </>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmedTitle = quickEditSession.title.trim();
+                        if (trimmedTitle) {
+                          updateEntry(quickEditSession.entryId, {
+                            title: trimmedTitle,
+                            autofocusType: quickEditSession.autofocusType,
+                            content: textToAutofocusHtml(
+                              quickEditSession.contentText,
+                            ),
+                          });
+                        }
+                        if (isEntryCompleted) {
+                          toggleEntryCompleted(quickEditSession.entryId);
+                        } else {
+                          completeAutofocusItem(quickEditSession.entryId);
+                        }
+                        quickEditEntryIdRef.current = null;
+                        setQuickEditSession(null);
+                      }}
+                      className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        color: isEntryCompleted
+                          ? "var(--accent)"
+                          : "var(--success)",
+                      }}
+                    >
+                      {isEntryCompleted ? (
+                        <>
+                          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                          <span>Restore</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Cross Out</span>
+                        </>
+                      )}
+                    </button>
+
+                    {!isEntryCompleted && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmedTitle = quickEditSession.title.trim();
+                          if (trimmedTitle) {
+                            updateEntry(quickEditSession.entryId, {
+                              title: trimmedTitle,
+                              autofocusType: quickEditSession.autofocusType,
+                              content: textToAutofocusHtml(
+                                quickEditSession.contentText,
+                              ),
+                            });
+                          }
+                          dismissAutofocusItem(quickEditSession.entryId);
+                          quickEditEntryIdRef.current = null;
+                          setQuickEditSession(null);
+                        }}
+                        className="h-10 sm:h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-subtle)]"
+                        style={{
+                          borderColor: "var(--border-subtle)",
+                          color: "var(--text-secondary)",
+                        }}
+                        title="Drop without logging to Timeline"
+                      >
+                        <CircleSlash className="w-3.5 h-3.5 shrink-0" />
+                        <span>Dismiss</span>
+                      </button>
                     )}
-                  </button>
+                  </div>
 
                   <div className="flex items-center gap-2 ml-auto">
                     <button
@@ -2097,6 +2137,11 @@ export const FocusAutofocusWorkspace: React.FC<FocusAutofocusWorkspaceProps> = (
         onCrossOutItem={(entry) => {
           if (!entry.completed) {
             completeAutofocusItem(entry.id);
+          }
+        }}
+        onDismissItem={(entry) => {
+          if (!entry.completed) {
+            dismissAutofocusItem(entry.id);
           }
         }}
         onRestoreItem={(entry) => {

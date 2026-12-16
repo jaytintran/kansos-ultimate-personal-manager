@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
   CheckCircle2,
+  CircleSlash,
   Compass,
   HelpCircle,
   Layers,
@@ -644,6 +645,72 @@ export const FocusAutofocusGuideModal: React.FC<
                   ))}
                 </div>
               </div>
+
+              {/* Dismiss section */}
+              <div
+                className="rounded-xl border p-4 space-y-3"
+                style={{
+                  backgroundColor: "var(--bg-surface)",
+                  borderColor: "var(--border-subtle)",
+                }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CircleSlash
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: "var(--text-muted)" }}
+                    />
+                    <h3 className="font-display text-sm font-bold">
+                      Dismiss (Drop Quietly — All Types)
+                    </h3>
+                  </div>
+                  <span
+                    className="text-[11px] font-mono shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Stays off Timeline
+                  </span>
+                </div>
+
+                <p
+                  className="text-xs leading-relaxed"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Use{" "}
+                  <span
+                    className="font-medium"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    Dismiss
+                  </span>{" "}
+                  when you consciously decide{" "}
+                  <span
+                    className="font-medium"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    not
+                  </span>{" "}
+                  to do an item—without logging a false completion to your
+                  Timeline or permanently deleting it. Dismissed items stay in
+                  their slot (dimmed with a{" "}
+                  <span className="font-mono">Dismissed</span> label), keep any
+                  scheduled date cleared, and support 1-click{" "}
+                  <span
+                    className="font-medium"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    Undo
+                  </span>{" "}
+                  or later{" "}
+                  <span
+                    className="font-medium"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    Restore
+                  </span>
+                  .
+                </p>
+              </div>
             </div>
           )}
 
@@ -654,10 +721,10 @@ export const FocusAutofocusGuideModal: React.FC<
                   icon: MousePointerClick,
                   title: "Row Actions Without Clutter",
                   items: [
-                    "Tap any row to open Quick Edit (switch type, edit title/notes, or Cross Out / Restore).",
+                    "Tap any row to open Quick Edit (switch type, edit title/notes, or Cross Out / Dismiss / Restore).",
                     "Right-click on desktop or long-press on mobile to open the Context Menu.",
-                    "Open items show Cross Out, Schedule (t), Re-enter (t/m/i), To List (m/i), To Note (i/w/c), To Commonplacing (c), Send to Top/Bottom, and Delete.",
-                    "Crossed-out items show Restore so you can reopen an item anytime.",
+                    "Open items show Cross Out, Dismiss, Schedule (t), Re-enter (t/m/i), To List (m/i), To Note (i/w/c), To Commonplacing (c), Send to Top/Bottom, and Delete.",
+                    "Crossed-out and dismissed items show Restore so you can reopen an item anytime.",
                   ],
                 },
                 {

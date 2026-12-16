@@ -100,10 +100,10 @@ export function isVisibleOnTimeline(entry: Entry): boolean {
     return false;
   }
   if (source === "autofocus") {
-    if (
-      entry.autofocusResolution === "dismissed" ||
-      entry.autofocusResolution === "promoted"
-    ) {
+    if (entry.autofocusResolution === "dismissed") {
+      return false;
+    }
+    if (entry.autofocusResolution === "promoted") {
       return Boolean(entry.scheduledAt);
     }
     const afType = entry.autofocusType ?? "t";

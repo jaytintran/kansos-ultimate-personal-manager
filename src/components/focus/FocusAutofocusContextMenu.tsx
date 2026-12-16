@@ -5,6 +5,7 @@ import {
   BookOpen,
   CalendarClock,
   CheckCircle2,
+  CircleSlash,
   Edit3,
   ExternalLink,
   FileText,
@@ -47,6 +48,7 @@ interface FocusAutofocusContextMenuProps {
   onPromoteToCommonplacing: (entry: Entry) => void;
   onJumpToTarget: (target: AutofocusPromotedTarget) => void;
   onCrossOutItem: (entry: Entry) => void;
+  onDismissItem: (entry: Entry) => void;
   onRestoreItem: (entry: Entry) => void;
   onSendToTop: (entry: Entry) => void;
   onSendToBottom: (entry: Entry) => void;
@@ -66,6 +68,7 @@ export const FocusAutofocusContextMenu: React.FC<
   onPromoteToCommonplacing,
   onJumpToTarget,
   onCrossOutItem,
+  onDismissItem,
   onRestoreItem,
   onSendToTop,
   onSendToBottom,
@@ -129,7 +132,7 @@ export const FocusAutofocusContextMenu: React.FC<
     : null;
 
   const menuWidth = subPanel === "schedule" ? 296 : 244;
-  const menuHeight = subPanel === "schedule" ? 380 : isCompleted ? 260 : 410;
+  const menuHeight = subPanel === "schedule" ? 380 : isCompleted ? 260 : 445;
   const safeX =
     typeof window !== "undefined"
       ? Math.min(Math.max(12, state.x), window.innerWidth - menuWidth - 12)
@@ -278,6 +281,22 @@ export const FocusAutofocusContextMenu: React.FC<
                   style={{ color: "var(--success)" }}
                 />
                 <span>Cross Out</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onDismissItem(freshEntry);
+                  onClose();
+                }}
+                className={btnCls}
+                style={{ color: "var(--text-primary)" }}
+              >
+                <CircleSlash
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                />
+                <span>Dismiss</span>
               </button>
 
               {canSchedule && (
